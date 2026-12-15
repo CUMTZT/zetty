@@ -1,0 +1,194 @@
+#pragma once
+
+#include <QFile>
+#include <QMap>
+#include <QSharedPointer>
+#include <QString>
+#include <QStringList>
+#include <QVector>
+#include <Qt>
+
+#include <memory>
+
+namespace zerminal {
+
+enum class CursorStyle {
+    Block = 0,
+    Bar = 1,
+    Underline = 2,
+};
+
+struct AppearanceSettings {
+    QString themeId = QStringLiteral("tabby-dark");
+    QString fontFamily = QStringLiteral("JetBrains Mono");
+    int fontSize = 14;          // logical pixels
+    qreal lineHeight = 1.25;    // multiplier of the font line height
+    CursorStyle cursorStyle = CursorStyle::Block;
+    bool cursorBlink = true;
+};
+
+struct TerminalSettings {
+    QString shell;              // empty -> $SHELL -> /bin/bash
+    QString workingDirectory;   // empty -> home directory
+    int scrollbackLines = 5000;
+    bool copyOnSelect = false;
+};
+
+struct SshSettings {
+    int connectTimeout = 10;
+    bool keepAlive = true;
+};
+
+struct SessionSettings {
+    bool restoreOnStartup = true;
+    bool autoReconnectSsh = true;
+};
+
+struct WindowSettings {
+    bool hasGeometry = false;
+    int x = 0;
+    int y = 0;
+    int width = 1180;
+    int height = 760;
+    bool maximized = false;
+};
+
+struct JumpHost {
+    QString id;
+    QString name;
+    QString host;
+    QString user;
+    int port = 22;
+    QString identityFile;
+    // Built-in libssh2 backend only: auto | password | publickey | agent.
+    QString authMethod = QStringLiteral("auto");
+};
+
+struct SshProfile {
+    QString id;
+    QString name;
+    // Optional connection grouping label; empty means ungrouped.
+    QString group;
+    QString host;
+    QString user;
+    int port = 22;
+    QString identityFile;
+    QString extraArgs;
+    QStringList jumpHostIds;
+    // openssh (system ssh, supports ProxyJump) | builtin (libssh2 + vault).
+    QString backend = QStringLiteral("openssh");
+    // Built-in libssh2 backend only: auto | password | publickey | agent.
+    QString authMethod = QStringLiteral("auto");
+};
+
+/// Describes which backend a pane should run. Local shells use a special request
+/// with isLocal == true. SSH requests reference a profile by its stable id so a
+/// later reconnect picks up edits to that profile.
+struct SessionRequest {
+    bool isLocal = true;
+    QString profileId;
+
+    static SessionRequest local()
+    {
+        SessionRequest r;
+        r.isLocal = true;
+        return r;
+    }
+
+    static SessionRequest ssh(const QString &profileId)
+    {
+        SessionRequest r;
+        r.isLocal = false;
+        r.profileId = profileId;
+        return r;
+    }
+
+    bool operator==(const SessionRequest &other) const
+    {
+        return isLocal == other.isLocal
+            && (isLocal || profileId == other.profileId);
+    }
+    bool operator!=(const SessionRequest &other) const { return !(*this == other); }
+};
+
+/// Recursive saved split tree. A leaf has isSplit == false and request set; a
+/// split node has isSplit == true, orientation/children/sizes set. Horizontal
+/// orientation means side-by-side panes (a vertical divider), vertical means
+/// top/bottom panes (a horizontal divider).
+struct SessionNodeState {
+    bool isSplit = false;
+    Qt::Orientation orientation = Qt::Horizontal;
+    QVector<int> sizes;
+    SessionRequest request;
+    QVector<SessionNodeState> children;
+};
+
+struct SessionTabState {
+    SessionNodeState root;
+};
+
+struct SessionLayoutState {
+    QVector<SessionTabState> tabs;
+    int activeTab = 0;
+};
+
+/// Description of one built-in SSH hop (jump host or final target).
+struct BuiltinSshHop {
+    QString id;
+    QString name;
+    QString host;
+    QString user;
+    QString identityFile;
+    QString authMethod = QStringLiteral("auto");
+    int port = 22;
+};
+
+struct BuiltinSshPlan {
+    QVector<BuiltinSshHop> jumps;
+    BuiltinSshHop target;
+    QString knownHostsPath;
+    int connectTimeout = 10;
+    bool keepAlive = true;
+    /// Request a remote PTY for the final shell. Disable only for diagnostics
+    /// or tests where the SSH server cannot allocate a pty.
+    bool requestPty = true;
+};
+
+enum class LaunchBackend {
+    Process = 0,     // local PTY program: default shell or system ssh
+    BuiltinSsh = 1,  // in-process libssh2 client with vault/prompt credentials
+};
+
+struct AppConfigData {
+    int version = 1;
+    AppearanceSettings appearance;
+    TerminalSettings terminal;
+    SshSettings ssh;
+    SessionSettings session;
+    WindowSettings window;
+    SessionLayoutState savedSession;
+    QVector<JumpHost> jumpHosts;
+    QVector<SshProfile> profiles;
+};
+
+/// A fully resolved command for a PTY session.
+struct LaunchSpec {
+    LaunchBackend backend = LaunchBackend::Process;
+    QString program;
+    QStringList args;
+    QMap<QString, QString> environment;
+    QString workingDirectory;
+
+    // Presentation metadata
+    QString displayName;     // profile name or "本地终端"
+    QString detail;          // e.g. root@example.com or shell basename
+    bool isLocal = true;
+    QStringList jumpHostNames;
+    SessionRequest request;
+    BuiltinSshPlan builtinSsh;
+
+    // Keeps ephemeral files (generated ssh_config) alive while the session runs.
+    std::vector<std::shared_ptr<QFile>> keepAliveFiles;
+};
+
+} // namespace zerminal

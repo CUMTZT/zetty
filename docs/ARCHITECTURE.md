@@ -1,0 +1,156 @@
+# zerminal 架构说明
+
+## 分层
+
+zerminal 分为核心层与界面层：
+
+- `src/core/` 不依赖任何自绘 UI，可由测试直接链接：
+  - `Models.h`：配置、SSH 主机/跳板机（SSH 主机包含可选显示分组）、LaunchSpec、会话布局树等数据结构。
+  - `ConfigStore`：JSON 序列化、规范化/校验、配置目录解析、原子写入与权限控制。
+  - `SessionLauncher`：将 `SessionRequest` 解析为本地 PTY 或 SSH 启动计划；`buildBuiltinPlan()` 可从任意
+    SSH 主机/跳板机配置生成内置 libssh2 连接计划，供内置终端与内置 SFTP 共用。
+  - `SshCommandBuilder`：为 OpenSSH 生成命令、参数校验和临时 ssh config（跳板链）。
+  - `PtyProcess`：基于 `forkpty` 的本地进程；`TerminalEmulator`：自研 VT 引擎（包括 OSC 7 / OSC 1337 工作目录上报）。
+  - `CredentialVault`：PBKDF2 + AES-256-GCM 保险库。
+  - `BuiltinSshBackend` / `SshPrompt`：libssh2 后台线程、认证、多级通道转发、SFTP 操作与交互式提示；
+    `SftpTypes.h` 定义目录项和 SFTP 结果数据类型；`SftpClient` 抽象终端面板使用的 SFTP 后端，
+    并包含 libssh2 与系统 `sftp` 两种实现。
+- `src/ui/` 只处理呈现与用户交互：
+  - `MainWindow` 负责窗口/标签/分屏编排、顶栏“配置与连接”选择器、配置应用、会话恢复、钥匙串提示、命令分发。
+  - `TerminalView` 管理 PTY/SSH 生命周期、键盘编码、选择、剪贴板、鼠标报告和绘制。
+  - `Pane` 是终端 + 精简控制条 + 连接状态横幅；`TabPage` 使用 `QSplitter` 维护分屏树。
+    窗格标题文字已移除，顶部显示连接标签（SSH 为 `user@host:port`，本地终端为本机 `user@host`）、状态点，
+    以及每个窗格都有的“重新连接”按钮；点击后由 `MainWindow::onReconnectRequested()` 重建当前会话，运行中点击
+    会先释放旧会话再启动新会话。分屏时 `TabPage` 为各窗格启用细边框，当前焦点窗格以亮灰色边框标示；
+    窗格标题栏左侧显示六点拖动手柄。拖动时 `TabPage` 覆盖一层落点提示，把落点解析为“目标窗格的上/下/左/右”，
+    再在 splitter 树中移除并插入该窗格；`TerminalView::setLayoutFrozen()` 会在重排期间冻结终端网格，
+    避免临时几何尺寸改写回滚内容。重排完成后布局会随 `stateChanged` 自动保存。
+    SSH 窗格的控制条还提供 SFTP 入口；`SftpPanel` 作为可调整宽度的右侧栏放入窗格的 `QSplitter`，
+    与 `TerminalView` 并排，点击终端不会关闭侧栏。打开侧栏不会夺走终端焦点，关闭侧栏后焦点回到终端。
+  - `ZDialog` 是所有现代对话框的基类（无边框自定义标题栏）；静态表单由 `.ui` 文件生成。
+  - `ProfileSelectorDialog` 是 Tabby 风格的搜索选择器：暗色遮罩、搜索框、分组标题、主机地址和键盘选择；
+    `SftpPanel` 是 SSH 窗格右侧的 SFTP 浏览器（面包屑、列表、上传/下载、新建目录、删除、筛选和进度条）；
+    窄侧栏会按宽度自动隐藏修改时间/权限列。
+  - `Theme` 提供主题定义、全局 QSS 和字体辅助；`IconPainter` 对 Tabby 自带的 SVG 图标使用预渲染位图着色，
+    其余图标使用嵌入的 Line Awesome 线条图标字体绘制，窗口控制形状取自 Tabby 的内联 SVG。
+
+## 终端渲染与输入
+
+`TerminalView` 不直接解析字节流，而是把所有 PTY/SSH 数据交给 `TerminalEmulator`。模拟器维护屏幕、
+回滚历史、光标、模式、选择/鼠标状态以及 UTF-8 增量解码；`TerminalView` 只负责网格度量、绘制与输入编码。
+
+- 每个窗格持有一个模拟器，重连时重置模拟器并保留窗格外观设置。
+- 本地会话通过 `PtyProcess`，内置 SSH 通过 `BuiltinSshBackend`，OpenSSH 通过系统进程启动 ssh。
+- 输出通过事件队列汇入 `TerminalEmulator::feed()`；键盘输入由 xterm 风格编码后写入对应通道。
+- 绘制时按行/单元格绘制，支持同属性文本 run、宽字符、下划线/粗体/斜体、反显、256/真彩色；
+  光标形状可由 DECSCUSR 覆盖用户设置。
+
+## 会话启动与分屏
+
+`SessionLauncher::create()` 返回 `LaunchSpec`：
+
+- 本地：解析 shell、工作目录与环境变量，后端为 `Process`；
+- OpenSSH：找到系统 ssh，解析跳板机链，生成临时 ssh config，`keepAliveFiles` 保持临时文件生存期；
+- 内置 SSH：生成 `BuiltinSshPlan`，包含跳板链、目标主机、known_hosts 路径、超时与保活设置。
+
+`MainWindow` 创建窗格后先把它加入 `TabPage`/标签界面，再调用 `startSession()`，使状态、标题和错误
+能通过既有信号链刷新到标签和窗格状态。分屏时使用同一 `SessionRequest` 新建窗格，再插入 `TabPage`
+的 splitter 树。
+
+`TabPage::layoutState()` 递归序列化分屏树（方向、相对尺寸、叶子请求）。配置保存时会裁剪已不存在的
+SSH 主机引用，并限制深度、窗格数量和标签数量。分屏后也可以在当前标签页内拖动窗格标题栏左侧的六点手柄，
+把窗格移到其他窗格的上/下/左/右边缘；`TabPage` 会更新 splitter 树并重新聚焦被拖动的窗格。
+
+## 配置与连接选择器
+
+顶栏“配置与连接”按钮不再弹出传统 `QMenu`，而是打开 `ProfileSelectorDialog`。它覆盖在主窗口上，
+使用当前窗口快照作为暗化背景，顶部为搜索输入，下面按主机分组列出 SSH 主机（图标、名称、地址与
+内置/跳板标记），底部提供新建和管理入口。选择器支持输入过滤、上下键/PageUp/PageDown/Enter、
+Esc 和点击空白关闭；点击主机行会立即返回并打开对应标签。选择器不修改会话状态，只负责返回选择结果。
+
+## SFTP
+
+SSH 窗格控制条中的 SFTP 入口通过 `Pane::openSftpPanel()` 创建 `SftpPanel`，作为右侧栏加入窗格内的
+横向 `QSplitter`，与终端并排显示并可拖动调整宽度；打开侧栏不关闭终端、不抢走终端焦点，点击终端也不会关闭
+侧栏。`MainWindow` 根据主机后端构造 `SftpLaunchSpec`：OpenSSH 主机使用系统 `sftp`，
+内置 SSH 主机通过 `SessionLauncher::buildBuiltinPlan()` 生成 `BuiltinSshPlan`。`TerminalEmulator` 解析
+OSC 7 与 OSC 1337;CurrentDir，`MainWindow` 把 `Pane::currentDirectory()` 传入 `SftpLaunchSpec.initialDirectory`；
+`SftpPanel` 在 ready 后用该目录作为初始列表路径，并处理 `~` 展开；首次读取失败时回退到 SFTP 主目录。
+
+- **OpenSSH 主机**：`SessionLauncher` 为终端 ssh 生成稳定的 `ControlPath`（`SshCommandBuilder::sharedControlPath()`），
+  使终端成为 OpenSSH 连接共享的 master。`SystemSftpClient` 使用系统 `sftp -b -` 执行 `pwd`、`ls -l`、`put/get`、
+  `mkdir`、`rm`、`rmdir`，并通过 `ControlMaster=no` 加同一 `ControlPath` 复用终端的认证和现代 SSH 算法；
+  没有 master 时退回直连并依赖密钥/Agent，批处理模式不会弹出密码提示。目录列表由 `ls -l` 输出解析而来，
+  文件传输采用一个命令一个进程、队列串行执行。
+- **内置 SSH 主机**：`Libssh2SftpClient` 包装 `BuiltinSshBackend::startSftp()`。连接链、认证、主机密钥验证和
+  保险库/密码提示全部复用内置终端机制；目录读取、上传、下载、新建目录和删除操作在 worker 线程中以阻塞
+  libssh2 调用执行，结果通过信号返回 GUI。
+
+两种客户端都实现 `SftpClient` 的异步接口；`SftpPanel` 只依赖该接口，负责面包屑路径、列表筛选、文件图标、
+元数据列、上传/下载/新建/删除操作、进度条和错误提示；窄侧栏会自动隐藏修改时间/权限列。系统 `sftp` 在批处理模式下不输出进度：上传时
+`SystemSftpClient` 用额外的 `sftp ls -l` 轮询远端目标文件大小，下载时轮询本地目标文件大小，再以
+`transferProgress` 信号更新百分比和已传字节；`Libssh2SftpClient` 直接使用 libssh2 的字节计数进度。
+
+## 会话恢复
+
+启动时 `MainWindow::performStartup()` 按以下优先级选择：
+
+1. `--profile` 指定的 SSH 主机；
+2. 配置允许且启用了 `restoreOnStartup` 时，恢复 `savedSession`；
+3. 打开本地终端。
+
+恢复流程：
+
+1. 从保存的每个标签收集叶子请求；
+2. 为每个请求调用 `SessionLauncher::create()`；本地启动失败、SSH 主机配置缺失等情况会显示错误占位，
+   而不会阻止其他标签恢复；
+3. `TabPage` 按保存的方向/尺寸重建分屏树；
+4. 本地终端和 OpenSSH 会话直接启动。SSH 会话在 `autoReconnectSsh` 关闭时显示“重新连接”占位；
+5. 内置 SSH 会话放入启动队列，在界面显示后逐个启动。这样多个内置 SSH 会话不会同时弹出多个
+   主密码/主机密钥对话框，并且前一个会话完成交互后再启动下一个。
+
+## 提示、保险库与线程
+
+`BuiltinSshBackend` 在后台线程运行 libssh2。需要用户输入时，它通过阻塞的排队调用把
+`SshPromptRequest` 交给主线程的 `MainWindow::handleSshPrompt()`：
+
+- `Password` / `Passphrase`：若保险库已解锁且存在条目则直接返回；否则显示 `SecretPromptDialog`。
+  若保险库存在但锁定，会先提示解锁；用户也可以跳过并手动输入。
+- `HostKeyUnknown`：显示 `HostKeyPromptDialog`，展示指纹与 known_hosts 路径，默认接受并保存。
+- 用户勾选保存后，主线程通过 `CredentialVault` 保存密钥；内置 SSH 不会收到明文调度参数。
+- 密码学操作（PBKDF2、AES-GCM）在主线程只发生于创建/解锁保险库时；会话建立和传输均在后台线程。
+
+保险库只保存内置 SSH 需要的密码/口令；OpenSSH 后端的认证完全由系统 ssh 负责。
+
+## 配置
+
+`AppConfigData` 保存外观、终端、SSH 超时/保活、会话恢复开关、窗口几何、主机列表、
+跳板机列表及会话布局。`ConfigStore` 在保存和加载时做以下处理：
+
+- 生成缺失 ID；去除无效主机/跳板机；修剪不存在或被重复引用的跳板机；
+- 规范化 SSH 后端（`openssh` / `builtin`）、认证方式（`auto`/`password`/`publickey`/`agent`）和主机分组
+  （去除首尾空白、合并大小写变体、限制长度，并保留“未分组”作为无分组状态）；
+- 限制字号、行高、回滚行数、窗口尺寸与标签/窗格布局规模；
+- 以 `QSaveFile` 原子写入，配置目录与文件权限限制为所有者可读写。
+
+如果配置文件无法解析，`main()` 会先备份后以默认配置启动，并在界面中提示用户。
+
+## 窗口与主题
+
+- 主窗口使用 `Qt::FramelessWindowHint`；`FramedWindow` 绘制边框并处理 4px 边缘缩放。
+- `TitleBar` 负责标签栏、新建标签、配置与连接、设置和窗口控制；不再显示常驻侧栏或品牌区。
+  顶栏使用紧凑高度，`ZTabBar` 从左侧开始以扁平序号标签展示会话，关闭按钮仅在悬停时出现；
+  保存的主机通过 Tabby 风格的“配置与连接”选择器按分组选择。
+- 主题在 `Theme.cpp` 中定义为一组颜色与终端调色板。`ThemeManager::setTheme()` 生成全局 QSS
+  并发出信号，所有自绘控件在收到信号后更新标题栏/标签栏/终端颜色。
+  新配置的默认主题为 `tabby-dark`；主题卡片列表同时提供午夜蓝、Tokyo Night、One Dark、Dracula、Nord 和日光。
+- 主题卡片和字体预览是自绘控件；编辑器与设置静态表单用 `.ui` 描述，动态列表（主机、跳板机、
+  保险库条目、主题卡片）由代码生成，以便与模型和主题实时联动。
+
+## 测试边界
+
+无界面测试覆盖配置、SSH 命令构建、会话启动计划、VT 模拟器、PTY、保险库和 libssh2/SFTP 集成。
+`test_builtinssh_integration` 会在本地启动用户态 sshd，验证公钥认证、known_hosts 复用、
+两级跳板转发，libssh2 SFTP 与系统 sftp 的目录读取、文件上传/下载、创建目录和删除，以及系统 sftp
+复用已有 OpenSSH ControlMaster 连接，以及系统 SFTP 的上传/下载进度。由于构建沙盒的 `/dev/pts` 权限限制，
+该测试以不请求远端 PTY 的模式运行；真实远端的 PTY shell 需在目标机器验证。

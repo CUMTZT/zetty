@@ -1,0 +1,752 @@
+#include "ui/Editors.h"
+
+#include "core/ConfigStore.h"
+#include "core/CredentialVault.h"
+#include "core/SshCommandBuilder.h"
+#include "ui/Theme.h"
+#include "ui_JumpHostEditorForm.h"
+#include "ui_ProfileEditorForm.h"
+
+#include <QCheckBox>
+#include <QComboBox>
+#include <QDir>
+#include <QFileDialog>
+#include <QFileInfo>
+#include <QGridLayout>
+#include <QLabel>
+#include <QLineEdit>
+#include <QListWidget>
+#include <QPushButton>
+#include <QSpinBox>
+
+namespace zerminal {
+
+namespace {
+
+bool hasSpaceOrControl(const QString &value)
+{
+    for (const QChar ch : value) {
+        if (ch.isSpace() || ch.unicode() < 0x20 || ch.unicode() == 0x7f)
+            return true;
+    }
+    return false;
+}
+
+bool isValidHost(const QString &value)
+{
+    return !value.isEmpty() && !value.startsWith(QLatin1Char('-'))
+        && !value.contains(QLatin1Char('@')) && !hasSpaceOrControl(value);
+}
+
+bool isValidUser(const QString &value)
+{
+    if (value.isEmpty())
+        return true;
+    return !value.startsWith(QLatin1Char('-')) && !value.contains(QLatin1Char('@'))
+        && !hasSpaceOrControl(value);
+}
+
+QLabel *hintLabel(const QString &text, QWidget *parent)
+{
+    auto *label = new QLabel(text, parent);
+    label->setProperty("role", "hint");
+    label->setWordWrap(true);
+    return label;
+}
+
+QLabel *fieldLabel(const QString &text, QWidget *parent)
+{
+    auto *label = new QLabel(text, parent);
+    label->setProperty("role", "fieldLabel");
+    return label;
+}
+
+QPushButton *addFooterButtons(ZDialog *dialog, const QString &primaryText)
+{
+    auto *cancel = new QPushButton(QStringLiteral("取消"), dialog);
+    cancel->setProperty("role", "ghost");
+    cancel->setAutoDefault(false);
+    auto *primary = new QPushButton(primaryText, dialog);
+    primary->setProperty("role", "primary");
+    primary->setDefault(true);
+    dialog->footerLayout()->addStretch(1);
+    dialog->footerLayout()->addWidget(cancel);
+    dialog->footerLayout()->addWidget(primary);
+    QObject::connect(cancel, &QPushButton::clicked, dialog, &QDialog::reject);
+    return primary;
+}
+
+void addLabeledRow(QGridLayout *form, int row, const QString &labelText, QWidget *field,
+                   QWidget *parent)
+{
+    QLabel *label = fieldLabel(labelText, parent);
+    label->setBuddy(field);
+    form->addWidget(label, row, 0, Qt::AlignLeft | Qt::AlignVCenter);
+    form->addWidget(field, row, 1);
+}
+
+void styleDialogError(QLabel *label)
+{
+    label->setProperty("role", "danger");
+    label->setWordWrap(true);
+    label->setMinimumHeight(18);
+    label->setText(QString());
+}
+
+QString choosePrivateKeyFile(QWidget *parent, const QString &currentText)
+{
+    const QString current = currentText.trimmed();
+    const QString expanded = current.isEmpty() ? QString() : ConfigStore::expandHome(current);
+    QString initialDirectory = QDir::homePath();
+    if (!expanded.isEmpty()) {
+        const QFileInfo info(expanded);
+        if (info.exists()) {
+            initialDirectory = info.isDir() ? info.absoluteFilePath() : info.absolutePath();
+        } else {
+            const QFileInfo parentInfo(info.absolutePath());
+            if (parentInfo.exists() && parentInfo.isDir())
+                initialDirectory = parentInfo.absoluteFilePath();
+        }
+    }
+
+    QFileDialog dialog(parent, QStringLiteral("选择私钥文件"), initialDirectory,
+                       QStringLiteral("所有文件 (*)"));
+    dialog.setOption(QFileDialog::DontUseNativeDialog, true);
+    dialog.setAcceptMode(QFileDialog::AcceptOpen);
+    dialog.setFileMode(QFileDialog::ExistingFile);
+    dialog.setViewMode(QFileDialog::Detail);
+    // Private keys normally live in ~/.ssh; keep hidden files/directories visible
+    // so that the user can navigate to dot-directories without a separate toggle.
+    dialog.setFilter(QDir::AllDirs | QDir::Files | QDir::Hidden | QDir::NoDotAndDotDot);
+    dialog.setLabelText(QFileDialog::LookIn, QStringLiteral("位置："));
+    dialog.setLabelText(QFileDialog::FileName, QStringLiteral("文件名："));
+    dialog.setLabelText(QFileDialog::FileType, QStringLiteral("文件类型："));
+    dialog.setLabelText(QFileDialog::Accept, QStringLiteral("选择"));
+    dialog.setLabelText(QFileDialog::Reject, QStringLiteral("取消"));
+    if (!expanded.isEmpty()) {
+        const QFileInfo info(expanded);
+        if (info.exists() && info.isFile()) {
+            dialog.setDirectory(info.absolutePath());
+            dialog.selectFile(info.absoluteFilePath());
+        }
+    }
+    if (dialog.exec() != QDialog::Accepted)
+        return QString();
+    const QStringList selected = dialog.selectedFiles();
+    return selected.isEmpty() ? QString() : selected.first();
+}
+
+} // namespace
+
+ProfileEditorDialog::ProfileEditorDialog(const SshProfile &profile,
+                                         const QVector<JumpHost> &jumpHosts,
+                                         const QStringList &existingGroups, QWidget *parent)
+    : ZDialog(profile.id.isEmpty() ? QStringLiteral("新建 SSH 主机") : QStringLiteral("编辑 SSH 主机"),
+              parent)
+    , result_(profile)
+    , jumpHosts_(jumpHosts)
+{
+    setFixedSize(640, 752);
+
+    formWidget_ = new QWidget(this);
+    ui_ = new Ui::ProfileEditorForm;
+    ui_->setupUi(formWidget_);
+    bodyLayout()->addWidget(formWidget_);
+
+    ui_->formGrid->setColumnStretch(1, 1);
+    ui_->jumpLabel->setAlignment(Qt::AlignLeft | Qt::AlignTop);
+
+    ui_->nameEdit->setText(profile.name);
+    ui_->groupCombo->setEditable(true);
+    ui_->groupCombo->setInsertPolicy(QComboBox::NoInsert);
+    ui_->groupCombo->addItem(QStringLiteral("未分组"));
+    for (const QString &group : existingGroups) {
+        if (group.compare(QStringLiteral("未分组"), Qt::CaseInsensitive) != 0)
+            ui_->groupCombo->addItem(group);
+    }
+    if (profile.group.isEmpty()) {
+        ui_->groupCombo->setCurrentIndex(0);
+    } else {
+        const int groupIndex = ui_->groupCombo->findText(profile.group);
+        if (groupIndex >= 0)
+            ui_->groupCombo->setCurrentIndex(groupIndex);
+        else
+            ui_->groupCombo->setEditText(profile.group);
+    }
+    if (QLineEdit *groupEdit = ui_->groupCombo->lineEdit())
+        groupEdit->setMaxLength(48);
+    ui_->hostEdit->setText(profile.host);
+    ui_->portSpin->setRange(1, 65535);
+    ui_->portSpin->setValue(qBound(1, profile.port, 65535));
+    ui_->userEdit->setText(profile.user);
+    ui_->identityEdit->setText(profile.identityFile);
+    ui_->extraArgsEdit->setText(profile.extraArgs);
+
+    ui_->backendCombo->addItem(QStringLiteral("OpenSSH（系统 ssh）"), QStringLiteral("openssh"));
+    ui_->backendCombo->addItem(QStringLiteral("内置 SSH（libssh2 + 保险库）"), QStringLiteral("builtin"));
+    ui_->backendCombo->setCurrentIndex(qMax(
+        0, ui_->backendCombo->findData(ConfigStore::normalizedSshBackend(profile.backend))));
+
+    ui_->authCombo->addItem(QStringLiteral("自动（推荐）"), QStringLiteral("auto"));
+    ui_->authCombo->addItem(QStringLiteral("密码"), QStringLiteral("password"));
+    ui_->authCombo->addItem(QStringLiteral("公钥文件"), QStringLiteral("publickey"));
+    ui_->authCombo->addItem(QStringLiteral("SSH Agent"), QStringLiteral("agent"));
+    ui_->authCombo->setCurrentIndex(qMax(
+        0, ui_->authCombo->findData(ConfigStore::normalizedAuthMethod(profile.authMethod))));
+
+    for (const JumpHost &jump : jumpHosts_) {
+        QString text = jump.name;
+        QString address = jump.user.isEmpty() ? jump.host
+                                              : jump.user + QLatin1Char('@') + jump.host;
+        if (jump.port != 22)
+            address += QLatin1Char(':') + QString::number(jump.port);
+        text += QStringLiteral("  ·  ") + address;
+        auto *item = new QListWidgetItem(text, ui_->jumpList);
+        item->setFlags(item->flags() | Qt::ItemIsUserCheckable);
+        item->setCheckState(profile.jumpHostIds.contains(jump.id) ? Qt::Checked : Qt::Unchecked);
+        item->setData(Qt::UserRole, jump.id);
+        item->setToolTip(text);
+    }
+    if (jumpHosts_.isEmpty()) {
+        ui_->jumpList->setEnabled(false);
+        ui_->jumpUpButton->setEnabled(false);
+        ui_->jumpDownButton->setEnabled(false);
+        ui_->jumpHintLabel->setText(QStringLiteral("尚未创建跳板机，可在设置中新建。"));
+    } else {
+        ui_->jumpHintLabel->setText(QStringLiteral("按列表从上到下依次连接，可多选。"));
+    }
+    updateJumpButtons();
+    updateBackendUi();
+
+    connect(ui_->browseIdentityButton, &QPushButton::clicked, this,
+            &ProfileEditorDialog::browseIdentity);
+    connect(ui_->backendCombo, QOverload<int>::of(&QComboBox::currentIndexChanged), this,
+            [this](int) { updateBackendUi(); });
+    connect(ui_->jumpUpButton, &QPushButton::clicked, this, [this]() { moveJump(-1); });
+    connect(ui_->jumpDownButton, &QPushButton::clicked, this, [this]() { moveJump(1); });
+    connect(ui_->jumpList, &QListWidget::currentRowChanged, this,
+            [this](int) { updateJumpButtons(); });
+
+    QPushButton *save = addFooterButtons(this, QStringLiteral("保存"));
+    connect(save, &QPushButton::clicked, this, &ProfileEditorDialog::submit);
+    ui_->nameEdit->setFocus();
+}
+
+ProfileEditorDialog::~ProfileEditorDialog()
+{
+    delete ui_;
+}
+
+void ProfileEditorDialog::updateBackendUi()
+{
+    const QString backend = ui_->backendCombo->currentData().toString();
+    const bool builtin = backend == QLatin1String("builtin");
+    ui_->authLabel->setVisible(builtin);
+    ui_->authCombo->setVisible(builtin);
+    ui_->extraArgsLabel->setVisible(!builtin);
+    ui_->extraArgsEdit->setVisible(!builtin);
+    ui_->backendHintLabel->setText(
+        builtin
+            ? QStringLiteral("内置 libssh2：支持密码、公钥与 SSH Agent；公钥认证需要同名的 .pub 文件。多级跳板通过内置转发完成。")
+            : QStringLiteral("OpenSSH：调用系统 ssh，支持 ProxyJump、多级跳板与 ~/.ssh/config；认证过程在终端中交互完成。"));
+}
+
+void ProfileEditorDialog::updateJumpButtons()
+{
+    if (jumpHosts_.isEmpty()) {
+        ui_->jumpUpButton->setEnabled(false);
+        ui_->jumpDownButton->setEnabled(false);
+        return;
+    }
+    const int row = ui_->jumpList->currentRow();
+    ui_->jumpUpButton->setEnabled(row > 0);
+    ui_->jumpDownButton->setEnabled(row >= 0 && row < ui_->jumpList->count() - 1);
+}
+
+void ProfileEditorDialog::moveJump(int delta)
+{
+    const int row = ui_->jumpList->currentRow();
+    const int target = row + delta;
+    if (row < 0 || target < 0 || target >= ui_->jumpList->count())
+        return;
+    QListWidgetItem *item = ui_->jumpList->takeItem(row);
+    ui_->jumpList->insertItem(target, item);
+    ui_->jumpList->setCurrentRow(target);
+    updateJumpButtons();
+}
+
+void ProfileEditorDialog::browseIdentity()
+{
+    const QString chosen = choosePrivateKeyFile(this, ui_->identityEdit->text());
+    if (!chosen.isEmpty())
+        ui_->identityEdit->setText(chosen);
+}
+
+void ProfileEditorDialog::setError(const QString &message)
+{
+    ui_->errorLabel->setText(message);
+}
+
+void ProfileEditorDialog::submit()
+{
+    const QString name = ui_->nameEdit->text().trimmed();
+    const QString host = ui_->hostEdit->text().trimmed();
+    const QString user = ui_->userEdit->text().trimmed();
+    const QString identity = ui_->identityEdit->text().trimmed();
+    const QString extraArgs = ui_->extraArgsEdit->text().trimmed();
+    const QString backend = ui_->backendCombo->currentData().toString();
+    const QString auth = ui_->authCombo->currentData().toString();
+    QString group = ui_->groupCombo->currentText().trimmed();
+    if (group == QStringLiteral("未分组")) {
+        group.clear();
+    } else if (!group.isEmpty()) {
+        for (int i = 1; i < ui_->groupCombo->count(); ++i) {
+            const QString candidate = ui_->groupCombo->itemText(i);
+            if (candidate.compare(group, Qt::CaseInsensitive) == 0) {
+                group = candidate;
+                break;
+            }
+        }
+    }
+
+    if (name.isEmpty()) {
+        setError(QStringLiteral("请填写主机名称。"));
+        ui_->nameEdit->setFocus();
+        return;
+    }
+    if (!isValidHost(host)) {
+        setError(QStringLiteral("主机地址不能为空，不能包含空格或 @，且不能以 - 开头。"));
+        ui_->hostEdit->setFocus();
+        return;
+    }
+    if (!isValidUser(user)) {
+        setError(QStringLiteral("用户名不能包含空格或 @，且不能以 - 开头。"));
+        ui_->userEdit->setFocus();
+        return;
+    }
+    if (backend == QLatin1String("builtin") && user.isEmpty()) {
+        setError(QStringLiteral("内置 SSH 必须填写用户名。"));
+        ui_->userEdit->setFocus();
+        return;
+    }
+    if (backend == QLatin1String("builtin") && auth == QLatin1String("publickey")
+        && identity.isEmpty()) {
+        setError(QStringLiteral("内置 SSH 使用公钥认证时必须填写私钥文件。"));
+        ui_->identityEdit->setFocus();
+        return;
+    }
+    if (backend == QLatin1String("openssh") && !extraArgs.isEmpty()) {
+        bool ok = true;
+        QString parseError;
+        SshCommandBuilder::splitArguments(extraArgs, &ok, &parseError);
+        if (!ok) {
+            setError(parseError);
+            ui_->extraArgsEdit->setFocus();
+            return;
+        }
+    }
+
+    result_.name = name;
+    result_.group = group;
+    result_.host = host;
+    result_.port = ui_->portSpin->value();
+    result_.user = user;
+    result_.identityFile = identity;
+    result_.extraArgs = extraArgs;
+    result_.backend = ConfigStore::normalizedSshBackend(backend);
+    result_.authMethod = ConfigStore::normalizedAuthMethod(auth);
+    result_.jumpHostIds.clear();
+    for (int i = 0; i < ui_->jumpList->count(); ++i) {
+        const QListWidgetItem *item = ui_->jumpList->item(i);
+        if (item->checkState() == Qt::Checked)
+            result_.jumpHostIds.append(item->data(Qt::UserRole).toString());
+    }
+    accept();
+}
+
+JumpHostEditorDialog::JumpHostEditorDialog(const JumpHost &jumpHost, QWidget *parent)
+    : ZDialog(jumpHost.id.isEmpty() ? QStringLiteral("新建跳板机") : QStringLiteral("编辑跳板机"),
+              parent)
+    , result_(jumpHost)
+{
+    setFixedSize(600, 520);
+
+    formWidget_ = new QWidget(this);
+    ui_ = new Ui::JumpHostEditorForm;
+    ui_->setupUi(formWidget_);
+    bodyLayout()->addWidget(formWidget_);
+
+    ui_->formGrid->setColumnStretch(1, 1);
+    ui_->nameEdit->setText(jumpHost.name);
+    ui_->hostEdit->setText(jumpHost.host);
+    ui_->portSpin->setRange(1, 65535);
+    ui_->portSpin->setValue(qBound(1, jumpHost.port, 65535));
+    ui_->userEdit->setText(jumpHost.user);
+    ui_->identityEdit->setText(jumpHost.identityFile);
+
+    ui_->authCombo->addItem(QStringLiteral("自动（推荐）"), QStringLiteral("auto"));
+    ui_->authCombo->addItem(QStringLiteral("密码"), QStringLiteral("password"));
+    ui_->authCombo->addItem(QStringLiteral("公钥文件"), QStringLiteral("publickey"));
+    ui_->authCombo->addItem(QStringLiteral("SSH Agent"), QStringLiteral("agent"));
+    ui_->authCombo->setCurrentIndex(qMax(
+        0, ui_->authCombo->findData(ConfigStore::normalizedAuthMethod(jumpHost.authMethod))));
+
+    connect(ui_->browseIdentityButton, &QPushButton::clicked, this,
+            &JumpHostEditorDialog::browseIdentity);
+    QPushButton *save = addFooterButtons(this, QStringLiteral("保存"));
+    connect(save, &QPushButton::clicked, this, &JumpHostEditorDialog::submit);
+    ui_->nameEdit->setFocus();
+}
+
+JumpHostEditorDialog::~JumpHostEditorDialog()
+{
+    delete ui_;
+}
+
+void JumpHostEditorDialog::browseIdentity()
+{
+    const QString chosen = choosePrivateKeyFile(this, ui_->identityEdit->text());
+    if (!chosen.isEmpty())
+        ui_->identityEdit->setText(chosen);
+}
+
+void JumpHostEditorDialog::setError(const QString &message)
+{
+    ui_->errorLabel->setText(message);
+}
+
+void JumpHostEditorDialog::submit()
+{
+    const QString name = ui_->nameEdit->text().trimmed();
+    const QString host = ui_->hostEdit->text().trimmed();
+    const QString user = ui_->userEdit->text().trimmed();
+    const QString identity = ui_->identityEdit->text().trimmed();
+    const QString auth = ConfigStore::normalizedAuthMethod(ui_->authCombo->currentData().toString());
+    if (name.isEmpty()) {
+        setError(QStringLiteral("请填写跳板机名称。"));
+        ui_->nameEdit->setFocus();
+        return;
+    }
+    if (!isValidHost(host)) {
+        setError(QStringLiteral("主机地址不能为空，不能包含空格或 @，且不能以 - 开头。"));
+        ui_->hostEdit->setFocus();
+        return;
+    }
+    if (!isValidUser(user)) {
+        setError(QStringLiteral("用户名不能包含空格或 @，且不能以 - 开头。"));
+        ui_->userEdit->setFocus();
+        return;
+    }
+    if (auth == QLatin1String("publickey") && identity.isEmpty()) {
+        setError(QStringLiteral("使用公钥认证时必须填写私钥文件。"));
+        ui_->identityEdit->setFocus();
+        return;
+    }
+    result_.name = name;
+    result_.host = host;
+    result_.port = ui_->portSpin->value();
+    result_.user = user;
+    result_.identityFile = identity;
+    result_.authMethod = auth;
+    accept();
+}
+
+SecretPromptDialog::SecretPromptDialog(const SshPromptRequest &request, QWidget *parent)
+    : ZDialog(QStringLiteral("SSH 身份验证"), parent)
+    , request_(request)
+{
+    const bool password = request.type == SshPromptRequest::Password;
+    const bool passphrase = request.type == SshPromptRequest::Passphrase;
+    const bool interactive = request.type == SshPromptRequest::KeyboardInteractive;
+
+    if (password)
+        setDialogTitle(QStringLiteral("输入 SSH 密码"));
+    else if (passphrase)
+        setDialogTitle(QStringLiteral("输入私钥口令"));
+    else if (interactive)
+        setDialogTitle(QStringLiteral("SSH 二次验证"));
+
+    error_ = new QLabel(this);
+    styleDialogError(error_);
+    bodyLayout()->addWidget(error_);
+
+    auto *heading = new QLabel(this);
+    QString headingText;
+    if (password)
+        headingText = QStringLiteral("需要 SSH 密码");
+    else if (passphrase)
+        headingText = QStringLiteral("私钥受口令保护");
+    else
+        headingText = QStringLiteral("远程主机要求验证");
+    heading->setText(headingText);
+    heading->setFont(uiFont(17, QFont::DemiBold));
+    bodyLayout()->addWidget(heading);
+
+    QString detailText = request.hopTitle;
+    if (!request.hopTitle.isEmpty())
+        detailText += QLatin1Char('\n');
+    if (password || interactive) {
+        QString address = request.host;
+        if (!request.user.isEmpty())
+            address = request.user + QLatin1Char('@') + request.host;
+        if (request.port > 0)
+            address += QLatin1Char(':') + QString::number(request.port);
+        detailText += address;
+    }
+    if (passphrase) {
+        detailText = request.hopTitle;
+        if (!request.identityFile.isEmpty())
+            detailText += QLatin1Char('\n') + request.identityFile;
+    }
+    if (interactive) {
+        if (!request.instruction.isEmpty())
+            detailText += QLatin1Char('\n') + request.instruction;
+        if (!request.promptText.isEmpty())
+            detailText += QLatin1Char('\n') + request.promptText;
+    }
+    auto *details = new QLabel(detailText, this);
+    details->setProperty("role", "subtitle");
+    details->setWordWrap(true);
+    details->setTextInteractionFlags(Qt::TextSelectableByMouse);
+    bodyLayout()->addWidget(details);
+
+    secret_ = new QLineEdit(this);
+    secret_->setEchoMode((interactive && request.echo) ? QLineEdit::Normal : QLineEdit::Password);
+    secret_->setPlaceholderText(passphrase ? QStringLiteral("私钥口令")
+                                           : (password ? QStringLiteral("SSH 密码")
+                                                       : QStringLiteral("验证信息")));
+    secret_->setMinimumHeight(36);
+    bodyLayout()->addWidget(secret_);
+
+    const bool canRemember = !request.vaultKey.isEmpty()
+        && (password || passphrase || (interactive && !request.echo));
+    if (canRemember) {
+        remember_ = new QCheckBox(QStringLiteral("保存到密码保险库（主密码加密）"), this);
+        remember_->setChecked(false);
+        bodyLayout()->addWidget(remember_);
+    }
+
+    bodyLayout()->addWidget(hintLabel(
+        QStringLiteral("凭据仅用于本次连接；只有勾选保存并通过主密码解锁后，才会加密写入本机保险库。"),
+        this));
+    bodyLayout()->addStretch(1);
+
+    QPushButton *primary = addFooterButtons(this, QStringLiteral("继续"));
+    connect(primary, &QPushButton::clicked, this, &SecretPromptDialog::submit);
+    secret_->setFocus();
+    setFixedSize(540, 384);
+}
+
+void SecretPromptDialog::setError(const QString &message)
+{
+    error_->setText(message);
+}
+
+void SecretPromptDialog::submit()
+{
+    const QString secret = secret_->text();
+    if (secret.isEmpty()) {
+        setError(QStringLiteral("请输入所需凭据。"));
+        secret_->setFocus();
+        return;
+    }
+    response_.accepted = true;
+    response_.secret = secret;
+    response_.remember = remember_ && remember_->isChecked();
+    accept();
+}
+
+HostKeyPromptDialog::HostKeyPromptDialog(const SshPromptRequest &request, QWidget *parent)
+    : ZDialog(QStringLiteral("确认主机密钥"), parent)
+{
+    auto *heading = new QLabel(QStringLiteral("首次连接到该主机"), this);
+    heading->setFont(uiFont(17, QFont::DemiBold));
+    bodyLayout()->addWidget(heading);
+
+    QString detailText = request.hopTitle;
+    if (!detailText.isEmpty())
+        detailText += QLatin1Char('\n');
+    QString address = request.host;
+    if (!request.user.isEmpty())
+        address = request.user + QLatin1Char('@') + request.host;
+    if (request.port > 0)
+        address += QLatin1Char(':') + QString::number(request.port);
+    detailText += address;
+    auto *details = new QLabel(detailText, this);
+    details->setProperty("role", "subtitle");
+    details->setWordWrap(true);
+    bodyLayout()->addWidget(details);
+
+    auto *fpTitle = new QLabel(QStringLiteral("主机密钥指纹（%1）").arg(request.keyTypeName), this);
+    fpTitle->setProperty("role", "fieldLabel");
+    bodyLayout()->addWidget(fpTitle);
+
+    auto *fingerprint = new QLabel(request.fingerprint, this);
+    fingerprint->setTextInteractionFlags(Qt::TextSelectableByMouse);
+    fingerprint->setWordWrap(true);
+    fingerprint->setFont(uiFont(15, QFont::Medium));
+    fingerprint->setStyleSheet(QStringLiteral("padding: 10px 12px; border-radius: 8px;"));
+    bodyLayout()->addWidget(fingerprint);
+
+    auto *warning = new QLabel(
+        QStringLiteral("请通过可信渠道核对指纹。如果该主机之前连接过而指纹发生了变化，请拒绝连接。"),
+        this);
+    warning->setProperty("role", "warning");
+    warning->setWordWrap(true);
+    bodyLayout()->addWidget(warning);
+
+    auto *known = new QLabel(
+        QStringLiteral("known_hosts：%1").arg(request.knownHostsPath), this);
+    known->setProperty("role", "hint");
+    known->setWordWrap(true);
+    known->setTextInteractionFlags(Qt::TextSelectableByMouse);
+    bodyLayout()->addWidget(known);
+
+    auto *remember = new QCheckBox(QStringLiteral("接受并保存到 known_hosts（下次不再询问）"), this);
+    remember->setChecked(true);
+    bodyLayout()->addWidget(remember);
+    bodyLayout()->addStretch(1);
+
+    auto *rejectButton = new QPushButton(QStringLiteral("拒绝"), this);
+    rejectButton->setAutoDefault(false);
+    auto *acceptButton = new QPushButton(QStringLiteral("接受并继续"), this);
+    acceptButton->setProperty("role", "primary");
+    acceptButton->setDefault(true);
+    footerLayout()->addStretch(1);
+    footerLayout()->addWidget(rejectButton);
+    footerLayout()->addWidget(acceptButton);
+    connect(rejectButton, &QPushButton::clicked, this, [this]() {
+        response_.accepted = false;
+        QDialog::reject();
+    });
+    connect(acceptButton, &QPushButton::clicked, this, [this, remember]() {
+        response_.accepted = true;
+        response_.remember = remember->isChecked();
+        QDialog::accept();
+    });
+    setFixedSize(580, 456);
+}
+
+VaultPasswordDialog::VaultPasswordDialog(Mode mode, CredentialVault *vault, QWidget *parent)
+    : ZDialog(mode == Mode::Create ? QStringLiteral("创建密码保险库")
+                                   : (mode == Mode::Unlock ? QStringLiteral("解锁密码保险库")
+                                                           : QStringLiteral("修改主密码")),
+              parent)
+    , mode_(mode)
+    , vault_(vault)
+{
+    error_ = new QLabel(this);
+    styleDialogError(error_);
+    bodyLayout()->addWidget(error_);
+
+    auto *heading = new QLabel(this);
+    heading->setFont(uiFont(17, QFont::DemiBold));
+    if (mode_ == Mode::Create)
+        heading->setText(QStringLiteral("设置主密码"));
+    else if (mode_ == Mode::Unlock)
+        heading->setText(QStringLiteral("解锁保险库"));
+    else
+        heading->setText(QStringLiteral("更换主密码"));
+    bodyLayout()->addWidget(heading);
+
+    auto *hint = hintLabel(
+        mode_ == Mode::Create
+            ? QStringLiteral("主密码用于加密保存在本机的 SSH 密码与密钥口令。zerminal 不会保存主密码；"
+                             "忘记主密码后将无法恢复保险库内的凭据。至少需要 8 个字符。")
+            : (mode_ == Mode::Unlock
+                   ? QStringLiteral("输入主密码以解密本机的 SSH 凭据。")
+                   : QStringLiteral("输入新的主密码。修改后，下次使用保险库时需要使用新主密码解锁。")),
+        this);
+    bodyLayout()->addWidget(hint);
+
+    auto *formWidget = new QWidget(this);
+    auto *form = new QGridLayout(formWidget);
+    form->setContentsMargins(0, 0, 0, 0);
+    form->setHorizontalSpacing(14);
+    form->setVerticalSpacing(10);
+    form->setColumnStretch(1, 1);
+
+    password_ = new QLineEdit(formWidget);
+    password_->setEchoMode(QLineEdit::Password);
+    password_->setPlaceholderText(mode_ == Mode::Unlock ? QStringLiteral("主密码")
+                                                        : QStringLiteral("至少 8 个字符"));
+    addLabeledRow(form, 0, mode_ == Mode::Change ? QStringLiteral("新主密码")
+                                                 : QStringLiteral("主密码"),
+                  password_, formWidget);
+    int row = 1;
+    if (mode_ != Mode::Unlock) {
+        confirm_ = new QLineEdit(formWidget);
+        confirm_->setEchoMode(QLineEdit::Password);
+        confirm_->setPlaceholderText(QStringLiteral("再次输入主密码"));
+        addLabeledRow(form, row++, QStringLiteral("确认主密码"), confirm_, formWidget);
+    }
+    bodyLayout()->addWidget(formWidget);
+    bodyLayout()->addStretch(1);
+
+    QPushButton *primary = addFooterButtons(
+        this, mode_ == Mode::Create ? QStringLiteral("创建并解锁")
+                                    : (mode_ == Mode::Unlock ? QStringLiteral("解锁")
+                                                             : QStringLiteral("修改并保存")));
+    connect(primary, &QPushButton::clicked, this, &VaultPasswordDialog::submit);
+    setFixedSize(500, mode_ == Mode::Unlock ? 336 : 392);
+    password_->setFocus();
+}
+
+void VaultPasswordDialog::setError(const QString &message)
+{
+    error_->setText(message);
+}
+
+void VaultPasswordDialog::submit()
+{
+    if (!vault_ || !password_) {
+        setError(QStringLiteral("密码保险库不可用。"));
+        return;
+    }
+    const QString password = password_->text();
+    if (mode_ == Mode::Unlock) {
+        if (password.isEmpty()) {
+            setError(QStringLiteral("请输入主密码。"));
+            password_->setFocus();
+            return;
+        }
+        QString error;
+        if (!vault_->unlock(password, &error)) {
+            setError(error.isEmpty() ? QStringLiteral("主密码错误或保险库已损坏") : error);
+            password_->selectAll();
+            password_->setFocus();
+            return;
+        }
+        accept();
+        return;
+    }
+    if (password.size() < CredentialVault::minimumMasterPasswordLength()) {
+        setError(QStringLiteral("主密码至少需要 %1 个字符。")
+                     .arg(CredentialVault::minimumMasterPasswordLength()));
+        password_->setFocus();
+        return;
+    }
+    if (!confirm_ || confirm_->text() != password) {
+        setError(QStringLiteral("两次输入的主密码不一致。"));
+        if (confirm_) {
+            confirm_->selectAll();
+            confirm_->setFocus();
+        }
+        return;
+    }
+    QString error;
+    if (mode_ == Mode::Create) {
+        if (!vault_->create(password, &error)) {
+            setError(error);
+            return;
+        }
+    } else {
+        if (!vault_->changeMasterPassword(password, &error)) {
+            setError(error);
+            return;
+        }
+    }
+    accept();
+}
+
+} // namespace zerminal

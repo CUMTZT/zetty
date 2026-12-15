@@ -1,0 +1,81 @@
+#pragma once
+
+#include "core/Models.h"
+#include "ui/IconPainter.h"
+#include "ui/ZDialog.h"
+
+#include <QVBoxLayout>
+#include <QVector>
+
+class QFrame;
+class QPushButton;
+class QScrollArea;
+class QStackedWidget;
+
+namespace zerminal {
+
+class CredentialVault;
+class FontPreviewWidget;
+class ThemeCard;
+
+/// Full settings window with appearance, terminal, host, jump host, vault,
+/// shortcut and about pages. Host/jump edits happen on a working copy which is
+/// returned to MainWindow when the dialog is accepted.
+class SettingsDialog : public ZDialog {
+    Q_OBJECT
+
+public:
+    SettingsDialog(const AppConfigData &config, CredentialVault *vault,
+                   const QString &configDir, QWidget *parent = nullptr,
+                   const QString &initialPage = QStringLiteral("appearance"));
+
+    const AppConfigData &data() const { return data_; }
+
+private:
+    QScrollArea *wrapPage(QWidget *content);
+    QWidget *makePage(const QString &title, const QString &subtitle, QVBoxLayout **outLayout);
+    QPushButton *makeNavButton(const QString &text, IconType icon, int pageIndex);
+    QFrame *makeCard(QWidget *parent);
+    QWidget *buildAppearancePage();
+    QWidget *buildTerminalPage();
+    QWidget *buildHostsPage();
+    QWidget *buildJumpsPage();
+    QWidget *buildVaultPage();
+    QWidget *buildShortcutsPage();
+    void rebuildHosts();
+    void rebuildJumps();
+    void rebuildVault();
+    void clearLayout(QVBoxLayout *layout);
+    QWidget *makeHostRow(int index);
+    QWidget *makeJumpRow(int index);
+    void addProfile();
+    void editProfile(int index);
+    void deleteProfile(int index);
+    void addJumpHost();
+    void editJumpHost(int index);
+    void deleteJumpHost(int index);
+    void updateFontPreview();
+    QString vaultEntryLabel(const QString &key) const;
+    void save();
+    bool confirm(QWidget *parent, const QString &title, const QString &text,
+                 const QString &acceptText);
+
+    AppConfigData data_;
+    CredentialVault *vault_ = nullptr;
+    QString configDir_;
+    QStackedWidget *pages_ = nullptr;
+    QVector<QString> pageIds_;
+    QVector<QPushButton *> navButtons_;
+
+    QVector<ThemeCard *> themeCards_;
+    FontPreviewWidget *fontPreview_ = nullptr;
+
+    QWidget *hostsContainer_ = nullptr;
+    QVBoxLayout *hostsLayout_ = nullptr;
+    QWidget *jumpsContainer_ = nullptr;
+    QVBoxLayout *jumpsLayout_ = nullptr;
+    QWidget *vaultContainer_ = nullptr;
+    QVBoxLayout *vaultLayout_ = nullptr;
+};
+
+} // namespace zerminal

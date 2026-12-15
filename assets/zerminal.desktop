@@ -1,0 +1,12 @@
+[Desktop Entry]
+Type=Application
+Name=zerminal
+GenericName=Terminal Emulator
+Comment=Modern terminal emulator with split panes, SSH, jump hosts and an encrypted credential vault
+Exec=zerminal
+Icon=zerminal
+Terminal=false
+Categories=System;TerminalEmulator;
+Keywords=terminal;console;shell;ssh;terminal emulator;
+StartupNotify=true
+StartupWMClass=zerminal

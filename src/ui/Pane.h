@@ -1,0 +1,96 @@
+#pragma once
+
+#include "core/Models.h"
+#include "ui/TerminalView.h"
+#include "ui/ZTabBar.h"
+
+#include <QWidget>
+
+class QSplitter;
+
+namespace zerminal {
+
+class PaneHeader;
+class PaneBanner;
+class SftpPanel;
+struct SftpLaunchSpec;
+
+/// One terminal pane consisting of a compact header and a TerminalView. The
+/// pane owns the session request so splitting can duplicate the same host.
+class Pane : public QWidget {
+    Q_OBJECT
+
+public:
+    explicit Pane(const SessionRequest &request, QWidget *parent = nullptr);
+    ~Pane() override;
+
+    TerminalView *view() const { return view_; }
+    SessionRequest request() const { return request_; }
+    QString currentDirectory() const { return view_ ? view_->currentDirectory() : QString(); }
+
+    void setPromptHandler(TerminalView::PromptHandler handler);
+    void openSftpPanel(const SftpLaunchSpec &spec);
+    bool startSession(const LaunchSpec &spec);
+    void showDisconnected(const LaunchSpec &spec, const QString &reason);
+    void applySettings(const AppearanceSettings &appearance,
+                       const TerminalSettings &terminal);
+
+    void setActive(bool active);
+    void setFramed(bool framed);
+    void setDragHandleVisible(bool visible);
+    bool isActive() const { return active_; }
+    void focusTerminal();
+
+    QString tabTitle() const;
+    QString displayName() const { return displayName_; }
+    QString lastExitMessage() const;
+    TabInfo::Kind tabKind() const;
+    TabInfo::Status tabStatus() const;
+
+signals:
+    void activated(Pane *pane);
+    void closeRequested(Pane *pane);
+    void splitRequested(Pane *source, Qt::Orientation orientation, SessionRequest request);
+    void reconnectRequested(Pane *pane);
+    void paneDragStarted(Pane *pane, const QPoint &globalPos);
+    void paneDragMoved(Pane *pane, const QPoint &globalPos);
+    void paneDragFinished(Pane *pane, const QPoint &globalPos);
+    void sftpRequested(Pane *pane);
+    void titleChanged(Pane *pane);
+    void stateChanged(Pane *pane);
+
+protected:
+    void paintEvent(QPaintEvent *event) override;
+    void resizeEvent(QResizeEvent *event) override;
+
+private slots:
+    void onViewStateChanged();
+    void onViewTitleChanged();
+    void activatePane();
+
+private:
+    void updateMetadata(const LaunchSpec &spec);
+    void updateHeaderState();
+    void updateConnectionBanner();
+    void layoutBanner();
+    void closeSftpPanel();
+    QString connectionBadge() const;
+
+    TerminalView *view_ = nullptr;
+    QSplitter *contentSplitter_ = nullptr;
+    PaneHeader *header_ = nullptr;
+    PaneBanner *banner_ = nullptr;
+    SftpPanel *sftpPanel_ = nullptr;
+    TerminalView::PromptHandler promptHandler_;
+    SessionRequest request_;
+    QString displayName_;
+    QString detail_;
+    QString connectionLabel_;
+    QStringList jumpNames_;
+    bool local_ = true;
+    bool builtinSsh_ = false;
+    bool active_ = false;
+    bool framed_ = false;
+};
+
+} // namespace zerminal

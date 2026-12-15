@@ -1,0 +1,696 @@
+#include "core/SftpClient.h"
+
+#include "core/BuiltinSshBackend.h"
+#include "core/SshCommandBuilder.h"
+
+#include <QDateTime>
+#include <QDir>
+#include <QFile>
+#include <QFileInfo>
+#include <QLocale>
+#include <QMetaType>
+#include <QProcess>
+#include <QProcessEnvironment>
+#include <QQueue>
+#include <QRegularExpression>
+#include <QStandardPaths>
+#include <QTemporaryFile>
+#include <QTimer>
+
+#include <memory>
+#include <sys/stat.h>
+
+namespace zerminal {
+
+namespace {
+
+bool batchSafe(const QString &value)
+{
+    return !value.contains(QLatin1Char('\n')) && !value.contains(QLatin1Char('\r'))
+        && !value.contains(QChar(0));
+}
+
+QString quoteSftpArgument(const QString &value)
+{
+    QString escaped = value;
+    escaped.replace(QLatin1Char('\\'), QStringLiteral("\\\\"));
+    escaped.replace(QLatin1Char('"'), QStringLiteral("\\\""));
+    return QLatin1Char('"') + escaped + QLatin1Char('"');
+}
+
+QString textFromBytes(const QByteArray &bytes)
+{
+    return QString::fromLocal8Bit(bytes).trimmed();
+}
+
+QProcessEnvironment sftpProcessEnvironment()
+{
+    QProcessEnvironment env = QProcessEnvironment::systemEnvironment();
+    env.insert(QStringLiteral("LC_ALL"), QStringLiteral("C.UTF-8"));
+    env.insert(QStringLiteral("LANG"), QStringLiteral("C.UTF-8"));
+    return env;
+}
+
+QString sftpFailureText(const QByteArray &stdoutData, const QByteArray &stderrData, int exitCode)
+{
+    QString detail = textFromBytes(stderrData);
+    if (detail.isEmpty())
+        detail = textFromBytes(stdoutData);
+    if (detail.isEmpty())
+        detail = QStringLiteral("SFTP 命令失败（退出码 %1）").arg(exitCode);
+    return detail;
+}
+
+QString parsePwd(const QByteArray &output)
+{
+    QString result;
+    const QStringList lines = QString::fromUtf8(output).trimmed().split(
+        QLatin1Char('\n'), QString::SkipEmptyParts);
+    for (QString line : lines) {
+        line = line.trimmed();
+        if (line.startsWith(QStringLiteral("sftp>")))
+            line = line.mid(5).trimmed();
+        if (line.startsWith(QStringLiteral("Remote working directory:")))
+            line = line.mid(QStringLiteral("Remote working directory:").size()).trimmed();
+        if (line.startsWith(QLatin1Char('/')))
+            result = line;
+    }
+    return result;
+}
+
+quint32 modeFromPermissions(const QString &permissions)
+{
+    if (permissions.size() < 10)
+        return 0;
+    const QChar type = permissions.at(0);
+    mode_t mode = S_IFREG;
+    if (type == QLatin1Char('d'))
+        mode = S_IFDIR;
+    else if (type == QLatin1Char('l'))
+        mode = S_IFLNK;
+
+    static const mode_t bits[] = {
+        S_IRUSR, S_IWUSR, S_IXUSR,
+        S_IRGRP, S_IWGRP, S_IXGRP,
+        S_IROTH, S_IWOTH, S_IXOTH,
+    };
+    for (int i = 0; i < 9; ++i) {
+        const QChar ch = permissions.at(i + 1);
+        if (ch == QLatin1Char('r') || ch == QLatin1Char('s') || ch == QLatin1Char('t'))
+            mode |= bits[i];
+        else if (ch == QLatin1Char('w'))
+            mode |= bits[i];
+        else if (ch == QLatin1Char('x')
+                 || ((ch == QLatin1Char('s') || ch == QLatin1Char('t')) && (i == 2 || i == 5 || i == 8)))
+            mode |= bits[i];
+        if (i == 2 && (ch == QLatin1Char('s') || ch == QLatin1Char('S')))
+            mode |= S_ISUID;
+        else if (i == 5 && (ch == QLatin1Char('s') || ch == QLatin1Char('S')))
+            mode |= S_ISGID;
+        else if (i == 8 && (ch == QLatin1Char('t') || ch == QLatin1Char('T')))
+            mode |= S_ISVTX;
+    }
+    return static_cast<quint32>(mode);
+}
+
+quint32 parseMtime(const QString &month, const QString &day, const QString &timeOrYear)
+{
+    QLocale locale = QLocale::c();
+    QDateTime parsed;
+    if (timeOrYear.contains(QLatin1Char(':'))) {
+        const QString text = QStringLiteral("%1 %2 %3 %4")
+                                 .arg(month, day, QString::number(QDate::currentDate().year()),
+                                      timeOrYear);
+        parsed = locale.toDateTime(text, QStringLiteral("MMM d yyyy HH:mm"));
+        if (parsed.isValid() && parsed > QDateTime::currentDateTime().addDays(1))
+            parsed = parsed.addYears(-1);
+    } else {
+        const QString text = QStringLiteral("%1 %2 %3").arg(month, day, timeOrYear);
+        parsed = locale.toDateTime(text, QStringLiteral("MMM d yyyy"));
+    }
+    if (!parsed.isValid())
+        return 0;
+    return static_cast<quint32>(parsed.toSecsSinceEpoch());
+}
+
+SftpEntryList parseListing(const QByteArray &output)
+{
+    SftpEntryList entries;
+    const QRegularExpression re(QStringLiteral(
+        R"(^([\-dlcbps])([rwxstST\-]{9})([.+@]?)\s+\S+\s+\S+\s+\S+\s+(\d+)\s+([A-Za-z]{3})\s+(\d{1,2})\s+(\d{1,2}:\d{2}|\d{4})\s+(.+)$)"));
+    const QString text = QString::fromUtf8(output);
+    const QStringList lines = text.split(QLatin1Char('\n'), QString::SkipEmptyParts);
+    for (QString line : lines) {
+        line = line.trimmed();
+        if (line.isEmpty())
+            continue;
+        const QRegularExpressionMatch match = re.match(line);
+        if (!match.hasMatch())
+            continue;
+        const QString type = match.captured(1);
+        const QString permissions = match.captured(1) + match.captured(2);
+        QString name = match.captured(8);
+        if (name == QLatin1String(".") || name == QLatin1String(".."))
+            continue;
+        SftpEntry entry;
+        if (type == QLatin1String("l")) {
+            const int arrow = name.indexOf(QStringLiteral(" -> "));
+            if (arrow >= 0)
+                name = name.left(arrow);
+            entry.isSymlink = true;
+        }
+        entry.name = name;
+        entry.size = match.captured(4).toULongLong();
+        entry.permissions = modeFromPermissions(permissions);
+        entry.isDirectory = type == QLatin1String("d");
+        entry.mtime = parseMtime(match.captured(5), match.captured(6), match.captured(7));
+        entries.append(entry);
+    }
+    return entries;
+}
+
+std::shared_ptr<QFile> materializeConfig(const QString &text, QString *error)
+{
+    auto file = std::make_shared<QTemporaryFile>(
+        QDir(QDir::tempPath()).filePath(QStringLiteral("zerminal-sftp-XXXXXX")));
+    file->setAutoRemove(true);
+    if (!file->open()) {
+        if (error)
+            *error = QStringLiteral("无法创建临时 SFTP 配置：%1").arg(file->errorString());
+        return nullptr;
+    }
+    const QByteArray bytes = text.toUtf8();
+    if (file->write(bytes) != bytes.size() || !file->flush()) {
+        if (error)
+            *error = QStringLiteral("无法写入临时 SFTP 配置：%1").arg(file->errorString());
+        return nullptr;
+    }
+    file->close();
+    return file;
+}
+
+class Libssh2SftpClient : public SftpClient {
+public:
+    Libssh2SftpClient(const BuiltinSshPlan &plan, SftpPromptHandler handler, QObject *parent)
+        : SftpClient(parent)
+        , plan_(plan)
+        , backend_(new BuiltinSshBackend(this))
+    {
+        backend_->setPromptHandler(std::move(handler));
+        connect(backend_, &BuiltinSshBackend::sftpReady, this,
+                [this](const QString &home) { emit ready(home); });
+        connect(backend_, &BuiltinSshBackend::sftpDirectoryListed, this,
+                [this](const QString &path, const SftpEntryList &entries, const QString &error) {
+                    emit directoryListed(path, entries, error);
+                });
+        connect(backend_, &BuiltinSshBackend::sftpTransferProgress, this,
+                [this](const QString &local, const QString &remote, qint64 done, qint64 total) {
+                    emit transferProgress(local, remote, done, total);
+                });
+        connect(backend_, &BuiltinSshBackend::sftpTransferFinished, this,
+                [this](bool success, const QString &local, const QString &remote,
+                       const QString &error) {
+                    emit transferFinished(success, local, remote, error);
+                });
+        connect(backend_, &BuiltinSshBackend::sftpOperationFinished, this,
+                [this](const QString &action, bool success, const QString &path,
+                       const QString &error) {
+                    emit operationFinished(action, success, path, error);
+                });
+        connect(backend_, &BuiltinSshBackend::finished, this,
+                [this](int, bool, const QString &message) { emit connectionClosed(message); });
+    }
+
+    bool start(QString *error) override { return backend_->startSftp(plan_, error); }
+    void stop() override { backend_->stop(); }
+    void listDirectory(const QString &path) override { backend_->listSftpDirectory(path); }
+    void uploadFile(const QString &localPath, const QString &remotePath) override
+    {
+        backend_->uploadSftpFile(localPath, remotePath);
+    }
+    void downloadFile(const QString &remotePath, const QString &localPath, qint64 totalSize) override
+    {
+        Q_UNUSED(totalSize);
+        backend_->downloadSftpFile(remotePath, localPath);
+    }
+    void createDirectory(const QString &path) override { backend_->createSftpDirectory(path); }
+    void removeFile(const QString &path) override { backend_->removeSftpFile(path); }
+    void removeDirectory(const QString &path) override { backend_->removeSftpDirectory(path); }
+
+private:
+    BuiltinSshPlan plan_;
+    BuiltinSshBackend *backend_ = nullptr;
+};
+
+class SystemSftpClient : public SftpClient {
+public:
+    explicit SystemSftpClient(const SftpLaunchSpec &spec, QObject *parent = nullptr)
+        : SftpClient(parent)
+        , spec_(spec)
+    {
+        transferTimer_ = new QTimer(this);
+        transferTimer_->setInterval(300);
+        connect(transferTimer_, &QTimer::timeout, this,
+                [this]() { pollTransferProgress(); });
+    }
+    ~SystemSftpClient() override { stop(); }
+
+    bool start(QString *error) override
+    {
+        if (error)
+            error->clear();
+        if (started_) {
+            if (error)
+                *error = QStringLiteral("SFTP 会话已经启动");
+            return false;
+        }
+        QString program = spec_.sftpProgram;
+        if (program.isEmpty())
+            program = QStandardPaths::findExecutable(QStringLiteral("sftp"));
+        if (program.isEmpty()) {
+            if (error)
+                *error = QStringLiteral("未找到 sftp 命令，请先安装 OpenSSH 客户端");
+            return false;
+        }
+
+        SshBuildOptions options;
+        options.inheritOpenSshConfig = true;
+        options.systemConfigPath = QStringLiteral("/etc/ssh/ssh_config");
+        const QString userConfig = QDir(QDir::homePath()).filePath(QStringLiteral(".ssh/config"));
+        if (QFileInfo::exists(userConfig) && QFileInfo(userConfig).isFile())
+            options.userConfigPath = userConfig;
+        options.sftp = true;
+        options.controlPath = SshCommandBuilder::sharedControlPath(spec_.profile, spec_.jumpHosts);
+        options.reuseControlMaster = true;
+
+        const SshBuildResult build = SshCommandBuilder::build(
+            spec_.profile, spec_.jumpHosts, spec_.sshSettings, program, options);
+        if (!build.ok) {
+            if (error)
+                *error = build.error;
+            return false;
+        }
+        QStringList args = build.args;
+        if (args.isEmpty()) {
+            if (error)
+                *error = QStringLiteral("生成 SFTP 命令失败");
+            return false;
+        }
+        const QString target = args.takeLast();
+        if (!spec_.knownHostsPath.isEmpty()) {
+            args.append(QStringList{QStringLiteral("-o"),
+                                    QStringLiteral("UserKnownHostsFile=%1").arg(spec_.knownHostsPath)});
+        }
+        args.append(QStringList{QStringLiteral("-b"), QStringLiteral("-"),
+                                QStringLiteral("-o"), QStringLiteral("BatchMode=yes")});
+        if (build.usesConfigFile) {
+            QString configError;
+            configFile_ = materializeConfig(build.configText, &configError);
+            if (!configFile_) {
+                if (error)
+                    *error = configError;
+                return false;
+            }
+            args.prepend(configFile_->fileName());
+            args.prepend(QStringLiteral("-F"));
+        }
+        args.append(target);
+
+        program_ = program;
+        args_ = args;
+        started_ = true;
+        stopping_ = false;
+        queue_.clear();
+        queue_.enqueue(Job{JobType::Pwd, QString(), QString(), QString()});
+        runNext();
+        return true;
+    }
+
+    void stop() override
+    {
+        stopping_ = true;
+        started_ = false;
+        queue_.clear();
+        stopTransferMonitor();
+        if (process_) {
+            QProcess *proc = process_;
+            process_ = nullptr;
+            QObject::disconnect(proc, nullptr, this, nullptr);
+            proc->kill();
+            proc->waitForFinished(1000);
+            proc->deleteLater();
+        }
+        configFile_.reset();
+    }
+
+    void listDirectory(const QString &path) override
+    {
+        enqueue(Job{JobType::List, path, QString(), QString()});
+    }
+    void uploadFile(const QString &localPath, const QString &remotePath) override
+    {
+        enqueue(Job{JobType::Upload, QString(), localPath, remotePath});
+    }
+    void downloadFile(const QString &remotePath, const QString &localPath, qint64 totalSize) override
+    {
+        Job job;
+        job.type = JobType::Download;
+        job.localPath = localPath;
+        job.remotePath = remotePath;
+        job.totalSize = totalSize;
+        enqueue(job);
+    }
+    void createDirectory(const QString &path) override
+    {
+        enqueue(Job{JobType::Mkdir, path, QString(), QString()});
+    }
+    void removeFile(const QString &path) override
+    {
+        enqueue(Job{JobType::Unlink, path, QString(), QString()});
+    }
+    void removeDirectory(const QString &path) override
+    {
+        enqueue(Job{JobType::Rmdir, path, QString(), QString()});
+    }
+
+private:
+    enum class JobType {
+        Pwd,
+        List,
+        Upload,
+        Download,
+        Mkdir,
+        Unlink,
+        Rmdir,
+    };
+    struct Job {
+        JobType type = JobType::Pwd;
+        QString path;
+        QString localPath;
+        QString remotePath;
+        qint64 totalSize = -1;
+    };
+
+    void enqueue(const Job &job)
+    {
+        if (!started_ || stopping_) {
+            emitFailure(job, QStringLiteral("SFTP 会话尚未连接"));
+            return;
+        }
+        if (!batchSafe(job.path) || !batchSafe(job.localPath) || !batchSafe(job.remotePath)) {
+            emitFailure(job, QStringLiteral("路径包含非法字符"));
+            return;
+        }
+        queue_.enqueue(job);
+        runNext();
+    }
+
+    void emitFailure(const Job &job, const QString &message)
+    {
+        switch (job.type) {
+        case JobType::Pwd:
+            emit connectionClosed(message);
+            break;
+        case JobType::List:
+            emit directoryListed(job.path, SftpEntryList(), message);
+            break;
+        case JobType::Upload:
+        case JobType::Download:
+            emit transferFinished(false, job.localPath, job.remotePath, message);
+            break;
+        case JobType::Mkdir:
+            emit operationFinished(QStringLiteral("mkdir"), false, job.path, message);
+            break;
+        case JobType::Unlink:
+            emit operationFinished(QStringLiteral("unlink"), false, job.path, message);
+            break;
+        case JobType::Rmdir:
+            emit operationFinished(QStringLiteral("rmdir"), false, job.path, message);
+            break;
+        }
+    }
+
+    QString batchCommand(const Job &job) const
+    {
+        switch (job.type) {
+        case JobType::Pwd:
+            return QStringLiteral("pwd\n");
+        case JobType::List:
+            return QStringLiteral("ls -l %1\n").arg(quoteSftpArgument(job.path));
+        case JobType::Upload:
+            return QStringLiteral("put %1 %2\n")
+                .arg(quoteSftpArgument(job.localPath), quoteSftpArgument(job.remotePath));
+        case JobType::Download:
+            return QStringLiteral("get %1 %2\n")
+                .arg(quoteSftpArgument(job.remotePath), quoteSftpArgument(job.localPath));
+        case JobType::Mkdir:
+            return QStringLiteral("mkdir %1\n").arg(quoteSftpArgument(job.path));
+        case JobType::Unlink:
+            return QStringLiteral("rm %1\n").arg(quoteSftpArgument(job.path));
+        case JobType::Rmdir:
+            return QStringLiteral("rmdir %1\n").arg(quoteSftpArgument(job.path));
+        }
+        return QString();
+    }
+
+    void runNext()
+    {
+        if (stopping_ || process_ || queue_.isEmpty())
+            return;
+        currentJob_ = queue_.dequeue();
+        const bool isTransfer = currentJob_.type == JobType::Upload
+            || currentJob_.type == JobType::Download;
+        transferJob_ = isTransfer ? currentJob_ : Job();
+        transferTotal_ = 0;
+        transferDone_ = 0;
+        if (isTransfer) {
+            if (currentJob_.type == JobType::Upload)
+                transferTotal_ = qMax<qint64>(0, QFileInfo(currentJob_.localPath).size());
+            else
+                transferTotal_ = qMax<qint64>(0, currentJob_.totalSize);
+            emit transferProgress(currentJob_.localPath, currentJob_.remotePath,
+                                  0, transferTotal_);
+        }
+        const QByteArray batch = batchCommand(currentJob_).toUtf8();
+
+        process_ = new QProcess(this);
+        process_->setProcessChannelMode(QProcess::SeparateChannels);
+        process_->setProcessEnvironment(sftpProcessEnvironment());
+        connect(process_, &QProcess::started, this, [this, batch]() {
+            if (!process_)
+                return;
+            process_->write(batch);
+            process_->closeWriteChannel();
+            if (currentJob_.type == JobType::Upload || currentJob_.type == JobType::Download)
+                transferTimer_->start();
+        });
+        connect(process_, QOverload<int, QProcess::ExitStatus>::of(&QProcess::finished), this,
+                [this](int exitCode, QProcess::ExitStatus status) {
+                    finishProcess(exitCode, status);
+                });
+        connect(process_, &QProcess::errorOccurred, this,
+                [this](QProcess::ProcessError error) {
+                    if (error == QProcess::FailedToStart && process_)
+                        finishFailedToStart();
+                });
+        process_->start(program_, args_);
+    }
+
+    void finishProcess(int exitCode, QProcess::ExitStatus status)
+    {
+        QProcess *proc = process_;
+        if (!proc)
+            return;
+        process_ = nullptr;
+        const QByteArray out = proc->readAllStandardOutput();
+        const QByteArray err = proc->readAllStandardError();
+        proc->deleteLater();
+        if (stopping_)
+            return;
+        const bool ok = (status == QProcess::NormalExit && exitCode == 0);
+        if (currentJob_.type == JobType::Upload || currentJob_.type == JobType::Download) {
+            if (ok)
+                emit transferProgress(currentJob_.localPath, currentJob_.remotePath,
+                                      transferTotal_, transferTotal_);
+            stopTransferMonitor();
+        }
+        finishJob(ok, out, err, exitCode);
+        runNext();
+    }
+
+    void finishFailedToStart()
+    {
+        QProcess *proc = process_;
+        if (!proc)
+            return;
+        process_ = nullptr;
+        const QString message = proc->errorString();
+        proc->deleteLater();
+        if (stopping_)
+            return;
+        if (currentJob_.type == JobType::Upload || currentJob_.type == JobType::Download)
+            stopTransferMonitor();
+        finishJob(false, QByteArray(), message.toLocal8Bit(), -1);
+        runNext();
+    }
+
+    void pollTransferProgress()
+    {
+        if (stopping_ || !transferTimer_ || !transferTimer_->isActive())
+            return;
+        if (transferJob_.type == JobType::Download) {
+            if (transferTotal_ <= 0)
+                return;
+            const qint64 done = qMin<qint64>(transferTotal_,
+                                             QFileInfo(transferJob_.localPath).size());
+            if (done > transferDone_) {
+                transferDone_ = done;
+                emit transferProgress(transferJob_.localPath, transferJob_.remotePath,
+                                      transferDone_, transferTotal_);
+            }
+            return;
+        }
+        if (transferJob_.type == JobType::Upload && transferTotal_ > 0 && !pollProcess_)
+            startUploadSizePoll();
+    }
+
+    void startUploadSizePoll()
+    {
+        auto *proc = new QProcess(this);
+        pollProcess_ = proc;
+        proc->setProcessChannelMode(QProcess::SeparateChannels);
+        proc->setProcessEnvironment(sftpProcessEnvironment());
+        const QByteArray batch = QStringLiteral("ls -l %1\n")
+                                     .arg(quoteSftpArgument(transferJob_.remotePath))
+                                     .toUtf8();
+        connect(proc, &QProcess::started, this, [proc, batch]() {
+            proc->write(batch);
+            proc->closeWriteChannel();
+        });
+        connect(proc, QOverload<int, QProcess::ExitStatus>::of(&QProcess::finished), this,
+                [this, proc](int exitCode, QProcess::ExitStatus status) {
+                    const QByteArray output = proc->readAllStandardOutput();
+                    proc->deleteLater();
+                    if (pollProcess_ == proc)
+                        pollProcess_ = nullptr;
+                    if (stopping_ || status != QProcess::NormalExit || exitCode != 0)
+                        return;
+                    const SftpEntryList entries = parseListing(output);
+                    const QString remote = transferJob_.remotePath;
+                    const QString name = remote.section(QLatin1Char('/'), -1);
+                    for (const SftpEntry &entry : entries) {
+                        if (entry.name != name && entry.name != remote)
+                            continue;
+                        const qint64 done = qMin<qint64>(
+                            transferTotal_, static_cast<qint64>(entry.size));
+                        if (done > transferDone_) {
+                            transferDone_ = done;
+                            emit transferProgress(transferJob_.localPath,
+                                                  transferJob_.remotePath,
+                                                  transferDone_, transferTotal_);
+                        }
+                        break;
+                    }
+                });
+        connect(proc, &QProcess::errorOccurred, this,
+                [this, proc](QProcess::ProcessError error) {
+                    if (error == QProcess::FailedToStart) {
+                        proc->deleteLater();
+                        if (pollProcess_ == proc)
+                            pollProcess_ = nullptr;
+                    }
+                });
+        proc->start(program_, args_);
+    }
+
+    void stopTransferMonitor()
+    {
+        if (transferTimer_)
+            transferTimer_->stop();
+        if (pollProcess_) {
+            QProcess *proc = pollProcess_;
+            pollProcess_ = nullptr;
+            QObject::disconnect(proc, nullptr, this, nullptr);
+            proc->kill();
+            proc->waitForFinished(300);
+            proc->deleteLater();
+        }
+        transferJob_ = Job();
+        transferTotal_ = 0;
+        transferDone_ = 0;
+    }
+
+    void finishJob(bool success, const QByteArray &out, const QByteArray &err, int exitCode)
+    {
+        const QString error = success ? QString()
+                                      : sftpFailureText(out, err, exitCode);
+        switch (currentJob_.type) {
+        case JobType::Pwd: {
+            if (!success) {
+                QString message = error;
+                if (message.contains(QStringLiteral("Permission denied"), Qt::CaseInsensitive)
+                    || message.contains(QStringLiteral("BatchMode"), Qt::CaseInsensitive)
+                    || message.contains(QStringLiteral("Host key verification failed"),
+                                        Qt::CaseInsensitive)) {
+                    message += QStringLiteral(
+                        "\n\n提示：OpenSSH SFTP 会复用当前主机的终端连接。请先连接该主机的终端后再打开 SFTP，"
+                        "并检查私钥与 known_hosts。");
+                }
+                emit connectionClosed(message);
+                queue_.clear();
+                started_ = false;
+                return;
+            }
+            const QString home = parsePwd(out);
+            emit ready(home.isEmpty() ? QStringLiteral("/") : home);
+            return;
+        }
+        case JobType::List:
+            emit directoryListed(currentJob_.path,
+                                 success ? parseListing(out) : SftpEntryList(), error);
+            break;
+        case JobType::Upload:
+        case JobType::Download:
+            emit transferFinished(success, currentJob_.localPath, currentJob_.remotePath, error);
+            break;
+        case JobType::Mkdir:
+            emit operationFinished(QStringLiteral("mkdir"), success, currentJob_.path, error);
+            break;
+        case JobType::Unlink:
+            emit operationFinished(QStringLiteral("unlink"), success, currentJob_.path, error);
+            break;
+        case JobType::Rmdir:
+            emit operationFinished(QStringLiteral("rmdir"), success, currentJob_.path, error);
+            break;
+        }
+    }
+
+    SftpLaunchSpec spec_;
+    QString program_;
+    QStringList args_;
+    QQueue<Job> queue_;
+    QProcess *process_ = nullptr;
+    Job currentJob_;
+    QTimer *transferTimer_ = nullptr;
+    QProcess *pollProcess_ = nullptr;
+    Job transferJob_;
+    qint64 transferTotal_ = 0;
+    qint64 transferDone_ = 0;
+    bool started_ = false;
+    bool stopping_ = false;
+    std::shared_ptr<QFile> configFile_;
+};
+
+} // namespace
+
+SftpClient *SftpClient::create(const SftpLaunchSpec &spec, SftpPromptHandler promptHandler,
+                               QObject *parent)
+{
+    qRegisterMetaType<SftpEntryList>("SftpEntryList");
+    qRegisterMetaType<SftpEntryList>("zerminal::SftpEntryList");
+    if (spec.useSystemSftp)
+        return new SystemSftpClient(spec, parent);
+    return new Libssh2SftpClient(spec.builtinPlan, std::move(promptHandler), parent);
+}
+
+} // namespace zerminal

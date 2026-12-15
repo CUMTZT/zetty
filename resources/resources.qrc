@@ -1,0 +1,31 @@
+<RCC>
+    <qresource prefix="/fonts">
+        <file alias="JetBrainsMono-Regular.ttf">../assets/fonts/JetBrainsMono-Regular.ttf</file>
+        <file alias="JetBrainsMono-Bold.ttf">../assets/fonts/JetBrainsMono-Bold.ttf</file>
+        <file alias="JetBrainsMono-Italic.ttf">../assets/fonts/JetBrainsMono-Italic.ttf</file>
+        <file alias="JetBrainsMono-BoldItalic.ttf">../assets/fonts/JetBrainsMono-BoldItalic.ttf</file>
+        <file alias="LineAwesome.ttf">../assets/fonts/LineAwesome.ttf</file>
+    </qresource>
+    <qresource prefix="/icons">
+        <file alias="zerminal.png">../assets/zerminal.png</file>
+        <file alias="check.png">../assets/icons/check.png</file>
+        <file alias="chevron-down.png">../assets/icons/chevron-down-dark.png</file>
+        <file alias="chevron-up.png">../assets/icons/chevron-up-dark.png</file>
+        <file alias="chevron-down-light.png">../assets/icons/chevron-down-light.png</file>
+        <file alias="chevron-up-light.png">../assets/icons/chevron-up-light.png</file>
+    </qresource>
+    <qresource prefix="/icons/tabby">
+        <file alias="plus.png">../assets/icons/tabby/plus.png</file>
+        <file alias="profiles.png">../assets/icons/tabby/profiles.png</file>
+        <file alias="times.png">../assets/icons/tabby/times.png</file>
+        <file alias="check.png">../assets/icons/tabby/check.png</file>
+        <file alias="cog.png">../assets/icons/tabby/cog.png</file>
+        <file alias="upload.png">../assets/icons/tabby/upload.png</file>
+        <file alias="download.png">../assets/icons/tabby/download.png</file>
+        <file alias="transfers.png">../assets/icons/tabby/transfers.png</file>
+        <file alias="window-minimize.png">../assets/icons/tabby/window-minimize.png</file>
+        <file alias="window-maximize.png">../assets/icons/tabby/window-maximize.png</file>
+        <file alias="window-restore.png">../assets/icons/tabby/window-restore.png</file>
+        <file alias="window-close.png">../assets/icons/tabby/window-close.png</file>
+    </qresource>
+</RCC>

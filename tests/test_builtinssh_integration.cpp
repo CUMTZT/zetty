@@ -1,0 +1,765 @@
+#include "core/BuiltinSshBackend.h"
+#include "core/SftpClient.h"
+#include "core/SshCommandBuilder.h"
+
+#include <QDir>
+#include <QElapsedTimer>
+#include <QRegularExpression>
+#include <QFile>
+#include <QProcess>
+#include <QSignalSpy>
+#include <QStandardPaths>
+#include <QTemporaryDir>
+#include <QThread>
+#include <QtTest>
+
+#include <arpa/inet.h>
+#include <netinet/in.h>
+#include <sys/socket.h>
+#include <unistd.h>
+
+#include <cstring>
+#include <memory>
+
+using namespace zerminal;
+
+namespace {
+
+int reservePort()
+{
+    const int fd = ::socket(AF_INET, SOCK_STREAM, 0);
+    if (fd < 0)
+        return 0;
+    int one = 1;
+    ::setsockopt(fd, SOL_SOCKET, SO_REUSEADDR, &one, sizeof(one));
+    struct sockaddr_in addr;
+    std::memset(&addr, 0, sizeof(addr));
+    addr.sin_family = AF_INET;
+    addr.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+    addr.sin_port = 0;
+    int port = 0;
+    if (::bind(fd, reinterpret_cast<struct sockaddr *>(&addr), sizeof(addr)) == 0) {
+        socklen_t len = sizeof(addr);
+        if (::getsockname(fd, reinterpret_cast<struct sockaddr *>(&addr), &len) == 0)
+            port = ntohs(addr.sin_port);
+    }
+    ::close(fd);
+    return port;
+}
+
+bool portAcceptsConnections(int port)
+{
+    const int fd = ::socket(AF_INET, SOCK_STREAM, 0);
+    if (fd < 0)
+        return false;
+    struct sockaddr_in addr;
+    std::memset(&addr, 0, sizeof(addr));
+    addr.sin_family = AF_INET;
+    addr.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+    addr.sin_port = htons(static_cast<quint16>(port));
+    const bool ok = ::connect(fd, reinterpret_cast<struct sockaddr *>(&addr), sizeof(addr)) == 0;
+    ::close(fd);
+    return ok;
+}
+
+} // namespace
+
+/// Optional integration test for the built-in libssh2 backend and jump relay.
+/// Enable by pointing ZERMINAL_TEST_SSHD at an sshd binary; otherwise skipped.
+class TestBuiltinSshIntegration : public QObject {
+    Q_OBJECT
+
+private slots:
+    void initTestCase();
+    void cleanupTestCase();
+    void directConnection();
+    void knownHostsIsReused();
+    void twoJumpHosts();
+    void sftpOperations();
+    void systemSftpOperations();
+    void systemSftpReusesOpenSshConnection();
+    void systemSftpReportsProgress();
+
+private:
+    QProcess *startSshd(const QString &configName, int port);
+    BuiltinSshPlan makePlan(const QString &knownHosts, const QVector<BuiltinSshHop> &jumps,
+                            const BuiltinSshHop &target) const;
+
+    QTemporaryDir dir_;
+    QString sshdPath_;
+    QString jump1Key_;
+    QString jump2Key_;
+    QString targetKey_;
+    QString identityFile_;
+    QVector<QProcess *> servers_;
+    int jump1Port_ = 0;
+    int jump2Port_ = 0;
+    int targetPort_ = 0;
+    QString user_;
+    bool ready_ = false;
+};
+
+BuiltinSshPlan TestBuiltinSshIntegration::makePlan(const QString &knownHosts,
+                                                  const QVector<BuiltinSshHop> &jumps,
+                                                  const BuiltinSshHop &target) const
+{
+    BuiltinSshPlan plan;
+    plan.jumps = jumps;
+    plan.target = target;
+    plan.knownHostsPath = knownHosts;
+    plan.connectTimeout = 8;
+    plan.keepAlive = true;
+    // The test sandbox's devpts cannot be chown'ed by an unprivileged sshd;
+    // the test exercises authentication/relay/channel I/O without a PTY.
+    plan.requestPty = false;
+    return plan;
+}
+
+QProcess *TestBuiltinSshIntegration::startSshd(const QString &configName, int port)
+{
+    const QString configPath = dir_.filePath(configName);
+    QFile config(configPath);
+    if (!config.open(QIODevice::WriteOnly | QIODevice::Truncate))
+        return nullptr;
+    config.write(QStringLiteral(
+                     "Port %1\n"
+                     "ListenAddress 127.0.0.1\n"
+                     "HostKey %2\n"
+                     "HostKey %5\n"
+                     "PidFile %3\n"
+                     "AuthorizedKeysFile %4\n"
+                     "StrictModes no\n"
+                     "UsePAM no\n"
+                     "PasswordAuthentication no\n"
+                     "KbdInteractiveAuthentication no\n"
+                     "PubkeyAuthentication yes\n"
+                     "AllowTcpForwarding yes\n"
+                     "Subsystem sftp internal-sftp\n"
+                     "LogLevel ERROR\n")
+                     .arg(port)
+                     .arg(dir_.filePath(QStringLiteral("host_ed25519")))
+                     .arg(dir_.filePath(configName + QStringLiteral(".pid")))
+                     .arg(dir_.filePath(QStringLiteral("authorized_keys")))
+                     .arg(dir_.filePath(QStringLiteral("host_rsa")))
+                     .toUtf8());
+    config.close();
+
+    auto *process = new QProcess(this);
+    process->setProcessChannelMode(QProcess::MergedChannels);
+    process->start(sshdPath_, QStringList{QStringLiteral("-D"), QStringLiteral("-e"),
+                                          QStringLiteral("-f"), configPath});
+    if (!process->waitForStarted(3000)) {
+        delete process;
+        return nullptr;
+    }
+    QElapsedTimer timer;
+    timer.start();
+    while (timer.elapsed() < 5000) {
+        if (process->state() == QProcess::NotRunning)
+            break;
+        if (portAcceptsConnections(port))
+            return process;
+        QTest::qWait(50);
+    }
+    process->kill();
+    process->waitForFinished(1000);
+    delete process;
+    return nullptr;
+}
+
+void TestBuiltinSshIntegration::initTestCase()
+{
+    sshdPath_ = QString::fromLocal8Bit(qgetenv("ZERMINAL_TEST_SSHD"));
+    if (sshdPath_.isEmpty())
+        QSKIP("设置 ZERMINAL_TEST_SSHD 后运行内置 SSH 集成测试");
+    if (QStandardPaths::findExecutable(QStringLiteral("ssh-keygen")).isEmpty())
+        QSKIP("未找到 ssh-keygen");
+    if (!dir_.isValid())
+        QFAIL("无法创建临时目录");
+    user_ = QString::fromLocal8Bit(qgetenv("USER"));
+    if (user_.isEmpty())
+        user_ = QString::fromLocal8Bit(qgetenv("LOGNAME"));
+
+    auto runKeygen = [this](const QStringList &args) {
+        QProcess p;
+        p.start(QStringLiteral("ssh-keygen"), args);
+        return p.waitForFinished(15000) && p.exitStatus() == QProcess::NormalExit && p.exitCode() == 0;
+    };
+    QVERIFY(runKeygen({QStringLiteral("-q"), QStringLiteral("-t"), QStringLiteral("ed25519"),
+                       QStringLiteral("-N"), QString(), QStringLiteral("-f"),
+                       dir_.filePath(QStringLiteral("host_ed25519"))}));
+    QVERIFY(runKeygen({QStringLiteral("-q"), QStringLiteral("-t"), QStringLiteral("rsa"),
+                       QStringLiteral("-b"), QStringLiteral("2048"), QStringLiteral("-m"),
+                       QStringLiteral("PEM"), QStringLiteral("-N"), QString(),
+                       QStringLiteral("-f"), dir_.filePath(QStringLiteral("host_rsa"))}));
+    QVERIFY(runKeygen({QStringLiteral("-q"), QStringLiteral("-t"), QStringLiteral("rsa"),
+                       QStringLiteral("-b"), QStringLiteral("2048"), QStringLiteral("-m"),
+                       QStringLiteral("PEM"), QStringLiteral("-N"), QString(),
+                       QStringLiteral("-f"), dir_.filePath(QStringLiteral("id_rsa"))}));
+    identityFile_ = dir_.filePath(QStringLiteral("id_rsa"));
+    QFile::copy(dir_.filePath(QStringLiteral("id_rsa.pub")),
+                dir_.filePath(QStringLiteral("authorized_keys")));
+    QFile::setPermissions(dir_.filePath(QStringLiteral("authorized_keys")),
+                          QFileDevice::ReadOwner | QFileDevice::WriteOwner);
+
+    jump1Port_ = reservePort();
+    jump2Port_ = reservePort();
+    targetPort_ = reservePort();
+    QVERIFY(jump1Port_ > 0 && jump2Port_ > 0 && targetPort_ > 0);
+    QVERIFY(jump1Port_ != jump2Port_ && jump1Port_ != targetPort_ && jump2Port_ != targetPort_);
+    QProcess *jump1 = startSshd(QStringLiteral("jump1"), jump1Port_);
+    QProcess *jump2 = startSshd(QStringLiteral("jump2"), jump2Port_);
+    QProcess *target = startSshd(QStringLiteral("target"), targetPort_);
+    if (!jump1 || !jump2 || !target) {
+        for (QProcess *p : {jump1, jump2, target}) {
+            if (p) {
+                p->kill();
+                p->waitForFinished(1000);
+                delete p;
+            }
+        }
+        QFAIL("无法启动测试用 sshd 实例");
+    }
+    servers_ = {jump1, jump2, target};
+    ready_ = true;
+}
+
+void TestBuiltinSshIntegration::cleanupTestCase()
+{
+    for (QProcess *p : servers_) {
+        if (p) {
+            p->kill();
+            p->waitForFinished(1500);
+        }
+    }
+}
+
+void TestBuiltinSshIntegration::directConnection()
+{
+    if (!ready_)
+        QSKIP("sshd 未就绪");
+    BuiltinSshPlan plan = makePlan(
+        dir_.filePath(QStringLiteral("known_hosts_direct")), {},
+        BuiltinSshHop{QStringLiteral("profile-direct"), QStringLiteral("目标"), QStringLiteral("127.0.0.1"),
+                      user_, identityFile_, QStringLiteral("publickey"), targetPort_});
+
+    BuiltinSshBackend backend;
+    QVector<SshPromptRequest> prompts;
+    backend.setPromptHandler([&prompts](const SshPromptRequest &request) {
+        prompts.append(request);
+        SshPromptResponse response;
+        if (request.type == SshPromptRequest::HostKeyUnknown) {
+            response.accepted = true;
+            response.remember = true;
+        }
+        return response;
+    });
+    QSignalSpy dataSpy(&backend, &BuiltinSshBackend::dataReceived);
+    QSignalSpy finishedSpy(&backend, &BuiltinSshBackend::finished);
+    QString error;
+    QVERIFY2(backend.start(plan, 100, 30, &error), qPrintable(error));
+    backend.write(QByteArray("echo BUILTIN_DIRECT_OK; exit\n"));
+    QTRY_VERIFY_WITH_TIMEOUT(finishedSpy.count() == 1, 30000);
+
+    QByteArray output;
+    for (const QList<QVariant> &args : dataSpy)
+        output.append(args.at(0).toByteArray());
+    QVERIFY2(output.contains("BUILTIN_DIRECT_OK"), output.constData());
+    QCOMPARE(finishedSpy.at(0).at(0).toInt(), 0);
+    QCOMPARE(finishedSpy.at(0).at(1).toBool(), true);
+    int hostKeyPrompts = 0;
+    for (const SshPromptRequest &request : prompts) {
+        if (request.type == SshPromptRequest::HostKeyUnknown)
+            ++hostKeyPrompts;
+    }
+    QCOMPARE(hostKeyPrompts, 1);
+    QVERIFY(prompts.first().fingerprint.startsWith(QStringLiteral("SHA256:")));
+    const QString knownHostsPath = plan.knownHostsPath;
+    QFile knownHosts(knownHostsPath);
+    QVERIFY(knownHosts.open(QIODevice::ReadOnly));
+    const QByteArray knownHostsData = knownHosts.readAll();
+    QVERIFY(knownHostsData.contains(
+        QStringLiteral("[127.0.0.1]:%1").arg(targetPort_).toUtf8()));
+    QVERIFY(knownHostsData.contains("ssh-ed25519") || knownHostsData.contains("ssh-rsa"));
+}
+
+void TestBuiltinSshIntegration::knownHostsIsReused()
+{
+    if (!ready_)
+        QSKIP("sshd 未就绪");
+    BuiltinSshPlan plan = makePlan(
+        dir_.filePath(QStringLiteral("known_hosts_direct")), {},
+        BuiltinSshHop{QStringLiteral("profile-direct"), QStringLiteral("目标"), QStringLiteral("127.0.0.1"),
+                      user_, identityFile_, QStringLiteral("publickey"), targetPort_});
+    BuiltinSshBackend backend;
+    QVector<SshPromptRequest> prompts;
+    backend.setPromptHandler([&prompts](const SshPromptRequest &request) {
+        prompts.append(request);
+        SshPromptResponse response;
+        return response; // no prompt should be needed
+    });
+    QSignalSpy finishedSpy(&backend, &BuiltinSshBackend::finished);
+    QVERIFY(backend.start(plan, 80, 24));
+    backend.write(QByteArray("exit\n"));
+    QTRY_VERIFY_WITH_TIMEOUT(finishedSpy.count() == 1, 30000);
+    QCOMPARE(finishedSpy.at(0).at(0).toInt(), 0);
+    QVERIFY2(prompts.isEmpty(), "known_hosts 已包含主机密钥，不应再次询问");
+}
+
+void TestBuiltinSshIntegration::twoJumpHosts()
+{
+    if (!ready_)
+        QSKIP("sshd 未就绪");
+    const BuiltinSshHop jump1{QStringLiteral("jump-1"), QStringLiteral("第一跳"), QStringLiteral("127.0.0.1"),
+                              user_, identityFile_, QStringLiteral("publickey"), jump1Port_};
+    const BuiltinSshHop jump2{QStringLiteral("jump-2"), QStringLiteral("第二跳"), QStringLiteral("127.0.0.1"),
+                              user_, identityFile_, QStringLiteral("publickey"), jump2Port_};
+    const BuiltinSshHop target{QStringLiteral("profile-chain"), QStringLiteral("目标"), QStringLiteral("127.0.0.1"),
+                               user_, identityFile_, QStringLiteral("publickey"), targetPort_};
+    BuiltinSshPlan plan = makePlan(dir_.filePath(QStringLiteral("known_hosts_chain")),
+                                   {jump1, jump2}, target);
+    BuiltinSshBackend backend;
+    QVector<SshPromptRequest> prompts;
+    backend.setPromptHandler([&prompts](const SshPromptRequest &request) {
+        prompts.append(request);
+        SshPromptResponse response;
+        if (request.type == SshPromptRequest::HostKeyUnknown) {
+            response.accepted = true;
+            response.remember = true;
+        }
+        return response;
+    });
+    QSignalSpy dataSpy(&backend, &BuiltinSshBackend::dataReceived);
+    QSignalSpy finishedSpy(&backend, &BuiltinSshBackend::finished);
+    QString error;
+    QVERIFY2(backend.start(plan, 100, 30, &error), qPrintable(error));
+    backend.write(QByteArray("echo BUILTIN_CHAIN_OK; exit\n"));
+    QTRY_VERIFY_WITH_TIMEOUT(finishedSpy.count() == 1, 40000);
+
+    QByteArray output;
+    for (const QList<QVariant> &args : dataSpy)
+        output.append(args.at(0).toByteArray());
+    QVERIFY2(output.contains("BUILTIN_CHAIN_OK"), output.constData());
+    QCOMPARE(finishedSpy.at(0).at(0).toInt(), 0);
+    int hostKeyPrompts = 0;
+    for (const SshPromptRequest &request : prompts) {
+        if (request.type == SshPromptRequest::HostKeyUnknown)
+            ++hostKeyPrompts;
+    }
+    QCOMPARE(hostKeyPrompts, 3);
+    QFile knownHosts(plan.knownHostsPath);
+    QVERIFY(knownHosts.open(QIODevice::ReadOnly));
+    const QByteArray data = knownHosts.readAll();
+    QVERIFY(data.contains(QStringLiteral("[127.0.0.1]:%1").arg(jump1Port_).toUtf8()));
+    QVERIFY(data.contains(QStringLiteral("[127.0.0.1]:%1").arg(jump2Port_).toUtf8()));
+    QVERIFY(data.contains(QStringLiteral("[127.0.0.1]:%1").arg(targetPort_).toUtf8()));
+}
+
+void TestBuiltinSshIntegration::sftpOperations()
+{
+    if (!ready_)
+        QSKIP("sshd 未就绪");
+    BuiltinSshPlan plan = makePlan(
+        dir_.filePath(QStringLiteral("known_hosts_sftp")), {},
+        BuiltinSshHop{QStringLiteral("profile-sftp"), QStringLiteral("目标"),
+                      QStringLiteral("127.0.0.1"), user_, identityFile_,
+                      QStringLiteral("publickey"), targetPort_});
+    BuiltinSshBackend backend;
+    backend.setPromptHandler([](const SshPromptRequest &request) {
+        SshPromptResponse response;
+        if (request.type == SshPromptRequest::HostKeyUnknown) {
+            response.accepted = true;
+            response.remember = true;
+        }
+        return response;
+    });
+
+    QSignalSpy readySpy(&backend, &BuiltinSshBackend::sftpReady);
+    QSignalSpy transferSpy(&backend, &BuiltinSshBackend::sftpTransferFinished);
+    QSignalSpy operationSpy(&backend, &BuiltinSshBackend::sftpOperationFinished);
+    QVERIFY(backend.startSftp(plan));
+    QTRY_VERIFY_WITH_TIMEOUT(readySpy.count() == 1, 30000);
+    const QString home = readySpy.at(0).at(0).toString();
+    QVERIFY(home.startsWith(QLatin1Char('/')));
+
+    QString listedPath;
+    SftpEntryList listedEntries;
+    QString listedError;
+    QObject::connect(&backend, &BuiltinSshBackend::sftpDirectoryListed,
+                     [&](const QString &path, const SftpEntryList &entries,
+                         const QString &error) {
+                         listedPath = path;
+                         listedEntries = entries;
+                         listedError = error;
+                     });
+    backend.listSftpDirectory(home);
+    QTRY_VERIFY_WITH_TIMEOUT(listedPath == home, 10000);
+    QVERIFY2(listedError.isEmpty(), qPrintable(listedError));
+
+    QTemporaryDir transferDir;
+    QVERIFY(transferDir.isValid());
+    const QString localFile = transferDir.filePath(QStringLiteral("upload.txt"));
+    const QByteArray content = QByteArrayLiteral("zerminal sftp test content\n");
+    {
+        QFile file(localFile);
+        QVERIFY(file.open(QIODevice::WriteOnly | QIODevice::Truncate));
+        QCOMPARE(file.write(content), content.size());
+    }
+    const QString remoteFile = QStringLiteral("/tmp/zerminal-sftp-test.txt");
+    backend.uploadSftpFile(localFile, remoteFile);
+    QTRY_VERIFY_WITH_TIMEOUT(transferSpy.count() == 1, 15000);
+    QVERIFY2(transferSpy.at(0).at(0).toBool(),
+             qPrintable(transferSpy.at(0).at(3).toString()));
+
+    listedPath.clear();
+    listedEntries.clear();
+    listedError.clear();
+    backend.listSftpDirectory(QStringLiteral("/tmp"));
+    QTRY_VERIFY_WITH_TIMEOUT(listedPath == QStringLiteral("/tmp"), 10000);
+    QVERIFY2(listedError.isEmpty(), qPrintable(listedError));
+    bool found = false;
+    for (const SftpEntry &entry : listedEntries) {
+        if (entry.name == QStringLiteral("zerminal-sftp-test.txt")) {
+            found = true;
+            QCOMPARE(entry.size, static_cast<quint64>(content.size()));
+            QVERIFY(!entry.isDirectory);
+        }
+    }
+    QVERIFY(found);
+
+    const QString downloadPath = transferDir.filePath(QStringLiteral("download.txt"));
+    backend.downloadSftpFile(remoteFile, downloadPath);
+    QTRY_VERIFY_WITH_TIMEOUT(transferSpy.count() == 2, 15000);
+    QVERIFY2(transferSpy.at(1).at(0).toBool(),
+             qPrintable(transferSpy.at(1).at(3).toString()));
+    {
+        QFile file(downloadPath);
+        QVERIFY(file.open(QIODevice::ReadOnly));
+        QCOMPARE(file.readAll(), content);
+    }
+
+    const QString remoteDirectory = QStringLiteral("/tmp/zerminal-sftp-test-dir");
+    backend.createSftpDirectory(remoteDirectory);
+    QTRY_VERIFY_WITH_TIMEOUT(operationSpy.count() == 1, 10000);
+    QVERIFY2(operationSpy.at(0).at(1).toBool(),
+             qPrintable(operationSpy.at(0).at(3).toString()));
+    backend.removeSftpDirectory(remoteDirectory);
+    QTRY_VERIFY_WITH_TIMEOUT(operationSpy.count() == 2, 10000);
+    QVERIFY2(operationSpy.at(1).at(1).toBool(),
+             qPrintable(operationSpy.at(1).at(3).toString()));
+    backend.removeSftpFile(remoteFile);
+    QTRY_VERIFY_WITH_TIMEOUT(operationSpy.count() == 3, 10000);
+    QVERIFY2(operationSpy.at(2).at(1).toBool(),
+             qPrintable(operationSpy.at(2).at(3).toString()));
+    backend.stop();
+}
+
+void TestBuiltinSshIntegration::systemSftpOperations()
+{
+    if (!ready_)
+        QSKIP("sshd 未就绪");
+    if (QStandardPaths::findExecutable(QStringLiteral("sftp")).isEmpty())
+        QSKIP("未找到系统 sftp 客户端");
+
+    const QString knownHosts = dir_.filePath(QStringLiteral("known_hosts_system"));
+    {
+        QFile file(knownHosts);
+        QVERIFY(file.open(QIODevice::WriteOnly | QIODevice::Truncate));
+        for (const QString &name : {QStringLiteral("host_ed25519.pub"), QStringLiteral("host_rsa.pub")}) {
+            QFile pub(dir_.filePath(name));
+            QVERIFY(pub.open(QIODevice::ReadOnly));
+            const QStringList parts = QString::fromLatin1(pub.readAll()).split(
+                QRegularExpression(QStringLiteral("\\s+")), QString::SkipEmptyParts);
+            if (parts.size() < 2)
+                continue;
+            file.write(QStringLiteral("[127.0.0.1]:%1 %2 %3\n")
+                           .arg(targetPort_)
+                           .arg(parts.at(0), parts.at(1))
+                           .toUtf8());
+        }
+    }
+
+    SftpLaunchSpec spec;
+    spec.useSystemSftp = true;
+    spec.profile.id = QStringLiteral("profile-system-sftp");
+    spec.profile.name = QStringLiteral("目标");
+    spec.profile.host = QStringLiteral("127.0.0.1");
+    spec.profile.user = user_;
+    spec.profile.port = targetPort_;
+    spec.profile.identityFile = identityFile_;
+    spec.profile.backend = QStringLiteral("openssh");
+    spec.sshSettings.connectTimeout = 8;
+    spec.sshSettings.keepAlive = false;
+    spec.knownHostsPath = knownHosts;
+
+    std::unique_ptr<SftpClient> client(SftpClient::create(spec, SftpPromptHandler()));
+    QVERIFY(client);
+    QSignalSpy readySpy(client.get(), &SftpClient::ready);
+    QSignalSpy transferSpy(client.get(), &SftpClient::transferFinished);
+    QSignalSpy operationSpy(client.get(), &SftpClient::operationFinished);
+    QString closedMessage;
+    QObject::connect(client.get(), &SftpClient::connectionClosed,
+                     [&](const QString &message) { closedMessage = message; });
+    QString listedPath;
+    SftpEntryList listedEntries;
+    QString listedError;
+    QObject::connect(client.get(), &SftpClient::directoryListed,
+                     [&](const QString &path, const SftpEntryList &entries,
+                         const QString &error) {
+                         listedPath = path;
+                         listedEntries = entries;
+                         listedError = error;
+                     });
+
+    QString error;
+    QVERIFY2(client->start(&error), qPrintable(error));
+    QTRY_VERIFY_WITH_TIMEOUT(readySpy.count() == 1 || !closedMessage.isEmpty(), 30000);
+    QVERIFY2(closedMessage.isEmpty(), qPrintable(closedMessage));
+
+    QTemporaryDir transferDir;
+    QVERIFY(transferDir.isValid());
+    const QString localFile = transferDir.filePath(QStringLiteral("system-upload.txt"));
+    const QByteArray content = QByteArrayLiteral("zerminal system sftp test\n");
+    {
+        QFile file(localFile);
+        QVERIFY(file.open(QIODevice::WriteOnly | QIODevice::Truncate));
+        QCOMPARE(file.write(content), content.size());
+    }
+    const QString remoteFile = QStringLiteral("/tmp/zerminal-system-sftp-test.txt");
+    client->uploadFile(localFile, remoteFile);
+    QTRY_VERIFY_WITH_TIMEOUT(transferSpy.count() == 1, 20000);
+    QVERIFY2(transferSpy.at(0).at(0).toBool(),
+             qPrintable(transferSpy.at(0).at(3).toString()));
+
+    client->listDirectory(QStringLiteral("/tmp"));
+    QTRY_VERIFY_WITH_TIMEOUT(listedPath == QStringLiteral("/tmp"), 20000);
+    QVERIFY2(listedError.isEmpty(), qPrintable(listedError));
+    bool found = false;
+    for (const SftpEntry &entry : listedEntries) {
+        if (entry.name == QStringLiteral("zerminal-system-sftp-test.txt")) {
+            found = true;
+            QCOMPARE(entry.size, static_cast<quint64>(content.size()));
+            QVERIFY(!entry.isDirectory);
+        }
+    }
+    QVERIFY(found);
+
+    const QString downloadPath = transferDir.filePath(QStringLiteral("system-download.txt"));
+    client->downloadFile(remoteFile, downloadPath);
+    QTRY_VERIFY_WITH_TIMEOUT(transferSpy.count() == 2, 20000);
+    QVERIFY2(transferSpy.at(1).at(0).toBool(),
+             qPrintable(transferSpy.at(1).at(3).toString()));
+    {
+        QFile file(downloadPath);
+        QVERIFY(file.open(QIODevice::ReadOnly));
+        QCOMPARE(file.readAll(), content);
+    }
+
+    const QString remoteDirectory = QStringLiteral("/tmp/zerminal-system-sftp-dir");
+    client->createDirectory(remoteDirectory);
+    QTRY_VERIFY_WITH_TIMEOUT(operationSpy.count() == 1, 20000);
+    QVERIFY2(operationSpy.at(0).at(1).toBool(),
+             qPrintable(operationSpy.at(0).at(3).toString()));
+    client->removeDirectory(remoteDirectory);
+    QTRY_VERIFY_WITH_TIMEOUT(operationSpy.count() == 2, 20000);
+    QVERIFY2(operationSpy.at(1).at(1).toBool(),
+             qPrintable(operationSpy.at(1).at(3).toString()));
+    client->removeFile(remoteFile);
+    QTRY_VERIFY_WITH_TIMEOUT(operationSpy.count() == 3, 20000);
+    QVERIFY2(operationSpy.at(2).at(1).toBool(),
+             qPrintable(operationSpy.at(2).at(3).toString()));
+    client->stop();
+}
+
+void TestBuiltinSshIntegration::systemSftpReusesOpenSshConnection()
+{
+    if (!ready_)
+        QSKIP("sshd 未就绪");
+    const QString ssh = QStandardPaths::findExecutable(QStringLiteral("ssh"));
+    const QString sftp = QStandardPaths::findExecutable(QStringLiteral("sftp"));
+    if (ssh.isEmpty() || sftp.isEmpty())
+        QSKIP("未找到系统 ssh/sftp 客户端");
+
+    const QString knownHosts = dir_.filePath(QStringLiteral("known_hosts_shared"));
+    {
+        QFile file(knownHosts);
+        QVERIFY(file.open(QIODevice::WriteOnly | QIODevice::Truncate));
+        for (const QString &name : {QStringLiteral("host_ed25519.pub"), QStringLiteral("host_rsa.pub")}) {
+            QFile pub(dir_.filePath(name));
+            QVERIFY(pub.open(QIODevice::ReadOnly));
+            const QStringList parts = QString::fromLatin1(pub.readAll()).split(
+                QRegularExpression(QStringLiteral("\\s+")), QString::SkipEmptyParts);
+            if (parts.size() < 2)
+                continue;
+            file.write(QStringLiteral("[127.0.0.1]:%1 %2 %3\n")
+                           .arg(targetPort_)
+                           .arg(parts.at(0), parts.at(1))
+                           .toUtf8());
+        }
+    }
+
+    SshProfile profile;
+    profile.id = QStringLiteral("profile-shared-sftp");
+    profile.name = QStringLiteral("共享连接");
+    profile.host = QStringLiteral("127.0.0.1");
+    profile.user = user_;
+    profile.port = targetPort_;
+    profile.identityFile = dir_.filePath(QStringLiteral("id_rsa_unauthorized"));
+    profile.backend = QStringLiteral("openssh");
+    {
+        QProcess keygen;
+        keygen.start(QStringLiteral("ssh-keygen"),
+                     {QStringLiteral("-q"), QStringLiteral("-t"), QStringLiteral("rsa"),
+                      QStringLiteral("-b"), QStringLiteral("2048"), QStringLiteral("-m"),
+                      QStringLiteral("PEM"), QStringLiteral("-N"), QString(),
+                      QStringLiteral("-f"), profile.identityFile});
+        QVERIFY(keygen.waitForFinished(15000) && keygen.exitCode() == 0);
+    }
+
+    const QString controlPath = SshCommandBuilder::sharedControlPath(profile, {});
+    QVERIFY(!controlPath.isEmpty());
+
+    QProcess master;
+    master.setProcessChannelMode(QProcess::MergedChannels);
+    master.start(ssh, {QStringLiteral("-M"), QStringLiteral("-N"), QStringLiteral("-S"),
+                       controlPath, QStringLiteral("-o"), QStringLiteral("BatchMode=yes"),
+                       QStringLiteral("-o"),
+                       QStringLiteral("UserKnownHostsFile=%1").arg(knownHosts),
+                       QStringLiteral("-o"), QStringLiteral("StrictHostKeyChecking=yes"),
+                       QStringLiteral("-i"), identityFile_,
+                       QStringLiteral("-p"), QString::number(targetPort_),
+                       QStringLiteral("%1@127.0.0.1").arg(user_)});
+    QVERIFY2(master.waitForStarted(3000), qPrintable(master.errorString()));
+    QElapsedTimer timer;
+    timer.start();
+    while (timer.elapsed() < 10000 && !QFileInfo::exists(controlPath))
+        QTest::qWait(50);
+    QVERIFY2(QFileInfo::exists(controlPath), qPrintable(master.readAll()));
+
+    SftpLaunchSpec spec;
+    spec.useSystemSftp = true;
+    spec.profile = profile;
+    spec.sshSettings.connectTimeout = 8;
+    spec.sshSettings.keepAlive = false;
+    spec.knownHostsPath = knownHosts;
+    std::unique_ptr<SftpClient> client(SftpClient::create(spec, SftpPromptHandler()));
+    QVERIFY(client);
+    QSignalSpy readySpy(client.get(), &SftpClient::ready);
+    QString closedMessage;
+    QObject::connect(client.get(), &SftpClient::connectionClosed,
+                     [&](const QString &message) { closedMessage = message; });
+    QString error;
+    QVERIFY2(client->start(&error), qPrintable(error));
+    timer.restart();
+    while (timer.elapsed() < 30000 && readySpy.count() == 0 && closedMessage.isEmpty())
+        QTest::qWait(50);
+    master.kill();
+    master.waitForFinished(1000);
+    QVERIFY2(readySpy.count() == 1, qPrintable(closedMessage.isEmpty()
+                                                  ? QStringLiteral("shared sftp did not become ready")
+                                                  : closedMessage));
+    client->stop();
+}
+
+void TestBuiltinSshIntegration::systemSftpReportsProgress()
+{
+    if (!ready_)
+        QSKIP("sshd 未就绪");
+    if (QStandardPaths::findExecutable(QStringLiteral("sftp")).isEmpty())
+        QSKIP("未找到系统 sftp 客户端");
+
+    const QString knownHosts = dir_.filePath(QStringLiteral("known_hosts_progress"));
+    {
+        QFile file(knownHosts);
+        QVERIFY(file.open(QIODevice::WriteOnly | QIODevice::Truncate));
+        for (const QString &name : {QStringLiteral("host_ed25519.pub"), QStringLiteral("host_rsa.pub")}) {
+            QFile pub(dir_.filePath(name));
+            QVERIFY(pub.open(QIODevice::ReadOnly));
+            const QStringList parts = QString::fromLatin1(pub.readAll()).split(
+                QRegularExpression(QStringLiteral("\\s+")), QString::SkipEmptyParts);
+            if (parts.size() < 2)
+                continue;
+            file.write(QStringLiteral("[127.0.0.1]:%1 %2 %3\n")
+                           .arg(targetPort_)
+                           .arg(parts.at(0), parts.at(1))
+                           .toUtf8());
+        }
+    }
+
+    SftpLaunchSpec spec;
+    spec.useSystemSftp = true;
+    spec.profile.id = QStringLiteral("profile-progress-sftp");
+    spec.profile.name = QStringLiteral("进度测试");
+    spec.profile.host = QStringLiteral("127.0.0.1");
+    spec.profile.user = user_;
+    spec.profile.port = targetPort_;
+    spec.profile.identityFile = identityFile_;
+    spec.profile.extraArgs = QStringLiteral("-l 2000");
+    spec.profile.backend = QStringLiteral("openssh");
+    spec.sshSettings.connectTimeout = 8;
+    spec.sshSettings.keepAlive = false;
+    spec.knownHostsPath = knownHosts;
+
+    std::unique_ptr<SftpClient> client(SftpClient::create(spec, SftpPromptHandler()));
+    QVERIFY(client);
+    QSignalSpy readySpy(client.get(), &SftpClient::ready);
+    QSignalSpy transferSpy(client.get(), &SftpClient::transferFinished);
+    QString closedMessage;
+    QObject::connect(client.get(), &SftpClient::connectionClosed,
+                     [&](const QString &message) { closedMessage = message; });
+    qint64 uploadTotal = 0;
+    int uploadPartial = 0;
+    qint64 downloadTotal = 0;
+    int downloadPartial = 0;
+    bool downloading = false;
+    QObject::connect(client.get(), &SftpClient::transferProgress,
+                     [&](const QString &, const QString &, qint64 done, qint64 total) {
+                         if (done > 0 && done < total && total == 512 * 1024) {
+                             if (downloading) {
+                                 ++downloadPartial;
+                                 downloadTotal = total;
+                             } else {
+                                 ++uploadPartial;
+                                 uploadTotal = total;
+                             }
+                         }
+                     });
+
+    QString error;
+    QVERIFY2(client->start(&error), qPrintable(error));
+    QTRY_VERIFY_WITH_TIMEOUT(readySpy.count() == 1 || !closedMessage.isEmpty(), 30000);
+    QVERIFY2(closedMessage.isEmpty(), qPrintable(closedMessage));
+
+    QTemporaryDir transferDir;
+    QVERIFY(transferDir.isValid());
+    const QString localUpload = transferDir.filePath(QStringLiteral("upload.bin"));
+    const QByteArray content(512 * 1024, 'x');
+    {
+        QFile file(localUpload);
+        QVERIFY(file.open(QIODevice::WriteOnly | QIODevice::Truncate));
+        QCOMPARE(file.write(content), content.size());
+    }
+    const QString remoteUpload = QStringLiteral("/tmp/zerminal-system-sftp-upload.bin");
+    client->uploadFile(localUpload, remoteUpload);
+    QTRY_VERIFY_WITH_TIMEOUT(transferSpy.count() == 1, 20000);
+    QVERIFY2(transferSpy.at(0).at(0).toBool(),
+             qPrintable(transferSpy.at(0).at(3).toString()));
+
+    const QString localDownload = transferDir.filePath(QStringLiteral("download.bin"));
+    downloading = true;
+    client->downloadFile(remoteUpload, localDownload, content.size());
+    QTRY_VERIFY_WITH_TIMEOUT(transferSpy.count() == 2, 20000);
+    QVERIFY2(transferSpy.at(1).at(0).toBool(),
+             qPrintable(transferSpy.at(1).at(3).toString()));
+
+    client->removeFile(remoteUpload);
+    client->stop();
+
+    QVERIFY2(uploadPartial > 0, "upload progress was not reported");
+    QVERIFY2(downloadPartial > 0, "download progress was not reported");
+    QVERIFY(uploadTotal == content.size());
+    QVERIFY(downloadTotal == content.size());
+}
+
+QTEST_GUILESS_MAIN(TestBuiltinSshIntegration)
+#include "test_builtinssh_integration.moc"

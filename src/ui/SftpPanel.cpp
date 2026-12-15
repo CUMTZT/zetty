@@ -1,0 +1,774 @@
+#include "ui/SftpPanel.h"
+
+#include "ui/IconButton.h"
+#include "ui/IconPainter.h"
+#include "ui/Theme.h"
+
+#include <QComboBox>
+#include <QDateTime>
+#include <QDir>
+#include <QFileDialog>
+#include <QFileInfo>
+#include <QHBoxLayout>
+#include <QHeaderView>
+#include <QInputDialog>
+#include <QKeyEvent>
+#include <QLabel>
+#include <QLineEdit>
+#include <QMenu>
+#include <QMessageBox>
+#include <QPainter>
+#include <QProgressBar>
+#include <QPushButton>
+#include <QResizeEvent>
+#include <QTimer>
+#include <QTreeWidget>
+#include <QTreeWidgetItem>
+#include <QVBoxLayout>
+
+#include <sys/stat.h>
+
+#include <algorithm>
+
+namespace zerminal {
+
+namespace {
+
+enum Role {
+    IsDirectoryRole = Qt::UserRole,
+    IsSymlinkRole,
+    IsParentRole,
+    EntrySizeRole,
+    EntryMtimeRole,
+    EntryModeRole,
+};
+
+QString joinRemotePath(const QString &directory, const QString &name)
+{
+    if (name.isEmpty())
+        return directory;
+    if (name.startsWith(QLatin1Char('/')))
+        return name;
+    if (directory.isEmpty() || directory == QLatin1String("/"))
+        return QLatin1Char('/') + name;
+    if (directory.endsWith(QLatin1Char('/')))
+        return directory + name;
+    return directory + QLatin1Char('/') + name;
+}
+
+QString parentRemotePath(const QString &path)
+{
+    if (path.isEmpty() || path == QLatin1String("/"))
+        return QStringLiteral("/");
+    const int slash = path.lastIndexOf(QLatin1Char('/'));
+    if (slash <= 0)
+        return QStringLiteral("/");
+    return path.left(slash);
+}
+
+QString normalizedRemotePath(const QString &path)
+{
+    QString p = path.trimmed();
+    if (p.isEmpty())
+        return QStringLiteral("/");
+    p.replace(QLatin1String("\\"), QLatin1String("/"));
+    while (p.contains(QLatin1String("//")))
+        p.replace(QLatin1String("//"), QLatin1String("/"));
+    if (p.size() > 1 && p.endsWith(QLatin1Char('/')))
+        p.chop(1);
+    if (!p.startsWith(QLatin1Char('/')))
+        p.prepend(QLatin1Char('/'));
+    return p;
+}
+
+QString resolveSftpStartPath(const QString &reported, const QString &home)
+{
+    const QString path = reported.trimmed();
+    if (path.isEmpty())
+        return home;
+    if (path == QLatin1String("~"))
+        return home;
+    if (path.startsWith(QLatin1String("~/")))
+        return home + path.mid(1);
+    if (path.startsWith(QLatin1Char('/')))
+        return normalizedRemotePath(path);
+    return home;
+}
+
+QString formatSize(quint64 size)
+{
+    if (size < 1024)
+        return QString::number(size) + QStringLiteral(" B");
+    const char *units[] = {"KB", "MB", "GB", "TB"};
+    double value = static_cast<double>(size);
+    int unit = -1;
+    while (value >= 1024.0 && unit < 3) {
+        value /= 1024.0;
+        ++unit;
+    }
+    return QString::number(value, 'f', value >= 10.0 ? 0 : 1) + QLatin1Char(' ')
+        + QString::fromLatin1(units[unit]);
+}
+
+QString formatDate(quint32 mtime)
+{
+    if (mtime == 0)
+        return QStringLiteral("--");
+    return QDateTime::fromSecsSinceEpoch(static_cast<qint64>(mtime)).toString(
+        QStringLiteral("yyyy-MM-dd HH:mm"));
+}
+
+QString modeString(quint32 mode)
+{
+    QString result = QStringLiteral("----------");
+    if (S_ISDIR(mode))
+        result[0] = QLatin1Char('d');
+    else if (S_ISLNK(mode))
+        result[0] = QLatin1Char('l');
+    const struct {
+        mode_t bit;
+        int index;
+        char value;
+    } flags[] = {
+        {S_IRUSR, 1, 'r'}, {S_IWUSR, 2, 'w'}, {S_IXUSR, 3, 'x'},
+        {S_IRGRP, 4, 'r'}, {S_IWGRP, 5, 'w'}, {S_IXGRP, 6, 'x'},
+        {S_IROTH, 7, 'r'}, {S_IWOTH, 8, 'w'}, {S_IXOTH, 9, 'x'},
+    };
+    for (const auto &flag : flags) {
+        if (mode & flag.bit)
+            result[flag.index] = QLatin1Char(flag.value);
+    }
+    return result;
+}
+
+QIcon iconForEntry(bool isDirectory, bool isSymlink)
+{
+    const Theme &t = theme();
+    if (isSymlink)
+        return makeIcon(IconType::Link, t.warning, 16);
+    if (isDirectory)
+        return makeIcon(IconType::Folder, t.accent, 16);
+    return makeIcon(IconType::File, t.textSecondary, 16);
+}
+
+} // namespace
+
+SftpPanel::SftpPanel(const SftpLaunchSpec &spec, SftpPromptHandler promptHandler,
+                     QWidget *parent)
+    : QWidget(parent)
+{
+    setObjectName(QStringLiteral("sftpPanel"));
+    setAttribute(Qt::WA_StyledBackground, true);
+    setFocusPolicy(Qt::StrongFocus);
+    initialDirectory_ = spec.initialDirectory;
+    buildUi();
+    applyTheme();
+
+    client_ = SftpClient::create(spec, std::move(promptHandler), this);
+    connect(client_, &SftpClient::ready, this, [this](const QString &home) {
+        ready_ = true;
+        homePath_ = home;
+        setBusy(false);
+        setStatus(QStringLiteral("已连接"));
+        navigate(resolveSftpStartPath(initialDirectory_, home));
+    });
+    connect(client_, &SftpClient::directoryListed, this,
+            [this](const QString &path, const QVector<SftpEntry> &entries, const QString &error) {
+                if (path != requestedPath_)
+                    return;
+                if (!error.isEmpty()) {
+                    // The terminal's reported directory may be outside an SFTP
+                    // root (for example with a chrooted account). Fall back to
+                    // the SFTP home directory silently on the first lookup.
+                    if (currentPath_.isEmpty() && !homePath_.isEmpty()
+                        && normalizedRemotePath(path) != normalizedRemotePath(homePath_)) {
+                        navigate(homePath_);
+                        return;
+                    }
+                    setStatus(QStringLiteral("读取目录失败"), true);
+                    showError(QStringLiteral("无法读取目录"), error);
+                    if (currentPath_.isEmpty())
+                        navigate(QStringLiteral("/"));
+                    return;
+                }
+                currentPath_ = normalizedRemotePath(path);
+                setBusy(false);
+                populate(path, entries);
+                updateBreadcrumb();
+                setStatus(QStringLiteral("已连接 · %1 项").arg(entries.size()));
+            });
+    connect(client_, &SftpClient::transferProgress, this,
+            [this](const QString &local, const QString &remote, qint64 done, qint64 total) {
+                Q_UNUSED(local);
+                const QString name = QFileInfo(remote).fileName();
+                const QString direction = transfersAreUploads_
+                    ? QStringLiteral("正在上传") : QStringLiteral("正在下载");
+                if (total > 0) {
+                    const int percent = static_cast<int>(qBound<qint64>(0, done * 100 / total, 100));
+                    progressBar_->setRange(0, 100);
+                    progressBar_->setValue(percent);
+                    QString label = direction;
+                    if (!name.isEmpty())
+                        label += QLatin1Char(' ') + name;
+                    setStatus(QStringLiteral("%1 · %2% · %3 / %4")
+                                  .arg(label, QString::number(percent),
+                                       formatSize(static_cast<quint64>(qMax<qint64>(0, done))),
+                                       formatSize(static_cast<quint64>(total))));
+                } else {
+                    progressBar_->setRange(0, 0);
+                    setStatus(name.isEmpty() ? direction
+                                             : QStringLiteral("%1 %2").arg(direction, name));
+                }
+            });
+    connect(client_, &SftpClient::transferFinished, this,
+            [this](bool success, const QString &local, const QString &remote, const QString &error) {
+                Q_UNUSED(local);
+                Q_UNUSED(remote);
+                if (success)
+                    ++transferSucceeded_;
+                else if (!error.isEmpty())
+                    transferError_ = error;
+                --transferRemaining_;
+                if (transferRemaining_ > 0)
+                    return;
+                progressBar_->hide();
+                setBusy(false);
+                if (!transferError_.isEmpty())
+                    showError(QStringLiteral("传输失败"), transferError_);
+                setStatus(transfersAreUploads_ ? QStringLiteral("上传完成")
+                                               : QStringLiteral("下载完成"));
+                if (transfersAreUploads_ && transferSucceeded_ > 0)
+                    navigate(currentPath_);
+            });
+    connect(client_, &SftpClient::operationFinished, this,
+            [this](const QString &action, bool success, const QString &path, const QString &error) {
+                Q_UNUSED(action);
+                Q_UNUSED(path);
+                pendingOperation_.clear();
+                setBusy(false);
+                if (!success) {
+                    showError(QStringLiteral("SFTP 操作失败"), error);
+                    return;
+                }
+                setStatus(action == QLatin1String("mkdir") ? QStringLiteral("目录已创建")
+                                                          : QStringLiteral("已删除"));
+                navigate(currentPath_);
+            });
+    connect(client_, &SftpClient::connectionClosed, this, [this](const QString &message) {
+        if (closedByUser_)
+            return;
+        if (!ready_) {
+            setBusy(true);
+            setStatus(QStringLiteral("连接失败"), true);
+            if (!message.isEmpty())
+                showError(QStringLiteral("SFTP 连接失败"), message);
+        } else {
+            ready_ = false;
+            setBusy(true);
+            setStatus(QStringLiteral("连接已断开"), true);
+        }
+    });
+    connect(&ThemeManager::instance(), &ThemeManager::themeChanged, this,
+            [this]() { applyTheme(); });
+
+    setBusy(true);
+    setStatus(QStringLiteral("正在连接 SFTP…"));
+    QTimer::singleShot(0, this, [this]() { startConnection(); });
+}
+
+SftpPanel::~SftpPanel()
+{
+    closedByUser_ = true;
+    if (client_) {
+        client_->stop();
+        client_->disconnect(this);
+    }
+}
+
+void SftpPanel::buildUi()
+{
+    auto *root = new QVBoxLayout(this);
+    root->setContentsMargins(0, 0, 0, 0);
+    root->setSpacing(0);
+
+    header_ = new QWidget(this);
+    auto *headerLayout = new QHBoxLayout(header_);
+    headerLayout->setContentsMargins(12, 6, 8, 6);
+    headerLayout->setSpacing(2);
+    crumbBar_ = new QWidget(header_);
+    crumbLayout_ = new QHBoxLayout(crumbBar_);
+    crumbLayout_->setContentsMargins(0, 0, 0, 0);
+    crumbLayout_->setSpacing(0);
+    headerLayout->addWidget(crumbBar_);
+    headerLayout->addStretch(1);
+
+    const QSize buttonSize(26, 26);
+    refreshButton_ = new IconButton(IconType::Refresh, IconButton::Variant::Normal,
+                                    buttonSize, header_);
+    refreshButton_->setToolTip(QStringLiteral("刷新"));
+    refreshButton_->setAccessibleName(QStringLiteral("刷新"));
+    headerLayout->addWidget(refreshButton_);
+
+    filterButton_ = new IconButton(IconType::Filter, IconButton::Variant::Normal,
+                                   buttonSize, header_);
+    filterButton_->setToolTip(QStringLiteral("筛选"));
+    filterButton_->setAccessibleName(QStringLiteral("筛选"));
+    filterButton_->setCheckable(true);
+    headerLayout->addWidget(filterButton_);
+
+    newDirButton_ = new IconButton(IconType::Plus, IconButton::Variant::Normal,
+                                   buttonSize, header_);
+    newDirButton_->setToolTip(QStringLiteral("新建目录"));
+    newDirButton_->setAccessibleName(QStringLiteral("新建目录"));
+    headerLayout->addWidget(newDirButton_);
+
+    uploadButton_ = new IconButton(IconType::Upload, IconButton::Variant::Normal,
+                                   buttonSize, header_);
+    uploadButton_->setToolTip(QStringLiteral("上传文件"));
+    uploadButton_->setAccessibleName(QStringLiteral("上传文件"));
+    headerLayout->addWidget(uploadButton_);
+
+    downloadButton_ = new IconButton(IconType::Download, IconButton::Variant::Normal,
+                                     buttonSize, header_);
+    downloadButton_->setToolTip(QStringLiteral("下载所选文件"));
+    downloadButton_->setAccessibleName(QStringLiteral("下载所选文件"));
+    headerLayout->addWidget(downloadButton_);
+
+    closeButton_ = new IconButton(IconType::Close, IconButton::Variant::Normal,
+                                  buttonSize, header_);
+    closeButton_->setToolTip(QStringLiteral("关闭 SFTP"));
+    closeButton_->setAccessibleName(QStringLiteral("关闭 SFTP"));
+    headerLayout->addWidget(closeButton_);
+    root->addWidget(header_);
+
+    filterEdit_ = new QLineEdit(this);
+    filterEdit_->setObjectName(QStringLiteral("sftpFilter"));
+    filterEdit_->setPlaceholderText(QStringLiteral("筛选…"));
+    filterEdit_->hide();
+    root->addWidget(filterEdit_);
+
+    tree_ = new QTreeWidget(this);
+    tree_->setObjectName(QStringLiteral("sftpList"));
+    tree_->setColumnCount(4);
+    tree_->setHeaderHidden(true);
+    tree_->setRootIsDecorated(false);
+    tree_->setIndentation(0);
+    tree_->setUniformRowHeights(true);
+    tree_->setSelectionMode(QAbstractItemView::ExtendedSelection);
+    tree_->setContextMenuPolicy(Qt::CustomContextMenu);
+    tree_->setFocusPolicy(Qt::StrongFocus);
+    tree_->header()->setStretchLastSection(false);
+    tree_->header()->setSectionResizeMode(0, QHeaderView::Stretch);
+    tree_->header()->setSectionResizeMode(1, QHeaderView::Fixed);
+    tree_->header()->setSectionResizeMode(2, QHeaderView::Fixed);
+    tree_->header()->setSectionResizeMode(3, QHeaderView::Fixed);
+    tree_->setColumnWidth(1, 92);
+    tree_->setColumnWidth(2, 148);
+    tree_->setColumnWidth(3, 96);
+    root->addWidget(tree_, 1);
+
+    auto *footer = new QWidget(this);
+    auto *footerLayout = new QHBoxLayout(footer);
+    footerLayout->setContentsMargins(14, 5, 12, 6);
+    footerLayout->setSpacing(8);
+    statusLabel_ = new QLabel(footer);
+    statusLabel_->setObjectName(QStringLiteral("sftpStatus"));
+    footerLayout->addWidget(statusLabel_, 1);
+    progressBar_ = new QProgressBar(footer);
+    progressBar_->setObjectName(QStringLiteral("sftpProgress"));
+    progressBar_->setTextVisible(false);
+    progressBar_->setFixedWidth(170);
+    progressBar_->setFixedHeight(6);
+    progressBar_->hide();
+    footerLayout->addWidget(progressBar_);
+    root->addWidget(footer);
+
+    connect(refreshButton_, &QAbstractButton::clicked, this,
+            [this]() { if (ready_ && !busy_) navigate(currentPath_); });
+    connect(filterButton_, &QAbstractButton::toggled, this, [this](bool checked) {
+        filterEdit_->setVisible(checked);
+        if (checked) {
+            filterEdit_->setFocus();
+        } else {
+            filterEdit_->clear();
+            filterText_.clear();
+            applyFilter();
+        }
+    });
+    connect(filterEdit_, &QLineEdit::textChanged, this, [this](const QString &text) {
+        filterText_ = text.trimmed();
+        applyFilter();
+    });
+    connect(newDirButton_, &QAbstractButton::clicked, this, [this]() { createDirectory(); });
+    connect(uploadButton_, &QAbstractButton::clicked, this, [this]() { uploadFiles(); });
+    connect(downloadButton_, &QAbstractButton::clicked, this,
+            [this]() { downloadItems(tree_->selectedItems()); });
+    connect(closeButton_, &QAbstractButton::clicked, this, [this]() {
+        closedByUser_ = true;
+        emit closed();
+    });
+    connect(tree_, &QTreeWidget::itemDoubleClicked, this,
+            [this](QTreeWidgetItem *item, int) {
+                if (!item)
+                    return;
+                if (item->data(0, IsParentRole).toBool()) {
+                    navigate(parentRemotePath(currentPath_));
+                    return;
+                }
+                if (item->data(0, IsDirectoryRole).toBool()) {
+                    navigate(joinRemotePath(currentPath_, item->text(0)));
+                    return;
+                }
+                downloadItems({item});
+            });
+    connect(tree_, &QWidget::customContextMenuRequested, this, [this](const QPoint &pos) {
+        QTreeWidgetItem *item = tree_->itemAt(pos);
+        if (!item)
+            return;
+        if (!tree_->selectedItems().contains(item))
+            tree_->setCurrentItem(item);
+        QMenu menu(this);
+        const Theme &t = theme();
+        if (!item->data(0, IsDirectoryRole).toBool()) {
+            QAction *download = menu.addAction(makeIcon(IconType::Download, t.textSecondary, 16),
+                                               QStringLiteral("下载"));
+            connect(download, &QAction::triggered, this,
+                    [this, item]() { downloadItems({item}); });
+        }
+        QAction *remove = menu.addAction(makeIcon(IconType::Trash, t.textSecondary, 16),
+                                         QStringLiteral("删除"));
+        connect(remove, &QAction::triggered, this, [this, item]() { deleteItem(item); });
+        menu.exec(tree_->viewport()->mapToGlobal(pos));
+    });
+}
+
+void SftpPanel::applyTheme()
+{
+    const Theme &t = theme();
+    const QString style = QStringLiteral(
+        "QWidget#sftpPanel { background: %1; border-left: 1px solid %2; }\n"
+        "QPushButton#sftpCrumb { background: transparent; border: none; color: %3; padding: 2px 4px;"
+        " min-height: 0; font-size: 13px; }\n"
+        "QPushButton#sftpCrumb:hover { color: %4; background: %5; border-radius: 4px; }\n"
+        "QLabel#sftpCrumbSlash { color: %6; }\n"
+        "QLineEdit#sftpFilter { margin: 2px 12px 4px 12px; }\n"
+        "QTreeWidget#sftpList { background: transparent; border: none; color: %4; font-size: 13px; outline: 0; }\n"
+        "QTreeWidget#sftpList::item { padding: 4px 6px; border-radius: 4px; }\n"
+        "QTreeWidget#sftpList::item:hover { background: %5; }\n"
+        "QTreeWidget#sftpList::item:selected { background: %7; color: %4; }\n"
+        "QLabel#sftpStatus { color: %3; font-size: 12px; }\n"
+        "QProgressBar#sftpProgress { border: none; background: %2; border-radius: 3px; }\n"
+        "QProgressBar#sftpProgress::chunk { background: %8; border-radius: 3px; }\n")
+        .arg(t.panelBg.name(), t.border.name(), t.textSecondary.name(), t.textPrimary.name(),
+             t.hoverBg.name())
+        .arg(t.textMuted.name(), t.activeBg.name(), t.accent.name());
+    setStyleSheet(style);
+}
+
+void SftpPanel::startConnection()
+{
+    QString error;
+    if (!client_ || !client_->start(&error)) {
+        setBusy(true);
+        setStatus(QStringLiteral("连接失败"), true);
+        if (!error.isEmpty())
+            showError(QStringLiteral("SFTP 连接失败"), error);
+    }
+}
+
+void SftpPanel::navigate(const QString &path)
+{
+    const QString normalized = normalizedRemotePath(path);
+    previousPath_ = currentPath_;
+    requestListing(normalized);
+}
+
+void SftpPanel::requestListing(const QString &path)
+{
+    if (!client_)
+        return;
+    requestedPath_ = normalizedRemotePath(path);
+    setStatus(QStringLiteral("读取目录…"));
+    client_->listDirectory(requestedPath_);
+}
+
+void SftpPanel::populate(const QString &path, const QVector<SftpEntry> &entries)
+{
+    tree_->clear();
+    auto *parent = new QTreeWidgetItem(tree_);
+    parent->setText(0, QStringLiteral(".."));
+    parent->setIcon(0, iconForEntry(true, false));
+    parent->setData(0, IsParentRole, true);
+    parent->setData(0, IsDirectoryRole, true);
+    parent->setToolTip(0, QStringLiteral("上一级"));
+    parent->setHidden(currentPath_ == QLatin1String("/"));
+
+    QVector<SftpEntry> sorted = entries;
+    std::sort(sorted.begin(), sorted.end(), [](const SftpEntry &a, const SftpEntry &b) {
+        if (a.isDirectory != b.isDirectory)
+            return a.isDirectory;
+        return a.name.compare(b.name, Qt::CaseInsensitive) < 0;
+    });
+    for (const SftpEntry &entry : sorted) {
+        auto *item = new QTreeWidgetItem(tree_);
+        item->setText(0, entry.name);
+        item->setIcon(0, iconForEntry(entry.isDirectory, entry.isSymlink));
+        item->setText(1, entry.isDirectory ? QString() : formatSize(entry.size));
+        item->setText(2, formatDate(entry.mtime));
+        item->setText(3, modeString(entry.permissions));
+        item->setTextAlignment(1, Qt::AlignRight | Qt::AlignVCenter);
+        item->setTextAlignment(2, Qt::AlignRight | Qt::AlignVCenter);
+        item->setTextAlignment(3, Qt::AlignRight | Qt::AlignVCenter);
+        QFont metaFont = uiFont(12);
+        metaFont.setFamily(QStringLiteral("JetBrains Mono"));
+        for (int column = 1; column <= 3; ++column) {
+            item->setFont(column, metaFont);
+            item->setForeground(column, QBrush(theme().textMuted));
+        }
+        item->setData(0, IsDirectoryRole, entry.isDirectory);
+        item->setData(0, IsSymlinkRole, entry.isSymlink);
+        item->setData(0, EntrySizeRole, entry.size);
+        item->setData(0, EntryMtimeRole, entry.mtime);
+        item->setData(0, EntryModeRole, entry.permissions);
+        item->setToolTip(0, entry.name);
+    }
+    applyFilter();
+    if (filterText_.isEmpty())
+        tree_->scrollToTop();
+}
+
+void SftpPanel::applyFilter()
+{
+    const QString needle = filterText_.trimmed();
+    for (int i = 0; i < tree_->topLevelItemCount(); ++i) {
+        QTreeWidgetItem *item = tree_->topLevelItem(i);
+        if (item->data(0, IsParentRole).toBool()) {
+            item->setHidden(!needle.isEmpty() || currentPath_ == QLatin1String("/"));
+            continue;
+        }
+        item->setHidden(!needle.isEmpty()
+                        && !item->text(0).contains(needle, Qt::CaseInsensitive));
+    }
+}
+
+void SftpPanel::updateBreadcrumb()
+{
+    while (QLayoutItem *entry = crumbLayout_->takeAt(0)) {
+        if (QWidget *w = entry->widget())
+            w->deleteLater();
+        delete entry;
+    }
+    auto addCrumb = [this](const QString &label, const QString &path, bool bold) {
+        auto *button = new QPushButton(label, crumbBar_);
+        button->setObjectName(QStringLiteral("sftpCrumb"));
+        button->setFlat(true);
+        button->setCursor(Qt::PointingHandCursor);
+        button->setFocusPolicy(Qt::NoFocus);
+        button->setToolTip(path);
+        if (bold) {
+            QFont f = button->font();
+            f.setWeight(QFont::DemiBold);
+            button->setFont(f);
+        }
+        connect(button, &QPushButton::clicked, this, [this, path]() { navigate(path); });
+        crumbLayout_->addWidget(button);
+    };
+
+    addCrumb(QStringLiteral("SFTP"), QStringLiteral("/"), true);
+    if (currentPath_ != QLatin1String("/")) {
+        const QStringList segments = currentPath_.split(QLatin1Char('/'), QString::SkipEmptyParts);
+        QString prefix;
+        for (const QString &segment : segments) {
+            auto *slash = new QLabel(QStringLiteral("/"), crumbBar_);
+            slash->setObjectName(QStringLiteral("sftpCrumbSlash"));
+            crumbLayout_->addWidget(slash);
+            prefix += QLatin1Char('/') + segment;
+            addCrumb(segment, prefix, false);
+        }
+    }
+    crumbLayout_->addStretch(1);
+    crumbBar_->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Fixed);
+}
+
+void SftpPanel::setBusy(bool busy)
+{
+    busy_ = busy;
+    if (refreshButton_)
+        refreshButton_->setEnabled(!busy && ready_);
+    if (newDirButton_)
+        newDirButton_->setEnabled(!busy && ready_);
+    if (uploadButton_)
+        uploadButton_->setEnabled(!busy && ready_);
+    if (downloadButton_)
+        downloadButton_->setEnabled(!busy && ready_);
+    if (filterButton_)
+        filterButton_->setEnabled(true);
+    if (tree_)
+        tree_->setEnabled(!busy);
+}
+
+void SftpPanel::setStatus(const QString &text, bool error)
+{
+    if (!statusLabel_)
+        return;
+    statusLabel_->setText(text);
+    const Theme &t = theme();
+    statusLabel_->setStyleSheet(error
+                                    ? QStringLiteral("color: %1;").arg(t.danger.name())
+                                    : QString());
+}
+
+void SftpPanel::showError(const QString &title, const QString &message)
+{
+    if (message.isEmpty())
+        return;
+    QMessageBox::warning(this, title, message);
+}
+
+QString SftpPanel::itemRemotePath(const QTreeWidgetItem *item) const
+{
+    if (!item)
+        return currentPath_;
+    return joinRemotePath(currentPath_, item->text(0));
+}
+
+void SftpPanel::uploadFiles()
+{
+    if (busy_ || !ready_)
+        return;
+    const QStringList files = QFileDialog::getOpenFileNames(
+        this, QStringLiteral("选择要上传的文件"), QString(),
+        QStringLiteral("所有文件 (*)"));
+    if (files.isEmpty())
+        return;
+    transferRemaining_ = files.size();
+    transferSucceeded_ = 0;
+    transferError_.clear();
+    transfersAreUploads_ = true;
+    setBusy(true);
+    progressBar_->setRange(0, 0);
+    progressBar_->show();
+    for (const QString &file : files) {
+        const QString remote = joinRemotePath(currentPath_, QFileInfo(file).fileName());
+        client_->uploadFile(file, remote);
+    }
+}
+
+void SftpPanel::downloadItems(const QList<QTreeWidgetItem *> &items)
+{
+    if (busy_ || !ready_)
+        return;
+    QList<QTreeWidgetItem *> files;
+    for (QTreeWidgetItem *item : items) {
+        if (!item || item->data(0, IsParentRole).toBool())
+            continue;
+        if (item->data(0, IsDirectoryRole).toBool()) {
+            QMessageBox::information(this, QStringLiteral("下载"),
+                                     QStringLiteral("暂不支持下载目录，仅支持文件。"));
+            continue;
+        }
+        files.append(item);
+    }
+    if (files.isEmpty())
+        return;
+
+    QString destinationDirectory;
+    if (files.size() == 1) {
+        const QString suggested = QDir::home().filePath(files.first()->text(0));
+        const QString target = QFileDialog::getSaveFileName(
+            this, QStringLiteral("保存文件"), suggested);
+        if (target.isEmpty())
+            return;
+        destinationDirectory = QFileInfo(target).absolutePath();
+        transferRemaining_ = 1;
+        transferSucceeded_ = 0;
+        transferError_.clear();
+        transfersAreUploads_ = false;
+        setBusy(true);
+        progressBar_->setRange(0, 0);
+        progressBar_->show();
+        client_->downloadFile(itemRemotePath(files.first()), target,
+                              files.first()->data(0, EntrySizeRole).toLongLong());
+        return;
+    }
+
+    destinationDirectory = QFileDialog::getExistingDirectory(
+        this, QStringLiteral("选择下载目录"), QDir::homePath());
+    if (destinationDirectory.isEmpty())
+        return;
+    transferRemaining_ = files.size();
+    transferSucceeded_ = 0;
+    transferError_.clear();
+    transfersAreUploads_ = false;
+    setBusy(true);
+    progressBar_->setRange(0, 0);
+    progressBar_->show();
+    for (QTreeWidgetItem *item : files) {
+        client_->downloadFile(itemRemotePath(item),
+                              QDir(destinationDirectory).filePath(item->text(0)),
+                              item->data(0, EntrySizeRole).toLongLong());
+    }
+}
+
+void SftpPanel::deleteItem(QTreeWidgetItem *item)
+{
+    if (busy_ || !ready_ || !item)
+        return;
+    const QString remote = itemRemotePath(item);
+    const bool directory = item->data(0, IsDirectoryRole).toBool();
+    const QString question = directory
+        ? QStringLiteral("删除目录 %1？（目录为空时才能删除）").arg(remote)
+        : QStringLiteral("删除文件 %1？").arg(remote);
+    if (QMessageBox::question(this, QStringLiteral("删除"), question)
+        != QMessageBox::Yes)
+        return;
+    setBusy(true);
+    progressBar_->hide();
+    if (directory)
+        client_->removeDirectory(remote);
+    else
+        client_->removeFile(remote);
+}
+
+void SftpPanel::createDirectory()
+{
+    if (busy_ || !ready_)
+        return;
+    bool ok = false;
+    const QString name = QInputDialog::getText(this, QStringLiteral("新建目录"),
+                                               QStringLiteral("目录名称："),
+                                               QLineEdit::Normal, QString(), &ok);
+    if (!ok || name.trimmed().isEmpty())
+        return;
+    if (name.contains(QLatin1Char('/'))) {
+        showError(QStringLiteral("新建目录"), QStringLiteral("目录名称不能包含 /"));
+        return;
+    }
+    setBusy(true);
+    progressBar_->hide();
+    client_->createDirectory(joinRemotePath(currentPath_, name.trimmed()));
+}
+
+void SftpPanel::resizeEvent(QResizeEvent *event)
+{
+    QWidget::resizeEvent(event);
+    if (!tree_)
+        return;
+    // In a narrow sidebar, metadata columns would squeeze the file name to
+    // nothing. Drop them progressively; widening the sidebar brings them back.
+    const int width = event->size().width();
+    tree_->setColumnHidden(3, width < 600);
+    tree_->setColumnHidden(2, width < 420);
+}
+
+void SftpPanel::keyPressEvent(QKeyEvent *event)
+{
+    if (event->key() == Qt::Key_Escape) {
+        closedByUser_ = true;
+        emit closed();
+        return;
+    }
+    QWidget::keyPressEvent(event);
+}
+
+} // namespace zerminal

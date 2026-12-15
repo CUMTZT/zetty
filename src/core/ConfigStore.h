@@ -1,0 +1,47 @@
+#pragma once
+
+#include "core/Models.h"
+
+#include <QJsonObject>
+#include <QString>
+#include <QStringList>
+
+namespace zerminal {
+
+/// Loads and persists zerminal's JSON configuration.
+///
+/// The file lives at <config-dir>/config.json. The config directory resolves in
+/// this order:
+///   1. $ZERMINAL_CONFIG_DIR
+///   2. $XDG_CONFIG_HOME/zerminal
+///   3. ~/.config/zerminal
+namespace ConfigStore {
+
+QString defaultConfigDir();
+QString configFilePath(const QString &configDir);
+
+/// Loads configuration. Returns true when defaults were used because this is
+/// the first run (firstRun is set) or when an existing file was parsed.
+/// Returns false with an error message if the file exists but cannot be parsed.
+bool load(const QString &configDir, AppConfigData *out, QString *error,
+          bool *firstRun);
+
+/// Atomically writes config.json.
+bool save(const QString &configDir, const AppConfigData &data, QString *error);
+
+/// Clamps values, generates missing identifiers and drops invalid entries.
+void normalize(AppConfigData *data);
+
+QJsonObject toJson(const AppConfigData &data);
+AppConfigData fromJson(const QJsonObject &object, QStringList *warnings = nullptr);
+
+QString newId();
+QStringList profileGroupNames(const QVector<SshProfile> &profiles);
+QString expandHome(const QString &path);
+QString cursorStyleToString(CursorStyle style);
+CursorStyle cursorStyleFromString(const QString &value);
+QString normalizedSshBackend(const QString &value);
+QString normalizedAuthMethod(const QString &value);
+
+} // namespace ConfigStore
+} // namespace zerminal

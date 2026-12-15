@@ -1,0 +1,120 @@
+#pragma once
+
+#include "core/Models.h"
+#include "core/SshPrompt.h"
+#include "ui/ZDialog.h"
+
+class QCheckBox;
+class QLabel;
+class QLineEdit;
+
+namespace Ui {
+class ProfileEditorForm;
+class JumpHostEditorForm;
+}
+
+namespace zerminal {
+
+class CredentialVault;
+
+/// Editor for an SSH host profile (name, host, identity, backend, jump chain).
+class ProfileEditorDialog : public ZDialog {
+    Q_OBJECT
+
+public:
+    ProfileEditorDialog(const SshProfile &profile, const QVector<JumpHost> &jumpHosts,
+                        const QStringList &existingGroups, QWidget *parent = nullptr);
+    ~ProfileEditorDialog() override;
+    SshProfile profile() const { return result_; }
+
+private:
+    void updateBackendUi();
+    void updateJumpButtons();
+    void moveJump(int delta);
+    void browseIdentity();
+    void submit();
+    void setError(const QString &message);
+
+    SshProfile result_;
+    QVector<JumpHost> jumpHosts_;
+    QWidget *formWidget_ = nullptr;
+    Ui::ProfileEditorForm *ui_ = nullptr;
+};
+
+/// Editor for a reusable jump host entry.
+class JumpHostEditorDialog : public ZDialog {
+    Q_OBJECT
+
+public:
+    JumpHostEditorDialog(const JumpHost &jumpHost, QWidget *parent = nullptr);
+    ~JumpHostEditorDialog() override;
+    JumpHost jumpHost() const { return result_; }
+
+private:
+    void browseIdentity();
+    void submit();
+    void setError(const QString &message);
+
+    JumpHost result_;
+    QWidget *formWidget_ = nullptr;
+    Ui::JumpHostEditorForm *ui_ = nullptr;
+};
+
+/// Password / passphrase / keyboard-interactive prompt for the built-in SSH
+/// backend. The caller handles vault lookup and optional persistence.
+class SecretPromptDialog : public ZDialog {
+    Q_OBJECT
+
+public:
+    SecretPromptDialog(const SshPromptRequest &request, QWidget *parent = nullptr);
+    SshPromptResponse response() const { return response_; }
+
+private:
+    void submit();
+    void setError(const QString &message);
+
+    SshPromptRequest request_;
+    SshPromptResponse response_;
+    QLineEdit *secret_ = nullptr;
+    QCheckBox *remember_ = nullptr;
+    QLabel *error_ = nullptr;
+};
+
+/// Confirmation dialog for an unknown SSH host key (trust-on-first-use).
+class HostKeyPromptDialog : public ZDialog {
+    Q_OBJECT
+
+public:
+    HostKeyPromptDialog(const SshPromptRequest &request, QWidget *parent = nullptr);
+    SshPromptResponse response() const { return response_; }
+
+private:
+    SshPromptResponse response_;
+};
+
+/// Master-password dialog that performs the vault operation itself and shows
+/// errors inline, so wrong master passwords can be retried directly.
+class VaultPasswordDialog : public ZDialog {
+    Q_OBJECT
+
+public:
+    enum class Mode {
+        Create,
+        Unlock,
+        Change,
+    };
+
+    VaultPasswordDialog(Mode mode, CredentialVault *vault, QWidget *parent = nullptr);
+
+private:
+    void submit();
+    void setError(const QString &message);
+
+    Mode mode_;
+    CredentialVault *vault_ = nullptr;
+    QLineEdit *password_ = nullptr;
+    QLineEdit *confirm_ = nullptr;
+    QLabel *error_ = nullptr;
+};
+
+} // namespace zerminal

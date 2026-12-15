@@ -1,0 +1,777 @@
+#include "ui/TabPage.h"
+
+#include "ui/Theme.h"
+
+#include <QCoreApplication>
+#include <QList>
+#include <QPainter>
+#include <QResizeEvent>
+#include <QShowEvent>
+#include <QSplitter>
+#include <QTimer>
+#include <QVBoxLayout>
+
+#include <cmath>
+#include <limits>
+
+namespace zerminal {
+
+namespace {
+
+class PaneSplitter : public QSplitter {
+public:
+    explicit PaneSplitter(Qt::Orientation orientation, QWidget *parent = nullptr)
+        : QSplitter(orientation, parent)
+    {
+        setHandleWidth(4);
+        setChildrenCollapsible(false);
+        setOpaqueResize(true);
+        setStyleSheet(QStringLiteral(
+            "QSplitter { background: transparent; }"
+            "QSplitter::handle { background: transparent; }"));
+    }
+
+    void setInitialSizes(const QVector<int> &sizes)
+    {
+        pendingSizes_ = sizes;
+        pendingApplied_ = false;
+    }
+
+    QVector<int> preferredSizes() const
+    {
+        if (!pendingSizes_.isEmpty() && !pendingApplied_)
+            return pendingSizes_;
+        QVector<int> result;
+        for (int size : sizes())
+            result.append(size);
+        return result;
+    }
+
+protected:
+    void showEvent(QShowEvent *event) override
+    {
+        QSplitter::showEvent(event);
+        schedulePending();
+    }
+
+    void resizeEvent(QResizeEvent *event) override
+    {
+        QSplitter::resizeEvent(event);
+        schedulePending();
+    }
+
+private:
+    void schedulePending()
+    {
+        if (pendingSizes_.isEmpty() || pendingApplied_ || !isVisible()
+            || pendingSizes_.size() != count()) {
+            return;
+        }
+        QTimer::singleShot(0, this, [this]() {
+            if (pendingApplied_ || !isVisible() || pendingSizes_.size() != count()
+                || width() <= 0 || height() <= 0) {
+                return;
+            }
+            QList<int> sizes;
+            for (int size : pendingSizes_)
+                sizes.append(size);
+            pendingApplied_ = true;
+            setSizes(sizes);
+        });
+    }
+
+    QVector<int> pendingSizes_;
+    bool pendingApplied_ = false;
+};
+
+} // namespace
+
+class PaneDropOverlay : public QWidget {
+public:
+    explicit PaneDropOverlay(QWidget *parent = nullptr)
+        : QWidget(parent)
+    {
+        setAttribute(Qt::WA_TransparentForMouseEvents, true);
+        setAttribute(Qt::WA_NoSystemBackground, true);
+        setAttribute(Qt::WA_TranslucentBackground, true);
+        setFocusPolicy(Qt::NoFocus);
+        hide();
+    }
+
+    void setTargetRects(const QVector<QRect> &rects)
+    {
+        targetRects_ = rects;
+        update();
+    }
+
+    void setActiveZone(const QRect &zone)
+    {
+        activeZone_ = zone;
+        update();
+    }
+
+protected:
+    void paintEvent(QPaintEvent *) override
+    {
+        const Theme &t = theme();
+        QPainter painter(this);
+        painter.setRenderHint(QPainter::Antialiasing, true);
+
+        QColor outline = t.accent;
+        outline.setAlpha(130);
+        painter.setPen(QPen(outline, 1.25));
+        painter.setBrush(Qt::NoBrush);
+        for (const QRect &rect : targetRects_) {
+            painter.drawRoundedRect(QRectF(rect).adjusted(1.0, 1.0, -1.0, -1.0), 6.0, 6.0);
+        }
+
+        if (!activeZone_.isEmpty()) {
+            QColor fill = t.accent;
+            fill.setAlpha(55);
+            QColor border = t.accent;
+            border.setAlpha(235);
+            painter.setPen(QPen(border, 2.0));
+            painter.setBrush(fill);
+            painter.drawRoundedRect(QRectF(activeZone_).adjusted(1.0, 1.0, -1.0, -1.0),
+                                    4.0, 4.0);
+        }
+    }
+
+private:
+    QVector<QRect> targetRects_;
+    QRect activeZone_;
+};
+
+TabPage::TabPage(Pane *firstPane, QWidget *parent)
+    : QWidget(parent)
+{
+    setAutoFillBackground(false);
+    layout_ = new QVBoxLayout(this);
+    layout_->setContentsMargins(0, 0, 0, 0);
+    layout_->setSpacing(0);
+    initialize(firstPane);
+    connect(&ThemeManager::instance(), &ThemeManager::themeChanged, this,
+            [this]() { update(); });
+}
+
+TabPage::TabPage(const SessionNodeState &layout, const QVector<Pane *> &orderedPanes,
+                 QWidget *parent)
+    : QWidget(parent)
+{
+    setAutoFillBackground(false);
+    layout_ = new QVBoxLayout(this);
+    layout_->setContentsMargins(0, 0, 0, 0);
+    layout_->setSpacing(0);
+    int index = 0;
+    QWidget *root = buildTree(layout, orderedPanes, &index);
+    if (!root && !orderedPanes.isEmpty())
+        root = orderedPanes.first();
+    if (root) {
+        rootWidget_ = root;
+        rootWidget_->setParent(this);
+        layout_->addWidget(rootWidget_);
+        Pane *first = firstPaneOf(rootWidget_);
+        if (first) {
+            activePane_ = first;
+            first->setActive(true);
+        }
+    }
+    connect(&ThemeManager::instance(), &ThemeManager::themeChanged, this,
+            [this]() { update(); });
+}
+
+TabPage::~TabPage() = default;
+
+void TabPage::initialize(Pane *firstPane)
+{
+    if (!firstPane)
+        return;
+    rootWidget_ = firstPane;
+    layout_->addWidget(firstPane);
+    attachPane(firstPane);
+    activePane_ = firstPane;
+    firstPane->setActive(true);
+}
+
+void TabPage::attachPane(Pane *pane)
+{
+    if (!pane || panes_.contains(pane))
+        return;
+    panes_.append(pane);
+    connect(pane, &Pane::activated, this, &TabPage::onPaneActivated);
+    connect(pane, &Pane::closeRequested, this, &TabPage::closePane);
+    connect(pane, &Pane::splitRequested, this, &TabPage::splitRequested);
+    connect(pane, &Pane::reconnectRequested, this, &TabPage::reconnectRequested);
+    connect(pane, &Pane::paneDragStarted, this,
+            [this](Pane *source, const QPoint &globalPos) {
+                beginPaneDrag(source, globalPos);
+            });
+    connect(pane, &Pane::paneDragMoved, this,
+            [this](Pane *, const QPoint &globalPos) { updatePaneDrag(globalPos); });
+    connect(pane, &Pane::paneDragFinished, this,
+            [this](Pane *, const QPoint &globalPos) { endPaneDrag(globalPos); });
+    connect(pane, &Pane::titleChanged, this, [this](Pane *changed) {
+        if (changed == activePane_)
+            emit titleChanged(this);
+    });
+    connect(pane, &Pane::stateChanged, this, [this](Pane *changed) {
+        if (changed == activePane_)
+            emit stateChanged(this);
+    });
+    updatePaneFrames();
+}
+
+void TabPage::updatePaneFrames()
+{
+    const bool split = panes_.size() > 1;
+    for (Pane *pane : panes_) {
+        pane->setFramed(split);
+        pane->setDragHandleVisible(split);
+    }
+}
+
+void TabPage::configureSplitter(QSplitter *splitter)
+{
+    if (!splitter)
+        return;
+    splitter->setHandleWidth(4);
+    splitter->setChildrenCollapsible(false);
+    splitter->setOpaqueResize(true);
+}
+
+QWidget *TabPage::buildTree(const SessionNodeState &node, const QVector<Pane *> &orderedPanes,
+                            int *index)
+{
+    if (!node.isSplit) {
+        if (!index || *index < 0 || *index >= orderedPanes.size())
+            return nullptr;
+        Pane *pane = orderedPanes.at((*index)++);
+        attachPane(pane);
+        return pane;
+    }
+    auto *splitter = new PaneSplitter(node.orientation, this);
+    QVector<int> sizes;
+    for (int i = 0; i < node.children.size(); ++i) {
+        QWidget *child = buildTree(node.children.at(i), orderedPanes, index);
+        if (!child)
+            continue;
+        splitter->addWidget(child);
+        if (node.sizes.size() == node.children.size() && node.sizes.at(i) > 0)
+            sizes.append(node.sizes.at(i));
+    }
+    if (splitter->count() == 0) {
+        splitter->deleteLater();
+        return nullptr;
+    }
+    if (splitter->count() == 1) {
+        QWidget *only = splitter->widget(0);
+        only->setParent(nullptr);
+        splitter->deleteLater();
+        return only;
+    }
+    if (sizes.size() == splitter->count())
+        splitter->setInitialSizes(sizes);
+    return splitter;
+}
+
+void TabPage::paintEvent(QPaintEvent *)
+{
+    QPainter painter(this);
+    painter.fillRect(rect(), theme().windowBg);
+}
+
+QString TabPage::tabTitle() const
+{
+    return activePane_ ? activePane_->tabTitle() : QStringLiteral("终端");
+}
+
+TabInfo TabPage::tabInfo() const
+{
+    TabInfo info;
+    if (!activePane_)
+        return info;
+    info.title = activePane_->tabTitle();
+    info.kind = activePane_->tabKind();
+    info.status = activePane_->tabStatus();
+    return info;
+}
+
+void TabPage::insertPane(Pane *target, Pane *newPane, Qt::Orientation orientation)
+{
+    insertPaneRelative(target, newPane, orientation, true);
+}
+
+void TabPage::insertPaneRelative(Pane *target, Pane *newPane, Qt::Orientation orientation,
+                                 bool after)
+{
+    if (!target || !newPane || target == newPane)
+        return;
+    if (!panes_.contains(target))
+        return;
+
+    QSplitter *parentSplitter = qobject_cast<QSplitter *>(target->parentWidget());
+    const QSize targetSize = target->size();
+    if (parentSplitter && parentSplitter->orientation() == orientation) {
+        const int index = parentSplitter->indexOf(target);
+        if (index >= 0) {
+            const QList<int> oldSizes = parentSplitter->sizes();
+            parentSplitter->insertWidget(index + (after ? 1 : 0), newPane);
+            if (index < oldSizes.size()) {
+                const int total = oldSizes.at(index);
+                const int first = total - total / 2;
+                QList<int> sizes = oldSizes;
+                sizes[index] = first;
+                sizes.insert(index + 1, total - first);
+                parentSplitter->setSizes(sizes);
+            }
+            attachPane(newPane);
+            newPane->show();
+            setActivePane(newPane);
+            if (isVisible())
+                newPane->focusTerminal();
+            return;
+        }
+    }
+
+    auto *wrapper = new PaneSplitter(orientation, this);
+    if (parentSplitter) {
+        const int index = parentSplitter->indexOf(target);
+        const QList<int> oldSizes = parentSplitter->sizes();
+        if (after) {
+            wrapper->addWidget(target);
+            wrapper->addWidget(newPane);
+        } else {
+            wrapper->addWidget(newPane);
+            wrapper->addWidget(target);
+        }
+        parentSplitter->insertWidget(index, wrapper);
+        if (parentSplitter->count() == oldSizes.size())
+            parentSplitter->setSizes(oldSizes);
+    } else {
+        layout_->removeWidget(target);
+        if (after) {
+            wrapper->addWidget(target);
+            wrapper->addWidget(newPane);
+        } else {
+            wrapper->addWidget(newPane);
+            wrapper->addWidget(target);
+        }
+        layout_->addWidget(wrapper);
+        rootWidget_ = wrapper;
+    }
+    wrapper->show();
+    target->show();
+    newPane->show();
+
+    int total = orientation == Qt::Horizontal ? targetSize.width() : targetSize.height();
+    if (total <= 0)
+        total = orientation == Qt::Horizontal ? qMax(1, width() - 16) : qMax(1, height() - 16);
+    const int first = total / 2;
+    wrapper->setSizes(QList<int>{first, total - first});
+
+    attachPane(newPane);
+    setActivePane(newPane);
+    if (isVisible())
+        newPane->focusTerminal();
+}
+
+void TabPage::detachPaneFromTree(Pane *pane)
+{
+    QSplitter *parent = qobject_cast<QSplitter *>(pane->parentWidget());
+    if (!parent)
+        return;
+
+    // Keep the widget inside this tab during the move instead of making it a
+    // temporary top-level window: the terminal grid must not be resized to the
+    // pane's minimum size while it is detached.
+    pane->hide();
+    pane->setParent(this);
+    if (parent->count() != 1)
+        return;
+
+    QWidget *remaining = parent->widget(0);
+    if (!remaining)
+        return;
+    QWidget *grandWidget = parent->parentWidget();
+    if (QSplitter *grand = qobject_cast<QSplitter *>(grandWidget)) {
+        const int index = grand->indexOf(parent);
+        const QList<int> sizes = grand->sizes();
+        parent->hide();
+        parent->setParent(nullptr);
+        parent->deleteLater();
+        grand->insertWidget(index, remaining);
+        remaining->show();
+        if (sizes.size() == grand->count())
+            grand->setSizes(sizes);
+    } else if (grandWidget == this) {
+        parent->hide();
+        layout_->removeWidget(parent);
+        parent->setParent(nullptr);
+        parent->deleteLater();
+        remaining->setParent(this);
+        layout_->addWidget(remaining);
+        rootWidget_ = remaining;
+        remaining->show();
+    }
+}
+
+void TabPage::movePaneRelative(Pane *source, Pane *target, Qt::Orientation orientation,
+                               bool after)
+{
+    if (!source || !target || source == target)
+        return;
+    if (!panes_.contains(source) || !panes_.contains(target))
+        return;
+    if (!qobject_cast<QSplitter *>(source->parentWidget()))
+        return;
+
+    // Moving a pane temporarily changes child geometries as splitters are
+    // collapsed and rebuilt. Freeze terminal grids so a transient narrow
+    // width cannot rewrite scrollback lines.
+    QVector<TerminalView *> views;
+    for (Pane *pane : panes_) {
+        if (pane && pane->view()) {
+            views.append(pane->view());
+            pane->view()->setLayoutFrozen(true);
+        }
+    }
+
+    detachPaneFromTree(source);
+    insertPaneRelative(target, source, orientation, after);
+    QCoreApplication::sendPostedEvents(nullptr, QEvent::LayoutRequest);
+
+    for (TerminalView *view : views)
+        view->setLayoutFrozen(false);
+
+    updatePaneFrames();
+    emit stateChanged(this);
+}
+
+void TabPage::buildDropZones(Pane *source)
+{
+    dropZones_.clear();
+    for (Pane *pane : panes_) {
+        if (!pane || pane == source || !pane->isVisible())
+            continue;
+        const QRect rect(pane->mapTo(this, QPoint(0, 0)), pane->size());
+        if (rect.width() < 2 || rect.height() < 2)
+            continue;
+        // Generous edge bands so dropping in one of the four directions does
+        // not require aiming at the exact pane border.
+        const int band = qBound(40, qMin(rect.width(), rect.height()) * 2 / 5, 72);
+        dropZones_.append(DropZone{pane, Qt::Horizontal, false, rect,
+                                   QRect(rect.left(), rect.top(), band, rect.height())});
+        dropZones_.append(DropZone{pane, Qt::Horizontal, true, rect,
+                                   QRect(rect.left() + rect.width() - band, rect.top(),
+                                         band, rect.height())});
+        dropZones_.append(DropZone{pane, Qt::Vertical, false, rect,
+                                   QRect(rect.left(), rect.top(), rect.width(), band)});
+        dropZones_.append(DropZone{pane, Qt::Vertical, true, rect,
+                                   QRect(rect.left(), rect.top() + rect.height() - band,
+                                         rect.width(), band)});
+    }
+}
+
+int TabPage::dropZoneIndexAt(const QPoint &globalPos) const
+{
+    const QPoint pos = mapFromGlobal(globalPos);
+    int best = -1;
+    int bestDistance = std::numeric_limits<int>::max();
+    for (int i = 0; i < dropZones_.size(); ++i) {
+        const DropZone &zone = dropZones_.at(i);
+        if (!zone.zoneRect.contains(pos))
+            continue;
+        int distance;
+        if (zone.orientation == Qt::Horizontal) {
+            distance = zone.after ? zone.paneRect.right() - pos.x()
+                                  : pos.x() - zone.paneRect.left();
+        } else {
+            distance = zone.after ? zone.paneRect.bottom() - pos.y()
+                                  : pos.y() - zone.paneRect.top();
+        }
+        if (distance < bestDistance) {
+            bestDistance = distance;
+            best = i;
+        }
+    }
+    return best;
+}
+
+void TabPage::beginPaneDrag(Pane *source, const QPoint &globalPos)
+{
+    if (dragSource_ || !source || !panes_.contains(source))
+        return;
+    dragSource_ = source;
+    activeDropZone_ = -1;
+    buildDropZones(source);
+
+    QVector<QRect> targetRects;
+    QVector<Pane *> seen;
+    for (const DropZone &zone : dropZones_) {
+        if (!zone.target || seen.contains(zone.target))
+            continue;
+        seen.append(zone.target);
+        targetRects.append(zone.paneRect);
+    }
+
+    if (!dropOverlay_)
+        dropOverlay_ = new PaneDropOverlay(this);
+    dropOverlay_->setGeometry(rect());
+    dropOverlay_->setTargetRects(targetRects);
+    dropOverlay_->setActiveZone(QRect());
+    dropOverlay_->show();
+    dropOverlay_->raise();
+    updatePaneDrag(globalPos);
+}
+
+void TabPage::updatePaneDrag(const QPoint &globalPos)
+{
+    if (!dragSource_ || !dropOverlay_)
+        return;
+    const int index = dropZoneIndexAt(globalPos);
+    if (index == activeDropZone_)
+        return;
+    activeDropZone_ = index;
+    dropOverlay_->setActiveZone(index >= 0 ? dropZones_.at(index).zoneRect : QRect());
+}
+
+void TabPage::endPaneDrag(const QPoint &globalPos)
+{
+    if (!dragSource_) {
+        if (dropOverlay_)
+            dropOverlay_->hide();
+        return;
+    }
+    updatePaneDrag(globalPos);
+    const int active = activeDropZone_;
+    Pane *source = dragSource_;
+    DropZone zone;
+    if (active >= 0)
+        zone = dropZones_.at(active);
+
+    dragSource_ = nullptr;
+    activeDropZone_ = -1;
+    dropZones_.clear();
+    if (dropOverlay_) {
+        dropOverlay_->hide();
+        dropOverlay_->setActiveZone(QRect());
+        dropOverlay_->setTargetRects({});
+    }
+
+    if (active >= 0 && zone.target && zone.target != source)
+        movePaneRelative(source, zone.target, zone.orientation, zone.after);
+}
+
+Pane *TabPage::nearestPane(Pane *target) const
+{
+    if (!target || panes_.size() <= 1)
+        return nullptr;
+    const QPoint center = target->mapTo(this, target->rect().center());
+    Pane *best = nullptr;
+    qreal bestDistance = std::numeric_limits<qreal>::max();
+    for (Pane *pane : panes_) {
+        if (pane == target)
+            continue;
+        const QPoint other = pane->mapTo(this, pane->rect().center());
+        const QPointF delta = QPointF(other - center);
+        const qreal distance = delta.x() * delta.x() + delta.y() * delta.y();
+        if (distance < bestDistance) {
+            bestDistance = distance;
+            best = pane;
+        }
+    }
+    return best;
+}
+
+void TabPage::closePane(Pane *pane)
+{
+    if (!pane || !panes_.contains(pane))
+        return;
+    if (panes_.size() == 1) {
+        emit closeRequested(this);
+        return;
+    }
+    const bool wasActive = (pane == activePane_);
+    Pane *next = wasActive ? nearestPane(pane) : activePane_;
+    disconnect(pane, nullptr, this, nullptr);
+    panes_.removeOne(pane);
+    updatePaneFrames();
+    if (wasActive)
+        activePane_ = nullptr;
+    pane->hide();
+    pane->deleteLater();
+    if (wasActive) {
+        activePane_ = next;
+        if (next) {
+            next->setActive(true);
+            if (isVisible())
+                next->focusTerminal();
+        }
+        emit titleChanged(this);
+    }
+    emit stateChanged(this);
+}
+
+void TabPage::setActivePane(Pane *pane)
+{
+    if (!pane || !panes_.contains(pane))
+        return;
+    if (activePane_ == pane) {
+        pane->setActive(true);
+        return;
+    }
+    if (activePane_)
+        activePane_->setActive(false);
+    activePane_ = pane;
+    pane->setActive(true);
+    emit titleChanged(this);
+    emit stateChanged(this);
+}
+
+void TabPage::onPaneActivated(Pane *pane)
+{
+    if (pane && panes_.contains(pane))
+        setActivePane(pane);
+}
+
+void TabPage::focusActivePane()
+{
+    if (activePane_)
+        activePane_->focusTerminal();
+}
+
+void TabPage::focusPaneInDirection(Qt::ArrowType direction)
+{
+    if (!activePane_ || panes_.size() < 2)
+        return;
+    const QPoint center = activePane_->mapTo(this, activePane_->rect().center());
+    Pane *best = nullptr;
+    qreal bestScore = std::numeric_limits<qreal>::max();
+    for (Pane *pane : panes_) {
+        if (pane == activePane_)
+            continue;
+        const QPoint other = pane->mapTo(this, pane->rect().center());
+        const qreal dx = other.x() - center.x();
+        const qreal dy = other.y() - center.y();
+        qreal primary = 0;
+        qreal secondary = 0;
+        switch (direction) {
+        case Qt::LeftArrow:
+            if (dx >= 0)
+                continue;
+            primary = -dx;
+            secondary = qAbs(dy);
+            break;
+        case Qt::RightArrow:
+            if (dx <= 0)
+                continue;
+            primary = dx;
+            secondary = qAbs(dy);
+            break;
+        case Qt::UpArrow:
+            if (dy >= 0)
+                continue;
+            primary = -dy;
+            secondary = qAbs(dx);
+            break;
+        case Qt::DownArrow:
+            if (dy <= 0)
+                continue;
+            primary = dy;
+            secondary = qAbs(dx);
+            break;
+        default:
+            continue;
+        }
+        const qreal score = primary + secondary * 0.6;
+        if (score < bestScore) {
+            bestScore = score;
+            best = pane;
+        }
+    }
+    if (best) {
+        setActivePane(best);
+        best->focusTerminal();
+    }
+}
+
+void TabPage::applySettings(const AppearanceSettings &appearance,
+                            const TerminalSettings &terminal)
+{
+    for (Pane *pane : panes_)
+        pane->applySettings(appearance, terminal);
+}
+
+Pane *TabPage::firstPaneOf(QWidget *widget)
+{
+    if (Pane *pane = qobject_cast<Pane *>(widget))
+        return pane;
+    if (QSplitter *splitter = qobject_cast<QSplitter *>(widget)) {
+        for (int i = 0; i < splitter->count(); ++i) {
+            if (Pane *pane = firstPaneOf(splitter->widget(i)))
+                return pane;
+        }
+    }
+    return nullptr;
+}
+
+bool TabPage::serializeWidget(QWidget *widget, SessionNodeState *out) const
+{
+    if (!widget || !out)
+        return false;
+    if (Pane *pane = qobject_cast<Pane *>(widget)) {
+        if (!panes_.contains(pane))
+            return false;
+        SessionNodeState node;
+        node.isSplit = false;
+        node.request = pane->request();
+        *out = node;
+        return true;
+    }
+    if (QSplitter *splitter = qobject_cast<QSplitter *>(widget)) {
+        QVector<SessionNodeState> children;
+        QVector<int> sizes;
+        QVector<int> preferred;
+        if (auto *paneSplitter = dynamic_cast<PaneSplitter *>(splitter))
+            preferred = paneSplitter->preferredSizes();
+        else {
+            for (int size : splitter->sizes())
+                preferred.append(size);
+        }
+        for (int i = 0; i < splitter->count(); ++i) {
+            SessionNodeState child;
+            if (!serializeWidget(splitter->widget(i), &child))
+                continue;
+            children.append(child);
+            if (i < preferred.size() && preferred.at(i) > 0)
+                sizes.append(preferred.at(i));
+        }
+        if (children.isEmpty())
+            return false;
+        if (children.size() == 1) {
+            *out = children.first();
+            return true;
+        }
+        SessionNodeState node;
+        node.isSplit = true;
+        node.orientation = splitter->orientation();
+        node.children = children;
+        if (sizes.size() == children.size())
+            node.sizes = sizes;
+        *out = node;
+        return true;
+    }
+    return false;
+}
+
+SessionNodeState TabPage::layoutState() const
+{
+    SessionNodeState node;
+    if (!serializeWidget(rootWidget_, &node)) {
+        node = SessionNodeState();
+        node.request = SessionRequest::local();
+    }
+    return node;
+}
+
+} // namespace zerminal

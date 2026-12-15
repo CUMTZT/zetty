@@ -1,0 +1,19 @@
+# Build output
+/build/
+/build-*/
+/cmake-build-*/
+
+# Locally extracted Qt development kit (created by scripts/bootstrap-qt5-dev.sh)
+/.deps/
+
+# Local runtime data
+/.runtime/
+*.log
+
+# Editors
+.vscode/
+.idea/
+*.user
+*.swp
+*~
+

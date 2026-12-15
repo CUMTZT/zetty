@@ -1,0 +1,108 @@
+#pragma once
+
+#include "core/CredentialVault.h"
+#include "core/Models.h"
+#include "core/SshPrompt.h"
+#include "ui/Pane.h"
+#include "ui/TabPage.h"
+
+#include <QPair>
+#include <QPointer>
+#include <QVector>
+#include <QWidget>
+
+class QCloseEvent;
+class QEvent;
+class QStackedWidget;
+class QTimer;
+
+namespace zerminal {
+
+class FramedWindow;
+class TitleBar;
+class ZTabBar;
+
+/// Top-level zerminal window: frameless chrome, tabs, split panes,
+/// session restore, prompts, settings and persistence orchestration.
+class MainWindow : public QWidget {
+    Q_OBJECT
+
+public:
+    MainWindow(const QString &configDir, const AppConfigData &config,
+               const QString &startupProfile, bool restoreAllowed, QWidget *parent = nullptr);
+    ~MainWindow() override;
+
+    void showWindow();
+
+protected:
+    void closeEvent(QCloseEvent *event) override;
+    void changeEvent(QEvent *event) override;
+
+private:
+    void buildUi();
+    void buildShortcuts();
+    void performStartup();
+    void restoreSavedSession();
+    void startNextPendingBuiltin();
+
+    TabPage *currentTab() const;
+    Pane *createBlankPane(const SessionRequest &request);
+    bool openNewTab(const SessionRequest &request, QString *errorOut = nullptr);
+    void addTabPage(TabPage *page, bool select);
+    void connectTab(TabPage *page);
+    void setCurrentTab(int index);
+    void closeTab(int index);
+    int indexOfTab(TabPage *page) const;
+    void refreshTabBar();
+    void refreshTab(TabPage *page);
+    void updateWindowTitle();
+
+    void newLocalTab();
+    void openProfileTab(const QString &profileId);
+    void closeCurrentPane();
+    void splitCurrentPane(Qt::Orientation orientation);
+    void onSplitRequested(TabPage *tab, Pane *source, Qt::Orientation orientation,
+                          SessionRequest request);
+    void onReconnectRequested(Pane *pane);
+    void openSftpPanel(Pane *pane);
+    void focusPaneDirection(Qt::ArrowType direction);
+    void nextTab(int delta);
+    void zoomFont(int delta);
+    void resetFontSize();
+    void toggleMaximize();
+    void showSettings(const QString &page);
+    void showProfilesMenu();
+
+    void applySettingsData(const AppConfigData &data);
+    LaunchSpec fallbackLaunchSpec(const SessionRequest &request, const QString &reason) const;
+    void collectLeafRequests(const SessionNodeState &node, QVector<SessionRequest> *out) const;
+
+    void createProfile();
+
+    SshPromptResponse handleSshPrompt(const SshPromptRequest &request);
+    bool saveVaultSecret(const QString &key, const QString &secret);
+
+    void applyInitialGeometry();
+    void refreshSavedSession();
+    void scheduleSave();
+    void saveNow(bool showErrors);
+    void showError(const QString &title, const QString &message);
+
+    QString configDir_;
+    AppConfigData data_;
+    CredentialVault vault_;
+    QString startupProfile_;
+    bool restoreAllowed_ = true;
+    bool closing_ = false;
+
+    FramedWindow *frame_ = nullptr;
+    TitleBar *titleBar_ = nullptr;
+    QStackedWidget *stack_ = nullptr;
+    QVector<TabPage *> tabs_;
+    int currentTab_ = -1;
+    QTimer *saveTimer_ = nullptr;
+    QVector<QPair<QPointer<Pane>, LaunchSpec>> pendingBuiltinStarts_;
+    bool startingBuiltin_ = false;
+};
+
+} // namespace zerminal

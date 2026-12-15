@@ -1,0 +1,147 @@
+#include "Version.h"
+#include "core/ConfigStore.h"
+#include "ui/MainWindow.h"
+
+#include <QApplication>
+#include <QCommandLineOption>
+#include <QCommandLineParser>
+#include <QDateTime>
+#include <QDir>
+#include <QFile>
+#include <QFont>
+#include <QFontDatabase>
+#include <QIcon>
+#include <QLibraryInfo>
+#include <QMessageBox>
+#include <QStyleFactory>
+#include <QTranslator>
+
+using namespace zerminal;
+
+namespace {
+
+void loadBundledFonts()
+{
+    const QStringList fonts = {
+        QStringLiteral(":/fonts/JetBrainsMono-Regular.ttf"),
+        QStringLiteral(":/fonts/JetBrainsMono-Bold.ttf"),
+        QStringLiteral(":/fonts/JetBrainsMono-Italic.ttf"),
+        QStringLiteral(":/fonts/JetBrainsMono-BoldItalic.ttf"),
+    };
+    for (const QString &font : fonts) {
+        if (QFontDatabase::addApplicationFont(font) < 0)
+            qWarning("zerminal: failed to load bundled font %s", qPrintable(font));
+    }
+}
+
+QString pickUiFontFamily()
+{
+    QFontDatabase database;
+    const QStringList families = database.families();
+    const QStringList candidates = {
+        QStringLiteral("Noto Sans CJK SC"),
+        QStringLiteral("Noto Sans SC"),
+        QStringLiteral("Source Han Sans SC"),
+        QStringLiteral("WenQuanYi Micro Hei"),
+        QStringLiteral("DejaVu Sans"),
+    };
+    for (const QString &candidate : candidates) {
+        if (families.contains(candidate))
+            return candidate;
+    }
+    return QString();
+}
+
+QString backupCorruptConfig(const QString &configPath)
+{
+    if (!QFile::exists(configPath))
+        return QString();
+    const QString backupPath =
+        configPath + QStringLiteral(".corrupt-")
+        + QDateTime::currentDateTime().toString(QStringLiteral("yyyyMMdd-HHmmss"));
+    if (QFile::rename(configPath, backupPath))
+        return backupPath;
+    return QString();
+}
+
+} // namespace
+
+int main(int argc, char **argv)
+{
+    QApplication::setAttribute(Qt::AA_EnableHighDpiScaling);
+    QApplication::setAttribute(Qt::AA_UseHighDpiPixmaps);
+    QApplication app(argc, argv);
+
+    QCoreApplication::setApplicationName(QStringLiteral("zerminal"));
+    QCoreApplication::setOrganizationName(QStringLiteral("zerminal"));
+    QCoreApplication::setApplicationVersion(QStringLiteral(ZERMINAL_VERSION_STRING));
+    QApplication::setApplicationDisplayName(QStringLiteral("zerminal"));
+    QGuiApplication::setDesktopFileName(QStringLiteral("zerminal"));
+    QApplication::setWindowIcon(QIcon(QStringLiteral(":/icons/zerminal.png")));
+    QApplication::setStyle(QStyleFactory::create(QStringLiteral("Fusion")));
+
+    // Standard dialogs (the Qt file browser, message boxes, etc.) are part of
+    // the user-visible UI as well; use the Chinese Qt catalog when the system
+    // provides it. The zerminal-specific strings are already Chinese.
+    QTranslator qtTranslator;
+    if (qtTranslator.load(QStringLiteral("qt_zh_CN"),
+                          QLibraryInfo::location(QLibraryInfo::TranslationsPath)))
+        app.installTranslator(&qtTranslator);
+
+    loadBundledFonts();
+    if (const QString family = pickUiFontFamily(); !family.isEmpty()) {
+        QFont uiFont(family);
+        uiFont.setPointSizeF(10.0);
+        QApplication::setFont(uiFont);
+    }
+
+    QCommandLineParser parser;
+    parser.setApplicationDescription(
+        QStringLiteral("zerminal — 基于 Qt5 的现代终端，支持 OpenSSH、内置 libssh2、跳板机与加密保险库。"));
+    parser.addHelpOption();
+    parser.addVersionOption();
+    const QCommandLineOption configDirOption(
+        QStringList{QStringLiteral("config-dir")},
+        QStringLiteral("使用指定的配置目录（覆盖 ZERMINAL_CONFIG_DIR 与默认路径）。"),
+        QStringLiteral("目录"));
+    const QCommandLineOption profileOption(
+        QStringList{QStringLiteral("profile")},
+        QStringLiteral("启动时打开指定的 SSH 主机（名称或 ID），不恢复上次布局。"),
+        QStringLiteral("主机名称或 ID"));
+    const QCommandLineOption noRestoreOption(
+        QStringList{QStringLiteral("no-restore")},
+        QStringLiteral("本次启动不恢复上次的标签页和分屏布局。"));
+    parser.addOption(configDirOption);
+    parser.addOption(profileOption);
+    parser.addOption(noRestoreOption);
+    parser.process(app);
+
+    QString configDir;
+    if (parser.isSet(configDirOption))
+        configDir = QDir(parser.value(configDirOption)).absolutePath();
+    else
+        configDir = ConfigStore::defaultConfigDir();
+
+    AppConfigData config;
+    QString loadError;
+    bool firstRun = false;
+    const bool loaded = ConfigStore::load(configDir, &config, &loadError, &firstRun);
+    if (!loaded) {
+        const QString configPath = ConfigStore::configFilePath(configDir);
+        const QString backupPath = backupCorruptConfig(configPath);
+        const QString backupText = backupPath.isEmpty()
+            ? QStringLiteral("无法备份原文件；本次使用默认配置，继续操作可能会覆盖原文件。")
+            : QStringLiteral("原文件已备份为：%1").arg(backupPath);
+        QMessageBox::warning(
+            nullptr, QStringLiteral("配置读取失败"),
+            QStringLiteral("%1\n\n%2\n本次使用默认配置启动。").arg(loadError, backupText));
+        config = AppConfigData();
+        ConfigStore::normalize(&config);
+    }
+    Q_UNUSED(firstRun);
+
+    zerminal::MainWindow window(configDir, config, parser.value(profileOption),
+                                !parser.isSet(noRestoreOption));
+    window.showWindow();
+    return QApplication::exec();
+}

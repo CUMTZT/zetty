@@ -1,0 +1,60 @@
+#pragma once
+
+#include "core/Models.h"
+
+#include <QByteArray>
+#include <QObject>
+#include <QTimer>
+
+class QSocketNotifier;
+
+namespace zerminal {
+
+/// Runs a local program (shell or ssh) inside a pseudo terminal.
+///
+/// Data is delivered asynchronously through dataReceived(); exit status is
+/// reported through finished(). The child is placed in its own session by
+/// forkpty(), so it receives SIGHUP when the pane is closed.
+class PtyProcess : public QObject {
+    Q_OBJECT
+
+public:
+    explicit PtyProcess(QObject *parent = nullptr);
+    ~PtyProcess() override;
+
+    bool start(const LaunchSpec &spec, int cols, int rows, QString *error = nullptr);
+    void write(const QByteArray &data);
+    void resize(int cols, int rows);
+    void stop();
+
+    bool isRunning() const { return running_; }
+    qint64 processId() const { return pid_; }
+
+signals:
+    void dataReceived(const QByteArray &data);
+    void finished(int exitCode, bool normalExit, const QString &message);
+
+private slots:
+    void onReadReady();
+    void onWriteReady();
+    void checkChild();
+
+private:
+    void flushWrites();
+    bool drainAvailable();
+    void closeMaster();
+    void finalize(int waitStatus);
+
+    int masterFd_ = -1;
+    qint64 pid_ = -1;
+    bool running_ = false;
+    bool stopping_ = false;
+    bool readEof_ = false;
+    QSocketNotifier *readNotifier_ = nullptr;
+    QSocketNotifier *writeNotifier_ = nullptr;
+    QTimer *childTimer_ = nullptr;
+    QByteArray writeBuffer_;
+};
+
+} // namespace zerminal
+

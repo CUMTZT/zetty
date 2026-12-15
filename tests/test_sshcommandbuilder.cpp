@@ -1,0 +1,292 @@
+#include "core/SshCommandBuilder.h"
+#include "core/ConfigStore.h"
+
+#include <QDir>
+#include <QFile>
+#include <QTemporaryDir>
+#include <QtTest>
+
+using namespace zerminal;
+
+class TestSshCommandBuilder : public QObject {
+    Q_OBJECT
+
+private slots:
+    void splitArguments();
+    void splitArgumentsErrors();
+    void plainCommand();
+    void plainCommandWithOptions();
+    void jumpChainGeneratesConfig();
+    void colonAndTildeIdentityAreQuoted();
+    void includeInheritedConfig();
+    void rejectsInvalidValues();
+    void sshCanParseGeneratedConfig();
+};
+
+void TestSshCommandBuilder::splitArguments()
+{
+    bool ok = false;
+    QString error;
+    QStringList args = SshCommandBuilder::splitArguments(
+        QStringLiteral("-A -o \"StrictHostKeyChecking accept-new\" 'two words' plain\\ arg \"\""),
+        &ok, &error);
+    QVERIFY2(ok, qPrintable(error));
+    QCOMPARE(args, QStringList({QStringLiteral("-A"), QStringLiteral("-o"),
+                                QStringLiteral("StrictHostKeyChecking accept-new"),
+                                QStringLiteral("two words"), QStringLiteral("plain arg"),
+                                QString()}));
+    QVERIFY(SshCommandBuilder::splitArguments(QStringLiteral("   "), &ok, &error).isEmpty());
+    QVERIFY(ok);
+}
+
+void TestSshCommandBuilder::splitArgumentsErrors()
+{
+    bool ok = true;
+    QString error;
+    QVERIFY(SshCommandBuilder::splitArguments(QStringLiteral("-o \"unterminated"), &ok, &error).isEmpty());
+    QVERIFY(!ok);
+    QVERIFY(!error.isEmpty());
+    QVERIFY(SshCommandBuilder::splitArguments(QStringLiteral("foo\\"), &ok, &error).isEmpty());
+    QVERIFY(!ok);
+}
+
+void TestSshCommandBuilder::plainCommand()
+{
+    SshProfile p;
+    p.name = QStringLiteral("prod");
+    p.host = QStringLiteral("example.com");
+    p.user = QStringLiteral("root");
+    SshSettings settings;
+    const SshBuildResult r = SshCommandBuilder::build(p, {}, settings, QStringLiteral("ssh"));
+    QVERIFY2(r.ok, qPrintable(r.error));
+    QVERIFY(!r.usesConfigFile);
+    QVERIFY(!r.hasJumpHosts);
+    QCOMPARE(r.args.last(), QStringLiteral("root@example.com"));
+    QVERIFY(!r.args.contains(QStringLiteral("-J")));
+    QVERIFY(!r.args.contains(QStringLiteral("-p")));
+    QVERIFY(r.args.contains(QStringLiteral("ConnectTimeout=10")));
+    QVERIFY(r.args.contains(QStringLiteral("ServerAliveInterval=30")));
+    QCOMPARE(r.target, QStringLiteral("root@example.com:22"));
+}
+
+void TestSshCommandBuilder::plainCommandWithOptions()
+{
+    SshProfile p;
+    p.host = QStringLiteral("10.0.0.8");
+    p.user = QStringLiteral("alice");
+    p.port = 2222;
+    p.identityFile = QStringLiteral("~/keys/prod key");
+    p.extraArgs = QStringLiteral("-A -o 'StrictHostKeyChecking accept-new'");
+    SshSettings settings;
+    settings.keepAlive = false;
+    const SshBuildResult r = SshCommandBuilder::build(p, {}, settings);
+    QVERIFY2(r.ok, qPrintable(r.error));
+    const int portIndex = r.args.indexOf(QStringLiteral("-p"));
+    QVERIFY(portIndex >= 0);
+    QCOMPARE(r.args.at(portIndex + 1), QStringLiteral("2222"));
+    QVERIFY(r.args.contains(QDir::homePath() + QStringLiteral("/keys/prod key")));
+    QVERIFY(r.args.contains(QStringLiteral("IdentitiesOnly=yes")));
+    QVERIFY(r.args.contains(QStringLiteral("-A")));
+    QVERIFY(r.args.contains(QStringLiteral("StrictHostKeyChecking accept-new")));
+    QVERIFY(!r.args.contains(QStringLiteral("ServerAliveInterval=30")));
+    QCOMPARE(r.args.last(), QStringLiteral("alice@10.0.0.8"));
+
+    // User omitted -> OpenSSH may pick it from ~/.ssh/config.
+    p.user.clear();
+    p.extraArgs.clear();
+    const SshBuildResult r2 = SshCommandBuilder::build(p, {}, settings);
+    QCOMPARE(r2.args.last(), QStringLiteral("10.0.0.8"));
+}
+
+void TestSshCommandBuilder::jumpChainGeneratesConfig()
+{
+    JumpHost j1;
+    j1.id = QStringLiteral("j1");
+    j1.name = QStringLiteral("edge");
+    j1.host = QStringLiteral("edge.example.com");
+    j1.user = QStringLiteral("ops");
+    j1.port = 2200;
+    j1.identityFile = QStringLiteral("/keys/edge");
+    JumpHost j2;
+    j2.id = QStringLiteral("j2");
+    j2.name = QStringLiteral("core");
+    j2.host = QStringLiteral("10.1.0.5");
+    j2.user = QStringLiteral("jump2");
+    j2.port = 22;
+
+    SshProfile p;
+    p.name = QStringLiteral("db");
+    p.host = QStringLiteral("db.internal");
+    p.user = QStringLiteral("postgres");
+    p.port = 5432;
+    p.identityFile = QStringLiteral("~/.ssh/id_ed25519");
+    p.jumpHostIds = QStringList{j1.id, j2.id};
+    p.extraArgs = QStringLiteral("-A");
+    SshSettings settings;
+
+    SshBuildOptions options;
+    options.inheritOpenSshConfig = false;
+    const SshBuildResult r = SshCommandBuilder::build(p, {j1, j2}, settings,
+                                                      QStringLiteral("ssh"), options);
+    QVERIFY2(r.ok, qPrintable(r.error));
+    QVERIFY(r.usesConfigFile);
+    QVERIFY(r.hasJumpHosts);
+    const int jIndex = r.args.indexOf(QStringLiteral("-J"));
+    QVERIFY(jIndex >= 0);
+    QCOMPARE(r.args.at(jIndex + 1), QStringLiteral("zerminal-jump-1,zerminal-jump-2"));
+    QCOMPARE(r.args.last(), QStringLiteral("postgres@db.internal"));
+    QVERIFY(r.args.contains(QStringLiteral("5432")));
+    QVERIFY(r.args.contains(QStringLiteral("-A")));
+    QVERIFY(!r.args.contains(QStringLiteral("-F"))); // caller prepends -F when materializing
+
+    const QString cfg = r.configText;
+    const int host1 = cfg.indexOf(QStringLiteral("Host zerminal-jump-1"));
+    const int host2 = cfg.indexOf(QStringLiteral("Host zerminal-jump-2"));
+    QVERIFY(host1 >= 0);
+    QVERIFY(host2 > host1);
+    QVERIFY(cfg.contains(QStringLiteral("HostName \"edge.example.com\"")));
+    QVERIFY(cfg.contains(QStringLiteral("Port 2200")));
+    QVERIFY(cfg.contains(QStringLiteral("User \"ops\"")));
+    QVERIFY(cfg.contains(QStringLiteral("IdentityFile \"/keys/edge\"")));
+    QVERIFY(cfg.contains(QStringLiteral("HostName \"10.1.0.5\"")));
+    QVERIFY(cfg.contains(QStringLiteral("ProxyJump none")));
+    QVERIFY(cfg.contains(QStringLiteral("ProxyCommand none")));
+    QVERIFY(cfg.contains(QStringLiteral("ConnectTimeout 10")));
+    QVERIFY(cfg.contains(QStringLiteral("ServerAliveInterval 30")));
+    QVERIFY(!cfg.contains(QStringLiteral("postgres@db.internal")));
+    QVERIFY(!cfg.contains(QStringLiteral("Include")));
+}
+
+void TestSshCommandBuilder::colonAndTildeIdentityAreQuoted()
+{
+    JumpHost j;
+    j.name = QStringLiteral("jump");
+    j.host = QStringLiteral("jump.example.com");
+    j.identityFile = QStringLiteral("~/keys/it's a \"key\"");
+    SshProfile p;
+    p.host = QStringLiteral("target");
+    p.jumpHostIds = QStringList{j.id};
+    SshBuildOptions options;
+    options.inheritOpenSshConfig = false;
+    const SshBuildResult r = SshCommandBuilder::build(p, {j}, SshSettings(),
+                                                      QStringLiteral("ssh"), options);
+    QVERIFY2(r.ok, qPrintable(r.error));
+    const QString expected = QStringLiteral("IdentityFile \"%1/keys/it's a \\\"key\\\"\"")
+                                 .arg(QDir::homePath());
+    QVERIFY2(r.configText.contains(expected), qPrintable(r.configText));
+}
+
+void TestSshCommandBuilder::includeInheritedConfig()
+{
+    QTemporaryDir dir;
+    QVERIFY(dir.isValid());
+    const QString userCfg = dir.filePath(QStringLiteral("ssh_config"));
+    QFile f(userCfg);
+    QVERIFY(f.open(QIODevice::WriteOnly));
+    f.write("Host *\n    ServerAliveInterval 15\n");
+    f.close();
+
+    JumpHost j;
+    j.name = QStringLiteral("jump");
+    j.host = QStringLiteral("jump.example.com");
+    SshProfile p;
+    p.host = QStringLiteral("target.example.com");
+    p.jumpHostIds = QStringList{j.id};
+    SshBuildOptions options;
+    options.inheritOpenSshConfig = true;
+    options.systemConfigPath = dir.filePath(QStringLiteral("does-not-exist"));
+    options.userConfigPath = userCfg;
+    const SshBuildResult r = SshCommandBuilder::build(p, {j}, SshSettings(),
+                                                      QStringLiteral("ssh"), options);
+    QVERIFY2(r.ok, qPrintable(r.error));
+    QVERIFY(r.configText.contains(QStringLiteral("Include \"%1\"").arg(userCfg)));
+    const int jumpPos = r.configText.indexOf(QStringLiteral("Host zerminal-jump-1"));
+    const int includePos = r.configText.indexOf(QStringLiteral("Include "));
+    QVERIFY(jumpPos >= 0);
+    QVERIFY(includePos > jumpPos);
+}
+
+void TestSshCommandBuilder::rejectsInvalidValues()
+{
+    SshProfile p;
+    p.host = QStringLiteral("-oProxyCommand=evil");
+    QVERIFY(!SshCommandBuilder::build(p, {}, SshSettings()).ok);
+    p.host = QStringLiteral("bad host");
+    QVERIFY(!SshCommandBuilder::build(p, {}, SshSettings()).ok);
+    p.host = QStringLiteral("ok.example.com");
+    p.user = QStringLiteral("bad user");
+    QVERIFY(!SshCommandBuilder::build(p, {}, SshSettings()).ok);
+    p.user.clear();
+    p.port = 0;
+    QVERIFY(!SshCommandBuilder::build(p, {}, SshSettings()).ok);
+    p.port = 22;
+    p.extraArgs = QStringLiteral("-o \"unterminated");
+    QVERIFY(!SshCommandBuilder::build(p, {}, SshSettings()).ok);
+    p.extraArgs.clear();
+    p.jumpHostIds = QStringList{QStringLiteral("missing")};
+    const SshBuildResult r = SshCommandBuilder::build(p, {}, SshSettings());
+    QVERIFY(!r.ok);
+    QVERIFY(!r.error.isEmpty());
+}
+
+void TestSshCommandBuilder::sshCanParseGeneratedConfig()
+{
+    const QString ssh = QStandardPaths::findExecutable(QStringLiteral("ssh"));
+    if (ssh.isEmpty())
+        QSKIP("ssh is not installed");
+
+    QTemporaryDir dir;
+    QVERIFY(dir.isValid());
+    JumpHost j1;
+    j1.id = QStringLiteral("j1");
+    j1.name = QStringLiteral("edge");
+    j1.host = QStringLiteral("edge.example.com");
+    j1.user = QStringLiteral("ops");
+    j1.port = 2200;
+    j1.identityFile = dir.filePath(QStringLiteral("edge key"));
+    JumpHost j2;
+    j2.id = QStringLiteral("j2");
+    j2.name = QStringLiteral("core");
+    j2.host = QStringLiteral("10.1.0.5");
+    j2.user = QStringLiteral("jump2");
+
+    SshProfile p;
+    p.host = QStringLiteral("db.internal");
+    p.user = QStringLiteral("postgres");
+    p.port = 5432;
+    p.jumpHostIds = QStringList{j1.id, j2.id};
+    SshBuildOptions options;
+    options.inheritOpenSshConfig = false;
+    const SshBuildResult r = SshCommandBuilder::build(p, {j1, j2}, SshSettings(),
+                                                      ssh, options);
+    QVERIFY2(r.ok, qPrintable(r.error));
+    const QString cfgPath = dir.filePath(QStringLiteral("ssh_config"));
+    QFile cfg(cfgPath);
+    QVERIFY(cfg.open(QIODevice::WriteOnly));
+    cfg.write(r.configText.toUtf8());
+    cfg.close();
+
+    auto runSshG = [&](const QStringList &extra) {
+        QProcess proc;
+        proc.start(ssh, QStringList{QStringLiteral("-G"), QStringLiteral("-F"), cfgPath}
+                                 + extra);
+        if (!proc.waitForFinished(5000))
+            return QByteArray();
+        return proc.readAllStandardOutput();
+    };
+    const QByteArray aliasOutput = runSshG({QStringLiteral("zerminal-jump-1")});
+    QVERIFY2(aliasOutput.contains("hostname edge.example.com"), aliasOutput.constData());
+    QVERIFY(aliasOutput.contains("\nport 2200\n"));
+    QVERIFY(aliasOutput.contains("user ops\n"));
+    QVERIFY(aliasOutput.contains("identityfile " + dir.filePath(QStringLiteral("edge key")).toUtf8()));
+
+    const QByteArray targetOutput = runSshG({QStringLiteral("-J"),
+                                             QStringLiteral("zerminal-jump-1,zerminal-jump-2"),
+                                             QStringLiteral("zerminal-target")});
+    QVERIFY(targetOutput.contains("proxyjump zerminal-jump-1,zerminal-jump-2"));
+    QVERIFY(targetOutput.contains("user "));
+    QVERIFY(targetOutput.contains("\nport "));
+}
+
+QTEST_GUILESS_MAIN(TestSshCommandBuilder)
+#include "test_sshcommandbuilder.moc"

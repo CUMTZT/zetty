@@ -1,0 +1,186 @@
+#pragma once
+
+#include "core/Models.h"
+#include "core/SshPrompt.h"
+#include "core/TerminalEmulator.h"
+
+#include <QPoint>
+#include <QWidget>
+
+#include <functional>
+
+class QScrollBar;
+class QTimer;
+
+namespace zerminal {
+
+class BuiltinSshBackend;
+class PtyProcess;
+class TerminalEmulator;
+
+/// Interactive terminal surface: PTY/libssh2 hosting, VT rendering, selection,
+/// clipboard, scrollback, IME input, mouse reporting and context actions.
+class TerminalView : public QWidget {
+    Q_OBJECT
+
+public:
+    enum class State {
+        Idle,
+        Starting,
+        Running,
+        Exited,
+        Disconnected,
+    };
+
+    using PromptHandler = std::function<SshPromptResponse(const SshPromptRequest &)>;
+
+    explicit TerminalView(QWidget *parent = nullptr);
+    ~TerminalView() override;
+
+    void setPromptHandler(PromptHandler handler) { promptHandler_ = std::move(handler); }
+
+    /// Resets the emulator and launches the requested session.
+    bool startSession(const LaunchSpec &spec);
+    /// Restores an SSH pane without auto-connecting (layout restore mode).
+    void showDisconnected(const LaunchSpec &spec, const QString &reason);
+    void stopSession();
+
+    void applyAppearance(const AppearanceSettings &appearance);
+    void applyTerminalSettings(const TerminalSettings &settings);
+    /// Defers terminal grid recalculation while a pane is being reparented.
+    void setLayoutFrozen(bool frozen);
+
+    State state() const { return state_; }
+    bool isSessionActive() const { return state_ == State::Starting || state_ == State::Running; }
+    const LaunchSpec &launchSpec() const { return currentSpec_; }
+    QString terminalTitle() const { return terminalTitle_; }
+    QString currentDirectory() const
+    {
+        return emulator_ ? emulator_->currentDirectory() : QString();
+    }
+    QString lastExitMessage() const { return lastExitMessage_; }
+
+public slots:
+    void copySelection();
+    void pasteClipboard();
+    void selectAll();
+    void clearScrollback();
+    void focusTerminal();
+
+signals:
+    void titleChanged(const QString &title);
+    void stateChanged();
+    void focusGainedTerminal();
+    void splitRequested(Qt::Orientation orientation);
+    void closePaneRequested();
+    void reconnectRequested();
+    void bell();
+
+protected:
+    void paintEvent(QPaintEvent *event) override;
+    void resizeEvent(QResizeEvent *event) override;
+    void keyPressEvent(QKeyEvent *event) override;
+    void focusInEvent(QFocusEvent *event) override;
+    void focusOutEvent(QFocusEvent *event) override;
+    void mousePressEvent(QMouseEvent *event) override;
+    void mouseDoubleClickEvent(QMouseEvent *event) override;
+    void mouseMoveEvent(QMouseEvent *event) override;
+    void mouseReleaseEvent(QMouseEvent *event) override;
+    void wheelEvent(QWheelEvent *event) override;
+    void contextMenuEvent(QContextMenuEvent *event) override;
+    void inputMethodEvent(QInputMethodEvent *event) override;
+    QVariant inputMethodQuery(Qt::InputMethodQuery query) const override;
+
+private slots:
+    void onBackendData(const QByteArray &data);
+    void onBackendConnected();
+    void onBackendFinished(int exitCode, bool normalExit, const QString &message);
+    void onEmulatorContentChanged();
+    void onEmulatorTitleChanged(const QString &title);
+    void onBlinkTimeout();
+    void onScrollBarValueChanged(int value);
+
+private:
+    void releaseChannel();
+    void markFailure(const QString &message);
+    void appendNotice(const QString &message, bool error);
+
+    void updateFontMetrics();
+    void recalcGrid();
+    void updateScrollBar();
+    void updateScrollBarGeometry();
+    void updateBlinkState();
+    void resetCursorBlink();
+    void scrollToBottom();
+    void setScrollOffset(int offset);
+    int maxScrollOffset() const;
+    const Row *lineForViewportRow(int row) const;
+
+    void clearSelection();
+    void updateSelectionTo(const QPoint &cell);
+    void selectWordAt(const QPoint &cell);
+    QPoint cellAt(const QPointF &pos) const;
+    QString selectionText() const;
+
+    QColor effectiveForeground(const Cell &cell) const;
+    QColor effectiveBackground(const Cell &cell) const;
+    void visibleColors(const Cell &cell, QColor *fg, QColor *bg) const;
+    QColor indexedColor(int index) const;
+    bool selectionContains(int row, int col) const;
+
+    void writeRaw(const QByteArray &data);
+    void sendText(const QString &text);
+    void sendPasted(const QString &text);
+    void handleKeyPress(QKeyEvent *event);
+    QByteArray encodeKey(QKeyEvent *event) const;
+    int xtermModifierParam(Qt::KeyboardModifiers modifiers) const;
+    bool looksLikeAppMouse(Qt::KeyboardModifiers modifiers) const;
+    void updateAppMouse(const QPointF &pos, Qt::MouseButtons buttons, Qt::MouseButton button,
+                        bool press, bool release, Qt::KeyboardModifiers modifiers);
+    QByteArray encodeMouse(int button, int col, int row, bool press, bool motion,
+                           Qt::KeyboardModifiers modifiers) const;
+    bool handleClipboardShortcut(QKeyEvent *event);
+
+    TerminalEmulator *emulator_ = nullptr;
+    PtyProcess *pty_ = nullptr;
+    BuiltinSshBackend *builtin_ = nullptr;
+    PromptHandler promptHandler_;
+    State state_ = State::Idle;
+    LaunchSpec currentSpec_;
+    QString terminalTitle_;
+    QString lastExitMessage_;
+    bool layoutFrozen_ = false;
+    AppearanceSettings appearance_;
+    TerminalSettings terminalSettings_;
+
+    QFont baseFont_;
+    QFont boldFont_;
+    QFont italicFont_;
+    QFont boldItalicFont_;
+    qreal cellWidth_ = 8.5;
+    qreal cellHeight_ = 18.0;
+    qreal fontAscent_ = 12.0;
+    qreal fontLineHeight_ = 16.0;
+    qreal fontDescent_ = 4.0;
+    bool geometryReady_ = false;
+    int cols_ = 80;
+    int rows_ = 24;
+
+    QScrollBar *scrollBar_ = nullptr;
+    QTimer *blinkTimer_ = nullptr;
+    bool blinkOn_ = true;
+    bool updatingScrollBar_ = false;
+    int scrollOffset_ = 0;
+    int lastHistorySize_ = 0;
+    int wheelRemainder_ = 0;
+
+    bool selecting_ = false;
+    bool hasSelection_ = false;
+    QPoint selectionAnchor_;
+    QPoint selectionHead_;
+    int mouseReportButton_ = -1;
+    QPoint lastMouseCell_{0, 0};
+    QString imePreedit_;
+};
+
+} // namespace zerminal

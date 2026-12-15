@@ -1,0 +1,83 @@
+#pragma once
+
+#include <QVector>
+#include <QWidget>
+
+namespace zerminal {
+
+struct TabInfo {
+    enum Kind {
+        Local = 0,
+        Ssh = 1,
+        SshWithJumps = 2,
+    };
+    enum Status {
+        Starting = 0,
+        Running = 1,
+        Exited = 2,
+    };
+
+    QString title;
+    Kind kind = Local;
+    Status status = Running;
+};
+
+/// Custom-drawn, horizontally scrollable tab strip shown in the title bar.
+class ZTabBar : public QWidget {
+    Q_OBJECT
+
+public:
+    explicit ZTabBar(QWidget *parent = nullptr);
+
+    void setTabs(const QVector<TabInfo> &tabs, int current);
+    void setCurrentIndex(int index);
+    void updateTab(int index, const TabInfo &info);
+
+    int count() const { return entries_.size(); }
+    int currentIndex() const { return current_; }
+    const TabInfo &tabInfo(int index) const { return entries_.at(index).info; }
+
+    QSize sizeHint() const override;
+    QSize minimumSizeHint() const override { return QSize(120, 38); }
+
+signals:
+    void tabSelected(int index);
+    void tabCloseRequested(int index);
+
+protected:
+    void paintEvent(QPaintEvent *event) override;
+    void mousePressEvent(QMouseEvent *event) override;
+    void mouseMoveEvent(QMouseEvent *event) override;
+    void mouseReleaseEvent(QMouseEvent *event) override;
+    void mouseDoubleClickEvent(QMouseEvent *event) override;
+    void leaveEvent(QEvent *event) override;
+    void wheelEvent(QWheelEvent *event) override;
+    void resizeEvent(QResizeEvent *event) override;
+
+private:
+    struct Entry {
+        TabInfo info;
+        QRectF rect;
+        QRectF closeRect;
+    };
+    QRectF tabVisualRect(const Entry &entry) const;
+    int indexAt(const QPointF &pos, bool *onClose = nullptr) const;
+    void relayout();
+    void clampScroll();
+    void ensureCurrentVisible();
+    void updateHover(const QPointF &pos);
+
+    QVector<Entry> entries_;
+    int current_ = -1;
+    int hover_ = -1;
+    bool closeHover_ = false;
+    qreal totalWidth_ = 0;
+    qreal scrollOffset_ = 0;
+    bool dragging_ = false;
+    bool wasMaximized_ = false;
+    QPoint dragOffset_;
+    QPoint pressGlobal_;
+    qreal pressFraction_ = 0.0;
+};
+
+} // namespace zerminal

@@ -1,0 +1,161 @@
+#include "ui/TitleBar.h"
+
+#include "ui/IconButton.h"
+#include "ui/Theme.h"
+#include "ui/ZTabBar.h"
+
+#include <QHBoxLayout>
+#include <QMouseEvent>
+#include <QPainter>
+
+namespace zerminal {
+
+TitleBar::TitleBar(QWidget *parent)
+    : QWidget(parent)
+{
+    setFixedHeight(38);
+    setAttribute(Qt::WA_StyledBackground, false);
+
+    auto *layout = new QHBoxLayout(this);
+    layout->setContentsMargins(0, 0, 7, 0);
+    layout->setSpacing(4);
+
+    tabBar_ = new ZTabBar(this);
+    layout->addWidget(tabBar_);
+
+    addTabButton_ = new IconButton(IconType::Plus, IconButton::Variant::TitleBar,
+                                   QSize(30, 30), this);
+    addTabButton_->setToolTip(QStringLiteral("新建本地终端 (Ctrl+Shift+T)"));
+    addTabButton_->setAccessibleName(QStringLiteral("新建终端"));
+    connect(addTabButton_, &QAbstractButton::clicked, this, &TitleBar::newTabRequested);
+    layout->addWidget(addTabButton_);
+
+    profilesButton_ = new IconButton(IconType::Connections, IconButton::Variant::TitleBar,
+                                     QSize(30, 30), this);
+    profilesButton_->setToolTip(QStringLiteral("配置与连接"));
+    profilesButton_->setAccessibleName(QStringLiteral("配置与连接"));
+    connect(profilesButton_, &QAbstractButton::clicked, this, &TitleBar::profilesRequested);
+    layout->addWidget(profilesButton_);
+
+    // A dedicated (but invisible) drag region guarantees the frameless window
+    // can still be moved when many tabs consume the strip.
+    auto *dragArea = new QWidget(this);
+    dragArea->setAttribute(Qt::WA_TransparentForMouseEvents, true);
+    dragArea->setMinimumWidth(12);
+    dragArea->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Preferred);
+    layout->addWidget(dragArea, 1);
+
+    settingsButton_ = new IconButton(IconType::Settings, IconButton::Variant::TitleBar,
+                                     QSize(30, 30), this);
+    settingsButton_->setToolTip(QStringLiteral("设置 (Ctrl+,)"));
+    settingsButton_->setAccessibleName(QStringLiteral("设置"));
+    connect(settingsButton_, &QAbstractButton::clicked, this, &TitleBar::settingsRequested);
+    layout->addWidget(settingsButton_);
+
+    layout->addSpacing(6);
+
+    minimizeButton_ = new IconButton(IconType::Minimize, IconButton::Variant::TitleBar,
+                                     QSize(38, 30), this);
+    minimizeButton_->setToolTip(QStringLiteral("最小化"));
+    minimizeButton_->setAccessibleName(QStringLiteral("最小化"));
+    connect(minimizeButton_, &QAbstractButton::clicked, this, &TitleBar::minimizeRequested);
+    layout->addWidget(minimizeButton_);
+
+    maximizeButton_ = new IconButton(IconType::Maximize, IconButton::Variant::TitleBar,
+                                     QSize(38, 30), this);
+    maximizeButton_->setToolTip(QStringLiteral("最大化"));
+    maximizeButton_->setAccessibleName(QStringLiteral("最大化"));
+    connect(maximizeButton_, &QAbstractButton::clicked, this, &TitleBar::maximizeToggleRequested);
+    layout->addWidget(maximizeButton_);
+
+    closeButton_ = new IconButton(IconType::WindowClose, IconButton::Variant::Close,
+                                  QSize(38, 30), this);
+    closeButton_->setToolTip(QStringLiteral("关闭"));
+    closeButton_->setAccessibleName(QStringLiteral("关闭窗口"));
+    connect(closeButton_, &QAbstractButton::clicked, this, &TitleBar::closeRequested);
+    layout->addWidget(closeButton_);
+
+    connect(&ThemeManager::instance(), &ThemeManager::themeChanged, this,
+            [this]() { update(); });
+}
+
+void TitleBar::setMaximized(bool maximized)
+{
+    maximizeButton_->setIconType(maximized ? IconType::Restore : IconType::Maximize);
+    maximizeButton_->setToolTip(maximized ? QStringLiteral("还原") : QStringLiteral("最大化"));
+    maximizeButton_->setAccessibleName(maximized ? QStringLiteral("还原") : QStringLiteral("最大化"));
+}
+
+void TitleBar::paintEvent(QPaintEvent *)
+{
+    const Theme &t = theme();
+    QPainter painter(this);
+    painter.fillRect(rect(), t.titleBarBg);
+    painter.setPen(QPen(t.border, 1));
+    painter.drawLine(0, height() - 1, width(), height() - 1);
+}
+
+void TitleBar::mousePressEvent(QMouseEvent *event)
+{
+    if (event->button() == Qt::LeftButton) {
+        dragging_ = true;
+        wasMaximized_ = window()->isMaximized();
+        dragOffset_ = event->globalPos() - window()->frameGeometry().topLeft();
+        pressGlobal_ = event->globalPos();
+        if (window()->width() > 0) {
+            pressFraction_ = (event->globalPos().x() - window()->frameGeometry().left())
+                / static_cast<qreal>(window()->width());
+        }
+        event->accept();
+        return;
+    }
+    QWidget::mousePressEvent(event);
+}
+
+void TitleBar::mouseMoveEvent(QMouseEvent *event)
+{
+    if (!dragging_ || !(event->buttons() & Qt::LeftButton)) {
+        QWidget::mouseMoveEvent(event);
+        return;
+    }
+    if ((event->globalPos() - pressGlobal_).manhattanLength() < 3)
+        return;
+    const QPoint global = event->globalPos();
+    if (wasMaximized_) {
+        QRect normal = window()->normalGeometry();
+        if (normal.width() <= 0)
+            normal = QRect(0, 0, 1180, 760);
+        window()->showNormal();
+        const int newX = global.x() - qRound(normal.width() * pressFraction_);
+        const int newY = global.y() - dragOffset_.y();
+        window()->move(newX, newY);
+        dragOffset_ = global - window()->frameGeometry().topLeft();
+        wasMaximized_ = false;
+    } else {
+        window()->move(global - dragOffset_);
+    }
+    event->accept();
+}
+
+void TitleBar::mouseReleaseEvent(QMouseEvent *event)
+{
+    if (event->button() == Qt::LeftButton) {
+        dragging_ = false;
+        event->accept();
+        return;
+    }
+    QWidget::mouseReleaseEvent(event);
+}
+
+void TitleBar::mouseDoubleClickEvent(QMouseEvent *event)
+{
+    if (event->button() == Qt::LeftButton) {
+        dragging_ = false;
+        emit maximizeToggleRequested();
+        event->accept();
+        return;
+    }
+    QWidget::mouseDoubleClickEvent(event);
+}
+
+} // namespace zerminal

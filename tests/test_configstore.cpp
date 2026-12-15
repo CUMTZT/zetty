@@ -1,0 +1,420 @@
+#include "core/ConfigStore.h"
+
+#include <QFile>
+#include <QJsonDocument>
+#include <QTemporaryDir>
+#include <QtTest>
+
+using namespace zerminal;
+
+class TestConfigStore : public QObject {
+    Q_OBJECT
+
+private slots:
+    void defaultsOnFirstRun();
+    void roundTrip();
+    void normalizeInvalidEntries();
+    void corruptFileReportsError();
+    void invalidRootReportsError();
+    void saveIsPrivate();
+    void configDirEnvironment();
+    void cursorStyleStrings();
+    void normalizedBackendAndAuth();
+    void hostGroupNormalization();
+    void savedSessionRoundTrip();
+    void savedSessionPrunedAgainstProfiles();
+};
+
+void TestConfigStore::defaultsOnFirstRun()
+{
+    QTemporaryDir dir;
+    QVERIFY(dir.isValid());
+    AppConfigData data;
+    data.appearance.fontSize = 1;
+    QString error;
+    bool firstRun = false;
+    QVERIFY(ConfigStore::load(dir.path(), &data, &error, &firstRun));
+    QVERIFY(firstRun);
+    QVERIFY(error.isEmpty());
+    QCOMPARE(data.appearance.themeId, QStringLiteral("tabby-dark"));
+    QCOMPARE(data.appearance.fontFamily, QStringLiteral("JetBrains Mono"));
+    QVERIFY(data.appearance.fontSize > 1);
+    QCOMPARE(data.appearance.cursorStyle, CursorStyle::Block);
+    QVERIFY(data.profiles.isEmpty());
+    QVERIFY(data.jumpHosts.isEmpty());
+    QVERIFY(!QFile::exists(ConfigStore::configFilePath(dir.path())));
+}
+
+void TestConfigStore::roundTrip()
+{
+    QTemporaryDir dir;
+    QVERIFY(dir.isValid());
+    AppConfigData data;
+    data.appearance.themeId = QStringLiteral("one-dark");
+    data.appearance.fontFamily = QStringLiteral("DejaVu Sans Mono");
+    data.appearance.fontSize = 17;
+    data.appearance.lineHeight = 1.4;
+    data.appearance.cursorStyle = CursorStyle::Bar;
+    data.appearance.cursorBlink = false;
+    data.terminal.shell = QStringLiteral("/bin/zsh");
+    data.terminal.workingDirectory = QStringLiteral("~/work");
+    data.terminal.scrollbackLines = 9000;
+    data.terminal.copyOnSelect = true;
+    data.ssh.connectTimeout = 25;
+    data.ssh.keepAlive = false;
+    data.session.restoreOnStartup = false;
+    data.session.autoReconnectSsh = false;
+    data.window.hasGeometry = true;
+    data.window.x = 120;
+    data.window.y = 80;
+    data.window.width = 1500;
+    data.window.height = 900;
+    data.window.maximized = true;
+
+    JumpHost j;
+    j.id = QStringLiteral("jump-fixed");
+    j.name = QStringLiteral("堡垒机");
+    j.host = QStringLiteral("jump.example.com");
+    j.user = QStringLiteral("ops");
+    j.port = 2200;
+    j.identityFile = QStringLiteral("~/.ssh/jump");
+    j.authMethod = QStringLiteral("agent");
+    data.jumpHosts.append(j);
+
+    SshProfile p;
+    p.id = QStringLiteral("profile-fixed");
+    p.name = QStringLiteral("数据库");
+    p.group = QStringLiteral("生产环境");
+    p.host = QStringLiteral("db.internal");
+    p.user = QStringLiteral("postgres");
+    p.port = 5432;
+    p.identityFile = QStringLiteral("~/.ssh/db");
+    p.extraArgs = QStringLiteral("-A");
+    p.jumpHostIds = QStringList{j.id};
+    p.backend = QStringLiteral("builtin");
+    p.authMethod = QStringLiteral("password");
+    data.profiles.append(p);
+
+    QString error;
+    QVERIFY2(ConfigStore::save(dir.path(), data, &error), qPrintable(error));
+    AppConfigData loaded;
+    bool firstRun = true;
+    QVERIFY2(ConfigStore::load(dir.path(), &loaded, &error, &firstRun), qPrintable(error));
+    QVERIFY(!firstRun);
+    QCOMPARE(loaded.appearance.themeId, data.appearance.themeId);
+    QCOMPARE(loaded.appearance.fontFamily, data.appearance.fontFamily);
+    QCOMPARE(loaded.appearance.fontSize, 17);
+    QVERIFY(qAbs(loaded.appearance.lineHeight - 1.4) < 1e-9);
+    QCOMPARE(loaded.appearance.cursorStyle, CursorStyle::Bar);
+    QCOMPARE(loaded.appearance.cursorBlink, false);
+    QCOMPARE(loaded.terminal.shell, data.terminal.shell);
+    QCOMPARE(loaded.terminal.scrollbackLines, 9000);
+    QCOMPARE(loaded.terminal.copyOnSelect, true);
+    QCOMPARE(loaded.ssh.connectTimeout, 25);
+    QCOMPARE(loaded.ssh.keepAlive, false);
+    QCOMPARE(loaded.window.hasGeometry, true);
+    QCOMPARE(loaded.window.x, 120);
+    QCOMPARE(loaded.window.width, 1500);
+    QCOMPARE(loaded.window.maximized, true);
+    QCOMPARE(loaded.session.restoreOnStartup, false);
+    QCOMPARE(loaded.session.autoReconnectSsh, false);
+    QCOMPARE(loaded.jumpHosts.size(), 1);
+    QCOMPARE(loaded.jumpHosts.first().name, QStringLiteral("堡垒机"));
+    QCOMPARE(loaded.jumpHosts.first().port, 2200);
+    QCOMPARE(loaded.jumpHosts.first().authMethod, QStringLiteral("agent"));
+    QCOMPARE(loaded.profiles.size(), 1);
+    QCOMPARE(loaded.profiles.first().name, QStringLiteral("数据库"));
+    QCOMPARE(loaded.profiles.first().group, QStringLiteral("生产环境"));
+    QCOMPARE(loaded.profiles.first().jumpHostIds, QStringList{QStringLiteral("jump-fixed")});
+    QCOMPARE(loaded.profiles.first().port, 5432);
+    QCOMPARE(loaded.profiles.first().backend, QStringLiteral("builtin"));
+    QCOMPARE(loaded.profiles.first().authMethod, QStringLiteral("password"));
+    QVERIFY(QFile::exists(ConfigStore::configFilePath(dir.path())));
+}
+
+void TestConfigStore::normalizeInvalidEntries()
+{
+    QJsonObject root;
+    root.insert(QStringLiteral("appearance"),
+                QJsonObject{{QStringLiteral("theme"), QStringLiteral("")},
+                            {QStringLiteral("fontSize"), 1000},
+                            {QStringLiteral("lineHeight"), 99.0},
+                            {QStringLiteral("cursorStyle"), QStringLiteral("bogus")}});
+    root.insert(QStringLiteral("terminal"),
+                QJsonObject{{QStringLiteral("scrollback"), 5}});
+    root.insert(QStringLiteral("jumpHosts"),
+                QJsonArray{
+                    QJsonObject{{QStringLiteral("id"), QStringLiteral("dup")},
+                                {QStringLiteral("host"), QStringLiteral("j1.example.com")},
+                                {QStringLiteral("port"), 99999}},
+                    QJsonObject{{QStringLiteral("id"), QStringLiteral("dup")},
+                                {QStringLiteral("host"), QStringLiteral("j2.example.com")},
+                                {QStringLiteral("name"), QStringLiteral("")}},
+                    QJsonObject{{QStringLiteral("id"), QStringLiteral("bad")},
+                                {QStringLiteral("host"), QStringLiteral("")}},
+                    QStringLiteral("not an object"),
+                });
+    root.insert(QStringLiteral("profiles"),
+                QJsonArray{
+                    QJsonObject{{QStringLiteral("id"), QStringLiteral("p1")},
+                                {QStringLiteral("name"), QStringLiteral("  ")},
+                                {QStringLiteral("host"), QStringLiteral("host1")},
+                                {QStringLiteral("port"), 0},
+                                {QStringLiteral("jumpHosts"),
+                                 QJsonArray{QStringLiteral("dup"), QStringLiteral("missing"),
+                                            QStringLiteral("dup")}}},
+                    QJsonObject{{QStringLiteral("id"), QStringLiteral("p1")},
+                                {QStringLiteral("host"), QStringLiteral("host2")}},
+                    QJsonObject{{QStringLiteral("id"), QStringLiteral("empty")},
+                                {QStringLiteral("host"), QStringLiteral("")}},
+                });
+    QStringList warnings;
+    const AppConfigData data = ConfigStore::fromJson(root, &warnings);
+    QCOMPARE(data.appearance.themeId, QStringLiteral("tabby-dark"));
+    QCOMPARE(data.appearance.fontSize, 48);
+    QVERIFY(data.appearance.lineHeight <= 2.0);
+    QCOMPARE(data.appearance.cursorStyle, CursorStyle::Block);
+    QCOMPARE(data.terminal.scrollbackLines, 100);
+
+    QCOMPARE(data.jumpHosts.size(), 2);
+    const QString firstId = data.jumpHosts.at(0).id;
+    const QString secondId = data.jumpHosts.at(1).id;
+    QVERIFY(!secondId.isEmpty());
+    QVERIFY(firstId != secondId);
+    QCOMPARE(data.jumpHosts.at(0).port, 22);
+    QCOMPARE(data.jumpHosts.at(1).name, QStringLiteral("j2.example.com"));
+
+    QCOMPARE(data.profiles.size(), 2);
+    QCOMPARE(data.profiles.at(0).name, QStringLiteral("host1"));
+    QCOMPARE(data.profiles.at(0).port, 22);
+    QCOMPARE(data.profiles.at(0).jumpHostIds, QStringList{firstId});
+    QVERIFY(!data.profiles.at(1).id.isEmpty());
+    QVERIFY(data.profiles.at(0).id != data.profiles.at(1).id);
+    QVERIFY(!warnings.isEmpty());
+}
+
+void TestConfigStore::corruptFileReportsError()
+{
+    QTemporaryDir dir;
+    QVERIFY(dir.isValid());
+    QFile f(ConfigStore::configFilePath(dir.path()));
+    QVERIFY(f.open(QIODevice::WriteOnly));
+    f.write("{ this is not json");
+    f.close();
+    AppConfigData data;
+    QString error;
+    bool firstRun = true;
+    QVERIFY(!ConfigStore::load(dir.path(), &data, &error, &firstRun));
+    QVERIFY(!error.isEmpty());
+    QVERIFY(!firstRun);
+    QCOMPARE(data.appearance.themeId, QStringLiteral("tabby-dark"));
+}
+
+void TestConfigStore::invalidRootReportsError()
+{
+    QTemporaryDir dir;
+    QVERIFY(dir.isValid());
+    QFile f(ConfigStore::configFilePath(dir.path()));
+    QVERIFY(f.open(QIODevice::WriteOnly));
+    f.write("[1, 2, 3]");
+    f.close();
+    AppConfigData data;
+    QString error;
+    QVERIFY(!ConfigStore::load(dir.path(), &data, &error, nullptr));
+    QVERIFY(error.contains(QStringLiteral("JSON")));
+}
+
+void TestConfigStore::saveIsPrivate()
+{
+    QTemporaryDir dir;
+    QVERIFY(dir.isValid());
+    const QString nested = dir.filePath(QStringLiteral("a/b/config"));
+    AppConfigData data;
+    QString error;
+    QVERIFY2(ConfigStore::save(nested, data, &error), qPrintable(error));
+    const QFileDevice::Permissions perms =
+        QFile::permissions(ConfigStore::configFilePath(nested));
+    QVERIFY(perms.testFlag(QFileDevice::ReadOwner));
+    QVERIFY(perms.testFlag(QFileDevice::WriteOwner));
+    QVERIFY(!perms.testFlag(QFileDevice::ReadGroup));
+    QVERIFY(!perms.testFlag(QFileDevice::ReadOther));
+}
+
+void TestConfigStore::configDirEnvironment()
+{
+    const QByteArray previous = qgetenv("ZERMINAL_CONFIG_DIR");
+    qputenv("ZERMINAL_CONFIG_DIR", "/tmp/zerminal-test-config-dir");
+    QCOMPARE(ConfigStore::defaultConfigDir(), QStringLiteral("/tmp/zerminal-test-config-dir"));
+    if (previous.isEmpty())
+        qunsetenv("ZERMINAL_CONFIG_DIR");
+    else
+        qputenv("ZERMINAL_CONFIG_DIR", previous);
+}
+
+void TestConfigStore::cursorStyleStrings()
+{
+    QCOMPARE(ConfigStore::cursorStyleToString(CursorStyle::Block), QStringLiteral("block"));
+    QCOMPARE(ConfigStore::cursorStyleToString(CursorStyle::Bar), QStringLiteral("bar"));
+    QCOMPARE(ConfigStore::cursorStyleToString(CursorStyle::Underline), QStringLiteral("underline"));
+    QCOMPARE(ConfigStore::cursorStyleFromString(QStringLiteral("bar")), CursorStyle::Bar);
+    QCOMPARE(ConfigStore::cursorStyleFromString(QStringLiteral("underLine")), CursorStyle::Underline);
+    QCOMPARE(ConfigStore::cursorStyleFromString(QStringLiteral("nope")), CursorStyle::Block);
+    QCOMPARE(ConfigStore::expandHome(QStringLiteral("~/x")),
+             QDir::homePath() + QStringLiteral("/x"));
+    QCOMPARE(ConfigStore::expandHome(QStringLiteral("~")), QDir::homePath());
+}
+
+void TestConfigStore::normalizedBackendAndAuth()
+{
+    QCOMPARE(ConfigStore::normalizedSshBackend(QStringLiteral(" BUILTIN ")),
+             QStringLiteral("builtin"));
+    QCOMPARE(ConfigStore::normalizedSshBackend(QStringLiteral("OpenSSH")),
+             QStringLiteral("openssh"));
+    QCOMPARE(ConfigStore::normalizedSshBackend(QStringLiteral("unknown")),
+             QStringLiteral("openssh"));
+    QCOMPARE(ConfigStore::normalizedAuthMethod(QStringLiteral("PASSWORD")),
+             QStringLiteral("password"));
+    QCOMPARE(ConfigStore::normalizedAuthMethod(QStringLiteral(" publicKey ")),
+             QStringLiteral("publickey"));
+    QCOMPARE(ConfigStore::normalizedAuthMethod(QStringLiteral("agent")),
+             QStringLiteral("agent"));
+    QCOMPARE(ConfigStore::normalizedAuthMethod(QStringLiteral("otp")),
+             QStringLiteral("auto"));
+
+    QJsonObject root;
+    root.insert(QStringLiteral("jumpHosts"),
+                QJsonArray{QJsonObject{
+                    {QStringLiteral("id"), QStringLiteral("jump")},
+                    {QStringLiteral("host"), QStringLiteral("jump.example.com")},
+                    {QStringLiteral("authMethod"), QStringLiteral("AGENT")}}});
+    root.insert(QStringLiteral("profiles"),
+                QJsonArray{QJsonObject{
+                    {QStringLiteral("id"), QStringLiteral("host")},
+                    {QStringLiteral("host"), QStringLiteral("host.example.com")},
+                    {QStringLiteral("backend"), QStringLiteral("BUILTIN")},
+                    {QStringLiteral("authMethod"), QStringLiteral("Unknown")}}});
+    const AppConfigData data = ConfigStore::fromJson(root);
+    QCOMPARE(data.jumpHosts.first().authMethod, QStringLiteral("agent"));
+    QCOMPARE(data.profiles.first().backend, QStringLiteral("builtin"));
+    QCOMPARE(data.profiles.first().authMethod, QStringLiteral("auto"));
+    QVERIFY(data.session.restoreOnStartup);
+    QVERIFY(data.session.autoReconnectSsh);
+}
+
+void TestConfigStore::hostGroupNormalization()
+{
+    AppConfigData data;
+    auto addProfile = [&data](const QString &id, const QString &group) {
+        SshProfile profile;
+        profile.id = id;
+        profile.name = id;
+        profile.group = group;
+        profile.host = id + QStringLiteral(".example.com");
+        data.profiles.append(profile);
+    };
+    addProfile(QStringLiteral("p1"), QStringLiteral(" Prod "));
+    addProfile(QStringLiteral("p2"), QStringLiteral("prod"));
+    addProfile(QStringLiteral("p3"), QStringLiteral("Staging"));
+    addProfile(QStringLiteral("p4"), QString());
+    addProfile(QStringLiteral("p5"), QStringLiteral("staging"));
+    addProfile(QStringLiteral("p6"), QStringLiteral("未分组"));
+
+    ConfigStore::normalize(&data);
+    QCOMPARE(data.profiles.at(0).group, QStringLiteral("Prod"));
+    QCOMPARE(data.profiles.at(1).group, QStringLiteral("Prod"));
+    QCOMPARE(data.profiles.at(2).group, QStringLiteral("Staging"));
+    QVERIFY(data.profiles.at(3).group.isEmpty());
+    QCOMPARE(data.profiles.at(4).group, QStringLiteral("Staging"));
+    QVERIFY(data.profiles.at(5).group.isEmpty());
+    QCOMPARE(ConfigStore::profileGroupNames(data.profiles),
+             QStringList({QStringLiteral("Prod"), QStringLiteral("Staging")}));
+
+    // Missing group fields in older configs read as "ungrouped".
+    const AppConfigData legacy = ConfigStore::fromJson(QJsonObject{
+        {QStringLiteral("profiles"),
+         QJsonArray{QJsonObject{
+             {QStringLiteral("id"), QStringLiteral("legacy")},
+             {QStringLiteral("host"), QStringLiteral("legacy.example.com")}}}}});
+    QCOMPARE(legacy.profiles.size(), 1);
+    QVERIFY(legacy.profiles.first().group.isEmpty());
+}
+
+void TestConfigStore::savedSessionRoundTrip()
+{
+    QTemporaryDir dir;
+    QVERIFY(dir.isValid());
+    AppConfigData data;
+    JumpHost jump;
+    jump.id = QStringLiteral("jump-1");
+    jump.name = QStringLiteral("堡垒机");
+    jump.host = QStringLiteral("jump.example.com");
+    data.jumpHosts.append(jump);
+    SshProfile profile;
+    profile.id = QStringLiteral("profile-1");
+    profile.name = QStringLiteral("数据库");
+    profile.host = QStringLiteral("db.internal");
+    profile.user = QStringLiteral("postgres");
+    profile.jumpHostIds = QStringList{jump.id};
+    data.profiles.append(profile);
+
+    SessionNodeState sshPane;
+    sshPane.request = SessionRequest::ssh(profile.id);
+    SessionNodeState localPane;
+    localPane.request = SessionRequest::local();
+    SessionNodeState split;
+    split.isSplit = true;
+    split.orientation = Qt::Vertical;
+    split.sizes = {320, 760};
+    split.children = {sshPane, localPane};
+    SessionTabState firstTab;
+    firstTab.root = split;
+    SessionTabState secondTab;
+    secondTab.root = localPane;
+    data.savedSession.tabs = {firstTab, secondTab};
+    data.savedSession.activeTab = 1;
+
+    QString error;
+    QVERIFY2(ConfigStore::save(dir.path(), data, &error), qPrintable(error));
+    AppConfigData loaded;
+    QVERIFY2(ConfigStore::load(dir.path(), &loaded, &error, nullptr), qPrintable(error));
+    QCOMPARE(loaded.savedSession.activeTab, 1);
+    QCOMPARE(loaded.savedSession.tabs.size(), 2);
+    const SessionNodeState &root = loaded.savedSession.tabs.first().root;
+    QVERIFY(root.isSplit);
+    QCOMPARE(root.orientation, Qt::Vertical);
+    QCOMPARE(root.children.size(), 2);
+    QCOMPARE(root.sizes, QVector<int>({320, 760}));
+    QVERIFY(!root.children.at(0).isSplit);
+    QCOMPARE(root.children.at(0).request.profileId, QStringLiteral("profile-1"));
+    QVERIFY(root.children.at(1).request.isLocal);
+    QVERIFY(loaded.savedSession.tabs.at(1).root.isSplit == false);
+    QVERIFY(loaded.savedSession.tabs.at(1).root.request.isLocal);
+}
+
+void TestConfigStore::savedSessionPrunedAgainstProfiles()
+{
+    AppConfigData data;
+    SessionNodeState localPane;
+    localPane.request = SessionRequest::local();
+    SessionNodeState missingPane;
+    missingPane.request = SessionRequest::ssh(QStringLiteral("removed-profile"));
+    SessionNodeState split;
+    split.isSplit = true;
+    split.orientation = Qt::Horizontal;
+    split.children = {localPane, missingPane};
+    SessionTabState tab;
+    tab.root = split;
+    SessionTabState removedTab;
+    removedTab.root = missingPane;
+    data.savedSession.tabs = {tab, removedTab};
+    data.savedSession.activeTab = 99;
+
+    ConfigStore::normalize(&data);
+    QCOMPARE(data.savedSession.tabs.size(), 1);
+    QVERIFY(!data.savedSession.tabs.first().root.isSplit);
+    QVERIFY(data.savedSession.tabs.first().root.request.isLocal);
+    QCOMPARE(data.savedSession.activeTab, 0);
+}
+
+QTEST_GUILESS_MAIN(TestConfigStore)
+#include "test_configstore.moc"

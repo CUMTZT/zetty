@@ -1,0 +1,109 @@
+#include "core/ConfigStore.h"
+#include "core/SessionLauncher.h"
+
+#include <QDir>
+#include <QtTest>
+
+using namespace zerminal;
+
+class TestSessionLauncher : public QObject {
+    Q_OBJECT
+
+private slots:
+    void localSessionUsesConfiguredShell();
+    void missingProfileIsRejected();
+    void builtinRequiresUsername();
+    void builtinPlanCarriesJumpHosts();
+};
+
+void TestSessionLauncher::localSessionUsesConfiguredShell()
+{
+    AppConfigData config;
+    config.terminal.shell = QStringLiteral("/bin/sh");
+    config.terminal.workingDirectory = QDir::tempPath();
+    ConfigStore::normalize(&config);
+
+    const LaunchResult result =
+        SessionLauncher::create(SessionRequest::local(), config, QStringLiteral("0.1.0"));
+    QVERIFY2(result.ok, qPrintable(result.error));
+    QCOMPARE(result.spec.backend, LaunchBackend::Process);
+    QVERIFY(result.spec.isLocal);
+    QCOMPARE(result.spec.program, QStringLiteral("/bin/sh"));
+    QCOMPARE(result.spec.workingDirectory, QDir::tempPath());
+    QVERIFY(result.spec.environment.contains(QStringLiteral("TERM")));
+}
+
+void TestSessionLauncher::missingProfileIsRejected()
+{
+    AppConfigData config;
+    ConfigStore::normalize(&config);
+    const LaunchResult result = SessionLauncher::create(
+        SessionRequest::ssh(QStringLiteral("does-not-exist")), config, QStringLiteral("0.1.0"));
+    QVERIFY(!result.ok);
+    QVERIFY(result.error.contains(QStringLiteral("找不到")));
+}
+
+void TestSessionLauncher::builtinRequiresUsername()
+{
+    AppConfigData config;
+    SshProfile profile;
+    profile.id = QStringLiteral("builtin");
+    profile.name = QStringLiteral("Builtin");
+    profile.host = QStringLiteral("127.0.0.1");
+    profile.user = QString();
+    profile.port = 22;
+    profile.backend = QStringLiteral("builtin");
+    profile.authMethod = QStringLiteral("password");
+    config.profiles.append(profile);
+    ConfigStore::normalize(&config);
+
+    const LaunchResult result = SessionLauncher::create(
+        SessionRequest::ssh(profile.id), config, QStringLiteral("0.1.0"));
+    QVERIFY(!result.ok);
+    QVERIFY(result.error.contains(QStringLiteral("用户名为空")));
+}
+
+void TestSessionLauncher::builtinPlanCarriesJumpHosts()
+{
+    AppConfigData config;
+    JumpHost jump;
+    jump.id = QStringLiteral("jump");
+    jump.name = QStringLiteral("Bastion");
+    jump.host = QStringLiteral("bastion.example.com");
+    jump.user = QStringLiteral("ops");
+    jump.port = 2200;
+    jump.identityFile = QStringLiteral("/tmp/jump-key");
+    jump.authMethod = QStringLiteral("publickey");
+    config.jumpHosts.append(jump);
+
+    SshProfile profile;
+    profile.id = QStringLiteral("target");
+    profile.name = QStringLiteral("Target");
+    profile.host = QStringLiteral("target.example.com");
+    profile.user = QStringLiteral("alice");
+    profile.port = 2222;
+    profile.identityFile = QStringLiteral("/tmp/target-key");
+    profile.backend = QStringLiteral("builtin");
+    profile.authMethod = QStringLiteral("publickey");
+    profile.jumpHostIds = QStringList{jump.id};
+    config.profiles.append(profile);
+    ConfigStore::normalize(&config);
+
+    const LaunchResult result = SessionLauncher::create(
+        SessionRequest::ssh(profile.id), config, QStringLiteral("0.1.0"));
+    QVERIFY2(result.ok, qPrintable(result.error));
+    QCOMPARE(result.spec.backend, LaunchBackend::BuiltinSsh);
+    QVERIFY(!result.spec.isLocal);
+    QCOMPARE(result.spec.displayName, profile.name);
+    QCOMPARE(result.spec.builtinSsh.target.user, QStringLiteral("alice"));
+    QCOMPARE(result.spec.builtinSsh.target.host, QStringLiteral("target.example.com"));
+    QCOMPARE(result.spec.builtinSsh.target.port, 2222);
+    QCOMPARE(result.spec.builtinSsh.jumps.size(), 1);
+    QCOMPARE(result.spec.builtinSsh.jumps.first().name, QStringLiteral("Bastion"));
+    QCOMPARE(result.spec.builtinSsh.jumps.first().port, 2200);
+    QCOMPARE(result.spec.jumpHostNames, QStringList{QStringLiteral("Bastion")});
+    QVERIFY(result.spec.builtinSsh.requestPty);
+}
+
+QTEST_GUILESS_MAIN(TestSessionLauncher)
+#include "test_sessionlauncher.moc"

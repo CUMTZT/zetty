@@ -1,0 +1,68 @@
+#pragma once
+
+#include "core/Models.h"
+#include "core/SftpTypes.h"
+#include "core/SshPrompt.h"
+
+#include <QObject>
+#include <QString>
+#include <functional>
+
+namespace zerminal {
+
+/// Everything needed to open an SFTP browser. OpenSSH profiles use the system
+/// sftp client (and share the terminal's authenticated OpenSSH session when it
+/// exists); built-in profiles use the libssh2 SFTP implementation.
+struct SftpLaunchSpec {
+    bool useSystemSftp = false;
+    BuiltinSshPlan builtinPlan;
+    SshProfile profile;
+    QVector<JumpHost> jumpHosts;
+    SshSettings sshSettings;
+    QString sftpProgram;
+    QString knownHostsPath;
+    /// Initial remote directory reported by the terminal (OSC 7 / OSC 1337).
+    /// Empty means fall back to the SFTP home directory.
+    QString initialDirectory;
+};
+
+using SftpPromptHandler = std::function<SshPromptResponse(const SshPromptRequest &)>;
+
+/// Backend-independent SFTP operations consumed by the SFTP panel.
+class SftpClient : public QObject {
+    Q_OBJECT
+
+public:
+    explicit SftpClient(QObject *parent = nullptr)
+        : QObject(parent)
+    {
+    }
+    ~SftpClient() override = default;
+
+    virtual bool start(QString *error = nullptr) = 0;
+    virtual void stop() = 0;
+    virtual void listDirectory(const QString &path) = 0;
+    virtual void uploadFile(const QString &localPath, const QString &remotePath) = 0;
+    virtual void downloadFile(const QString &remotePath, const QString &localPath,
+                              qint64 totalSize = -1) = 0;
+    virtual void createDirectory(const QString &path) = 0;
+    virtual void removeFile(const QString &path) = 0;
+    virtual void removeDirectory(const QString &path) = 0;
+
+    static SftpClient *create(const SftpLaunchSpec &spec, SftpPromptHandler promptHandler,
+                              QObject *parent = nullptr);
+
+signals:
+    void ready(const QString &homePath);
+    void directoryListed(const QString &path, const SftpEntryList &entries,
+                         const QString &error);
+    void transferProgress(const QString &localPath, const QString &remotePath,
+                          qint64 done, qint64 total);
+    void transferFinished(bool success, const QString &localPath,
+                          const QString &remotePath, const QString &error);
+    void operationFinished(const QString &action, bool success, const QString &path,
+                           const QString &error);
+    void connectionClosed(const QString &message);
+};
+
+} // namespace zerminal

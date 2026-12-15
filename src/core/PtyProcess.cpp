@@ -1,0 +1,361 @@
+#include "core/PtyProcess.h"
+
+#include <QElapsedTimer>
+#include <QFile>
+#include <QProcessEnvironment>
+#include <QSocketNotifier>
+#include <QThread>
+
+#include <cerrno>
+#include <csignal>
+#include <cstring>
+#include <fcntl.h>
+#include <pty.h>
+#include <sys/ioctl.h>
+#include <sys/wait.h>
+#include <unistd.h>
+
+#include <mutex>
+#include <vector>
+
+namespace zerminal {
+
+namespace {
+
+void ignoreSigpipeOnce()
+{
+    static std::once_flag once;
+    std::call_once(once, []() { std::signal(SIGPIPE, SIG_IGN); });
+}
+
+QByteArray waitStatusMessage(int status, int *exitCode, bool *normalExit)
+{
+    if (WIFEXITED(status)) {
+        const int code = WEXITSTATUS(status);
+        if (exitCode)
+            *exitCode = code;
+        if (normalExit)
+            *normalExit = true;
+        return QStringLiteral("退出码 %1").arg(code).toUtf8();
+    }
+    if (WIFSIGNALED(status)) {
+        const int signal = WTERMSIG(status);
+        if (exitCode)
+            *exitCode = 128 + signal;
+        if (normalExit)
+            *normalExit = false;
+        return QStringLiteral("进程被信号 %1 终止").arg(signal).toUtf8();
+    }
+    if (exitCode)
+        *exitCode = -1;
+    if (normalExit)
+        *normalExit = false;
+    return QStringLiteral("进程已结束").toUtf8();
+}
+
+} // namespace
+
+PtyProcess::PtyProcess(QObject *parent)
+    : QObject(parent)
+{
+    ignoreSigpipeOnce();
+    childTimer_ = new QTimer(this);
+    childTimer_->setInterval(100);
+    connect(childTimer_, &QTimer::timeout, this, &PtyProcess::checkChild);
+}
+
+PtyProcess::~PtyProcess()
+{
+    stop();
+}
+
+bool PtyProcess::start(const LaunchSpec &spec, int cols, int rows, QString *error)
+{
+    if (error)
+        error->clear();
+    if (running_)
+        stop();
+
+    if (spec.program.trimmed().isEmpty()) {
+        if (error)
+            *error = QStringLiteral("没有可执行的程序");
+        return false;
+    }
+
+    // Prepare every byte buffer before fork so the child only performs
+    // async-signal-safe system calls.
+    std::vector<QByteArray> argStorage;
+    argStorage.push_back(QFile::encodeName(spec.program));
+    for (const QString &arg : spec.args)
+        argStorage.push_back(arg.toLocal8Bit());
+    std::vector<char *> argv;
+    argv.reserve(argStorage.size() + 1);
+    for (QByteArray &arg : argStorage)
+        argv.push_back(arg.data());
+    argv.push_back(nullptr);
+
+    QProcessEnvironment environment = QProcessEnvironment::systemEnvironment();
+    for (auto it = spec.environment.constBegin(); it != spec.environment.constEnd(); ++it)
+        environment.insert(it.key(), it.value());
+
+    std::vector<QByteArray> envStorage;
+    const QStringList envList = environment.toStringList();
+    envStorage.reserve(static_cast<size_t>(envList.size()));
+    for (const QString &entry : envList)
+        envStorage.push_back(entry.toLocal8Bit());
+    std::vector<char *> envp;
+    envp.reserve(envStorage.size() + 1);
+    for (QByteArray &entry : envStorage)
+        envp.push_back(entry.data());
+    envp.push_back(nullptr);
+
+    const QByteArray program = QFile::encodeName(spec.program);
+    const QByteArray workingDir = QFile::encodeName(spec.workingDirectory);
+
+    cols = qMax(1, cols);
+    rows = qMax(1, rows);
+    struct winsize ws;
+    std::memset(&ws, 0, sizeof(ws));
+    ws.ws_col = static_cast<unsigned short>(qMin(cols, 10000));
+    ws.ws_row = static_cast<unsigned short>(qMin(rows, 10000));
+
+#if defined(TIOCSCTTY)
+    // forkpty handles setsid() and the controlling terminal.
+#endif
+    int master = -1;
+    const pid_t child = forkpty(&master, nullptr, nullptr, &ws);
+    if (child < 0) {
+        if (error)
+            *error = QStringLiteral("无法创建伪终端：%1").arg(QString::fromLocal8Bit(std::strerror(errno)));
+        return false;
+    }
+    if (child == 0) {
+        // Child
+        std::signal(SIGPIPE, SIG_DFL);
+        if (!workingDir.isEmpty() && ::chdir(workingDir.constData()) != 0) {
+            const char *msg = "[zerminal] 无法进入工作目录\n";
+            (void)!::write(STDERR_FILENO, msg, std::strlen(msg));
+            _exit(127);
+        }
+        ::execvpe(program.constData(), argv.data(), envp.data());
+        const char *msg = "[zerminal] 无法启动程序\n";
+        (void)!::write(STDERR_FILENO, msg, std::strlen(msg));
+        _exit(127);
+    }
+
+    masterFd_ = master;
+    pid_ = child;
+    running_ = true;
+    stopping_ = false;
+    readEof_ = false;
+    writeBuffer_.clear();
+
+    const int flags = ::fcntl(masterFd_, F_GETFL, 0);
+    if (flags >= 0)
+        ::fcntl(masterFd_, F_SETFL, flags | O_NONBLOCK);
+    ::fcntl(masterFd_, F_SETFD, FD_CLOEXEC);
+
+    readNotifier_ = new QSocketNotifier(masterFd_, QSocketNotifier::Read, this);
+    connect(readNotifier_, &QSocketNotifier::activated, this, &PtyProcess::onReadReady);
+    writeNotifier_ = new QSocketNotifier(masterFd_, QSocketNotifier::Write, this);
+    writeNotifier_->setEnabled(false);
+    connect(writeNotifier_, &QSocketNotifier::activated, this, &PtyProcess::onWriteReady);
+    childTimer_->start();
+    return true;
+}
+
+bool PtyProcess::drainAvailable()
+{
+    if (masterFd_ < 0)
+        return false;
+    bool sawData = false;
+    QByteArray chunk;
+    for (;;) {
+        char buffer[65536];
+        const ssize_t n = ::read(masterFd_, buffer, sizeof(buffer));
+        if (n > 0) {
+            chunk.append(buffer, static_cast<int>(n));
+            sawData = true;
+            continue;
+        }
+        if (n < 0 && errno == EINTR)
+            continue;
+        if (n < 0 && (errno == EAGAIN || errno == EWOULDBLOCK))
+            break;
+        if (n == 0 || (n < 0 && errno == EIO)) {
+            readEof_ = true;
+            if (readNotifier_)
+                readNotifier_->setEnabled(false);
+            break;
+        }
+        readEof_ = true;
+        if (readNotifier_)
+            readNotifier_->setEnabled(false);
+        break;
+    }
+    if (sawData)
+        emit dataReceived(chunk);
+    return sawData;
+}
+
+void PtyProcess::onReadReady()
+{
+    if (!running_ || masterFd_ < 0)
+        return;
+    drainAvailable();
+}
+
+void PtyProcess::flushWrites()
+{
+    if (masterFd_ < 0 || writeBuffer_.isEmpty())
+        return;
+    while (!writeBuffer_.isEmpty()) {
+        const ssize_t n = ::write(masterFd_, writeBuffer_.constData(), writeBuffer_.size());
+        if (n > 0) {
+            writeBuffer_.remove(0, static_cast<int>(n));
+            continue;
+        }
+        if (n < 0 && errno == EINTR)
+            continue;
+        if (n < 0 && (errno == EAGAIN || errno == EWOULDBLOCK)) {
+            if (writeNotifier_)
+                writeNotifier_->setEnabled(true);
+            return;
+        }
+        // EIO/EPIPE: the peer is gone; exit status arrives through the child timer.
+        writeBuffer_.clear();
+        if (writeNotifier_)
+            writeNotifier_->setEnabled(false);
+        return;
+    }
+    if (writeNotifier_)
+        writeNotifier_->setEnabled(false);
+}
+
+void PtyProcess::onWriteReady()
+{
+    if (!running_)
+        return;
+    flushWrites();
+}
+
+void PtyProcess::write(const QByteArray &data)
+{
+    if (!running_ || data.isEmpty())
+        return;
+    if (writeBuffer_.size() > 8 * 1024 * 1024) {
+        // Avoid unbounded growth if the child stops reading input.
+        writeBuffer_.clear();
+    }
+    writeBuffer_.append(data);
+    flushWrites();
+}
+
+void PtyProcess::resize(int cols, int rows)
+{
+    if (masterFd_ < 0)
+        return;
+    struct winsize ws;
+    std::memset(&ws, 0, sizeof(ws));
+    ws.ws_col = static_cast<unsigned short>(qMax(1, qMin(cols, 10000)));
+    ws.ws_row = static_cast<unsigned short>(qMax(1, qMin(rows, 10000)));
+    ::ioctl(masterFd_, TIOCSWINSZ, &ws);
+}
+
+void PtyProcess::checkChild()
+{
+    if (!running_ || pid_ <= 0)
+        return;
+    int status = 0;
+    const pid_t result = ::waitpid(static_cast<pid_t>(pid_), &status, WNOHANG);
+    if (result == 0)
+        return;
+    if (result < 0 && errno == EINTR)
+        return;
+    if (result < 0) {
+        // ECHILD: somebody else reaped the child; report a generic end.
+        status = 0;
+    }
+    if (result > 0) {
+        // Collect whatever the child wrote before exiting.
+        drainAvailable();
+        finalize(status);
+    }
+}
+
+void PtyProcess::closeMaster()
+{
+    if (readNotifier_) {
+        readNotifier_->setEnabled(false);
+        readNotifier_->deleteLater();
+        readNotifier_ = nullptr;
+    }
+    if (writeNotifier_) {
+        writeNotifier_->setEnabled(false);
+        writeNotifier_->deleteLater();
+        writeNotifier_ = nullptr;
+    }
+    if (masterFd_ >= 0) {
+        ::close(masterFd_);
+        masterFd_ = -1;
+    }
+}
+
+void PtyProcess::finalize(int waitStatus)
+{
+    if (!running_)
+        return;
+    childTimer_->stop();
+    closeMaster();
+    running_ = false;
+    pid_ = -1;
+    writeBuffer_.clear();
+    if (stopping_) {
+        stopping_ = false;
+        return;
+    }
+    int exitCode = -1;
+    bool normalExit = false;
+    const QByteArray message = waitStatusMessage(waitStatus, &exitCode, &normalExit);
+    emit finished(exitCode, normalExit, QString::fromUtf8(message));
+}
+
+void PtyProcess::stop()
+{
+    childTimer_->stop();
+    if (pid_ > 0 && running_) {
+        stopping_ = true;
+        ::kill(static_cast<pid_t>(pid_), SIGHUP);
+
+        // Give well-behaved shells a short moment to exit, then force it.
+        QElapsedTimer timer;
+        timer.start();
+        int status = 0;
+        bool reaped = false;
+        while (timer.elapsed() < 250) {
+            const pid_t result = ::waitpid(static_cast<pid_t>(pid_), &status, WNOHANG);
+            if (result == static_cast<pid_t>(pid_)) {
+                reaped = true;
+                break;
+            }
+            if (result < 0 && errno != EINTR)
+                break;
+            QThread::msleep(5);
+        }
+        if (!reaped) {
+            ::kill(static_cast<pid_t>(pid_), SIGKILL);
+            for (;;) {
+                const pid_t result = ::waitpid(static_cast<pid_t>(pid_), &status, 0);
+                if (result >= 0 || errno != EINTR)
+                    break;
+            }
+        }
+    }
+    closeMaster();
+    running_ = false;
+    stopping_ = false;
+    pid_ = -1;
+    writeBuffer_.clear();
+}
+
+} // namespace zerminal
