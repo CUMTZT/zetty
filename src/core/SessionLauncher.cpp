@@ -8,9 +8,21 @@
 #include <QStandardPaths>
 #include <QTemporaryFile>
 
+#include <pwd.h>
+#include <unistd.h>
+
 namespace zerminal {
 
 namespace {
+
+QString loginShell()
+{
+    if (const passwd *pw = ::getpwuid(::getuid())) {
+        if (pw->pw_shell && *pw->pw_shell)
+            return QString::fromLocal8Bit(pw->pw_shell);
+    }
+    return QString();
+}
 
 QString resolveExecutable(const QString &program)
 {
@@ -214,6 +226,7 @@ QString SessionLauncher::resolveShell(const AppConfigData &config, QString *erro
 
     const QStringList candidates = {
         QString::fromLocal8Bit(qgetenv("SHELL")),
+        loginShell(),
         QStringLiteral("/bin/bash"),
         QStringLiteral("/bin/sh"),
     };
@@ -226,7 +239,7 @@ QString SessionLauncher::resolveShell(const AppConfigData &config, QString *erro
     }
 
     if (error)
-        *error = QStringLiteral("未找到可用的默认 Shell（已尝试 $SHELL、/bin/bash、/bin/sh）");
+        *error = QStringLiteral("未找到可用的默认 Shell（已尝试 $SHELL、登录 Shell、/bin/bash、/bin/sh）");
     return QString();
 }
 

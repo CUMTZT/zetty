@@ -1,4 +1,5 @@
 #include "ui/ZDialog.h"
+#include "core/QtCompat.h"
 
 #include "ui/IconButton.h"
 #include "ui/IconPainter.h"
@@ -43,7 +44,7 @@ protected:
     {
         if (event->button() == Qt::LeftButton) {
             dragging_ = true;
-            offset_ = event->globalPos() - dialog_->window()->frameGeometry().topLeft();
+            offset_ = mouseGlobalPosition(event) - dialog_->window()->frameGeometry().topLeft();
             event->accept();
             return;
         }
@@ -53,7 +54,7 @@ protected:
     void mouseMoveEvent(QMouseEvent *event) override
     {
         if (dragging_ && (event->buttons() & Qt::LeftButton)) {
-            dialog_->window()->move(event->globalPos() - offset_);
+            dialog_->window()->move(mouseGlobalPosition(event) - offset_);
             event->accept();
             return;
         }
@@ -78,7 +79,12 @@ ZDialog::ZDialog(const QString &title, QWidget *parent)
     : QDialog(parent)
 {
     setWindowTitle(title);
+#ifdef Q_OS_MACOS
+    setWindowFlags(Qt::Dialog | Qt::WindowTitleHint | Qt::WindowSystemMenuHint
+                   | Qt::WindowCloseButtonHint);
+#else
     setWindowFlags(Qt::Dialog | Qt::FramelessWindowHint);
+#endif
     setWindowModality(Qt::ApplicationModal);
     setModal(true);
 
@@ -88,12 +94,21 @@ ZDialog::ZDialog(const QString &title, QWidget *parent)
 
     frame_ = new QWidget(this);
     frame_->setObjectName(QStringLiteral("dialogFrame"));
+#ifdef Q_OS_MACOS
+    // The native window frame already provides the outer chrome.
+    frame_->setStyleSheet(QStringLiteral("QWidget#dialogFrame { border: none; }"));
+#endif
     auto *frameLayout = new QVBoxLayout(frame_);
     frameLayout->setContentsMargins(1, 1, 1, 1);
     frameLayout->setSpacing(0);
 
     header_ = new DialogHeader(title, this, frame_);
     frameLayout->addWidget(header_);
+#ifdef Q_OS_MACOS
+    // Native macOS dialogs already have a titlebar and close control.  Keep
+    // the custom header for the other platforms, where the dialog is frameless.
+    header_->hide();
+#endif
 
     auto *body = new QWidget(frame_);
     bodyLayout_ = new QVBoxLayout(body);

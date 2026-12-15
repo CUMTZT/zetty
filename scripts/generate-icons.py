@@ -8,9 +8,10 @@ time image-generation dependency. Run from the repository root:
     python3 scripts/generate-icons.py
 """
 
+import struct
 from pathlib import Path
 
-from PyQt5.QtCore import QPointF, QRectF, Qt
+from PyQt5.QtCore import QBuffer, QByteArray, QIODevice, QPointF, QRectF, Qt
 from PyQt5.QtGui import (
     QColor,
     QImage,
@@ -28,6 +29,40 @@ ICONS = ASSETS / "icons"
 def save(image: QImage, path: Path) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
     image.save(str(path))
+    print("wrote", path.relative_to(ROOT))
+
+
+def write_icns(image: QImage, path: Path) -> None:
+    """Pack a 1024px source image into a macOS .icns container.
+
+    Modern ICNS chunks can store PNG data directly.  Use the standard
+    pixel-size types so Finder, Dock and LaunchServices pick the best icon.
+    """
+    chunks = []
+    for kind, size in (
+        ("icp4", 16),
+        ("icp5", 32),
+        ("icp6", 64),
+        ("ic07", 128),
+        ("ic08", 256),
+        ("ic09", 512),
+        ("ic10", 1024),
+        ("ic11", 32),
+        ("ic12", 64),
+        ("ic13", 256),
+        ("ic14", 512),
+    ):
+        scaled = image.scaled(size, size, Qt.KeepAspectRatio, Qt.SmoothTransformation)
+        buffer = QBuffer()
+        buffer.open(QIODevice.WriteOnly)
+        if not scaled.save(buffer, "PNG"):
+            raise RuntimeError(f"could not encode {size}px icon")
+        data = bytes(buffer.data())
+        buffer.close()
+        chunks.append(kind.encode("ascii") + struct.pack(">I", len(data) + 8) + data)
+    total = 8 + sum(len(chunk) for chunk in chunks)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_bytes(b"icns" + struct.pack(">I", total) + b"".join(chunks))
     print("wrote", path.relative_to(ROOT))
 
 
@@ -124,6 +159,7 @@ def make_chevron(size: int, direction: str, color: str) -> QImage:
 
 def main() -> None:
     save(make_app_icon(256), ASSETS / "zerminal.png")
+    write_icns(make_app_icon(1024), ASSETS / "zerminal.icns")
     save(make_check(48), ICONS / "check.png")
     for theme, color in (("dark", "#a0abc3"), ("light", "#566176")):
         save(make_chevron(48, "down", color), ICONS / f"chevron-down-{theme}.png")

@@ -269,8 +269,13 @@ QString defaultConfigDir()
         if (QDir::isAbsolutePath(base))
             return QDir::cleanPath(QDir(base).filePath(QStringLiteral("zerminal")));
     }
+#ifdef Q_OS_MACOS
+    return QDir::cleanPath(QDir(QDir::homePath()).filePath(
+        QStringLiteral("Library/Application Support/zerminal")));
+#else
     return QDir::cleanPath(QDir(QDir::homePath()).filePath(
         QStringLiteral(".config/zerminal")));
+#endif
 }
 
 QString configFilePath(const QString &configDir)

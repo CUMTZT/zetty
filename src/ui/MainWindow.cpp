@@ -14,6 +14,7 @@
 #include "ui/ZTabBar.h"
 
 #include <QApplication>
+#include <QAction>
 #include <QCloseEvent>
 #include <QDir>
 #include <QEvent>
@@ -21,10 +22,15 @@
 #include <QIcon>
 #include <QKeySequence>
 #include <QLabel>
+#include <QLineEdit>
+#include <QMenu>
+#include <QMenuBar>
 #include <QMessageBox>
+#include <QPlainTextEdit>
 #include <QScreen>
 #include <QShortcut>
 #include <QStackedWidget>
+#include <QTextEdit>
 #include <QTimer>
 #include <QVBoxLayout>
 
@@ -39,7 +45,13 @@ MainWindow::MainWindow(const QString &configDir, const AppConfigData &config,
     , startupProfile_(startupProfile)
     , restoreAllowed_(restoreAllowed)
 {
+#ifdef Q_OS_MACOS
+    // Keep the default native titlebar and traffic lights.  The custom tab
+    // strip below the titlebar is still a frameless-looking toolbar, but it
+    // is no longer responsible for drawing the window frame.
+#else
     setWindowFlags(Qt::Window | Qt::FramelessWindowHint);
+#endif
     setWindowTitle(QStringLiteral("zerminal"));
     setWindowIcon(QIcon(QStringLiteral(":/icons/zerminal.png")));
     setMinimumSize(820, 560);
@@ -49,6 +61,9 @@ MainWindow::MainWindow(const QString &configDir, const AppConfigData &config,
     ThemeManager::instance().setTheme(data_.appearance.themeId);
     buildUi();
     buildShortcuts();
+#ifdef Q_OS_MACOS
+    buildMacMenuBar();
+#endif
     applyInitialGeometry();
     updateWindowTitle();
 
@@ -60,7 +75,13 @@ MainWindow::MainWindow(const QString &configDir, const AppConfigData &config,
     QTimer::singleShot(0, this, &MainWindow::performStartup);
 }
 
-MainWindow::~MainWindow() = default;
+MainWindow::~MainWindow()
+{
+#ifdef Q_OS_MACOS
+    delete macMenuBar_;
+    macMenuBar_ = nullptr;
+#endif
+}
 
 void MainWindow::buildUi()
 {
@@ -97,19 +118,35 @@ void MainWindow::buildUi()
 
 void MainWindow::buildShortcuts()
 {
-    auto addShortcut = [this](const char *sequence, auto callback) {
-        auto *shortcut = new QShortcut(QKeySequence(QString::fromLatin1(sequence)), this);
+    auto addSequence = [this](const QKeySequence &sequence, auto callback) {
+        auto *shortcut = new QShortcut(sequence, this);
         shortcut->setContext(Qt::WindowShortcut);
         connect(shortcut, &QShortcut::activated, this, callback);
+    };
+    auto addShortcut = [&addSequence](const char *sequence, auto callback) {
+        addSequence(QKeySequence(QString::fromLatin1(sequence)), callback);
     };
 
     addShortcut("Ctrl+Shift+T", [this]() { newLocalTab(); });
     addShortcut("Ctrl+Shift+W", [this]() { closeCurrentPane(); });
     addShortcut("Ctrl+Shift+E", [this]() { splitCurrentPane(Qt::Horizontal); });
     addShortcut("Ctrl+Shift+O", [this]() { splitCurrentPane(Qt::Vertical); });
+#ifndef Q_OS_MACOS
     addShortcut("Ctrl+,", [this]() { showSettings(QStringLiteral("appearance")); });
+#endif
+#ifdef Q_OS_MACOS
+    // Command+Tab is reserved by the system.  Terminal apps on macOS use the
+    // physical Control key (Qt::MetaModifier after Qt's Ctrl/Meta swap) for
+    // tab switching, and Cmd+Shift+[/] as an additional conventional pair.
+    addSequence(QKeySequence(Qt::META | Qt::Key_Tab), [this]() { nextTab(1); });
+    addSequence(QKeySequence(Qt::META | Qt::SHIFT | Qt::Key_Tab),
+                [this]() { nextTab(-1); });
+    addShortcut("Ctrl+Shift+]", [this]() { nextTab(1); });
+    addShortcut("Ctrl+Shift+[", [this]() { nextTab(-1); });
+#else
     addShortcut("Ctrl+Tab", [this]() { nextTab(1); });
     addShortcut("Ctrl+Shift+Tab", [this]() { nextTab(-1); });
+#endif
     addShortcut("Ctrl+PgDown", [this]() { nextTab(1); });
     addShortcut("Ctrl+PgUp", [this]() { nextTab(-1); });
     addShortcut("Ctrl+Shift+Left", [this]() { focusPaneDirection(Qt::LeftArrow); });
@@ -120,6 +157,180 @@ void MainWindow::buildShortcuts()
     addShortcut("Ctrl+Shift+-", [this]() { zoomFont(-1); });
     addShortcut("Ctrl+Shift+0", [this]() { resetFontSize(); });
 }
+
+#ifdef Q_OS_MACOS
+void MainWindow::buildMacMenuBar()
+{
+    macMenuBar_ = new QMenuBar(nullptr);
+    macMenuBar_->setNativeMenuBar(true);
+
+    auto addAction = [this](QMenu *menu, const QString &label, const QKeySequence &shortcut,
+                            auto callback) {
+        QAction *action = menu->addAction(label);
+        action->setShortcut(shortcut);
+        connect(action, &QAction::triggered, this, [callback](bool) { callback(); });
+        return action;
+    };
+    // Main-window commands must not act on the terminal behind a modal
+    // settings or prompt dialog.  Application-level actions (Quit and the
+    // focus-aware Copy/Paste/Select All handlers) bypass this wrapper.
+    auto addMainAction = [&addAction](QMenu *menu, const QString &label,
+                                      const QKeySequence &shortcut, auto callback) {
+        return addAction(menu, label, shortcut, [callback]() {
+            if (QApplication::activeModalWidget())
+                return;
+            callback();
+        });
+    };
+
+    QMenu *fileMenu = macMenuBar_->addMenu(QStringLiteral("文件"));
+    addMainAction(fileMenu, QStringLiteral("新建本地终端"),
+              QKeySequence(Qt::CTRL | Qt::Key_T), [this]() { newLocalTab(); });
+    addMainAction(fileMenu, QStringLiteral("配置与连接…"), QKeySequence(),
+              [this]() { showProfilesMenu(); });
+    addMainAction(fileMenu, QStringLiteral("关闭标签页"),
+              QKeySequence(Qt::CTRL | Qt::Key_W), [this]() { closeCurrentTab(); });
+    addMainAction(fileMenu, QStringLiteral("关闭窗格"), QKeySequence(),
+              [this]() { closeCurrentPane(); });
+
+    QAction *settingsAction = addMainAction(
+        fileMenu, QStringLiteral("设置…"), QKeySequence(QKeySequence::Preferences),
+        [this]() { showSettings(QStringLiteral("appearance")); });
+    settingsAction->setMenuRole(QAction::PreferencesRole);
+
+    QAction *aboutAction = addMainAction(
+        fileMenu, QStringLiteral("关于 zerminal"), QKeySequence(), [this]() {
+            QMessageBox::about(
+                this, QStringLiteral("关于 zerminal"),
+                QStringLiteral("zerminal %1\n\nQt 5 / Qt 6 现代终端：自定义 VT 终端渲染、"
+                               "嵌套分屏、双 SSH 后端、SFTP 与加密密码保险库。")
+                    .arg(QStringLiteral(ZERMINAL_VERSION_STRING)));
+        });
+    aboutAction->setMenuRole(QAction::AboutRole);
+
+    QAction *quitAction = addAction(
+        fileMenu, QStringLiteral("退出 zerminal"), QKeySequence(QKeySequence::Quit),
+        []() { QApplication::closeAllWindows(); });
+    quitAction->setMenuRole(QAction::QuitRole);
+
+    QMenu *editMenu = macMenuBar_->addMenu(QStringLiteral("编辑"));
+    auto copyFocused = [this]() {
+        QWidget *focus = QApplication::focusWidget();
+        if (auto *line = qobject_cast<QLineEdit *>(focus)) {
+            line->copy();
+            return;
+        }
+        if (auto *edit = qobject_cast<QTextEdit *>(focus)) {
+            edit->copy();
+            return;
+        }
+        if (auto *plain = qobject_cast<QPlainTextEdit *>(focus)) {
+            plain->copy();
+            return;
+        }
+        if (focus && focus->window() != this)
+            return;
+        if (QApplication::activeWindow() != this)
+            return;
+        if (TabPage *tab = currentTab()) {
+            if (Pane *pane = tab->activePane())
+                pane->view()->copySelection();
+        }
+    };
+    auto pasteFocused = [this]() {
+        QWidget *focus = QApplication::focusWidget();
+        if (auto *line = qobject_cast<QLineEdit *>(focus)) {
+            line->paste();
+            return;
+        }
+        if (auto *edit = qobject_cast<QTextEdit *>(focus)) {
+            edit->paste();
+            return;
+        }
+        if (auto *plain = qobject_cast<QPlainTextEdit *>(focus)) {
+            plain->paste();
+            return;
+        }
+        if (focus && focus->window() != this)
+            return;
+        if (QApplication::activeWindow() != this)
+            return;
+        if (TabPage *tab = currentTab()) {
+            if (Pane *pane = tab->activePane())
+                pane->view()->pasteClipboard();
+        }
+    };
+    auto selectAllFocused = [this]() {
+        QWidget *focus = QApplication::focusWidget();
+        if (auto *line = qobject_cast<QLineEdit *>(focus)) {
+            line->selectAll();
+            return;
+        }
+        if (auto *edit = qobject_cast<QTextEdit *>(focus)) {
+            edit->selectAll();
+            return;
+        }
+        if (auto *plain = qobject_cast<QPlainTextEdit *>(focus)) {
+            plain->selectAll();
+            return;
+        }
+        if (focus && focus->window() != this)
+            return;
+        if (QApplication::activeWindow() != this)
+            return;
+        if (TabPage *tab = currentTab()) {
+            if (Pane *pane = tab->activePane())
+                pane->view()->selectAll();
+        }
+    };
+    addAction(editMenu, QStringLiteral("复制"), QKeySequence(QKeySequence::Copy), copyFocused);
+    addAction(editMenu, QStringLiteral("粘贴"), QKeySequence(QKeySequence::Paste), pasteFocused);
+    addAction(editMenu, QStringLiteral("全选"), QKeySequence(QKeySequence::SelectAll),
+              selectAllFocused);
+
+    QMenu *terminalMenu = macMenuBar_->addMenu(QStringLiteral("终端"));
+    addMainAction(terminalMenu, QStringLiteral("向右分割"), QKeySequence(),
+              [this]() { splitCurrentPane(Qt::Horizontal); });
+    addMainAction(terminalMenu, QStringLiteral("向下分割"), QKeySequence(),
+              [this]() { splitCurrentPane(Qt::Vertical); });
+    terminalMenu->addSeparator();
+    addMainAction(terminalMenu, QStringLiteral("下一个标签页"), QKeySequence(),
+              [this]() { nextTab(1); });
+    addMainAction(terminalMenu, QStringLiteral("上一个标签页"), QKeySequence(),
+              [this]() { nextTab(-1); });
+    terminalMenu->addSeparator();
+    addMainAction(terminalMenu, QStringLiteral("向左切换窗格"), QKeySequence(),
+              [this]() { focusPaneDirection(Qt::LeftArrow); });
+    addMainAction(terminalMenu, QStringLiteral("向右切换窗格"), QKeySequence(),
+              [this]() { focusPaneDirection(Qt::RightArrow); });
+    addMainAction(terminalMenu, QStringLiteral("向上切换窗格"), QKeySequence(),
+              [this]() { focusPaneDirection(Qt::UpArrow); });
+    addMainAction(terminalMenu, QStringLiteral("向下切换窗格"), QKeySequence(),
+              [this]() { focusPaneDirection(Qt::DownArrow); });
+
+    QMenu *viewMenu = macMenuBar_->addMenu(QStringLiteral("视图"));
+    addMainAction(viewMenu, QStringLiteral("放大字体"),
+              QKeySequence(Qt::CTRL | Qt::Key_Equal), [this]() { zoomFont(1); });
+    addMainAction(viewMenu, QStringLiteral("缩小字体"),
+              QKeySequence(Qt::CTRL | Qt::Key_Minus), [this]() { zoomFont(-1); });
+    addMainAction(viewMenu, QStringLiteral("重置字体"), QKeySequence(Qt::CTRL | Qt::Key_0),
+              [this]() { resetFontSize(); });
+    viewMenu->addSeparator();
+    addMainAction(viewMenu, QStringLiteral("切换全屏"),
+              QKeySequence(QKeySequence::FullScreen), [this]() { toggleFullScreen(); });
+
+    QMenu *windowMenu = macMenuBar_->addMenu(QStringLiteral("窗口"));
+    addMainAction(windowMenu, QStringLiteral("最小化"),
+              QKeySequence(Qt::CTRL | Qt::Key_M), [this]() { showMinimized(); });
+    addMainAction(windowMenu, QStringLiteral("缩放"), QKeySequence(),
+              [this]() { toggleMaximize(); });
+
+    QMenu *helpMenu = macMenuBar_->addMenu(QStringLiteral("帮助"));
+    addMainAction(helpMenu, QStringLiteral("快捷键"), QKeySequence(),
+              [this]() { showSettings(QStringLiteral("shortcuts")); });
+    macMenuBar_->show();
+}
+#endif
 
 void MainWindow::applyInitialGeometry()
 {
@@ -295,6 +506,15 @@ void MainWindow::closeTab(int index)
     refreshTabBar();
     setCurrentTab(newCurrent);
     scheduleSave();
+}
+
+void MainWindow::closeCurrentTab()
+{
+    if (TabPage *tab = currentTab()) {
+        const int index = indexOfTab(tab);
+        if (index >= 0)
+            closeTab(index);
+    }
 }
 
 Pane *MainWindow::createBlankPane(const SessionRequest &request)
@@ -505,6 +725,14 @@ void MainWindow::toggleMaximize()
         showNormal();
     else
         showMaximized();
+}
+
+void MainWindow::toggleFullScreen()
+{
+    if (isFullScreen())
+        showNormal();
+    else
+        showFullScreen();
 }
 
 void MainWindow::showError(const QString &title, const QString &message)

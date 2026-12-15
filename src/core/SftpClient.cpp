@@ -1,3 +1,4 @@
+#include "core/QtCompat.h"
 #include "core/SftpClient.h"
 
 #include "core/BuiltinSshBackend.h"
@@ -65,7 +66,7 @@ QString parsePwd(const QByteArray &output)
 {
     QString result;
     const QStringList lines = QString::fromUtf8(output).trimmed().split(
-        QLatin1Char('\n'), QString::SkipEmptyParts);
+        QLatin1Char('\n'), ZERMINAL_SKIP_EMPTY_PARTS);
     for (QString line : lines) {
         line = line.trimmed();
         if (line.startsWith(QStringLiteral("sftp>")))
@@ -139,7 +140,7 @@ SftpEntryList parseListing(const QByteArray &output)
     const QRegularExpression re(QStringLiteral(
         R"(^([\-dlcbps])([rwxstST\-]{9})([.+@]?)\s+\S+\s+\S+\s+\S+\s+(\d+)\s+([A-Za-z]{3})\s+(\d{1,2})\s+(\d{1,2}:\d{2}|\d{4})\s+(.+)$)"));
     const QString text = QString::fromUtf8(output);
-    const QStringList lines = text.split(QLatin1Char('\n'), QString::SkipEmptyParts);
+    const QStringList lines = text.split(QLatin1Char('\n'), ZERMINAL_SKIP_EMPTY_PARTS);
     for (QString line : lines) {
         line = line.trimmed();
         if (line.isEmpty())

@@ -16,13 +16,31 @@ endif()
 
 option(ZERMINAL_BUILD_TESTS "Build the zerminal test suite" ON)
 
-find_package(Qt5 5.12 REQUIRED COMPONENTS Core Gui Widgets Test)
+set(ZERMINAL_QT_MAJOR "" CACHE STRING "Qt major version to use (5 or 6); empty auto-detects, preferring Qt6")
+if(ZERMINAL_QT_MAJOR STREQUAL "6")
+    find_package(Qt6 REQUIRED COMPONENTS Core Gui Widgets Test)
+    set(ZERMINAL_QT Qt6)
+elseif(ZERMINAL_QT_MAJOR STREQUAL "5")
+    # Deliberately do not pin a Qt 5 minor/patch version; use whatever Qt 5
+    # development kit was found by CMake.
+    find_package(Qt5 REQUIRED COMPONENTS Core Gui Widgets Test)
+    set(ZERMINAL_QT Qt5)
+else()
+    find_package(Qt6 QUIET COMPONENTS Core Gui Widgets Test)
+    if(Qt6_FOUND)
+        set(ZERMINAL_QT Qt6)
+    else()
+        # Same as the explicit Qt 5 branch above: no fixed Qt 5 version.
+        find_package(Qt5 REQUIRED COMPONENTS Core Gui Widgets Test)
+        set(ZERMINAL_QT Qt5)
+    endif()
+endif()
 find_package(OpenSSL REQUIRED COMPONENTS Crypto)
 find_package(Threads REQUIRED)
 find_path(LIBSSH2_INCLUDE_DIR libssh2.h)
 find_library(LIBSSH2_LIBRARY ssh2)
 if(NOT LIBSSH2_INCLUDE_DIR OR NOT LIBSSH2_LIBRARY)
-    message(FATAL_ERROR "libssh2 development files were not found. Set CMAKE_PREFIX_PATH to the kit that contains libssh2.h and libssh2.so.")
+    message(FATAL_ERROR "libssh2 development files were not found. Set CMAKE_PREFIX_PATH to the kit that contains libssh2.h and the libssh2 library.")
 endif()
 
 configure_file(
@@ -33,6 +51,7 @@ configure_file(
 
 set(ZERMINAL_CORE_SOURCES
     src/core/Models.h
+    src/core/QtCompat.h
     src/core/ConfigStore.h
     src/core/ConfigStore.cpp
     src/core/SshCommandBuilder.h
@@ -60,17 +79,23 @@ target_include_directories(zerminal_core
         "${CMAKE_CURRENT_BINARY_DIR}/generated"
         "${LIBSSH2_INCLUDE_DIR}"
 )
+set(ZERMINAL_PLATFORM_LIBRARIES)
+if(NOT APPLE)
+    list(APPEND ZERMINAL_PLATFORM_LIBRARIES util)
+endif()
+
 target_link_libraries(zerminal_core
     PUBLIC
-        Qt5::Core
-        Qt5::Gui
+        ${ZERMINAL_QT}::Core
+        ${ZERMINAL_QT}::Gui
         OpenSSL::Crypto
         ${LIBSSH2_LIBRARY}
         Threads::Threads
-        util
+        ${ZERMINAL_PLATFORM_LIBRARIES}
 )
 
 set(ZERMINAL_UI_SOURCES
+    src/ui/ShortcutUtils.h
     src/ui/Theme.h
     src/ui/Theme.cpp
     src/ui/IconPainter.h
@@ -107,6 +132,34 @@ set(ZERMINAL_UI_SOURCES
     src/ui/MainWindow.cpp
 )
 
+if(APPLE)
+    set(ZERMINAL_MACOS_BUNDLE_IDENTIFIER "com.zerminal.app" CACHE STRING
+        "Bundle identifier for the macOS app")
+    set(ZERMINAL_MACOS_MIN_VERSION "" CACHE STRING
+        "Minimum macOS version written to Info.plist (empty uses a Qt-dependent default)")
+    if(NOT ZERMINAL_MACOS_MIN_VERSION)
+        if(CMAKE_OSX_DEPLOYMENT_TARGET)
+            set(ZERMINAL_MACOS_MIN_VERSION "${CMAKE_OSX_DEPLOYMENT_TARGET}")
+        elseif(ZERMINAL_QT STREQUAL "Qt6")
+            # Qt 6.12 officially targets macOS 14.4+; older Qt 6 releases
+            # support older systems.  Packagers can override this value.
+            if(Qt6_VERSION VERSION_GREATER_EQUAL 6.12)
+                set(ZERMINAL_MACOS_MIN_VERSION "14.4")
+            else()
+                set(ZERMINAL_MACOS_MIN_VERSION "11.0")
+            endif()
+        else()
+            set(ZERMINAL_MACOS_MIN_VERSION "10.13")
+        endif()
+    endif()
+    set(ZERMINAL_BUNDLE_EXECUTABLE "zerminal")
+    configure_file(
+        "${CMAKE_CURRENT_SOURCE_DIR}/assets/Info.plist.in"
+        "${CMAKE_CURRENT_BINARY_DIR}/Info.plist"
+        @ONLY
+    )
+endif()
+
 add_executable(zerminal
     src/main.cpp
     ${ZERMINAL_UI_SOURCES}
@@ -116,14 +169,30 @@ target_include_directories(zerminal PRIVATE
     "${CMAKE_CURRENT_SOURCE_DIR}/src"
     "${CMAKE_CURRENT_BINARY_DIR}/generated"
 )
-target_link_libraries(zerminal PRIVATE zerminal_core Qt5::Widgets Qt5::Gui Qt5::Core)
+target_link_libraries(zerminal PRIVATE zerminal_core ${ZERMINAL_QT}::Widgets ${ZERMINAL_QT}::Gui ${ZERMINAL_QT}::Core)
 target_compile_definitions(zerminal PRIVATE ZERMINAL_SOURCE_DIR="${CMAKE_CURRENT_SOURCE_DIR}")
 
-install(TARGETS zerminal RUNTIME DESTINATION bin)
-install(FILES assets/zerminal.desktop DESTINATION share/applications)
-install(FILES assets/zerminal.png DESTINATION share/icons/hicolor/256x256/apps RENAME zerminal.png)
-install(FILES assets/zerminal.svg DESTINATION share/icons/hicolor/scalable/apps)
-install(FILES README.md docs/ARCHITECTURE.md DESTINATION share/doc/zerminal)
+if(APPLE)
+    set_source_files_properties(assets/zerminal.icns PROPERTIES
+        MACOSX_PACKAGE_LOCATION "Resources")
+    target_sources(zerminal PRIVATE assets/zerminal.icns)
+    set_target_properties(zerminal PROPERTIES
+        MACOSX_BUNDLE TRUE
+        MACOSX_BUNDLE_INFO_PLIST "${CMAKE_CURRENT_BINARY_DIR}/Info.plist"
+        MACOSX_BUNDLE_BUNDLE_NAME "zerminal"
+        MACOSX_BUNDLE_GUI_IDENTIFIER "${ZERMINAL_MACOS_BUNDLE_IDENTIFIER}"
+        MACOSX_BUNDLE_SHORT_VERSION_STRING "${PROJECT_VERSION}"
+        MACOSX_BUNDLE_BUNDLE_VERSION "${PROJECT_VERSION}"
+        MACOSX_BUNDLE_ICON_FILE "zerminal.icns"
+    )
+    install(TARGETS zerminal BUNDLE DESTINATION . RUNTIME DESTINATION bin)
+else()
+    install(TARGETS zerminal RUNTIME DESTINATION bin)
+    install(FILES assets/zerminal.desktop DESTINATION share/applications)
+    install(FILES assets/zerminal.png DESTINATION share/icons/hicolor/256x256/apps RENAME zerminal.png)
+    install(FILES assets/zerminal.svg DESTINATION share/icons/hicolor/scalable/apps)
+endif()
+install(FILES README.md docs/ARCHITECTURE.md docs/MACOS.md DESTINATION share/doc/zerminal)
 install(FILES assets/fonts/OFL.txt DESTINATION share/doc/zerminal RENAME JetBrainsMono-OFL.txt)
 
 if(ZERMINAL_BUILD_TESTS)

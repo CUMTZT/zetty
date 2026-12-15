@@ -1,4 +1,5 @@
 #include "ui/ProfileSelectorDialog.h"
+#include "core/QtCompat.h"
 
 #include "core/ConfigStore.h"
 #include "ui/IconPainter.h"
@@ -296,7 +297,7 @@ void ProfileSelectorDialog::showEvent(QShowEvent *event)
 
 void ProfileSelectorDialog::mousePressEvent(QMouseEvent *event)
 {
-    if (panel_ && !panel_->geometry().contains(mapFromGlobal(event->globalPos()))) {
+    if (panel_ && !panel_->geometry().contains(mapFromGlobal(mouseGlobalPosition(event)))) {
         reject();
         return;
     }

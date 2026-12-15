@@ -1,12 +1,17 @@
 #include "ui/Pane.h"
+#include "core/QtCompat.h"
 
 #include "ui/IconButton.h"
+#include "ui/ShortcutUtils.h"
 #include "ui/SftpPanel.h"
 #include "ui/Theme.h"
 
 #include <QApplication>
 #include <QDir>
 #include <QEvent>
+#if QT_VERSION >= QT_VERSION_CHECK(6, 0, 0)
+#include <QEnterEvent>
+#endif
 #include <QFileInfo>
 #include <QHBoxLayout>
 #include <QMouseEvent>
@@ -72,7 +77,11 @@ signals:
     void dragFinished(const QPoint &globalPos);
 
 protected:
+#if QT_VERSION >= QT_VERSION_CHECK(6, 0, 0)
+    void enterEvent(QEnterEvent *event) override
+#else
     void enterEvent(QEvent *event) override
+#endif
     {
         update();
         QWidget::enterEvent(event);
@@ -92,7 +101,7 @@ protected:
         }
         pressed_ = true;
         dragging_ = false;
-        pressPos_ = event->globalPos();
+        pressPos_ = mouseGlobalPosition(event);
         emit pressed();
         event->accept();
     }
@@ -102,15 +111,15 @@ protected:
         if (!pressed_)
             return;
         if (!dragging_) {
-            if ((event->globalPos() - pressPos_).manhattanLength()
+            if ((mouseGlobalPosition(event) - pressPos_).manhattanLength()
                 < QApplication::startDragDistance()) {
                 return;
             }
             dragging_ = true;
             setCursor(Qt::ClosedHandCursor);
-            emit dragStarted(event->globalPos());
+            emit dragStarted(mouseGlobalPosition(event));
         }
-        emit dragMoved(event->globalPos());
+        emit dragMoved(mouseGlobalPosition(event));
     }
 
     void mouseReleaseEvent(QMouseEvent *event) override
@@ -120,7 +129,7 @@ protected:
             return;
         }
         if (dragging_) {
-            emit dragFinished(event->globalPos());
+            emit dragFinished(mouseGlobalPosition(event));
             setCursor(Qt::OpenHandCursor);
         }
         pressed_ = false;
@@ -194,17 +203,20 @@ public:
         layout->addWidget(sftp_);
         splitRight_ = new IconButton(IconType::SplitRight, IconButton::Variant::Normal,
                                      QSize(24, 24), this);
-        splitRight_->setToolTip(QStringLiteral("向右分割 (Ctrl+Shift+E)"));
+        splitRight_->setToolTip(QStringLiteral("向右分割 (%1)")
+                                    .arg(shortcutText(QStringLiteral("Ctrl+Shift+E"))));
         splitRight_->setAccessibleName(QStringLiteral("向右分割"));
         layout->addWidget(splitRight_);
         splitDown_ = new IconButton(IconType::SplitDown, IconButton::Variant::Normal,
                                     QSize(24, 24), this);
-        splitDown_->setToolTip(QStringLiteral("向下分割 (Ctrl+Shift+O)"));
+        splitDown_->setToolTip(QStringLiteral("向下分割 (%1)")
+                                   .arg(shortcutText(QStringLiteral("Ctrl+Shift+O"))));
         splitDown_->setAccessibleName(QStringLiteral("向下分割"));
         layout->addWidget(splitDown_);
         close_ = new IconButton(IconType::Close, IconButton::Variant::Normal,
                                 QSize(24, 24), this);
-        close_->setToolTip(QStringLiteral("关闭窗格 (Ctrl+Shift+W)"));
+        close_->setToolTip(QStringLiteral("关闭窗格 (%1)")
+                               .arg(shortcutText(QStringLiteral("Ctrl+Shift+W"))));
         close_->setAccessibleName(QStringLiteral("关闭窗格"));
         layout->addWidget(close_);
 

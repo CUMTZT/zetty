@@ -1,21 +1,28 @@
 # zerminal
 
-zerminal 是一个面向 **Qt 5.12 + C++17** 的现代 Linux 终端。它采用无边框自绘窗口、JetBrains Mono 字体、
-多标签与嵌套分屏、双 SSH 后端（系统 OpenSSH / 内置 libssh2）、多级跳板机、SFTP 文件传输，以及由主密码加密的本地密码保险库。
+zerminal 是一个面向 **Qt 5 / Qt 6 + C++17** 的现代终端，支持 Linux 与 macOS。Linux 使用无边框自绘窗口，
+macOS 使用系统原生标题栏、系统菜单栏和 Command 快捷键；两端共享 JetBrains Mono 字体、多标签与嵌套分屏、
+双 SSH 后端（系统 OpenSSH / 内置 libssh2）、多级跳板机、SFTP 文件传输，以及由主密码加密的本地密码保险库。
 界面为简体中文，整体视觉参考 Tabby 的紧凑扁平深色风格，主界面不保留常驻侧栏；配置与会话布局会自动保存。
 
 ![zerminal 主界面（Tabby Dark，无侧栏）](docs/screenshots/main.png)
 
 ## 功能
 
-- **现代界面**：无边框窗口、自绘标题栏/标签栏/终端渲染，7 套主题（Tabby Dark、午夜蓝、Tokyo Night、One Dark、Dracula、
-  Nord、日光），新配置默认使用 Tabby Dark；JetBrains Mono 字体，支持字体、字号、行高、光标样式与光标闪烁设置。
+- **现代界面**：Linux 使用无边框窗口与自绘标题栏，macOS 使用系统标题栏、交通灯和原生菜单栏；标签栏与终端继续自绘。
+  提供 7 套主题（Tabby Dark、午夜蓝、Tokyo Night、One Dark、Dracula、Nord、日光），新配置默认使用 Tabby Dark；
+  JetBrains Mono 字体，支持字体、字号、行高、光标样式与光标闪烁设置。
   顶栏和窗口控制图标直接使用 Tabby 源码中的 SVG（新增标签、配置与连接、设置齿轮、关闭、勾选、上传/下载等），
   其余通用图标使用 Line Awesome 线条图标集。
+- **macOS 原生集成**：系统菜单栏（文件/编辑/终端/视图/窗口/帮助）、⌘T/⌘W/⌘C/⌘V/⌘A/⌘Q 等 Command 快捷键、
+  原生标题栏和原生 ZDialog 对话框、`zerminal.app` 应用包与 `.icns` 图标。终端输入仍使用物理 Control 作为 Ctrl、
+  Option 作为 Meta；`Cmd+Tab` 不再用于标签切换，改用物理 Control+Tab 或 ⇧⌘[ / ⇧⌘]。详见
+  [macOS 构建与集成说明](docs/MACOS.md)。
+- **Qt 5 / Qt 6**：同一套代码兼容 Qt 5 与最新版 Qt 6；CMake 不锁定 Qt 5 的具体小版本，Linux 上已验证 Qt 5.12、5.15 和 Qt 6.12。
 - **Tabby 风格选择器**：顶栏标签从左侧开始，`+` 新建本地终端，旁边的“配置与连接”按钮打开 Tabby 风格的搜索选择器：
   搜索框、分组标题、主机图标和地址、上下键/Enter 选择，以及“新建 SSH 主机 / 管理 SSH 主机”入口。
 - **标签与分屏**：多标签页；顶栏标签参考 Tabby 风格，使用扁平选中态和序号，悬停标签显示关闭按钮；
-  窗格可向右或向下分割，支持多层嵌套；`Ctrl+Shift+方向键` 在窗格间按方向切换。分屏时每个窗格标题栏左侧
+  窗格可向右或向下分割，支持多层嵌套；`Ctrl+Shift+方向键`（macOS 为 `Cmd+Shift+方向键`）在窗格间按方向切换。分屏时每个窗格标题栏左侧
   有六点拖动手柄，可拖到另一个窗格的上/下/左/右边缘来重新排列拆分；拖动时显示目标窗格和落点，且不会破坏
   终端会话内容。
   单窗格时不显示边框；分屏后以细边框区分各窗格，当前焦点窗格使用亮灰色边框。窗格顶部显示连接信息
@@ -71,19 +78,23 @@ SSH 窗格右侧的 SFTP 侧栏：面包屑路径、目录列表、筛选/新建
 
 ![私钥文件浏览](docs/screenshots/file-dialog.png)
 
+以上截图来自 Linux 的无边框窗口版本；macOS 版使用系统标题栏和菜单栏，内容区布局与配色保持一致。
+
 ## 构建与运行
 
-目标环境为银河麒麟 V10 SP1（Qt 运行时 5.12.12，无 sudo 权限）。Qt 运行时库和 `libssh2`/OpenSSL
-运行时已由系统提供，但缺少 `qtbase5-dev`，因此项目通过脚本把开发用 `.deb` 包解压到项目内的 `.deps/`，
-不修改系统目录。
+项目同时支持 Qt 5 与 Qt 6；CMake 不锁定 Qt 5 的具体小版本：未指定主版本时优先查找 Qt 6，找不到再使用 Qt 5。
+已在 Linux 上用 Qt 5.12.12、Qt 5.15.13 和 Qt 6.12.1 完成构建与测试。可通过 `ZERMINAL_QT_MAJOR` 强制选择 5 或 6，
+通过 `ZERMINAL_QT_PREFIX` 指定任意 Qt 前缀。
 
-### 一键流程
+Kylin V10 SP1 可以使用仓库的 `.deps/` Qt 5.12 开发套件，但它只是可选的本地依赖套件，不代表应用锁定 Qt 5.12。
+
+### Linux（一键流程）
 
 ```bash
-./scripts/bootstrap-qt5-dev.sh   # 仅在需要时执行；准备 .deps/ 开发套件
-./scripts/build.sh               # 配置并编译 Release 版本
-./scripts/test.sh                # 运行核心与 SSH 集成测试
-./scripts/run.sh                 # 启动程序
+./scripts/bootstrap-qt5-dev.sh   # 仅在缺少 .deps/ 开发套件时执行（银河麒麟）
+./scripts/build.sh
+./scripts/test.sh
+./scripts/run.sh
 ```
 
 说明：
@@ -92,19 +103,63 @@ SSH 窗格右侧的 SFTP 侧栏：面包屑路径、目录列表、筛选/新建
   下载。如果环境无法联网，可以手动把以下包放入 `.deps/debs/` 后重新运行脚本：
   `qtbase5-dev`、`qtbase5-dev-tools`、`qt5-qmake`、`qtchooser`、`libssl-dev`、`libssh2-1-dev`、
   `openssh-server`（仅集成测试使用）。
-- 默认构建目录是 `build/`，产物为 `build/zerminal`。可以使用环境变量覆盖：
+- Linux 构建脚本默认 `ZERMINAL_QT_MAJOR=5` 并优先使用 `.deps/qt5`；其他 Qt 版本见下一节。
+- 默认构建目录是 `build/`，产物为 `build/zerminal`。可用环境变量覆盖：
   `ZERMINAL_BUILD_DIR`、`CMAKE_BUILD_TYPE`、`JOBS`、`ZERMINAL_BUILD_TESTS`。
-- 系统需要具备 Qt 5 运行时、OpenSSL 1.1 运行时、libssh2 运行时，以及 CMake、C++17 编译器、
-  `dpkg-deb` 等基础工具。在 Kylin V10 SP1 上这些均已提供。
-- `scripts/run.sh` 会设置本地 Qt 库路径后启动 `build/zerminal`；也可以直接运行已构建的二进制。
+- Linux 下需要 OpenSSL、libssh2 开发文件（或使用 `.deps` 套件），以及 CMake、C++17 编译器。Kylin V10 SP1
+  已提供运行时库，缺少 Qt 头文件时由 `bootstrap-qt5-dev.sh` 补齐。
+- `scripts/run.sh` 只在构建确实使用 `.deps/qt5` 时设置本地库路径；否则使用系统/自定义 Qt 的运行时路径。
+
+### 使用其他 Qt 版本
+
+```bash
+# 任意 Qt 5 开发套件；不固定为 5.12（已验证 5.15）
+ZERMINAL_QT_MAJOR=5 ZERMINAL_QT_PREFIX=/path/to/Qt/5.15.13/gcc_64 ./scripts/build.sh
+
+# Qt 6（已验证 6.12）；使用系统 Qt 6 时可省略 ZERMINAL_QT_PREFIX
+ZERMINAL_QT_MAJOR=6 ./scripts/build.sh
+ZERMINAL_QT_MAJOR=6 ZERMINAL_QT_PREFIX=/path/to/Qt/6.12.1/gcc_64 ./scripts/build.sh
+```
+
+- `ZERMINAL_QT_PREFIX` 指向 Qt 开发套件前缀；系统 Qt 5 通常可直接使用 `ZERMINAL_QT_PREFIX=/usr`。
+  CMake 还需能找到 OpenSSL 与 libssh2 的开发文件。
+- 使用系统 Qt 时，请安装对应发行版的 Qt 5/6 基础开发包、OpenSSL 开发包和 libssh2 开发包。
+- `ZERMINAL_QT_MAJOR` 留空时，Linux 脚本默认 5，macOS 脚本默认 6；直接调用 CMake 时则先找 Qt 6、再找 Qt 5。
+- 额外可用变量：`ZERMINAL_MACOS_ARCH`（如 `arm64`、`x86_64` 或 `arm64;x86_64`）、
+  `ZERMINAL_MACOS_MIN_VERSION`、`ZERMINAL_CODESIGN_IDENTITY`。
+
+### macOS
+
+macOS 需要 Xcode 命令行工具和 Homebrew。Qt 6.12 LTS 的官方平台要求是 macOS 14.4+ 与 Xcode 16+；
+旧版 Qt 6/Qt 5 可面向较旧的 macOS。
+
+```bash
+xcode-select --install
+brew install cmake ninja qt openssl@3 libssh2
+./scripts/build.sh
+./scripts/test.sh
+./scripts/run.sh
+```
+
+- macOS 默认 Qt 6，产物为 `build/zerminal.app`；`ZERMINAL_QT_MAJOR=5` 可搭配 Homebrew `qt@5` 使用。
+- 支持 Apple Silicon 与 Intel，默认按本机构建。通用二进制要求 Qt、OpenSSL、libssh2 同时包含两个架构。
+- `./scripts/package-macos.sh` 会运行 `macdeployqt` 并用本地临时签名打包；OpenSSL/libssh2 不会自动复制进应用包。
+- 原生窗口/菜单、快捷键、打包、最低系统版本和已知限制详见 [docs/MACOS.md](docs/MACOS.md)。
 
 ### 手动 CMake
 
 ```bash
+# 使用指定 Qt 6 前缀
 cmake -S . -B build -G Ninja \
   -DCMAKE_BUILD_TYPE=Release \
+  -DZERMINAL_QT_MAJOR=6 \
+  -DCMAKE_PREFIX_PATH=/path/to/Qt/6.12.1/gcc_64
+
+# 使用仓库内 Kylin Qt 5 套件（显式选择 Qt 5）
+cmake -S . -B build-kylin -G Ninja \
+  -DCMAKE_BUILD_TYPE=Release \
+  -DZERMINAL_QT_MAJOR=5 \
   -DCMAKE_PREFIX_PATH="$PWD/.deps/qt5/usr;$PWD/.deps/extra/usr"
-cmake --build build -j4
 ```
 
 程序使用 CMake 的 `AUTOMOC`、`AUTORCC` 和 `AUTOUIC`。界面采用混合方式：
@@ -130,8 +185,8 @@ zerminal [--config-dir <目录>] [--profile <名称或 ID>] [--no-restore]
 
 1. `--config-dir` 命令行参数
 2. `$ZERMINAL_CONFIG_DIR`
-3. `$XDG_CONFIG_HOME/zerminal`
-4. `~/.config/zerminal`
+3. `$XDG_CONFIG_HOME/zerminal`（如果设置）
+4. macOS：`~/Library/Application Support/zerminal`；Linux：`~/.config/zerminal`
 
 其中包含：
 
@@ -199,6 +254,10 @@ add-zsh-hook precmd _zerminal_osc7
 
 ## 快捷键
 
+下表是 Linux 的常用快捷键。macOS 上应用快捷键使用 Command，终端输入仍使用物理 Control；
+例如 ⌘T/⌘W/⌘C/⌘V/⌘A/⌘Q，标签切换使用物理 Control+Tab 或 ⇧⌘[ / ⇧⌘]。完整对照见
+[docs/MACOS.md](docs/MACOS.md)。
+
 | 快捷键 | 动作 |
 | --- | --- |
 | `Ctrl+Shift+T` | 新建本地终端标签 |
@@ -234,7 +293,10 @@ add-zsh-hook precmd _zerminal_osc7
 - 内置 SSH 集成测试（使用本地用户态 `sshd` 验证认证、known_hosts 复用、两级跳板、libssh2 与系统 sftp 文件传输、
   OpenSSH 连接共享和系统 SFTP 传输进度）。
 
-集成测试会在 `.deps/openssh-server/usr/sbin/sshd` 可用时自动运行。
+Linux 上集成测试会在 `.deps/openssh-server/usr/sbin/sshd` 可用时自动运行；macOS 上默认跳过，除非设置
+`ZERMINAL_TEST_SSHD`。当前 Linux 环境已验证 Qt 5.12.12、Qt 5.15.13 和 Qt 6.12.1 的完整构建与 7 项测试；
+macOS 条件代码已完成编译检查，但真实 Mac 上的窗口、菜单和 `.app` 运行时验证仍需在 macOS 上执行，详见
+[docs/MACOS.md](docs/MACOS.md)。
 
 ## 项目结构
 
@@ -243,13 +305,14 @@ src/core/      配置、会话启动、SSH 命令构建、PTY、终端引擎、�
 src/ui/        自绘界面组件、ZDialog、编辑器、设置、主窗口
 src/ui/*.ui    Qt Designer 静态表单（混合方案）
 tests/         Qt Test 核心测试与 SSH 集成测试
-scripts/       依赖引导、构建、运行、测试脚本
-assets/        字体、图标、桌面入口
+scripts/       依赖引导、构建、运行、测试与 macOS 打包脚本
+assets/        字体、图标、icns、Info.plist 模板、桌面入口
 resources/     Qt 资源清单
-docs/          架构说明与截图
+docs/          架构说明、macOS 说明与截图
 ```
 
-更详细的设计说明见 [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md)。
+更详细的设计说明见 [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md)；macOS 构建与原生集成说明见
+[docs/MACOS.md](docs/MACOS.md)。
 
 ## 字体许可
 

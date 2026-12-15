@@ -1,4 +1,5 @@
 #include "ui/TerminalView.h"
+#include "core/QtCompat.h"
 
 #include "core/BuiltinSshBackend.h"
 #include "core/PtyProcess.h"
@@ -61,6 +62,36 @@ bool isWordCharacter(QChar ch)
         return true;
     static const QString extra = QStringLiteral("_-./:@~?#%&+=");
     return extra.contains(ch);
+}
+
+bool terminalControlDown(Qt::KeyboardModifiers modifiers)
+{
+#ifdef Q_OS_MACOS
+    // Qt maps the physical Control key to MetaModifier and the Command key
+    // to ControlModifier on macOS.  Terminal input follows the physical key.
+    return modifiers.testFlag(Qt::MetaModifier);
+#else
+    return modifiers.testFlag(Qt::ControlModifier);
+#endif
+}
+
+bool terminalAltDown(Qt::KeyboardModifiers modifiers)
+{
+#ifdef Q_OS_MACOS
+    return modifiers.testFlag(Qt::AltModifier);
+#else
+    return modifiers.testFlag(Qt::AltModifier) || modifiers.testFlag(Qt::MetaModifier);
+#endif
+}
+
+bool terminalCommandDown(Qt::KeyboardModifiers modifiers)
+{
+#ifdef Q_OS_MACOS
+    return modifiers.testFlag(Qt::ControlModifier);
+#else
+    Q_UNUSED(modifiers);
+    return false;
+#endif
 }
 
 int cellWordClass(const Cell &cell)
@@ -781,9 +812,9 @@ int TerminalView::xtermModifierParam(Qt::KeyboardModifiers modifiers) const
     int param = 1;
     if (modifiers & Qt::ShiftModifier)
         param += 1;
-    if (modifiers & (Qt::AltModifier | Qt::MetaModifier))
+    if (terminalAltDown(modifiers))
         param += 2;
-    if (modifiers & Qt::ControlModifier)
+    if (terminalControlDown(modifiers))
         param += 4;
     return param;
 }
@@ -792,12 +823,14 @@ QByteArray TerminalView::encodeKey(QKeyEvent *event) const
 {
     const int key = event->key();
     const Qt::KeyboardModifiers modifiers = event->modifiers();
-    const bool ctrl = modifiers.testFlag(Qt::ControlModifier);
-    const bool alt = modifiers.testFlag(Qt::AltModifier)
-        || modifiers.testFlag(Qt::MetaModifier);
+    const bool ctrl = terminalControlDown(modifiers);
+    const bool alt = terminalAltDown(modifiers);
     const bool shift = modifiers.testFlag(Qt::ShiftModifier);
+    const bool command = terminalCommandDown(modifiers);
     const bool groupSwitch = modifiers.testFlag(Qt::GroupSwitchModifier);
     const QString text = event->text();
+    if (command)
+        return QByteArray();
     const bool appCursor = emulator_->applicationCursorKeys();
     const int param = xtermModifierParam(modifiers);
 
@@ -1050,7 +1083,7 @@ void TerminalView::mousePressEvent(QMouseEvent *event)
         event->ignore();
         return;
     }
-    const QPointF pos = event->localPos();
+    const QPointF pos = mouseLocalPosition(event);
     if (looksLikeAppMouse(event->modifiers())
         && (event->button() == Qt::LeftButton || event->button() == Qt::MiddleButton)) {
         const QPoint cell = cellAt(pos);
@@ -1096,7 +1129,7 @@ void TerminalView::mouseDoubleClickEvent(QMouseEvent *event)
         event->ignore();
         return;
     }
-    const QPointF pos = event->localPos();
+    const QPointF pos = mouseLocalPosition(event);
     if (looksLikeAppMouse(event->modifiers())) {
         updateAppMouse(pos, event->buttons(), Qt::LeftButton, true, false, event->modifiers());
         event->accept();
@@ -1162,9 +1195,9 @@ QByteArray TerminalView::encodeMouse(int button, int col, int row, bool press, b
     int modBits = 0;
     if (modifiers.testFlag(Qt::ShiftModifier))
         modBits |= 4;
-    if (modifiers.testFlag(Qt::AltModifier) || modifiers.testFlag(Qt::MetaModifier))
+    if (terminalAltDown(modifiers))
         modBits |= 8;
-    if (modifiers.testFlag(Qt::ControlModifier))
+    if (terminalControlDown(modifiers))
         modBits |= 16;
     col = qBound(0, col, cols_ - 1);
     row = qBound(0, row, rows_ - 1);
@@ -1197,7 +1230,7 @@ QByteArray TerminalView::encodeMouse(int button, int col, int row, bool press, b
 
 void TerminalView::mouseMoveEvent(QMouseEvent *event)
 {
-    const QPointF pos = event->localPos();
+    const QPointF pos = mouseLocalPosition(event);
     const int mode = emulator_->mouseTrackingMode();
     if (looksLikeAppMouse(event->modifiers())) {
         const bool buttonHeld = mouseReportButton_ >= 0;
@@ -1224,7 +1257,7 @@ void TerminalView::mouseReleaseEvent(QMouseEvent *event)
 {
     if (mouseReportButton_ >= 0
         && (event->button() == Qt::LeftButton || event->button() == Qt::MiddleButton)) {
-        updateAppMouse(event->localPos(), event->buttons(), event->button(), false, true,
+        updateAppMouse(mouseLocalPosition(event), event->buttons(), event->button(), false, true,
                        event->modifiers());
         event->accept();
         return;
@@ -1252,8 +1285,12 @@ void TerminalView::wheelEvent(QWheelEvent *event)
         event->ignore();
         return;
     }
-    if (looksLikeAppMouse(event->modifiers()) && !(event->modifiers() & Qt::ControlModifier)) {
+    if (looksLikeAppMouse(event->modifiers()) && !terminalControlDown(event->modifiers())) {
+#if QT_VERSION >= QT_VERSION_CHECK(6, 0, 0)
+        const QPoint cell = cellAt(event->position());
+#else
         const QPoint cell = cellAt(event->posF());
+#endif
         const int button = delta > 0 ? 64 : 65;
         const QByteArray encoded = encodeMouse(button, cell.x(), cell.y(), true, false,
                                                event->modifiers());

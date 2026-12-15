@@ -1,3 +1,4 @@
+#include "core/QtCompat.h"
 #include "core/BuiltinSshBackend.h"
 #include "core/SftpClient.h"
 #include "core/SshCommandBuilder.h"
@@ -469,7 +470,7 @@ void TestBuiltinSshIntegration::systemSftpOperations()
             QFile pub(dir_.filePath(name));
             QVERIFY(pub.open(QIODevice::ReadOnly));
             const QStringList parts = QString::fromLatin1(pub.readAll()).split(
-                QRegularExpression(QStringLiteral("\\s+")), QString::SkipEmptyParts);
+                QRegularExpression(QStringLiteral("\\s+")), ZERMINAL_SKIP_EMPTY_PARTS);
             if (parts.size() < 2)
                 continue;
             file.write(QStringLiteral("[127.0.0.1]:%1 %2 %3\n")
@@ -588,7 +589,7 @@ void TestBuiltinSshIntegration::systemSftpReusesOpenSshConnection()
             QFile pub(dir_.filePath(name));
             QVERIFY(pub.open(QIODevice::ReadOnly));
             const QStringList parts = QString::fromLatin1(pub.readAll()).split(
-                QRegularExpression(QStringLiteral("\\s+")), QString::SkipEmptyParts);
+                QRegularExpression(QStringLiteral("\\s+")), ZERMINAL_SKIP_EMPTY_PARTS);
             if (parts.size() < 2)
                 continue;
             file.write(QStringLiteral("[127.0.0.1]:%1 %2 %3\n")
@@ -676,7 +677,7 @@ void TestBuiltinSshIntegration::systemSftpReportsProgress()
             QFile pub(dir_.filePath(name));
             QVERIFY(pub.open(QIODevice::ReadOnly));
             const QStringList parts = QString::fromLatin1(pub.readAll()).split(
-                QRegularExpression(QStringLiteral("\\s+")), QString::SkipEmptyParts);
+                QRegularExpression(QStringLiteral("\\s+")), ZERMINAL_SKIP_EMPTY_PARTS);
             if (parts.size() < 2)
                 continue;
             file.write(QStringLiteral("[127.0.0.1]:%1 %2 %3\n")

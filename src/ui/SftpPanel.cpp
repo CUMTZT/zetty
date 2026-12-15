@@ -1,3 +1,4 @@
+#include "core/QtCompat.h"
 #include "ui/SftpPanel.h"
 
 #include "ui/IconButton.h"
@@ -204,7 +205,8 @@ SftpPanel::SftpPanel(const SftpLaunchSpec &spec, SftpPromptHandler promptHandler
                 const QString direction = transfersAreUploads_
                     ? QStringLiteral("正在上传") : QStringLiteral("正在下载");
                 if (total > 0) {
-                    const int percent = static_cast<int>(qBound<qint64>(0, done * 100 / total, 100));
+                    const qint64 bounded = qBound<qint64>(qint64(0), done * 100 / total, qint64(100));
+                    const int percent = static_cast<int>(bounded);
                     progressBar_->setRange(0, 100);
                     progressBar_->setValue(percent);
                     QString label = direction;
@@ -576,7 +578,7 @@ void SftpPanel::updateBreadcrumb()
 
     addCrumb(QStringLiteral("SFTP"), QStringLiteral("/"), true);
     if (currentPath_ != QLatin1String("/")) {
-        const QStringList segments = currentPath_.split(QLatin1Char('/'), QString::SkipEmptyParts);
+        const QStringList segments = currentPath_.split(QLatin1Char('/'), ZERMINAL_SKIP_EMPTY_PARTS);
         QString prefix;
         for (const QString &segment : segments) {
             auto *slash = new QLabel(QStringLiteral("/"), crumbBar_);

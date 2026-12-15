@@ -1,4 +1,5 @@
 #include "ui/FramedWindow.h"
+#include "core/QtCompat.h"
 
 #include "ui/Theme.h"
 
@@ -11,10 +12,17 @@ namespace zerminal {
 FramedWindow::FramedWindow(QWidget *parent)
     : QWidget(parent)
 {
+#ifdef Q_OS_MACOS
+    // The main window uses the native macOS titlebar.  Do not draw a second
+    // frame or perform manual edge resizing on top of the system frame.
+    margin_ = 0;
+#endif
     layout_ = new QVBoxLayout(this);
     layout_->setContentsMargins(margin_, margin_, margin_, margin_);
     layout_->setSpacing(0);
+#ifndef Q_OS_MACOS
     setMouseTracking(true);
+#endif
     connect(&ThemeManager::instance(), &ThemeManager::themeChanged, this,
             [this]() { update(); });
 }
@@ -33,12 +41,21 @@ void FramedWindow::setContent(QWidget *content)
 void FramedWindow::setMaximizedState(bool maximized)
 {
     maximized_ = maximized;
+#ifdef Q_OS_MACOS
+    Q_UNUSED(maximized);
+    margin_ = 0;
+    layout_->setContentsMargins(0, 0, 0, 0);
+    setMouseTracking(false);
+    unsetCursor();
+    resizeEdges_ = Qt::Edges();
+#else
     const int m = maximized_ ? 0 : 4;
     margin_ = m;
     layout_->setContentsMargins(m, m, m, m);
     setMouseTracking(!maximized_);
     unsetCursor();
     resizeEdges_ = Qt::Edges();
+#endif
     update();
 }
 
@@ -47,6 +64,9 @@ void FramedWindow::paintEvent(QPaintEvent *)
     QPainter painter(this);
     const Theme &t = theme();
     painter.fillRect(rect(), t.windowBg);
+#ifdef Q_OS_MACOS
+    return;
+#else
     if (maximized_ || window()->isFullScreen())
         return;
     painter.setRenderHint(QPainter::Antialiasing, false);
@@ -55,10 +75,15 @@ void FramedWindow::paintEvent(QPaintEvent *)
     painter.setPen(pen);
     painter.setBrush(Qt::NoBrush);
     painter.drawRect(rect().adjusted(0, 0, -1, -1));
+#endif
 }
 
 Qt::Edges FramedWindow::edgesAt(const QPoint &pos) const
 {
+#ifdef Q_OS_MACOS
+    Q_UNUSED(pos);
+    return Qt::Edges();
+#else
     if (maximized_ || window()->isMaximized() || window()->isFullScreen())
         return Qt::Edges();
     const int m = margin_ + 1;
@@ -72,6 +97,7 @@ Qt::Edges FramedWindow::edgesAt(const QPoint &pos) const
     if (pos.y() >= height() - m && pos.y() < height())
         edges |= Qt::BottomEdge;
     return edges;
+#endif
 }
 
 void FramedWindow::updateCursor(const QPoint &pos)
@@ -100,7 +126,7 @@ void FramedWindow::mousePressEvent(QMouseEvent *event)
         if (edges) {
             resizeEdges_ = edges;
             startGeometry_ = window()->geometry();
-            startGlobal_ = event->globalPos();
+            startGlobal_ = mouseGlobalPosition(event);
             event->accept();
             return;
         }
@@ -111,7 +137,7 @@ void FramedWindow::mousePressEvent(QMouseEvent *event)
 void FramedWindow::mouseMoveEvent(QMouseEvent *event)
 {
     if (resizeEdges_ && (event->buttons() & Qt::LeftButton)) {
-        const QPoint delta = event->globalPos() - startGlobal_;
+        const QPoint delta = mouseGlobalPosition(event) - startGlobal_;
         QRect r = startGeometry_;
         const int minW = qMax(window()->minimumWidth(), 760);
         const int minH = qMax(window()->minimumHeight(), 500);

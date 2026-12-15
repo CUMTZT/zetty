@@ -1,6 +1,8 @@
 #include "ui/TitleBar.h"
+#include "core/QtCompat.h"
 
 #include "ui/IconButton.h"
+#include "ui/ShortcutUtils.h"
 #include "ui/Theme.h"
 #include "ui/ZTabBar.h"
 
@@ -25,7 +27,13 @@ TitleBar::TitleBar(QWidget *parent)
 
     addTabButton_ = new IconButton(IconType::Plus, IconButton::Variant::TitleBar,
                                    QSize(30, 30), this);
-    addTabButton_->setToolTip(QStringLiteral("新建本地终端 (Ctrl+Shift+T)"));
+#ifdef Q_OS_MACOS
+    addTabButton_->setToolTip(QStringLiteral("新建本地终端 (%1)")
+                                  .arg(shortcutText(QStringLiteral("Ctrl+T"))));
+#else
+    addTabButton_->setToolTip(QStringLiteral("新建本地终端 (%1)")
+                                  .arg(shortcutText(QStringLiteral("Ctrl+Shift+T"))));
+#endif
     addTabButton_->setAccessibleName(QStringLiteral("新建终端"));
     connect(addTabButton_, &QAbstractButton::clicked, this, &TitleBar::newTabRequested);
     layout->addWidget(addTabButton_);
@@ -47,11 +55,13 @@ TitleBar::TitleBar(QWidget *parent)
 
     settingsButton_ = new IconButton(IconType::Settings, IconButton::Variant::TitleBar,
                                      QSize(30, 30), this);
-    settingsButton_->setToolTip(QStringLiteral("设置 (Ctrl+,)"));
+    settingsButton_->setToolTip(QStringLiteral("设置 (%1)")
+                                    .arg(shortcutText(QStringLiteral("Ctrl+,"))));
     settingsButton_->setAccessibleName(QStringLiteral("设置"));
     connect(settingsButton_, &QAbstractButton::clicked, this, &TitleBar::settingsRequested);
     layout->addWidget(settingsButton_);
 
+#ifndef Q_OS_MACOS
     layout->addSpacing(6);
 
     minimizeButton_ = new IconButton(IconType::Minimize, IconButton::Variant::TitleBar,
@@ -74,6 +84,7 @@ TitleBar::TitleBar(QWidget *parent)
     closeButton_->setAccessibleName(QStringLiteral("关闭窗口"));
     connect(closeButton_, &QAbstractButton::clicked, this, &TitleBar::closeRequested);
     layout->addWidget(closeButton_);
+#endif
 
     connect(&ThemeManager::instance(), &ThemeManager::themeChanged, this,
             [this]() { update(); });
@@ -81,9 +92,14 @@ TitleBar::TitleBar(QWidget *parent)
 
 void TitleBar::setMaximized(bool maximized)
 {
+#ifdef Q_OS_MACOS
+    Q_UNUSED(maximized);
+    // macOS uses the native titlebar traffic lights.
+#else
     maximizeButton_->setIconType(maximized ? IconType::Restore : IconType::Maximize);
     maximizeButton_->setToolTip(maximized ? QStringLiteral("还原") : QStringLiteral("最大化"));
     maximizeButton_->setAccessibleName(maximized ? QStringLiteral("还原") : QStringLiteral("最大化"));
+#endif
 }
 
 void TitleBar::paintEvent(QPaintEvent *)
@@ -100,10 +116,10 @@ void TitleBar::mousePressEvent(QMouseEvent *event)
     if (event->button() == Qt::LeftButton) {
         dragging_ = true;
         wasMaximized_ = window()->isMaximized();
-        dragOffset_ = event->globalPos() - window()->frameGeometry().topLeft();
-        pressGlobal_ = event->globalPos();
+        dragOffset_ = mouseGlobalPosition(event) - window()->frameGeometry().topLeft();
+        pressGlobal_ = mouseGlobalPosition(event);
         if (window()->width() > 0) {
-            pressFraction_ = (event->globalPos().x() - window()->frameGeometry().left())
+            pressFraction_ = (mouseGlobalPosition(event).x() - window()->frameGeometry().left())
                 / static_cast<qreal>(window()->width());
         }
         event->accept();
@@ -118,9 +134,9 @@ void TitleBar::mouseMoveEvent(QMouseEvent *event)
         QWidget::mouseMoveEvent(event);
         return;
     }
-    if ((event->globalPos() - pressGlobal_).manhattanLength() < 3)
+    if ((mouseGlobalPosition(event) - pressGlobal_).manhattanLength() < 3)
         return;
-    const QPoint global = event->globalPos();
+    const QPoint global = mouseGlobalPosition(event);
     if (wasMaximized_) {
         QRect normal = window()->normalGeometry();
         if (normal.width() <= 0)

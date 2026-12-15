@@ -6,17 +6,24 @@ zerminal 分为核心层与界面层：
 
 - `src/core/` 不依赖任何自绘 UI，可由测试直接链接：
   - `Models.h`：配置、SSH 主机/跳板机（SSH 主机包含可选显示分组）、LaunchSpec、会话布局树等数据结构。
-  - `ConfigStore`：JSON 序列化、规范化/校验、配置目录解析、原子写入与权限控制。
+  - `ConfigStore`：JSON 序列化、规范化/校验、配置目录解析、原子写入与权限控制。Linux 默认配置目录为
+    `~/.config/zerminal`，macOS 为 `~/Library/Application Support/zerminal`（可通过环境变量或命令行覆盖）。
   - `SessionLauncher`：将 `SessionRequest` 解析为本地 PTY 或 SSH 启动计划；`buildBuiltinPlan()` 可从任意
     SSH 主机/跳板机配置生成内置 libssh2 连接计划，供内置终端与内置 SFTP 共用。
-  - `SshCommandBuilder`：为 OpenSSH 生成命令、参数校验和临时 ssh config（跳板链）。
-  - `PtyProcess`：基于 `forkpty` 的本地进程；`TerminalEmulator`：自研 VT 引擎（包括 OSC 7 / OSC 1337 工作目录上报）。
+  - `SshCommandBuilder`：为 OpenSSH 生成命令、参数校验和临时 ssh config（跳板链）。ControlMaster socket 优先使用
+    Qt 的运行目录，路径过长时回退到 `/tmp` 下的用户私有目录，以适配 macOS 较短的 Unix socket 路径限制。
+  - `PtyProcess`：基于 `forkpty` 的本地进程。macOS 使用 `<util.h>`，其他 Unix 使用 `<pty.h>`；程序名在父进程中
+    按 `PATH` 解析后通过 `execve()` 启动，不依赖 GNU `execvpe()`。
+  - `TerminalEmulator`：自研 VT 引擎（包括 OSC 7 / OSC 1337 工作目录上报）；Qt 5 使用 `QTextCodec`，Qt 6 使用
+    可保持跨块状态的 `QStringDecoder` 做 UTF-8 增量解码。
+  - `QtCompat.h`：集中封装 Qt 5/Qt 6 差异（split 空段枚举、`QFontDatabase` 静态/实例 API、鼠标事件坐标 API 等）。
   - `CredentialVault`：PBKDF2 + AES-256-GCM 保险库。
   - `BuiltinSshBackend` / `SshPrompt`：libssh2 后台线程、认证、多级通道转发、SFTP 操作与交互式提示；
     `SftpTypes.h` 定义目录项和 SFTP 结果数据类型；`SftpClient` 抽象终端面板使用的 SFTP 后端，
     并包含 libssh2 与系统 `sftp` 两种实现。
 - `src/ui/` 只处理呈现与用户交互：
   - `MainWindow` 负责窗口/标签/分屏编排、顶栏“配置与连接”选择器、配置应用、会话恢复、钥匙串提示、命令分发。
+    macOS 构建额外安装系统菜单栏（文件/编辑/终端/视图/窗口/帮助），并把 About/Preferences/Quit 交给系统应用菜单。
   - `TerminalView` 管理 PTY/SSH 生命周期、键盘编码、选择、剪贴板、鼠标报告和绘制。
   - `Pane` 是终端 + 精简控制条 + 连接状态横幅；`TabPage` 使用 `QSplitter` 维护分屏树。
     窗格标题文字已移除，顶部显示连接标签（SSH 为 `user@host:port`，本地终端为本机 `user@host`）、状态点，
@@ -27,7 +34,8 @@ zerminal 分为核心层与界面层：
     避免临时几何尺寸改写回滚内容。重排完成后布局会随 `stateChanged` 自动保存。
     SSH 窗格的控制条还提供 SFTP 入口；`SftpPanel` 作为可调整宽度的右侧栏放入窗格的 `QSplitter`，
     与 `TerminalView` 并排，点击终端不会关闭侧栏。打开侧栏不会夺走终端焦点，关闭侧栏后焦点回到终端。
-  - `ZDialog` 是所有现代对话框的基类（无边框自定义标题栏）；静态表单由 `.ui` 文件生成。
+  - `ZDialog` 是所有现代对话框的基类：Linux 使用无边框自定义标题栏；macOS 使用原生标题栏并隐藏自定义标题栏。
+    静态表单由 `.ui` 文件生成。
   - `ProfileSelectorDialog` 是 Tabby 风格的搜索选择器：暗色遮罩、搜索框、分组标题、主机地址和键盘选择；
     `SftpPanel` 是 SSH 窗格右侧的 SFTP 浏览器（面包屑、列表、上传/下载、新建目录、删除、筛选和进度条）；
     窄侧栏会按宽度自动隐藏修改时间/权限列。
@@ -41,7 +49,11 @@ zerminal 分为核心层与界面层：
 
 - 每个窗格持有一个模拟器，重连时重置模拟器并保留窗格外观设置。
 - 本地会话通过 `PtyProcess`，内置 SSH 通过 `BuiltinSshBackend`，OpenSSH 通过系统进程启动 ssh。
+- 未配置 Shell 时按 `$SHELL`、当前用户登录 Shell（`getpwuid`）、`/bin/bash`、`/bin/sh` 的顺序解析。
 - 输出通过事件队列汇入 `TerminalEmulator::feed()`；键盘输入由 xterm 风格编码后写入对应通道。
+- macOS 上 Qt 把物理 Command 映射为 `Qt::ControlModifier`、物理 Control 映射为 `Qt::MetaModifier`。终端输入层
+  将物理 Control 编码为终端 Ctrl、物理 Option 编码为 Meta/ESC；物理 Command 不透传到终端，应用快捷键使用
+  Command。标签切换在 macOS 上使用物理 Control+Tab（以及 ⇧⌘[/]），避开系统保留的 ⌘Tab。
 - 绘制时按行/单元格绘制，支持同属性文本 run、宽字符、下划线/粗体/斜体、反显、256/真彩色；
   光标形状可由 DECSCUSR 覆盖用户设置。
 
@@ -137,7 +149,10 @@ OSC 7 与 OSC 1337;CurrentDir，`MainWindow` 把 `Pane::currentDirectory()` 传�
 
 ## 窗口与主题
 
-- 主窗口使用 `Qt::FramelessWindowHint`；`FramedWindow` 绘制边框并处理 4px 边缘缩放。
+- Linux 上主窗口使用 `Qt::FramelessWindowHint`；`FramedWindow` 绘制边框并处理 4px 边缘缩放。
+- macOS 上主窗口不设置无边框标记，保留系统标题栏与交通灯；`FramedWindow` 退化为无边距内容容器，
+  Linux 自定义窗口控制按钮在 macOS 上不创建，`TitleBar` 继续承载标签栏、新建标签、配置与连接和设置。
+- `ZDialog` 子类使用系统标题栏；`ProfileSelectorDialog` 仍是专门设计的无边框搜索弹层。
 - `TitleBar` 负责标签栏、新建标签、配置与连接、设置和窗口控制；不再显示常驻侧栏或品牌区。
   顶栏使用紧凑高度，`ZTabBar` 从左侧开始以扁平序号标签展示会话，关闭按钮仅在悬停时出现；
   保存的主机通过 Tabby 风格的“配置与连接”选择器按分组选择。
@@ -147,9 +162,21 @@ OSC 7 与 OSC 1337;CurrentDir，`MainWindow` 把 `Pane::currentDirectory()` 传�
 - 主题卡片和字体预览是自绘控件；编辑器与设置静态表单用 `.ui` 描述，动态列表（主机、跳板机、
   保险库条目、主题卡片）由代码生成，以便与模型和主题实时联动。
 
+## Qt 版本与跨平台
+
+- CMake 优先查找 Qt 6，找不到时回退到 Qt 5；`ZERMINAL_QT_MAJOR` 可强制选择主版本。
+  Qt 5 的 `find_package` 不指定小版本，已验证 5.12.12 与 5.15.13；Qt 6 已验证 6.12.1。
+- Qt 6 把 `QTextCodec` 移出 QtCore、把 `QString::SkipEmptyParts` 改为 `Qt::SkipEmptyParts`、
+  `QFontDatabase` 的 `families()`/`isFixedPitch()` 改为静态，并改变了 `enterEvent` 签名；
+  这些差异集中在 `QtCompat.h` 和各处的 `QT_VERSION` 条件编译中。
+- 键盘/鼠标事件坐标、`QLibraryInfo` 路径和高 DPI 属性也按 Qt 版本或平台做条件处理。
+- macOS 的 `.app` 打包、Info.plist 和 `.icns` 由 CMake 的 `MACOSX_BUNDLE` / `MACOSX_PACKAGE_LOCATION`
+  以及 `scripts/package-macos.sh` 生成，详见 `docs/MACOS.md`。
+
 ## 测试边界
 
 无界面测试覆盖配置、SSH 命令构建、会话启动计划、VT 模拟器、PTY、保险库和 libssh2/SFTP 集成。
+Linux 上还使用 Qt 5 与 Qt 6 两套工具链运行完整测试；macOS 代码分支做过编译检查，运行时验证需在 Mac 上进行。
 `test_builtinssh_integration` 会在本地启动用户态 sshd，验证公钥认证、known_hosts 复用、
 两级跳板转发，libssh2 SFTP 与系统 sftp 的目录读取、文件上传/下载、创建目录和删除，以及系统 sftp
 复用已有 OpenSSH ControlMaster 连接，以及系统 SFTP 的上传/下载进度。由于构建沙盒的 `/dev/pts` 权限限制，

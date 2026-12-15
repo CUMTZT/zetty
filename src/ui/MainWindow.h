@@ -10,9 +10,11 @@
 #include <QPointer>
 #include <QVector>
 #include <QWidget>
+#include <QtGlobal>
 
 class QCloseEvent;
 class QEvent;
+class QMenuBar;
 class QStackedWidget;
 class QTimer;
 
@@ -52,6 +54,7 @@ private:
     void connectTab(TabPage *page);
     void setCurrentTab(int index);
     void closeTab(int index);
+    void closeCurrentTab();
     int indexOfTab(TabPage *page) const;
     void refreshTabBar();
     void refreshTab(TabPage *page);
@@ -70,8 +73,13 @@ private:
     void zoomFont(int delta);
     void resetFontSize();
     void toggleMaximize();
+    void toggleFullScreen();
     void showSettings(const QString &page);
     void showProfilesMenu();
+
+#ifdef Q_OS_MACOS
+    void buildMacMenuBar();
+#endif
 
     void applySettingsData(const AppConfigData &data);
     LaunchSpec fallbackLaunchSpec(const SessionRequest &request, const QString &reason) const;
@@ -97,6 +105,9 @@ private:
 
     FramedWindow *frame_ = nullptr;
     TitleBar *titleBar_ = nullptr;
+#ifdef Q_OS_MACOS
+    QMenuBar *macMenuBar_ = nullptr;
+#endif
     QStackedWidget *stack_ = nullptr;
     QVector<TabPage *> tabs_;
     int currentTab_ = -1;

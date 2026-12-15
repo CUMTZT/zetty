@@ -1,7 +1,11 @@
 #include "core/PtyProcess.h"
 
+#include "core/QtCompat.h"
+
+#include <QDir>
 #include <QElapsedTimer>
 #include <QFile>
+#include <QFileInfo>
 #include <QProcessEnvironment>
 #include <QSocketNotifier>
 #include <QThread>
@@ -10,7 +14,11 @@
 #include <csignal>
 #include <cstring>
 #include <fcntl.h>
+#ifdef Q_OS_MACOS
+#include <util.h>
+#else
 #include <pty.h>
+#endif
 #include <sys/ioctl.h>
 #include <sys/wait.h>
 #include <unistd.h>
@@ -26,6 +34,34 @@ void ignoreSigpipeOnce()
 {
     static std::once_flag once;
     std::call_once(once, []() { std::signal(SIGPIPE, SIG_IGN); });
+}
+
+QString resolveProgram(const QString &program, const QProcessEnvironment &environment)
+{
+    if (program.isEmpty() || program.contains(QLatin1Char('/')))
+        return program;
+
+    QStringList directories = environment.value(QStringLiteral("PATH"))
+                                  .split(QLatin1Char(':'), ZERMINAL_SKIP_EMPTY_PARTS);
+    // A GUI application launched from Finder may not inherit an interactive
+    // PATH.  The shell itself is normally resolved with an absolute path, but
+    // keep the usual Unix locations as a fallback for program names.
+    directories.append(QStringList{QStringLiteral("/usr/local/bin"), QStringLiteral("/usr/bin"),
+                                   QStringLiteral("/bin"), QStringLiteral("/usr/sbin"),
+                                   QStringLiteral("/sbin")});
+#ifdef Q_OS_MACOS
+    directories.append(QStringList{QStringLiteral("/opt/homebrew/bin"),
+                                   QStringLiteral("/opt/homebrew/sbin")});
+#endif
+    for (const QString &directory : directories) {
+        if (directory.isEmpty())
+            continue;
+        const QString candidate = QDir(directory).filePath(program);
+        const QFileInfo info(candidate);
+        if (info.isFile() && info.isExecutable())
+            return info.absoluteFilePath();
+    }
+    return program;
 }
 
 QByteArray waitStatusMessage(int status, int *exitCode, bool *normalExit)
@@ -109,7 +145,10 @@ bool PtyProcess::start(const LaunchSpec &spec, int cols, int rows, QString *erro
         envp.push_back(entry.data());
     envp.push_back(nullptr);
 
-    const QByteArray program = QFile::encodeName(spec.program);
+    // forkpty() is followed only by async-signal-safe operations in the
+    // child, so executable lookup and all buffer preparation happen here.
+    const QString resolvedProgram = resolveProgram(spec.program, environment);
+    const QByteArray program = QFile::encodeName(resolvedProgram);
     const QByteArray workingDir = QFile::encodeName(spec.workingDirectory);
 
     cols = qMax(1, cols);
@@ -137,7 +176,7 @@ bool PtyProcess::start(const LaunchSpec &spec, int cols, int rows, QString *erro
             (void)!::write(STDERR_FILENO, msg, std::strlen(msg));
             _exit(127);
         }
-        ::execvpe(program.constData(), argv.data(), envp.data());
+        ::execve(program.constData(), argv.data(), envp.data());
         const char *msg = "[zerminal] 无法启动程序\n";
         (void)!::write(STDERR_FILENO, msg, std::strlen(msg));
         _exit(127);

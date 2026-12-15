@@ -1,6 +1,6 @@
 function(zerminal_add_test target)
     add_executable(${target} ${target}.cpp)
-    target_link_libraries(${target} PRIVATE zerminal_core Qt5::Test)
+    target_link_libraries(${target} PRIVATE zerminal_core ${ZERMINAL_QT}::Test)
     target_include_directories(${target} PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}")
     add_test(NAME ${target} COMMAND ${target})
     set_tests_properties(${target} PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")

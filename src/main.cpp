@@ -1,5 +1,6 @@
 #include "Version.h"
 #include "core/ConfigStore.h"
+#include "core/QtCompat.h"
 #include "ui/MainWindow.h"
 
 #include <QApplication>
@@ -36,9 +37,11 @@ void loadBundledFonts()
 
 QString pickUiFontFamily()
 {
-    QFontDatabase database;
-    const QStringList families = database.families();
+    const QStringList families = availableFontFamilies();
     const QStringList candidates = {
+        QStringLiteral("PingFang SC"),
+        QStringLiteral("Hiragino Sans GB"),
+        QStringLiteral("Heiti SC"),
         QStringLiteral("Noto Sans CJK SC"),
         QStringLiteral("Noto Sans SC"),
         QStringLiteral("Source Han Sans SC"),
@@ -68,8 +71,10 @@ QString backupCorruptConfig(const QString &configPath)
 
 int main(int argc, char **argv)
 {
+#if QT_VERSION < QT_VERSION_CHECK(6, 0, 0)
     QApplication::setAttribute(Qt::AA_EnableHighDpiScaling);
     QApplication::setAttribute(Qt::AA_UseHighDpiPixmaps);
+#endif
     QApplication app(argc, argv);
 
     QCoreApplication::setApplicationName(QStringLiteral("zerminal"));
@@ -84,8 +89,12 @@ int main(int argc, char **argv)
     // the user-visible UI as well; use the Chinese Qt catalog when the system
     // provides it. The zerminal-specific strings are already Chinese.
     QTranslator qtTranslator;
-    if (qtTranslator.load(QStringLiteral("qt_zh_CN"),
-                          QLibraryInfo::location(QLibraryInfo::TranslationsPath)))
+#if QT_VERSION >= QT_VERSION_CHECK(6, 0, 0)
+    const QString translationsPath = QLibraryInfo::path(QLibraryInfo::TranslationsPath);
+#else
+    const QString translationsPath = QLibraryInfo::location(QLibraryInfo::TranslationsPath);
+#endif
+    if (qtTranslator.load(QStringLiteral("qt_zh_CN"), translationsPath))
         app.installTranslator(&qtTranslator);
 
     loadBundledFonts();
@@ -97,7 +106,8 @@ int main(int argc, char **argv)
 
     QCommandLineParser parser;
     parser.setApplicationDescription(
-        QStringLiteral("zerminal — 基于 Qt5 的现代终端，支持 OpenSSH、内置 libssh2、跳板机与加密保险库。"));
+        QStringLiteral("zerminal — 基于 Qt 5 / Qt 6 的现代终端，支持 OpenSSH、内置 libssh2、"
+                       "跳板机与加密保险库。"));
     parser.addHelpOption();
     parser.addVersionOption();
     const QCommandLineOption configDirOption(

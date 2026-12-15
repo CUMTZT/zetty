@@ -1,5 +1,12 @@
 #include "ui/SettingsDialog.h"
 
+#include "core/QtCompat.h"
+#include "ui/ShortcutUtils.h"
+
+#if QT_VERSION >= QT_VERSION_CHECK(6, 0, 0)
+#include <QEnterEvent>
+#endif
+
 #include "Version.h"
 #include "core/ConfigStore.h"
 #include "core/CredentialVault.h"
@@ -105,7 +112,11 @@ public:
     const QString &themeId() const { return previewTheme_.id; }
 
 protected:
+#if QT_VERSION >= QT_VERSION_CHECK(6, 0, 0)
+    void enterEvent(QEnterEvent *event) override
+#else
     void enterEvent(QEvent *event) override
+#endif
     {
         hovered_ = true;
         update();
@@ -490,10 +501,9 @@ QWidget *SettingsDialog::buildAppearancePage()
         });
     }
 
-    QFontDatabase database;
     QStringList families;
-    for (const QString &family : database.families()) {
-        if (database.isFixedPitch(family))
+    for (const QString &family : availableFontFamilies()) {
+        if (isFixedPitchFont(family))
             families.append(family);
     }
     families.sort(Qt::CaseInsensitive);
@@ -664,6 +674,37 @@ QWidget *SettingsDialog::buildShortcutsPage()
     grid->setVerticalSpacing(8);
     grid->setColumnStretch(1, 1);
 
+#ifdef Q_OS_MACOS
+    const QString nextTabKey =
+        QKeySequence(Qt::META | Qt::Key_Tab).toString(QKeySequence::NativeText);
+    const QString previousTabKey =
+        QKeySequence(Qt::META | Qt::SHIFT | Qt::Key_Tab).toString(QKeySequence::NativeText);
+    const struct {
+        QStringList keys;
+        QString description;
+    } shortcuts[] = {
+        {{shortcutText(QStringLiteral("Ctrl+T")), shortcutText(QStringLiteral("Ctrl+Shift+T"))},
+         QStringLiteral("新建本地终端")},
+        {{shortcutText(QStringLiteral("Ctrl+W"))}, QStringLiteral("关闭当前标签页")},
+        {{shortcutText(QStringLiteral("Ctrl+Shift+W"))},
+         QStringLiteral("关闭当前窗格（仅剩一个窗格时关闭标签页）")},
+        {{shortcutText(QStringLiteral("Ctrl+Shift+E"))},
+         QStringLiteral("向右分割窗格（左右分屏）")},
+        {{shortcutText(QStringLiteral("Ctrl+Shift+O"))},
+         QStringLiteral("向下分割窗格（上下分屏）")},
+        {{QStringLiteral("⇧⌘方向键")}, QStringLiteral("按方向切换窗格焦点")},
+        {{nextTabKey, previousTabKey, shortcutText(QStringLiteral("Ctrl+Shift+]")),
+          shortcutText(QStringLiteral("Ctrl+Shift+["))},
+         QStringLiteral("切换到下一个 / 上一个标签页")},
+        {{shortcutText(QStringLiteral("Ctrl+,"))}, QStringLiteral("打开设置")},
+        {{shortcutText(QStringLiteral("Ctrl+=")), shortcutText(QStringLiteral("Ctrl+-")),
+          shortcutText(QStringLiteral("Ctrl+0"))},
+         QStringLiteral("放大 / 缩小 / 重置终端字体")},
+        {{shortcutText(QStringLiteral("Ctrl+C")), shortcutText(QStringLiteral("Ctrl+V")),
+          shortcutText(QStringLiteral("Ctrl+Shift+C")), shortcutText(QStringLiteral("Ctrl+Shift+V"))},
+         QStringLiteral("复制 / 粘贴")},
+    };
+#else
     const struct {
         QStringList keys;
         QString description;
@@ -682,6 +723,7 @@ QWidget *SettingsDialog::buildShortcutsPage()
         {{QStringLiteral("Ctrl+Shift+C"), QStringLiteral("Ctrl+Shift+V")},
          QStringLiteral("复制 / 粘贴（也可用 Shift+Insert 粘贴）")},
     };
+#endif
     int row = 0;
     for (const auto &item : shortcuts) {
         auto *keysWidget = new QWidget(shortcutCard);
@@ -711,7 +753,7 @@ QWidget *SettingsDialog::buildShortcutsPage()
     name->setFont(uiFont(16, QFont::DemiBold));
     aboutLayout->addWidget(name);
     auto *description = new QLabel(
-        QStringLiteral("Qt5 + C++17 现代终端：自定义 VT 终端渲染、Tabby 风格 JetBrains Mono 字体、"
+        QStringLiteral("Qt 5 / Qt 6 + C++17 现代终端：自定义 VT 终端渲染、Tabby 风格 JetBrains Mono 字体、"
                        "Kerminal 式嵌套分屏、OpenSSH 与内置 libssh2 双 SSH 后端、"
                        "主密码 AES-256-GCM 保险库以及会话布局恢复。"),
         aboutCard);

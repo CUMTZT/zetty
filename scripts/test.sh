@@ -10,9 +10,14 @@ if [ ! -f "$BUILD_DIR/CTestTestfile.cmake" ]; then
 fi
 
 export QT_QPA_PLATFORM="${QT_QPA_PLATFORM:-offscreen}"
-sshd_bin="$ROOT/.deps/openssh-server/usr/sbin/sshd"
-if [ -x "$sshd_bin" ]; then
-    export ZERMINAL_TEST_SSHD="$sshd_bin"
+# The bundled OpenSSH server is a Linux build.  On macOS users can set
+# ZERMINAL_TEST_SSHD=/usr/sbin/sshd to run the integration tests, or leave it
+# unset to have those tests skip cleanly.
+if [ "$(uname -s)" = "Linux" ]; then
+    sshd_bin="$ROOT/.deps/openssh-server/usr/sbin/sshd"
+    if [ -x "$sshd_bin" ]; then
+        export ZERMINAL_TEST_SSHD="$sshd_bin"
+    fi
 fi
 
 cd "$BUILD_DIR"

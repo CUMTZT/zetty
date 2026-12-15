@@ -5,7 +5,11 @@
 #include <QByteArray>
 #include <QObject>
 #include <QString>
+#if QT_VERSION >= QT_VERSION_CHECK(6, 0, 0)
+#include <QStringDecoder>
+#else
 #include <QTextCodec>
+#endif
 #include <QVector>
 
 #include <deque>
@@ -317,8 +321,12 @@ private:
     bool oscOverflow_ = false;
     QChar charsetSlotChar_;
 
+#if QT_VERSION >= QT_VERSION_CHECK(6, 0, 0)
+    std::unique_ptr<QStringDecoder> decoder_;
+#else
     std::unique_ptr<QTextDecoder> decoder_;
     QTextCodec *utf8Codec_ = nullptr;
+#endif
     int tabWidth_ = 8;
 
     QString title_;

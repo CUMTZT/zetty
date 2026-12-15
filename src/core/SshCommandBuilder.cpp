@@ -315,7 +315,7 @@ QString SshCommandBuilder::sharedControlPath(const SshProfile &profile,
     QCryptographicHash hash(QCryptographicHash::Sha1);
     auto add = [&hash](const QString &value) {
         hash.addData(value.toUtf8());
-        hash.addData("\0", 1);
+        hash.addData(QByteArray(1, '\0'));
     };
     add(profile.id);
     add(profile.host);
@@ -333,21 +333,34 @@ QString SshCommandBuilder::sharedControlPath(const SshProfile &profile,
         add(jump.authMethod);
     }
 
-    QString base = QStandardPaths::writableLocation(QStandardPaths::RuntimeLocation);
-    if (base.isEmpty())
-        base = QDir::tempPath();
-    if (base.isEmpty())
-        return QString();
-    const QString dir = QDir(base).filePath(
-        QStringLiteral("zerminal-ssh-%1").arg(static_cast<qulonglong>(::getuid())));
-    if (dir.size() > 70)
-        return QString();
-    if (!QDir().mkpath(dir))
-        return QString();
-    QFile::setPermissions(dir, QFileDevice::ReadOwner | QFileDevice::WriteOwner
-                                   | QFileDevice::ExeOwner);
+    // OpenSSH's ControlPath is a Unix-domain socket and has a short length
+    // limit (104 bytes on macOS).  Prefer the per-user runtime directory, but
+    // fall back to /tmp when that path would be too long for a well-known
+    // OpenSSH socket path.  The fallback directory remains user-private.
+    QStringList bases;
+    const QString runtimeBase = QStandardPaths::writableLocation(QStandardPaths::RuntimeLocation);
+    if (!runtimeBase.isEmpty())
+        bases.append(runtimeBase);
+    bases.append(QDir::tempPath());
+#ifdef Q_OS_MACOS
+    bases.append(QStringLiteral("/tmp"));
+#endif
     const QString key = QString::fromLatin1(hash.result().toHex().left(20));
-    return QDir(dir).filePath(key + QStringLiteral(".sock"));
+    const QString suffix = QStringLiteral("zerminal-ssh-%1").arg(static_cast<qulonglong>(::getuid()));
+    for (const QString &base : bases) {
+        if (base.isEmpty())
+            continue;
+        const QString dir = QDir(base).filePath(suffix);
+        if (dir.size() > 70)
+            continue;
+        if (!QDir().mkpath(dir))
+            continue;
+        if (!QFile::setPermissions(dir, QFileDevice::ReadOwner | QFileDevice::WriteOwner
+                                       | QFileDevice::ExeOwner))
+            continue;
+        return QDir(dir).filePath(key + QStringLiteral(".sock"));
+    }
+    return QString();
 }
 
 } // namespace zerminal

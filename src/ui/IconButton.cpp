@@ -1,5 +1,9 @@
 #include "ui/IconButton.h"
 
+#if QT_VERSION >= QT_VERSION_CHECK(6, 0, 0)
+#include <QEnterEvent>
+#endif
+
 #include "ui/Theme.h"
 
 #include <QEvent>
@@ -31,7 +35,11 @@ void IconButton::setIconType(IconType icon)
     update();
 }
 
+#if QT_VERSION >= QT_VERSION_CHECK(6, 0, 0)
+void IconButton::enterEvent(QEnterEvent *event)
+#else
 void IconButton::enterEvent(QEvent *event)
+#endif
 {
     hovered_ = true;
     update();

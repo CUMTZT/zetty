@@ -8,6 +8,11 @@
 
 set -euo pipefail
 
+if [ "$(uname -s)" != "Linux" ]; then
+    echo "bootstrap-qt5-dev.sh prepares a Linux Kylin development kit only." >&2
+    exit 1
+fi
+
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 DEPS="$ROOT/.deps"
 DEB_DIR="$DEPS/debs"

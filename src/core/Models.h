@@ -28,7 +28,7 @@ struct AppearanceSettings {
 };
 
 struct TerminalSettings {
-    QString shell;              // empty -> $SHELL -> /bin/bash
+    QString shell;              // empty -> $SHELL -> login shell -> /bin/bash
     QString workingDirectory;   // empty -> home directory
     int scrollbackLines = 5000;
     bool copyOnSelect = false;

@@ -104,8 +104,12 @@ Cell TerminalEmulator::blankCell()
 TerminalEmulator::TerminalEmulator(QObject *parent)
     : QObject(parent)
 {
+#if QT_VERSION >= QT_VERSION_CHECK(6, 0, 0)
+    decoder_ = std::make_unique<QStringDecoder>(QStringDecoder::Utf8);
+#else
     utf8Codec_ = QTextCodec::codecForName("UTF-8");
     decoder_.reset(utf8Codec_->makeDecoder());
+#endif
     resetState(true);
 }
 
@@ -171,7 +175,11 @@ void TerminalEmulator::resetState(bool clearHistory)
 void TerminalEmulator::reset()
 {
     resetState(true);
+#if QT_VERSION >= QT_VERSION_CHECK(6, 0, 0)
+    decoder_ = std::make_unique<QStringDecoder>(QStringDecoder::Utf8);
+#else
     decoder_.reset(utf8Codec_->makeDecoder());
+#endif
     setTitle(QString());
     setCurrentDirectory(QString());
     emit contentChanged();
@@ -237,7 +245,11 @@ void TerminalEmulator::feed(const QByteArray &bytes)
 {
     if (bytes.isEmpty() || !decoder_)
         return;
+#if QT_VERSION >= QT_VERSION_CHECK(6, 0, 0)
+    const QString text = (*decoder_)(bytes);
+#else
     const QString text = decoder_->toUnicode(bytes);
+#endif
     if (!text.isEmpty())
         processText(text);
     emit contentChanged();
