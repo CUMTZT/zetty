@@ -24,6 +24,9 @@ zerminal 分为核心层与界面层：
 - `src/ui/` 只处理呈现与用户交互：
   - `MainWindow` 负责窗口/标签/分屏编排、顶栏“配置与连接”选择器、配置应用、会话恢复、钥匙串提示、命令分发。
     macOS 构建额外安装系统菜单栏（文件/编辑/终端/视图/窗口/帮助），并把 About/Preferences/Quit 交给系统应用菜单。
+  - `HomePage` 是 Tabby 风格主界面：居中应用图标、品牌标题、快捷命令卡片（新建本地终端/配置与连接/设置）
+    和底部快捷键/关于/版本栏。没有标签时 `MainWindow` 切换到该页面；打开标签后切回终端，关闭最后一个标签时
+    停留在主界面而不关闭窗口。空标签栏会收缩，不再为标签栏保留最小宽度。
   - `TerminalView` 管理 PTY/SSH 生命周期、键盘编码、选择、剪贴板、鼠标报告和绘制。
   - `Pane` 是终端 + 精简控制条 + 连接状态横幅；`TabPage` 使用 `QSplitter` 维护分屏树。
     底部状态栏显示连接标签（SSH 为 `user@host:port`，本地终端为本机 `user@host`）、状态点，
@@ -69,6 +72,9 @@ zerminal 分为核心层与界面层：
 能通过既有信号链刷新到标签和窗格状态。分屏时使用同一 `SessionRequest` 新建窗格，再插入 `TabPage`
 的 splitter 树。
 
+主窗口的页面栈以 `HomePage` 为第 0 页，标签页随后加入；`MainWindow` 通过当前页面控件而非栈索引切换。
+没有标签时（启动、关闭最后一个标签、恢复后没有可用标签）显示 `HomePage`，标签栏为空并自动收缩。
+
 `TabPage::layoutState()` 递归序列化分屏树（方向、相对尺寸、叶子请求）。配置保存时会裁剪已不存在的
 SSH 主机引用，并限制深度、窗格数量和标签数量。分屏后也可以在当前标签页内拖动窗格底部状态栏左侧的六点手柄，
 把窗格移到其他窗格的上/下/左/右边缘；`TabPage` 会更新 splitter 树并重新聚焦被拖动的窗格。
@@ -109,7 +115,7 @@ OSC 7 与 OSC 1337;CurrentDir，`MainWindow` 把 `Pane::currentDirectory()` 传�
 
 1. `--profile` 指定的 SSH 主机；
 2. 配置允许且启用了 `restoreOnStartup` 时，恢复 `savedSession`；
-3. 打开本地终端。
+3. 显示 `HomePage` 主界面（不再自动创建本地终端）。
 
 恢复流程：
 

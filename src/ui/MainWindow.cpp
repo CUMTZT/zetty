@@ -6,6 +6,7 @@
 #include "core/SftpClient.h"
 #include "ui/Editors.h"
 #include "ui/FramedWindow.h"
+#include "ui/HomePage.h"
 #include "ui/IconPainter.h"
 #include "ui/ProfileSelectorDialog.h"
 #include "ui/SettingsDialog.h"
@@ -103,6 +104,11 @@ void MainWindow::buildUi()
     stack_ = new QStackedWidget(content);
     stack_->setAutoFillBackground(false);
     contentLayout->addWidget(stack_, 1);
+
+    homePage_ = new HomePage(stack_);
+    stack_->addWidget(homePage_);
+    stack_->setCurrentWidget(homePage_);
+
     frame_->setContent(content);
 
     connect(titleBar_, &TitleBar::newTabRequested, this, &MainWindow::newLocalTab);
@@ -114,6 +120,14 @@ void MainWindow::buildUi()
     connect(titleBar_, &TitleBar::closeRequested, this, &QWidget::close);
     connect(titleBar_->tabBar(), &ZTabBar::tabSelected, this, &MainWindow::setCurrentTab);
     connect(titleBar_->tabBar(), &ZTabBar::tabCloseRequested, this, &MainWindow::closeTab);
+
+    connect(homePage_, &HomePage::newTerminalRequested, this, &MainWindow::newLocalTab);
+    connect(homePage_, &HomePage::profilesRequested, this, &MainWindow::showProfilesMenu);
+    connect(homePage_, &HomePage::settingsRequested, this,
+            [this]() { showSettings(QStringLiteral("appearance")); });
+    connect(homePage_, &HomePage::shortcutsRequested, this,
+            [this]() { showSettings(QStringLiteral("shortcuts")); });
+    connect(homePage_, &HomePage::aboutRequested, this, &MainWindow::showAbout);
 }
 
 void MainWindow::buildShortcuts()
@@ -200,13 +214,8 @@ void MainWindow::buildMacMenuBar()
     settingsAction->setMenuRole(QAction::PreferencesRole);
 
     QAction *aboutAction = addMainAction(
-        fileMenu, QStringLiteral("关于 zerminal"), QKeySequence(), [this]() {
-            QMessageBox::about(
-                this, QStringLiteral("关于 zerminal"),
-                QStringLiteral("zerminal %1\n\nQt 5 / Qt 6 现代终端：自定义 VT 终端渲染、"
-                               "嵌套分屏、双 SSH 后端、SFTP 与加密密码保险库。")
-                    .arg(QStringLiteral(ZERMINAL_VERSION_STRING)));
-        });
+        fileMenu, QStringLiteral("关于 zerminal"), QKeySequence(),
+        [this]() { showAbout(); });
     aboutAction->setMenuRole(QAction::AboutRole);
 
     QAction *quitAction = addAction(
@@ -476,7 +485,7 @@ void MainWindow::setCurrentTab(int index)
     if (index < 0 || index >= tabs_.size())
         return;
     currentTab_ = index;
-    stack_->setCurrentIndex(index);
+    stack_->setCurrentWidget(tabs_.at(index));
     titleBar_->tabBar()->setCurrentIndex(index);
     updateWindowTitle();
     QPointer<TabPage> guard(tabs_.at(index));
@@ -496,10 +505,8 @@ void MainWindow::closeTab(int index)
     page->hide();
     page->deleteLater();
     if (tabs_.isEmpty()) {
-        currentTab_ = -1;
-        titleBar_->tabBar()->setTabs({}, -1);
-        updateWindowTitle();
-        close();
+        showHomePage();
+        scheduleSave();
         return;
     }
     const bool wasCurrent = (index == currentTab_);
@@ -509,6 +516,19 @@ void MainWindow::closeTab(int index)
     refreshTabBar();
     setCurrentTab(newCurrent);
     scheduleSave();
+}
+
+void MainWindow::showHomePage()
+{
+    if (!tabs_.isEmpty() || !homePage_)
+        return;
+    currentTab_ = -1;
+    stack_->setCurrentWidget(homePage_);
+    refreshTabBar();
+    QTimer::singleShot(0, this, [this]() {
+        if (tabs_.isEmpty() && homePage_ && stack_->currentWidget() == homePage_)
+            homePage_->focusDefaultAction();
+    });
 }
 
 void MainWindow::closeCurrentTab()
@@ -743,6 +763,15 @@ void MainWindow::showError(const QString &title, const QString &message)
     QMessageBox::warning(this, title, message);
 }
 
+void MainWindow::showAbout()
+{
+    QMessageBox::about(
+        this, QStringLiteral("关于 zerminal"),
+        QStringLiteral("zerminal %1\n\nQt 5 / Qt 6 现代终端：自定义 VT 终端渲染、"
+                       "嵌套分屏、双 SSH 后端、SFTP 与加密密码保险库。")
+            .arg(QStringLiteral(ZERMINAL_VERSION_STRING)));
+}
+
 void MainWindow::showSettings(const QString &page)
 {
     SettingsDialog dialog(data_, &vault_, configDir_, this, page);
@@ -917,7 +946,7 @@ void MainWindow::performStartup()
                       QStringLiteral("未找到名为“%1”的 SSH 主机配置。").arg(startupProfile_));
         }
         if (tabs_.isEmpty())
-            newLocalTab();
+            showHomePage();
         return;
     }
 
@@ -925,13 +954,13 @@ void MainWindow::performStartup()
         && !data_.savedSession.tabs.isEmpty()) {
         restoreSavedSession();
         if (tabs_.isEmpty())
-            newLocalTab();
+            showHomePage();
         if (!pendingBuiltinStarts_.isEmpty())
             startNextPendingBuiltin();
         return;
     }
 
-    newLocalTab();
+    showHomePage();
 }
 
 void MainWindow::restoreSavedSession()

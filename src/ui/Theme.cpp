@@ -503,6 +503,28 @@ QString styleSheetFor(const Theme &t)
         "QFileDialog QToolButton { background: transparent; border: none; border-radius: 5px; padding: 4px; }\n"
         "QFileDialog QToolButton:hover { background: %2; }\n")
         .arg(secondary, hoverBg, primary, accentSoft, accent, border);
+
+    qss += QStringLiteral(
+        "QWidget#homePage { background: %1; }\n"
+        "QLabel#homeTitle { color: %7; }\n"
+        "QFrame#homeActions {\n"
+        "  background: %2; border: 1px solid %3; border-radius: 10px;\n"
+        "}\n"
+        "QPushButton[role=\"homeAction\"] {\n"
+        "  background: transparent; border: 1px solid transparent; border-radius: 7px;\n"
+        "  color: %4; padding: 16px 14px; text-align: left; font-size: 14px;\n"
+        "}\n"
+        "QPushButton[role=\"homeAction\"]:hover { background: %5; color: %4; }\n"
+        "QPushButton[role=\"homeAction\"]:pressed { background: %6; }\n"
+        "QPushButton[role=\"homeAction\"]:focus { border-color: %7; }\n"
+        "QPushButton[role=\"homeFooterLink\"] {\n"
+        "  background: %2; border: 1px solid %3; border-radius: 8px;\n"
+        "  color: %8; padding: 8px 12px; min-height: 16px; font-size: 12px;\n"
+        "}\n"
+        "QPushButton[role=\"homeFooterLink\"]:hover { background: %5; color: %4; }\n"
+        "QPushButton[role=\"homeFooterLink\"]:focus { border-color: %7; }\n"
+        "QFrame#homeFooter { background: %9; border-top: 1px solid %3; }\n")
+        .arg(windowBg, panelBg, border, primary, hoverBg, activeBg, accent, muted, sidebarBg);
     return qss;
 }
 

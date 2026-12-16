@@ -5,7 +5,7 @@ macOS 使用系统原生标题栏、系统菜单栏和 Command 快捷键；两�
 双 SSH 后端（系统 OpenSSH / 内置 libssh2）、多级跳板机、SFTP 文件传输，以及由主密码加密的本地密码保险库。
 界面为简体中文，默认采用石墨灰底色和薄荷绿高亮。顶栏管理标签和连接，窗格底部显示状态与常用操作。配置与会话布局自动保存。
 
-![zerminal 主界面（Tabby Dark，无侧栏）](docs/screenshots/main.png)
+![zerminal 终端界面（Tabby Dark，无侧栏）](docs/screenshots/main.png)
 
 ## 功能
 
@@ -13,6 +13,9 @@ macOS 使用系统原生标题栏、系统菜单栏和 Command 快捷键；两�
   提供 7 套主题（Tabby Dark、午夜蓝、Tokyo Night、One Dark、Dracula、Nord、日光），新配置默认使用 Tabby Dark；
   JetBrains Mono 字体，支持字体、字号、行高、光标样式与光标闪烁设置。
   外观设置可预览字体、配色和光标闪烁效果。
+- **Tabby 风格主界面**：没有打开的标签时显示居中主界面（首次启动、关闭最后一个标签，或启动时没有可恢复的标签），
+  提供应用图标与品牌标题、“新建本地终端”“配置与连接”“设置”快捷入口，底部提供快捷键、关于和版本信息。
+  打开标签后自动切回终端，关闭最后一个标签后停留在此页面而不是退出应用。
 - **macOS 原生集成**：系统菜单栏（文件/编辑/终端/视图/窗口/帮助）、⌘T/⌘W/⌘C/⌘V/⌘A/⌘Q 等 Command 快捷键、
   原生标题栏和原生 ZDialog 对话框、`zerminal.app` 应用包与 `.icns` 图标。终端输入仍使用物理 Control 作为 Ctrl、
   Option 作为 Meta；`Cmd+Tab` 不再用于标签切换，改用物理 Control+Tab 或 ⇧⌘[ / ⇧⌘]。详见
@@ -50,6 +53,10 @@ macOS 使用系统原生标题栏、系统菜单栏和 Command 快捷键；两�
 
 ## 截图
 
+无标签时的 Tabby 风格主界面。
+
+![zerminal 主界面](docs/screenshots/home.png)
+
 外观设置：主题卡片和终端字体/光标设置。
 
 ![外观设置](docs/screenshots/settings-appearance.png)
@@ -77,7 +84,7 @@ SSH 窗格右侧的 SFTP 侧栏：面包屑路径、目录列表、筛选/新建
 
 ![私钥文件浏览](docs/screenshots/file-dialog.png)
 
-截图来自 macOS 上的 Qt 内容区，使用示例主机、文件和终端输出，不含系统标题栏。
+主界面截图使用 Linux 自绘标题栏；其余截图来自 macOS 上的 Qt 内容区，使用示例主机、文件和终端输出，不含系统标题栏。
 
 ## 构建与运行
 
@@ -288,6 +295,7 @@ add-zsh-hook precmd _zerminal_osc7
 - VT 终端引擎；
 - PTY 进程；
 - 凭据保险库加密；
+- 无标签主界面、关闭最后一个标签返回主界面、已有会话恢复时跳过主界面，以及嵌套分屏交替拆分与关闭；
 - 会话启动器（内置 SSH 计划、缺少用户名校验）；
 - 系统 SFTP 目录输出解析（无需 sshd，覆盖绝对路径、空格和符号链接）；
 - 内置 SSH 集成测试（使用本地用户态 `sshd` 验证认证、known_hosts 复用、两级跳板、libssh2 与系统 sftp 文件传输、

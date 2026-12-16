@@ -105,6 +105,8 @@ set(ZERMINAL_UI_SOURCES
     src/ui/IconButton.cpp
     src/ui/FramedWindow.h
     src/ui/FramedWindow.cpp
+    src/ui/HomePage.h
+    src/ui/HomePage.cpp
     src/ui/ZDialog.h
     src/ui/ZDialog.cpp
     src/ui/ZTabBar.h

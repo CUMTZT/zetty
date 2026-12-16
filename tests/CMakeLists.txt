@@ -22,3 +22,7 @@ set_tests_properties(test_builtinssh_integration PROPERTIES
 zerminal_add_test(test_splitpane)
 target_link_libraries(test_splitpane PRIVATE zerminal_ui)
 set_tests_properties(test_splitpane test_ptyprocess PROPERTIES TIMEOUT 30)
+
+zerminal_add_test(test_homepage)
+target_link_libraries(test_homepage PRIVATE zerminal_ui)
+set_tests_properties(test_homepage PROPERTIES TIMEOUT 30)

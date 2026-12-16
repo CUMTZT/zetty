@@ -1,6 +1,8 @@
 #include "ui/MainWindow.h"
+#include "ui/HomePage.h"
 #include "ui/IconButton.h"
 
+#include <QPushButton>
 #include <QSplitter>
 #include <QTemporaryDir>
 #include <QtTest>
@@ -32,6 +34,17 @@ void TestSplitPane::alternatingSplitAndClose()
     config.terminal.shell = QStringLiteral("/bin/sh");
     MainWindow window(dir.path(), config, {}, false);
     window.show();
+    auto *home = window.findChild<HomePage *>();
+    QVERIFY(home);
+    QPushButton *newTerminal = nullptr;
+    for (QPushButton *button : home->findChildren<QPushButton *>()) {
+        if (button->text() == QStringLiteral("新建本地终端")) {
+            newTerminal = button;
+            break;
+        }
+    }
+    QVERIFY(newTerminal);
+    newTerminal->click();
     QTRY_VERIFY(window.findChild<TabPage *>());
     auto *page = window.findChild<TabPage *>();
     Pane *original = page->activePane();

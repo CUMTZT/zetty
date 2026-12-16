@@ -27,7 +27,6 @@ ZTabBar::ZTabBar(QWidget *parent)
     setMouseTracking(true);
     setFocusPolicy(Qt::NoFocus);
     setSizePolicy(QSizePolicy::Preferred, QSizePolicy::Fixed);
-    setMinimumWidth(120);
     setFixedHeight(46);
     connect(&ThemeManager::instance(), &ThemeManager::themeChanged, this,
             [this]() { update(); });
@@ -104,7 +103,7 @@ void ZTabBar::relayout()
 
 QSize ZTabBar::sizeHint() const
 {
-    return QSize(qMax(120, qRound(totalWidth_)), height());
+    return QSize(entries_.isEmpty() ? 0 : qMax(120, qRound(totalWidth_)), height());
 }
 
 void ZTabBar::clampScroll()

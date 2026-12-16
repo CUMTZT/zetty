@@ -21,6 +21,7 @@ class QTimer;
 namespace zerminal {
 
 class FramedWindow;
+class HomePage;
 class TitleBar;
 class ZTabBar;
 
@@ -55,6 +56,7 @@ private:
     void setCurrentTab(int index);
     void closeTab(int index);
     void closeCurrentTab();
+    void showHomePage();
     int indexOfTab(TabPage *page) const;
     void refreshTabBar();
     void refreshTab(TabPage *page);
@@ -95,6 +97,7 @@ private:
     void scheduleSave();
     void saveNow(bool showErrors);
     void showError(const QString &title, const QString &message);
+    void showAbout();
 
     QString configDir_;
     AppConfigData data_;
@@ -105,6 +108,7 @@ private:
 
     FramedWindow *frame_ = nullptr;
     TitleBar *titleBar_ = nullptr;
+    HomePage *homePage_ = nullptr;
 #ifdef Q_OS_MACOS
     QMenuBar *macMenuBar_ = nullptr;
 #endif
