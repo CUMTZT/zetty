@@ -441,6 +441,17 @@ void TestBuiltinSshIntegration::sftpOperations()
     QVERIFY2(transferSpy.at(0).at(0).toBool(),
              qPrintable(transferSpy.at(0).at(3).toString()));
 
+    const QString hiddenRemoteFile =
+        transferDir.filePath(QStringLiteral(".zerminal-hidden-listing-file"));
+    const QString hiddenRemoteDir =
+        transferDir.filePath(QStringLiteral(".zerminal-hidden-listing-dir"));
+    {
+        QFile file(hiddenRemoteFile);
+        QVERIFY(file.open(QIODevice::WriteOnly | QIODevice::Truncate));
+        file.write("hidden");
+    }
+    QVERIFY(QDir().mkpath(hiddenRemoteDir));
+
     listedPath.clear();
     listedEntries.clear();
     listedError.clear();
@@ -448,14 +459,26 @@ void TestBuiltinSshIntegration::sftpOperations()
     QTRY_VERIFY_WITH_TIMEOUT(listedPath == transferDir.path(), 10000);
     QVERIFY2(listedError.isEmpty(), qPrintable(listedError));
     bool found = false;
+    bool hiddenFileFound = false;
+    bool hiddenDirFound = false;
     for (const SftpEntry &entry : listedEntries) {
         if (entry.name == QStringLiteral("zerminal-sftp-test.txt")) {
             found = true;
             QCOMPARE(entry.size, static_cast<quint64>(content.size()));
             QVERIFY(!entry.isDirectory);
+        } else if (entry.name == QFileInfo(hiddenRemoteFile).fileName()) {
+            hiddenFileFound = true;
+            QVERIFY(!entry.isDirectory);
+        } else if (entry.name == QFileInfo(hiddenRemoteDir).fileName()) {
+            hiddenDirFound = true;
+            QVERIFY(entry.isDirectory);
         }
     }
     QVERIFY(found);
+    QVERIFY(hiddenFileFound);
+    QVERIFY(hiddenDirFound);
+    QVERIFY(QFile::remove(hiddenRemoteFile));
+    QVERIFY(QDir().rmdir(hiddenRemoteDir));
 
     const QString downloadPath = transferDir.filePath(QStringLiteral("download.txt"));
     backend.downloadSftpFile(remoteFile, downloadPath);
@@ -611,18 +634,41 @@ void TestBuiltinSshIntegration::systemSftpOperations()
                  | QFileDevice::ReadUser | QFileDevice::WriteUser
                  | QFileDevice::ReadGroup | QFileDevice::ReadOther);
 
+    const QString hiddenRemoteFile =
+        transferDir.filePath(QStringLiteral(".zerminal-hidden-listing-file"));
+    const QString hiddenRemoteDir =
+        transferDir.filePath(QStringLiteral(".zerminal-hidden-listing-dir"));
+    {
+        QFile file(hiddenRemoteFile);
+        QVERIFY(file.open(QIODevice::WriteOnly | QIODevice::Truncate));
+        file.write("hidden");
+    }
+    QVERIFY(QDir().mkpath(hiddenRemoteDir));
+
     client->listDirectory(transferDir.path());
     QTRY_VERIFY_WITH_TIMEOUT(listedPath == transferDir.path(), 20000);
     QVERIFY2(listedError.isEmpty(), qPrintable(listedError));
     bool found = false;
+    bool hiddenFileFound = false;
+    bool hiddenDirFound = false;
     for (const SftpEntry &entry : listedEntries) {
         if (entry.name == QStringLiteral("zerminal-system-sftp-test.txt")) {
             found = true;
             QCOMPARE(entry.size, static_cast<quint64>(content.size()));
             QVERIFY(!entry.isDirectory);
+        } else if (entry.name == QFileInfo(hiddenRemoteFile).fileName()) {
+            hiddenFileFound = true;
+            QVERIFY(!entry.isDirectory);
+        } else if (entry.name == QFileInfo(hiddenRemoteDir).fileName()) {
+            hiddenDirFound = true;
+            QVERIFY(entry.isDirectory);
         }
     }
     QVERIFY(found);
+    QVERIFY(hiddenFileFound);
+    QVERIFY(hiddenDirFound);
+    QVERIFY(QFile::remove(hiddenRemoteFile));
+    QVERIFY(QDir().rmdir(hiddenRemoteDir));
 
     const QString downloadPath = transferDir.filePath(QStringLiteral("system-download.txt"));
     client->downloadFile(remoteFile, downloadPath);

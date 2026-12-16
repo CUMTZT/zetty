@@ -546,7 +546,7 @@ private:
         case JobType::Pwd:
             return QStringLiteral("pwd\n");
         case JobType::List:
-            return QStringLiteral("ls -l %1\n").arg(quoteSftpArgument(job.path));
+            return QStringLiteral("ls -la %1\n").arg(quoteSftpArgument(job.path));
         case JobType::UploadStage:
             return QString();
         case JobType::UploadPut:

@@ -119,9 +119,9 @@ OSC 7 与 OSC 1337;CurrentDir，`MainWindow` 把 `Pane::currentDirectory()` 传�
 - **OpenSSH 主机**：`SessionLauncher` 为每个终端会话生成唯一的 `ControlPath`
   （`SshCommandBuilder::sharedControlPath()` 带会话令牌），使终端成为该会话的 OpenSSH 连接共享 master；
   控制路径同时保存在 `LaunchSpec`/`SftpLaunchSpec` 快照中，因此同时打开多个窗口或多个窗格不会争用同一 socket。
-  `SystemSftpClient` 使用系统 `sftp -b -` 执行 `pwd`、`ls -l`、`put/get`、
+  `SystemSftpClient` 使用系统 `sftp -b -` 执行 `pwd`、`ls -la`、`put/get`、
   `mkdir`、`rm`、`rmdir`，并通过 `ControlMaster=no` 加同一 `ControlPath` 复用终端的认证和现代 SSH 算法；
-  没有 master 时退回直连并依赖密钥/Agent，批处理模式不会弹出密码提示。目录列表由 `ls -l` 输出解析而来，
+  没有 master 时退回直连并依赖密钥/Agent，批处理模式不会弹出密码提示。目录列表由 `ls -la` 输出解析而来，默认包含隐藏文件/目录；
   文件传输采用一个命令一个进程、队列串行执行；上传先写入同目录 `.zerminal-part-*` 临时名。每次上传都会先在本地
   生成 0600 的暂存副本并用 `put -p` 上传，避免源文件在排队期间变化，也避免共享目录中的远端临时文件在传输期间暴露内容。
   提交到新文件时只恢复普通 rwx 权限位（不复制源文件的 setuid/setgid/sticky）；覆盖已有文件时保留目标权限。

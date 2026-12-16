@@ -50,10 +50,12 @@ void TestSftpClient::systemDirectoryListing()
 read -r command
 case "$command" in
     pwd) echo 'Remote working directory: /home/user' ;;
-    ls*) cat <<'LIST'
+    ls\ -la*) cat <<'LIST'
 drwxr-xr-x    ? user  staff    64 Dec 15 21:56 /my files/.
 drwxr-xr-x    ? user  staff    64 Dec 15 21:56 /my files/..
 -rw-r--r--    ? user  staff    26 Dec 15 21:56 /my files/my report.txt
+-rw-r--r--    ? user  staff    12 Dec 15 21:56 /my files/.hidden report.txt
+drwxr-xr-x    2 user  staff    64 Dec 15 21:56 /my files/.hidden dir
 drwxr-xr-x    2 user  staff   128 Dec 15  2025 relative dir
 lrwxr-xr-x    1 user  staff    12 Dec 15 21:57 /my files/link -> /other/target
 LIST
@@ -77,13 +79,16 @@ esac
     client->listDirectory(QStringLiteral("/my files"));
     QTRY_COMPARE(listed.count(), 1);
     const auto entries = listed.first().at(1).value<SftpEntryList>();
-    QCOMPARE(entries.size(), 3);
+    QCOMPARE(entries.size(), 5);
     QCOMPARE(entries.at(0).name, QStringLiteral("my report.txt"));
     QCOMPARE(entries.at(0).size, quint64(26));
-    QCOMPARE(entries.at(1).name, QStringLiteral("relative dir"));
-    QVERIFY(entries.at(1).isDirectory);
-    QCOMPARE(entries.at(2).name, QStringLiteral("link"));
-    QVERIFY(entries.at(2).isSymlink);
+    QCOMPARE(entries.at(1).name, QStringLiteral(".hidden report.txt"));
+    QCOMPARE(entries.at(2).name, QStringLiteral(".hidden dir"));
+    QVERIFY(entries.at(2).isDirectory);
+    QCOMPARE(entries.at(3).name, QStringLiteral("relative dir"));
+    QVERIFY(entries.at(3).isDirectory);
+    QCOMPARE(entries.at(4).name, QStringLiteral("link"));
+    QVERIFY(entries.at(4).isSymlink);
 }
 
 void TestSftpClient::systemTransferFailurePreservesTarget()

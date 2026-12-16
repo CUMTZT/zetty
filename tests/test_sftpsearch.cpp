@@ -48,9 +48,15 @@ drwxr-xr-x    2 user  staff    64 Dec 15 21:56 /searchroot/sub/deep
 -rw-r--r--    1 user  staff    26 Dec 15 21:56 /searchroot/sub/tool.py
 LIST
         ;;
+    *searchroot/.hidden-dir*) cat <<'LIST'
+-rw-r--r--    1 user  staff    26 Dec 15 21:56 /searchroot/.hidden-dir/secret.txt
+LIST
+        ;;
     *searchroot*) cat <<'LIST'
 drwxr-xr-x    2 user  staff    64 Dec 15 21:56 /searchroot/sub
+drwxr-xr-x    2 user  staff    64 Dec 15 21:56 /searchroot/.hidden-dir
 -rw-r--r--    1 user  staff    26 Dec 15 21:56 /searchroot/alpha.txt
+-rw-r--r--    1 user  staff    26 Dec 15 21:56 /searchroot/.hidden.txt
 -rw-r--r--    1 user  staff    26 Dec 15 21:56 /searchroot/beta.log
 -rw-r--r--    1 user  staff    26 Dec 15 21:56 /searchroot/script.py
 lrwxr-xr-x    1 user  staff    12 Dec 15 21:57 /searchroot/loop -> /searchroot
@@ -181,6 +187,8 @@ void TestSftpSearch::regexRecursiveSearch()
     auto panel = createPanel(program);
     QVERIFY(QTest::qWaitForWindowExposed(panel.get()));
     QTRY_VERIFY(resultNames(*panel).contains(QStringLiteral("alpha.txt")));
+    QVERIFY(resultNames(*panel).contains(QStringLiteral(".hidden.txt")));
+    QVERIFY(resultNames(*panel).contains(QStringLiteral(".hidden-dir")));
 
     submitAdvancedSearch(*panel, QStringLiteral("^alpha\\.(txt|log|md)$"), true, true);
     waitForSearchResult(*panel);
