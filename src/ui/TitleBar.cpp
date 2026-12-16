@@ -28,13 +28,8 @@ TitleBar::TitleBar(QWidget *parent)
 
     addTabButton_ = new IconButton(IconType::Plus, IconButton::Variant::TitleBar,
                                    QSize(30, 30), this);
-#ifdef Q_OS_MACOS
     addTabButton_->setToolTip(QStringLiteral("新建本地终端 (%1)")
-                                  .arg(shortcutText(QStringLiteral("Ctrl+T"))));
-#else
-    addTabButton_->setToolTip(QStringLiteral("新建本地终端 (%1)")
-                                  .arg(shortcutText(QStringLiteral("Ctrl+Shift+T"))));
-#endif
+                                  .arg(shortcutTextFor(QStringLiteral("new-local"), shortcuts_)));
     addTabButton_->setAccessibleName(QStringLiteral("新建终端"));
     connect(addTabButton_, &QAbstractButton::clicked, this, &TitleBar::newTabRequested);
     layout->addWidget(addTabButton_);
@@ -63,7 +58,7 @@ TitleBar::TitleBar(QWidget *parent)
     settingsButton_ = new IconButton(IconType::Settings, IconButton::Variant::TitleBar,
                                      QSize(30, 30), this);
     settingsButton_->setToolTip(QStringLiteral("设置 (%1)")
-                                    .arg(shortcutText(QStringLiteral("Ctrl+,"))));
+                                    .arg(shortcutTextFor(QStringLiteral("settings"), shortcuts_)));
     settingsButton_->setAccessibleName(QStringLiteral("设置"));
     connect(settingsButton_, &QAbstractButton::clicked, this, &TitleBar::settingsRequested);
     layout->addWidget(settingsButton_);
@@ -98,6 +93,17 @@ TitleBar::TitleBar(QWidget *parent)
                 profilesButton_->setIcon(makeIcon(IconType::Server, theme().textSecondary));
                 update();
             });
+}
+
+void TitleBar::setShortcutConfig(const QMap<QString, ShortcutState> &shortcuts)
+{
+    shortcuts_ = shortcuts;
+    if (addTabButton_)
+        addTabButton_->setToolTip(QStringLiteral("新建本地终端 (%1)")
+                                      .arg(shortcutTextFor(QStringLiteral("new-local"), shortcuts_)));
+    if (settingsButton_)
+        settingsButton_->setToolTip(QStringLiteral("设置 (%1)")
+                                        .arg(shortcutTextFor(QStringLiteral("settings"), shortcuts_)));
 }
 
 void TitleBar::setMaximized(bool maximized)

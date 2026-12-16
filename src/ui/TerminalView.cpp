@@ -5,6 +5,7 @@
 #include "core/PtyProcess.h"
 #include "core/TerminalEmulator.h"
 #include "ui/IconPainter.h"
+#include "ui/ShortcutUtils.h"
 #include "ui/Theme.h"
 
 #include <QAction>
@@ -254,7 +255,7 @@ void TerminalView::appendNotice(const QString &message, bool error)
     QString text;
     text += QStringLiteral("\r\n");
     text += error ? QStringLiteral("\x1b[1;31m") : QStringLiteral("\x1b[2m");
-    text += QStringLiteral("zerminal · ");
+    text += QStringLiteral("Zerminal · ");
     text += clean;
     text += QStringLiteral("\x1b[0m\r\n");
     emulator_->feed(text.toUtf8());
@@ -999,19 +1000,22 @@ QByteArray TerminalView::encodeKey(QKeyEvent *event) const
 bool TerminalView::handleClipboardShortcut(QKeyEvent *event)
 {
     const Qt::KeyboardModifiers modifiers = event->modifiers();
-    const bool ctrl = modifiers.testFlag(Qt::ControlModifier);
-    const bool shift = modifiers.testFlag(Qt::ShiftModifier);
-    if (ctrl && shift && event->key() == Qt::Key_C) {
+    const QKeySequence eventSequence(int(modifiers) | event->key());
+    QKeySequence copySequence(effectiveShortcutKeys(QStringLiteral("copy"), shortcuts_.value(QStringLiteral("copy"))).value(0));
+    QKeySequence pasteSequence(effectiveShortcutKeys(QStringLiteral("paste"), shortcuts_.value(QStringLiteral("paste"))).value(0));
+    if (!copySequence.isEmpty() && eventSequence == copySequence) {
         if (hasSelection_)
             copySelection();
         event->accept();
         return true;
     }
-    if (ctrl && shift && event->key() == Qt::Key_V) {
+    if (!pasteSequence.isEmpty() && eventSequence == pasteSequence) {
         pasteClipboard();
         event->accept();
         return true;
     }
+    const bool ctrl = modifiers.testFlag(Qt::ControlModifier);
+    const bool shift = modifiers.testFlag(Qt::ShiftModifier);
     if (ctrl && event->key() == Qt::Key_Insert) {
         if (hasSelection_)
             copySelection();
@@ -1024,6 +1028,11 @@ bool TerminalView::handleClipboardShortcut(QKeyEvent *event)
         return true;
     }
     return false;
+}
+
+void TerminalView::setShortcutConfig(const QMap<QString, ShortcutState> &shortcuts)
+{
+    shortcuts_ = shortcuts;
 }
 
 void TerminalView::handleKeyPress(QKeyEvent *event)
@@ -1319,13 +1328,13 @@ void TerminalView::contextMenuEvent(QContextMenuEvent *event)
 {
     const Theme &t = theme();
     QMenu menu(this);
-    QAction *copy = menu.addAction(makeIcon(IconType::Copy, t.textSecondary, 16),
+  QAction *copy = menu.addAction(makeIcon(IconType::Copy, t.textSecondary, 16),
                                     QStringLiteral("复制"));
-    copy->setShortcut(QKeySequence(QStringLiteral("Ctrl+Shift+C")));
+    copy->setShortcut(QKeySequence(shortcutTexts(QStringLiteral("copy"), shortcuts_).value(0)));
     copy->setEnabled(hasSelection_ && !selectionText().isEmpty());
     QAction *paste = menu.addAction(makeIcon(IconType::Paste, t.textSecondary, 16),
                                      QStringLiteral("粘贴"));
-    paste->setShortcut(QKeySequence(QStringLiteral("Ctrl+Shift+V")));
+    paste->setShortcut(QKeySequence(shortcutTexts(QStringLiteral("paste"), shortcuts_).value(0)));
     const bool canPaste = isSessionActive() && QApplication::clipboard()
         && !QApplication::clipboard()->text(QClipboard::Clipboard).isEmpty();
     paste->setEnabled(canPaste);
@@ -1337,16 +1346,16 @@ void TerminalView::contextMenuEvent(QContextMenuEvent *event)
     menu.addSeparator();
     QAction *splitRight = menu.addAction(makeIcon(IconType::SplitRight, t.textSecondary, 16),
                                           QStringLiteral("向右分割"));
-    splitRight->setShortcut(QKeySequence(QStringLiteral("Ctrl+Shift+E")));
+    splitRight->setShortcut(QKeySequence(shortcutTexts(QStringLiteral("split-right"), shortcuts_).value(0)));
     QAction *splitDown = menu.addAction(makeIcon(IconType::SplitDown, t.textSecondary, 16),
                                          QStringLiteral("向下分割"));
-    splitDown->setShortcut(QKeySequence(QStringLiteral("Ctrl+Shift+O")));
+    splitDown->setShortcut(QKeySequence(shortcutTexts(QStringLiteral("split-down"), shortcuts_).value(0)));
     menu.addSeparator();
     QAction *reconnect = menu.addAction(makeIcon(IconType::Reconnect, t.textSecondary, 16),
                                          QStringLiteral("重新连接"));
     QAction *close = menu.addAction(makeIcon(IconType::Close, t.textSecondary, 16),
                                      QStringLiteral("关闭窗格"));
-    close->setShortcut(QKeySequence(QStringLiteral("Ctrl+Shift+W")));
+    close->setShortcut(QKeySequence(shortcutTexts(QStringLiteral("close-pane"), shortcuts_).value(0)));
 
     QAction *chosen = menu.exec(event->globalPos());
     if (!chosen)

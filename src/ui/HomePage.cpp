@@ -64,7 +64,7 @@ HomePage::HomePage(QWidget *parent)
     logo->setFixedHeight(112);
     centerLayout->addWidget(logo);
 
-    auto *title = new QLabel(QStringLiteral("zerminal"), center);
+    auto *title = new QLabel(QStringLiteral("Zerminal"), center);
     title->setObjectName(QStringLiteral("homeTitle"));
     title->setAlignment(Qt::AlignCenter);
     title->setFont(uiFont(32, QFont::Normal));

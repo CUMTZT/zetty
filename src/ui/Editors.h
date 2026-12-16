@@ -32,6 +32,8 @@ private:
     void updateJumpButtons();
     void moveJump(int delta);
     void browseIdentity();
+    void createGroup();
+    int addGroupOption(const QString &group);
     void submit();
     void setError(const QString &message);
 

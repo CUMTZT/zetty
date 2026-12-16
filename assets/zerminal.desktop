@@ -1,6 +1,6 @@
 [Desktop Entry]
 Type=Application
-Name=zerminal
+Name=Zerminal
 GenericName=Terminal Emulator
 Comment=Modern terminal emulator with split panes, SSH, jump hosts and an encrypted credential vault
 Exec=zerminal

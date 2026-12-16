@@ -80,7 +80,7 @@ int main(int argc, char **argv)
     QCoreApplication::setApplicationName(QStringLiteral("zerminal"));
     QCoreApplication::setOrganizationName(QStringLiteral("zerminal"));
     QCoreApplication::setApplicationVersion(QStringLiteral(ZERMINAL_VERSION_STRING));
-    QApplication::setApplicationDisplayName(QStringLiteral("zerminal"));
+    QApplication::setApplicationDisplayName(QStringLiteral("Zerminal"));
     QGuiApplication::setDesktopFileName(QStringLiteral("zerminal"));
     QApplication::setWindowIcon(QIcon(QStringLiteral(":/icons/zerminal.png")));
     QApplication::setStyle(QStyleFactory::create(QStringLiteral("Fusion")));
@@ -107,7 +107,7 @@ int main(int argc, char **argv)
 
     QCommandLineParser parser;
     parser.setApplicationDescription(
-        QStringLiteral("zerminal — 基于 Qt 5 / Qt 6 的现代终端，支持 OpenSSH、内置 libssh2、"
+        QStringLiteral("Zerminal — 基于 Qt 5 / Qt 6 的现代终端，支持 OpenSSH、内置 libssh2、"
                        "跳板机与加密保险库。"));
     parser.addHelpOption();
     parser.addVersionOption();

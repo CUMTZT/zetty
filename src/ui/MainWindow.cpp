@@ -10,7 +10,9 @@
 #include "ui/IconPainter.h"
 #include "ui/ProfileSelectorDialog.h"
 #include "ui/SettingsDialog.h"
+#include "ui/ShortcutUtils.h"
 #include "ui/Theme.h"
+#include "core/ShortcutModel.h"
 #include "ui/TitleBar.h"
 #include "ui/ZTabBar.h"
 
@@ -53,7 +55,7 @@ MainWindow::MainWindow(const QString &configDir, const AppConfigData &config,
 #else
     setWindowFlags(Qt::Window | Qt::FramelessWindowHint);
 #endif
-    setWindowTitle(QStringLiteral("zerminal"));
+    setWindowTitle(QStringLiteral("Zerminal"));
     setWindowIcon(QIcon(QStringLiteral(":/icons/zerminal.png")));
     setMinimumSize(820, 560);
     setAttribute(Qt::WA_DeleteOnClose, false);
@@ -62,6 +64,7 @@ MainWindow::MainWindow(const QString &configDir, const AppConfigData &config,
     ThemeManager::instance().setTheme(data_.appearance.themeId);
     buildUi();
     buildShortcuts();
+    refreshShortcutBindings();
 #ifdef Q_OS_MACOS
     buildMacMenuBar();
 #endif
@@ -130,48 +133,71 @@ void MainWindow::buildUi()
     connect(homePage_, &HomePage::shortcutsRequested, this,
             [this]() { showSettings(QStringLiteral("shortcuts")); });
     connect(homePage_, &HomePage::aboutRequested, this, &MainWindow::showAbout);
+    refreshShortcutBindings();
 }
 
 void MainWindow::buildShortcuts()
 {
-    auto addSequence = [this](const QKeySequence &sequence, auto callback) {
-        auto *shortcut = new QShortcut(sequence, this);
-        shortcut->setContext(Qt::WindowShortcut);
-        connect(shortcut, &QShortcut::activated, this, callback);
+    // All configurable desktop shortcuts are owned by this list.  They are
+    // rebuilt whenever the Shortcuts settings change.
+    const struct Action {
+        QString id;
+        std::function<void()> callback;
+    } actions[] = {
+        {QStringLiteral("new-local"), [this]() { newLocalTab(); }},
+        {QStringLiteral("close-pane"), [this]() { closeCurrentPane(); }},
+        {QStringLiteral("split-right"), [this]() { splitCurrentPane(Qt::Horizontal); }},
+        {QStringLiteral("split-down"), [this]() { splitCurrentPane(Qt::Vertical); }},
+        {QStringLiteral("focus-left"), [this]() { focusPaneDirection(Qt::LeftArrow); }},
+        {QStringLiteral("focus-right"), [this]() { focusPaneDirection(Qt::RightArrow); }},
+        {QStringLiteral("focus-up"), [this]() { focusPaneDirection(Qt::UpArrow); }},
+        {QStringLiteral("focus-down"), [this]() { focusPaneDirection(Qt::DownArrow); }},
+        {QStringLiteral("next-tab"), [this]() { nextTab(1); }},
+        {QStringLiteral("previous-tab"), [this]() { nextTab(-1); }},
+        {QStringLiteral("settings"), [this]() { showSettings(QStringLiteral("appearance")); }},
+        {QStringLiteral("zoom-in"), [this]() { zoomFont(1); }},
+        {QStringLiteral("zoom-out"), [this]() { zoomFont(-1); }},
+        {QStringLiteral("zoom-reset"), [this]() { resetFontSize(); }},
     };
-    auto addShortcut = [&addSequence](const char *sequence, auto callback) {
-        addSequence(QKeySequence(QString::fromLatin1(sequence)), callback);
-    };
+    for (const Action &action : actions)
+        shortcutActions_.insert(action.id, action.callback);
+}
 
-    addShortcut("Ctrl+Shift+T", [this]() { newLocalTab(); });
-    addShortcut("Ctrl+Shift+W", [this]() { closeCurrentPane(); });
-    addShortcut("Ctrl+Shift+E", [this]() { splitCurrentPane(Qt::Horizontal); });
-    addShortcut("Ctrl+Shift+O", [this]() { splitCurrentPane(Qt::Vertical); });
-#ifndef Q_OS_MACOS
-    addShortcut("Ctrl+,", [this]() { showSettings(QStringLiteral("appearance")); });
-#endif
-#ifdef Q_OS_MACOS
-    // Command+Tab is reserved by the system.  Terminal apps on macOS use the
-    // physical Control key (Qt::MetaModifier after Qt's Ctrl/Meta swap) for
-    // tab switching, and Cmd+Shift+[/] as an additional conventional pair.
-    addSequence(QKeySequence(Qt::META | Qt::Key_Tab), [this]() { nextTab(1); });
-    addSequence(QKeySequence(Qt::META | Qt::SHIFT | Qt::Key_Tab),
-                [this]() { nextTab(-1); });
-    addShortcut("Ctrl+Shift+]", [this]() { nextTab(1); });
-    addShortcut("Ctrl+Shift+[", [this]() { nextTab(-1); });
-#else
-    addShortcut("Ctrl+Tab", [this]() { nextTab(1); });
-    addShortcut("Ctrl+Shift+Tab", [this]() { nextTab(-1); });
-#endif
-    addShortcut("Ctrl+PgDown", [this]() { nextTab(1); });
-    addShortcut("Ctrl+PgUp", [this]() { nextTab(-1); });
-    addShortcut("Ctrl+Shift+Left", [this]() { focusPaneDirection(Qt::LeftArrow); });
-    addShortcut("Ctrl+Shift+Right", [this]() { focusPaneDirection(Qt::RightArrow); });
-    addShortcut("Ctrl+Shift+Up", [this]() { focusPaneDirection(Qt::UpArrow); });
-    addShortcut("Ctrl+Shift+Down", [this]() { focusPaneDirection(Qt::DownArrow); });
-    addShortcut("Ctrl+Shift+=", [this]() { zoomFont(1); });
-    addShortcut("Ctrl+Shift+-", [this]() { zoomFont(-1); });
-    addShortcut("Ctrl+Shift+0", [this]() { resetFontSize(); });
+void MainWindow::refreshShortcutBindings()
+{
+    for (QShortcut *shortcut : shortcutObjects_) {
+        shortcut->setEnabled(false);
+        // Destroy immediately: a deferred delete would leave the old sequence
+        // registered and make the new binding momentarily ambiguous.
+        delete shortcut;
+    }
+    shortcutObjects_.clear();
+    for (auto it = shortcutActions_.constBegin(); it != shortcutActions_.constEnd(); ++it) {
+        const QStringList keys = effectiveShortcutKeys(it.key(), data_.shortcuts.value(it.key()));
+        for (const QString &key : keys) {
+            auto *shortcut = new QShortcut(QKeySequence(key), this);
+            shortcut->setContext(Qt::WindowShortcut);
+            shortcut->setEnabled(true);
+            connect(shortcut, &QShortcut::activated, this, it.value());
+            shortcutObjects_.append(shortcut);
+        }
+    }
+    if (titleBar_)
+        titleBar_->setShortcutConfig(data_.shortcuts);
+    for (TabPage *tab : tabs_) {
+        for (Pane *pane : tab->panes())
+            pane->applyShortcutSettings(data_.shortcuts);
+    }
+    for (auto it = shortcutMenuActions_.constBegin(); it != shortcutMenuActions_.constEnd(); ++it) {
+        if (it.value())
+            it.value()->setShortcut(shortcutSequence(it.key()));
+    }
+}
+
+QKeySequence MainWindow::shortcutSequence(const QString &actionId) const
+{
+    const QStringList keys = effectiveShortcutKeys(actionId, data_.shortcuts.value(actionId));
+    return keys.isEmpty() ? QKeySequence() : QKeySequence(keys.first());
 }
 
 #ifdef Q_OS_MACOS
@@ -199,29 +225,37 @@ void MainWindow::buildMacMenuBar()
             callback();
         });
     };
+    // Menu items bound to a configurable action are remembered so that a
+    // shortcut change in settings also updates the native menu.
+    auto addShortcutAction = [this, &addMainAction](QMenu *menu, const QString &label,
+                                                    const QString &actionId, auto callback) {
+        QAction *action = addMainAction(menu, label, shortcutSequence(actionId), callback);
+        shortcutMenuActions_.insert(actionId, action);
+        return action;
+    };
 
     QMenu *fileMenu = macMenuBar_->addMenu(QStringLiteral("文件"));
-    addMainAction(fileMenu, QStringLiteral("新建本地终端"),
-              QKeySequence(Qt::CTRL | Qt::Key_T), [this]() { newLocalTab(); });
+    addShortcutAction(fileMenu, QStringLiteral("新建本地终端"), QStringLiteral("new-local"),
+                      [this]() { newLocalTab(); });
     addMainAction(fileMenu, QStringLiteral("配置与连接…"), QKeySequence(),
               [this]() { showProfilesMenu(); });
     addMainAction(fileMenu, QStringLiteral("关闭标签页"),
               QKeySequence(Qt::CTRL | Qt::Key_W), [this]() { closeCurrentTab(); });
-    addMainAction(fileMenu, QStringLiteral("关闭窗格"), QKeySequence(),
-              [this]() { closeCurrentPane(); });
+    addShortcutAction(fileMenu, QStringLiteral("关闭窗格"), QStringLiteral("close-pane"),
+                      [this]() { closeCurrentPane(); });
 
-    QAction *settingsAction = addMainAction(
-        fileMenu, QStringLiteral("设置…"), QKeySequence(QKeySequence::Preferences),
+    QAction *settingsAction = addShortcutAction(
+        fileMenu, QStringLiteral("设置…"), QStringLiteral("settings"),
         [this]() { showSettings(QStringLiteral("appearance")); });
     settingsAction->setMenuRole(QAction::PreferencesRole);
 
     QAction *aboutAction = addMainAction(
-        fileMenu, QStringLiteral("关于 zerminal"), QKeySequence(),
+        fileMenu, QStringLiteral("关于 Zerminal"), QKeySequence(),
         [this]() { showAbout(); });
     aboutAction->setMenuRole(QAction::AboutRole);
 
     QAction *quitAction = addAction(
-        fileMenu, QStringLiteral("退出 zerminal"), QKeySequence(QKeySequence::Quit),
+        fileMenu, QStringLiteral("退出 Zerminal"), QKeySequence(QKeySequence::Quit),
         []() { QApplication::closeAllWindows(); });
     quitAction->setMenuRole(QAction::QuitRole);
 
@@ -301,32 +335,32 @@ void MainWindow::buildMacMenuBar()
               selectAllFocused);
 
     QMenu *terminalMenu = macMenuBar_->addMenu(QStringLiteral("终端"));
-    addMainAction(terminalMenu, QStringLiteral("向右分割"), QKeySequence(),
-              [this]() { splitCurrentPane(Qt::Horizontal); });
-    addMainAction(terminalMenu, QStringLiteral("向下分割"), QKeySequence(),
-              [this]() { splitCurrentPane(Qt::Vertical); });
+    addShortcutAction(terminalMenu, QStringLiteral("向右分割"), QStringLiteral("split-right"),
+                      [this]() { splitCurrentPane(Qt::Horizontal); });
+    addShortcutAction(terminalMenu, QStringLiteral("向下分割"), QStringLiteral("split-down"),
+                      [this]() { splitCurrentPane(Qt::Vertical); });
     terminalMenu->addSeparator();
-    addMainAction(terminalMenu, QStringLiteral("下一个标签页"), QKeySequence(),
-              [this]() { nextTab(1); });
-    addMainAction(terminalMenu, QStringLiteral("上一个标签页"), QKeySequence(),
-              [this]() { nextTab(-1); });
+    addShortcutAction(terminalMenu, QStringLiteral("下一个标签页"), QStringLiteral("next-tab"),
+                      [this]() { nextTab(1); });
+    addShortcutAction(terminalMenu, QStringLiteral("上一个标签页"), QStringLiteral("previous-tab"),
+                      [this]() { nextTab(-1); });
     terminalMenu->addSeparator();
-    addMainAction(terminalMenu, QStringLiteral("向左切换窗格"), QKeySequence(),
-              [this]() { focusPaneDirection(Qt::LeftArrow); });
-    addMainAction(terminalMenu, QStringLiteral("向右切换窗格"), QKeySequence(),
-              [this]() { focusPaneDirection(Qt::RightArrow); });
-    addMainAction(terminalMenu, QStringLiteral("向上切换窗格"), QKeySequence(),
-              [this]() { focusPaneDirection(Qt::UpArrow); });
-    addMainAction(terminalMenu, QStringLiteral("向下切换窗格"), QKeySequence(),
-              [this]() { focusPaneDirection(Qt::DownArrow); });
+    addShortcutAction(terminalMenu, QStringLiteral("向左切换窗格"), QStringLiteral("focus-left"),
+                      [this]() { focusPaneDirection(Qt::LeftArrow); });
+    addShortcutAction(terminalMenu, QStringLiteral("向右切换窗格"), QStringLiteral("focus-right"),
+                      [this]() { focusPaneDirection(Qt::RightArrow); });
+    addShortcutAction(terminalMenu, QStringLiteral("向上切换窗格"), QStringLiteral("focus-up"),
+                      [this]() { focusPaneDirection(Qt::UpArrow); });
+    addShortcutAction(terminalMenu, QStringLiteral("向下切换窗格"), QStringLiteral("focus-down"),
+                      [this]() { focusPaneDirection(Qt::DownArrow); });
 
     QMenu *viewMenu = macMenuBar_->addMenu(QStringLiteral("视图"));
-    addMainAction(viewMenu, QStringLiteral("放大字体"),
-              QKeySequence(Qt::CTRL | Qt::Key_Equal), [this]() { zoomFont(1); });
-    addMainAction(viewMenu, QStringLiteral("缩小字体"),
-              QKeySequence(Qt::CTRL | Qt::Key_Minus), [this]() { zoomFont(-1); });
-    addMainAction(viewMenu, QStringLiteral("重置字体"), QKeySequence(Qt::CTRL | Qt::Key_0),
-              [this]() { resetFontSize(); });
+    addShortcutAction(viewMenu, QStringLiteral("放大字体"), QStringLiteral("zoom-in"),
+                      [this]() { zoomFont(1); });
+    addShortcutAction(viewMenu, QStringLiteral("缩小字体"), QStringLiteral("zoom-out"),
+                      [this]() { zoomFont(-1); });
+    addShortcutAction(viewMenu, QStringLiteral("重置字体"), QStringLiteral("zoom-reset"),
+                      [this]() { resetFontSize(); });
     viewMenu->addSeparator();
     addMainAction(viewMenu, QStringLiteral("切换全屏"),
               QKeySequence(QKeySequence::FullScreen), [this]() { toggleFullScreen(); });
@@ -443,10 +477,10 @@ void MainWindow::updateWindowTitle()
 {
     TabPage *page = currentTab();
     if (!page) {
-        setWindowTitle(QStringLiteral("zerminal"));
+        setWindowTitle(QStringLiteral("Zerminal"));
         return;
     }
-    setWindowTitle(QStringLiteral("%1 — zerminal").arg(page->tabTitle()));
+    setWindowTitle(QStringLiteral("%1 — Zerminal").arg(page->tabTitle()));
 }
 
 void MainWindow::connectTab(TabPage *page)
@@ -603,6 +637,7 @@ Pane *MainWindow::createBlankPane(const SessionRequest &request)
     });
     connect(pane, &Pane::sftpRequested, this, &MainWindow::openSftpPanel);
     pane->applySettings(data_.appearance, data_.terminal);
+    pane->applyShortcutSettings(data_.shortcuts);
     return pane;
 }
 
@@ -821,8 +856,8 @@ void MainWindow::showError(const QString &title, const QString &message)
 void MainWindow::showAbout()
 {
     QMessageBox::about(
-        this, QStringLiteral("关于 zerminal"),
-        QStringLiteral("zerminal %1\n\nQt 5 / Qt 6 现代终端：自定义 VT 终端渲染、"
+        this, QStringLiteral("关于 Zerminal"),
+        QStringLiteral("Zerminal %1\n\nQt 5 / Qt 6 现代终端：自定义 VT 终端渲染、"
                        "嵌套分屏、双 SSH 后端、SFTP 与加密密码保险库。")
             .arg(QStringLiteral(ZERMINAL_VERSION_STRING)));
 }
@@ -862,10 +897,12 @@ void MainWindow::applySettingsData(const AppConfigData &data)
     data_.session = data.session;
     data_.profiles = data.profiles;
     data_.jumpHosts = data.jumpHosts;
+    data_.shortcuts = data.shortcuts;
     ConfigStore::normalize(&data_);
     ThemeManager::instance().setTheme(data_.appearance.themeId);
     for (TabPage *tab : tabs_)
         tab->applySettings(data_.appearance, data_.terminal);
+    refreshShortcutBindings();
     saveNow(true);
 }
 

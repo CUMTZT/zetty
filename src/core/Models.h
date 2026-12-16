@@ -12,6 +12,10 @@
 
 namespace zerminal {
 
+struct ShortcutState {
+    QStringList keys;
+};
+
 enum class CursorStyle {
     Block = 0,
     Bar = 1,
@@ -169,6 +173,7 @@ struct AppConfigData {
     SessionLayoutState savedSession;
     QVector<JumpHost> jumpHosts;
     QVector<SshProfile> profiles;
+    QMap<QString, ShortcutState> shortcuts;
 };
 
 /// A fully resolved command for a PTY session.

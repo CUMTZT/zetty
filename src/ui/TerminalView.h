@@ -5,6 +5,7 @@
 #include "core/TerminalEmulator.h"
 
 #include <QPoint>
+#include <QMap>
 #include <QWidget>
 
 #include <functional>
@@ -47,6 +48,7 @@ public:
 
     void applyAppearance(const AppearanceSettings &appearance);
     void applyTerminalSettings(const TerminalSettings &settings);
+    void setShortcutConfig(const QMap<QString, ShortcutState> &shortcuts);
     /// Defers terminal grid recalculation while a pane is being reparented.
     void setLayoutFrozen(bool frozen);
 
@@ -153,6 +155,7 @@ private:
     bool layoutFrozen_ = false;
     AppearanceSettings appearance_;
     TerminalSettings terminalSettings_;
+    QMap<QString, ShortcutState> shortcuts_;
 
     QFont baseFont_;
     QFont boldFont_;

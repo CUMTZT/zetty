@@ -5,6 +5,7 @@
 #include "ui/ZTabBar.h"
 
 #include <QWidget>
+#include <QMap>
 
 class QSplitter;
 
@@ -34,6 +35,7 @@ public:
     void showDisconnected(const LaunchSpec &spec, const QString &reason);
     void applySettings(const AppearanceSettings &appearance,
                        const TerminalSettings &terminal);
+    void applyShortcutSettings(const QMap<QString, ShortcutState> &shortcuts);
 
     void setActive(bool active);
     void setFramed(bool framed);
@@ -89,6 +91,7 @@ private:
     QStringList jumpNames_;
     bool local_ = true;
     bool builtinSsh_ = false;
+    QMap<QString, ShortcutState> shortcuts_;
     bool active_ = false;
     bool framed_ = false;
 };

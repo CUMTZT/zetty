@@ -8,22 +8,31 @@ time image-generation dependency. Run from the repository root:
     python3 scripts/generate-icons.py
 """
 
+import math
 import struct
 from pathlib import Path
 
-from PyQt5.QtCore import QBuffer, QByteArray, QIODevice, QPointF, QRectF, Qt
-from PyQt5.QtGui import (
-    QColor,
-    QImage,
-    QLinearGradient,
-    QPainter,
-    QPainterPath,
-    QPen,
-)
+from PyQt5.QtCore import QBuffer, QIODevice, QPointF, QRectF, Qt
+from PyQt5.QtGui import QColor, QImage, QPainter, QPainterPath, QPolygonF, QPen
 
 ROOT = Path(__file__).resolve().parent.parent
 ASSETS = ROOT / "assets"
 ICONS = ASSETS / "icons"
+
+# Application icon artwork.  The tile is a superellipse (squircle) with the
+# white "Z_" terminal glyph; coordinates are in a 1254px reference canvas.
+APP_ICON_CANVAS = 1254.0
+APP_TILE = (626.0, 625.5, 562.0, 562.5, 4.4)
+APP_TILE_COLOR = "#1C1C1D"
+APP_GLYPH_COLOR = "#F8F9F8"
+APP_GLYPH_RECTS = (
+    (328, 407, 690, 469),
+    (321, 759, 684, 820),
+    (735, 759, 954, 820),
+)
+APP_GLYPH_POLYGONS = (
+    ((598, 469), (688, 469), (421, 759), (330, 759)),
+)
 
 
 def save(image: QImage, path: Path) -> None:
@@ -66,52 +75,68 @@ def write_icns(image: QImage, path: Path) -> None:
     print("wrote", path.relative_to(ROOT))
 
 
+def _superellipse_points(count: int = 240) -> list:
+    cx, cy, a, b, exponent = APP_TILE
+    points = []
+    for i in range(count):
+        angle = 2.0 * math.pi * i / count
+        cosine, sine = math.cos(angle), math.sin(angle)
+        x = cx + a * math.copysign(abs(cosine) ** (2.0 / exponent), cosine)
+        y = cy + b * math.copysign(abs(sine) ** (2.0 / exponent), sine)
+        points.append((x, y))
+    return points
+
+
 def make_app_icon(size: int = 256) -> QImage:
     image = QImage(size, size, QImage.Format_ARGB32)
     image.fill(Qt.transparent)
     painter = QPainter(image)
     painter.setRenderHint(QPainter.Antialiasing, True)
 
-    inset = size * 0.055
-    rect = QRectF(inset, inset, size - 2 * inset, size - 2 * inset)
-    radius = size * 0.23
-    gradient = QLinearGradient(rect.topLeft(), rect.bottomRight())
-    gradient.setColorAt(0.0, QColor("#4f8cff"))
-    gradient.setColorAt(0.52, QColor("#7a6cff"))
-    gradient.setColorAt(1.0, QColor("#b678ff"))
+    scale = size / APP_ICON_CANVAS
+    polygon = QPolygonF([QPointF(x * scale, y * scale)
+                         for x, y in _superellipse_points()])
     path = QPainterPath()
-    path.addRoundedRect(rect, radius, radius)
-    painter.fillPath(path, gradient)
+    path.addPolygon(polygon)
+    path.closeSubpath()
+    painter.fillPath(path, QColor(APP_TILE_COLOR))
 
-    # Subtle highlight at the top.
-    painter.save()
-    painter.setClipPath(path)
-    highlight = QLinearGradient(rect.topLeft(), QPointF(rect.left(), rect.top() + size * 0.45))
-    highlight.setColorAt(0.0, QColor(255, 255, 255, 55))
-    highlight.setColorAt(1.0, QColor(255, 255, 255, 0))
-    painter.fillRect(rect, highlight)
-    painter.restore()
-
-    # Stylised prompt: a chevron and an underscore, forming a terminal glyph.
-    pen = QPen(QColor("#ffffff"))
-    pen.setWidthF(size * 0.085)
-    pen.setCapStyle(Qt.RoundCap)
-    pen.setJoinStyle(Qt.RoundJoin)
-    painter.setPen(pen)
-    left = rect.left() + size * 0.24
-    top = rect.top() + size * 0.30
-    mid = rect.top() + size * 0.50
-    bottom = rect.top() + size * 0.70
-    chevron = QPainterPath()
-    chevron.moveTo(left, top)
-    chevron.lineTo(left + size * 0.20, mid)
-    chevron.lineTo(left, bottom)
-    painter.drawPath(chevron)
-    cursor_y = top + size * 0.98
-    painter.drawLine(QPointF(rect.left() + size * 0.42, cursor_y),
-                     QPointF(rect.left() + size * 0.70, cursor_y))
+    glyphColor = QColor(APP_GLYPH_COLOR)
+    for left, top, right, bottom in APP_GLYPH_RECTS:
+        painter.fillRect(QRectF(left * scale, top * scale,
+                                (right - left) * scale, (bottom - top) * scale),
+                         glyphColor)
+    for points in APP_GLYPH_POLYGONS:
+        glyph = QPainterPath()
+        glyph.moveTo(points[0][0] * scale, points[0][1] * scale)
+        for x, y in points[1:]:
+            glyph.lineTo(x * scale, y * scale)
+        glyph.closeSubpath()
+        painter.fillPath(glyph, glyphColor)
     painter.end()
     return image
+
+
+def write_app_svg(path: Path) -> None:
+    def coords(points) -> str:
+        return " ".join(f"{x:.2f},{y:.2f}" for x, y in points)
+
+    tile = coords(_superellipse_points())
+    lines = [
+        '<svg xmlns="http://www.w3.org/2000/svg" width="256" height="256"'
+        ' viewBox="0 0 1254 1254">',
+        f'  <polygon points="{tile}" fill="{APP_TILE_COLOR}"/>',
+    ]
+    for left, top, right, bottom in APP_GLYPH_RECTS:
+        lines.append(
+            f'  <rect x="{left}" y="{top}" width="{right - left}"'
+            f' height="{bottom - top}" fill="{APP_GLYPH_COLOR}"/>')
+    for points in APP_GLYPH_POLYGONS:
+        lines.append(
+            f'  <polygon points="{coords(points)}" fill="{APP_GLYPH_COLOR}"/>')
+    lines.append("</svg>")
+    path.write_text("\n".join(lines) + "\n")
+    print("wrote", path.relative_to(ROOT))
 
 
 def make_check(size: int = 48, color: str = "#ffffff") -> QImage:
@@ -160,6 +185,7 @@ def make_chevron(size: int, direction: str, color: str) -> QImage:
 def main() -> None:
     save(make_app_icon(256), ASSETS / "zerminal.png")
     write_icns(make_app_icon(1024), ASSETS / "zerminal.icns")
+    write_app_svg(ASSETS / "zerminal.svg")
     save(make_check(48), ICONS / "check.png")
     for theme, color in (("dark", "#a0abc3"), ("light", "#566176")):
         save(make_chevron(48, "down", color), ICONS / f"chevron-down-{theme}.png")

@@ -14,6 +14,7 @@ zerminal_add_test(test_credentialvault)
 zerminal_add_test(test_builtinssh_integration)
 zerminal_add_test(test_sessionlauncher)
 zerminal_add_test(test_sftpclient)
+zerminal_add_test(test_shortcuts)
 
 # Qt Test exits successfully even if the whole suite was skipped in initTestCase.
 set_tests_properties(test_builtinssh_integration PROPERTIES
@@ -30,3 +31,11 @@ set_tests_properties(test_homepage PROPERTIES TIMEOUT 30)
 zerminal_add_test(test_tabmenu)
 target_link_libraries(test_tabmenu PRIVATE zerminal_ui)
 set_tests_properties(test_tabmenu PROPERTIES TIMEOUT 30)
+
+zerminal_add_test(test_shortcutbindings)
+target_link_libraries(test_shortcutbindings PRIVATE zerminal_ui)
+set_tests_properties(test_shortcutbindings PROPERTIES TIMEOUT 30)
+
+zerminal_add_test(test_profileeditor)
+target_link_libraries(test_profileeditor PRIVATE zerminal_ui)
+set_tests_properties(test_profileeditor PROPERTIES TIMEOUT 30)

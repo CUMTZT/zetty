@@ -20,6 +20,7 @@
 #include <QPushButton>
 #include <QSpinBox>
 #include <QTreeView>
+#include <QVBoxLayout>
 
 namespace zerminal {
 
@@ -148,6 +149,73 @@ QString choosePrivateKeyFile(QWidget *parent, const QString &currentText)
 
 } // namespace
 
+/// Small modal used by the profile editor to create a new group without
+/// overloading the group combo box with free-text editing.
+class GroupNameDialog : public ZDialog {
+public:
+    explicit GroupNameDialog(const QStringList &existingGroups, QWidget *parent = nullptr)
+        : ZDialog(QStringLiteral("新建分组"), parent)
+        , existingGroups_(existingGroups)
+    {
+        setFixedWidth(400);
+        auto *form = new QWidget(this);
+        auto *layout = new QVBoxLayout(form);
+        layout->setContentsMargins(0, 0, 0, 0);
+        layout->setSpacing(8);
+        QLabel *label = fieldLabel(QStringLiteral("分组名称"), form);
+        layout->addWidget(label);
+        edit_ = new QLineEdit(form);
+        edit_->setMaxLength(48);
+        edit_->setPlaceholderText(QStringLiteral("例如 生产环境"));
+        label->setBuddy(edit_);
+        layout->addWidget(edit_);
+        error_ = new QLabel(form);
+        styleDialogError(error_);
+        layout->addWidget(error_);
+        bodyLayout()->addWidget(form);
+
+        QPushButton *create = addFooterButtons(this, QStringLiteral("创建"));
+        connect(create, &QPushButton::clicked, this, &GroupNameDialog::submit);
+        connect(edit_, &QLineEdit::textChanged, this, [this](const QString &) {
+            error_->hide();
+        });
+        edit_->setFocus();
+    }
+
+    QString groupName() const { return groupName_; }
+
+private:
+    void submit()
+    {
+        const QString name = edit_->text().trimmed();
+        if (name.isEmpty()) {
+            error_->setText(QStringLiteral("请输入分组名称。"));
+            error_->show();
+            edit_->setFocus();
+            return;
+        }
+        if (name.compare(QStringLiteral("未分组"), Qt::CaseInsensitive) == 0) {
+            error_->setText(QStringLiteral("“未分组”是保留名称，请使用其他名称。"));
+            error_->show();
+            edit_->setFocus();
+            return;
+        }
+        if (existingGroups_.contains(name, Qt::CaseInsensitive)) {
+            error_->setText(QStringLiteral("分组“%1”已存在，请直接在下拉列表中选择。").arg(name));
+            error_->show();
+            edit_->setFocus();
+            return;
+        }
+        groupName_ = name;
+        accept();
+    }
+
+    QStringList existingGroups_;
+    QLineEdit *edit_ = nullptr;
+    QLabel *error_ = nullptr;
+    QString groupName_;
+};
+
 ProfileEditorDialog::ProfileEditorDialog(const SshProfile &profile,
                                          const QVector<JumpHost> &jumpHosts,
                                          const QStringList &existingGroups, QWidget *parent)
@@ -170,24 +238,18 @@ ProfileEditorDialog::ProfileEditorDialog(const SshProfile &profile,
     ui_->jumpLabel->setAlignment(Qt::AlignLeft | Qt::AlignTop);
 
     ui_->nameEdit->setText(profile.name);
-    ui_->groupCombo->setEditable(true);
-    ui_->groupCombo->setInsertPolicy(QComboBox::NoInsert);
     ui_->groupCombo->addItem(QStringLiteral("未分组"));
-    for (const QString &group : existingGroups) {
-        if (group.compare(QStringLiteral("未分组"), Qt::CaseInsensitive) != 0)
-            ui_->groupCombo->addItem(group);
-    }
+    for (const QString &group : existingGroups)
+        addGroupOption(group);
     if (profile.group.isEmpty()) {
         ui_->groupCombo->setCurrentIndex(0);
     } else {
-        const int groupIndex = ui_->groupCombo->findText(profile.group);
+        const int groupIndex = addGroupOption(profile.group);
         if (groupIndex >= 0)
             ui_->groupCombo->setCurrentIndex(groupIndex);
-        else
-            ui_->groupCombo->setEditText(profile.group);
     }
-    if (QLineEdit *groupEdit = ui_->groupCombo->lineEdit())
-        groupEdit->setMaxLength(48);
+    connect(ui_->newGroupButton, &QPushButton::clicked, this,
+            &ProfileEditorDialog::createGroup);
     ui_->hostEdit->setText(profile.host);
     ui_->portSpin->setRange(1, 65535);
     ui_->portSpin->setValue(qBound(1, profile.port, 65535));
@@ -299,6 +361,39 @@ void ProfileEditorDialog::browseIdentity()
     const QString chosen = choosePrivateKeyFile(this, ui_->identityEdit->text());
     if (!chosen.isEmpty())
         ui_->identityEdit->setText(chosen);
+}
+
+int ProfileEditorDialog::addGroupOption(const QString &group)
+{
+    const QString name = group.trimmed();
+    if (name.isEmpty() || name.compare(QStringLiteral("未分组"), Qt::CaseInsensitive) == 0)
+        return -1;
+    for (int i = 1; i < ui_->groupCombo->count(); ++i) {
+        if (ui_->groupCombo->itemText(i).compare(name, Qt::CaseInsensitive) == 0)
+            return i;
+    }
+    int insertAt = ui_->groupCombo->count();
+    for (int i = 1; i < ui_->groupCombo->count(); ++i) {
+        if (ui_->groupCombo->itemText(i).compare(name, Qt::CaseInsensitive) > 0) {
+            insertAt = i;
+            break;
+        }
+    }
+    ui_->groupCombo->insertItem(insertAt, name);
+    return insertAt;
+}
+
+void ProfileEditorDialog::createGroup()
+{
+    QStringList groups;
+    for (int i = 1; i < ui_->groupCombo->count(); ++i)
+        groups.append(ui_->groupCombo->itemText(i));
+    GroupNameDialog dialog(groups, this);
+    if (dialog.exec() != QDialog::Accepted)
+        return;
+    const int index = addGroupOption(dialog.groupName());
+    if (index >= 0)
+        ui_->groupCombo->setCurrentIndex(index);
 }
 
 void ProfileEditorDialog::setError(const QString &message)
@@ -677,7 +772,7 @@ VaultPasswordDialog::VaultPasswordDialog(Mode mode, CredentialVault *vault, QWid
 
     auto *hint = hintLabel(
         mode_ == Mode::Create
-            ? QStringLiteral("主密码用于加密本机 SSH 凭据。zerminal 不保存主密码，"
+            ? QStringLiteral("主密码用于加密本机 SSH 凭据。Zerminal 不保存主密码，"
                              "忘记后将无法恢复凭据。")
             : (mode_ == Mode::Unlock
                    ? QStringLiteral("输入主密码以解密本机的 SSH 凭据。")

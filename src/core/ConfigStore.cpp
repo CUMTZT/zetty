@@ -1,4 +1,5 @@
 #include "core/ConfigStore.h"
+#include "core/ShortcutModel.h"
 
 #include <QDir>
 #include <QFile>
@@ -486,6 +487,17 @@ void normalize(AppConfigData *data)
         cleanedSession.activeTab =
             qBound(0, data->savedSession.activeTab, cleanedSession.tabs.size() - 1);
     data->savedSession = cleanedSession;
+
+    QMap<QString, ShortcutState> shortcuts;
+    for (auto it = data->shortcuts.constBegin(); it != data->shortcuts.constEnd(); ++it) {
+        QString id = it.key().trimmed();
+        if (id.isEmpty())
+            continue;
+        const ShortcutState state = it.value();
+        if (validShortcutKeys(state.keys))
+            shortcuts.insert(id, state);
+    }
+    data->shortcuts = shortcuts;
 }
 
 QJsonObject toJson(const AppConfigData &data)
@@ -565,6 +577,14 @@ QJsonObject toJson(const AppConfigData &data)
         profilesArray.append(o);
     }
     root.insert(QStringLiteral("profiles"), profilesArray);
+
+    QJsonObject shortcuts;
+    for (auto it = data.shortcuts.constBegin(); it != data.shortcuts.constEnd(); ++it) {
+        if (it.value().keys.isEmpty())
+            continue;
+        shortcuts.insert(it.key(), QJsonArray::fromStringList(it.value().keys));
+    }
+    root.insert(QStringLiteral("shortcuts"), shortcuts);
 
     return root;
 }
@@ -663,6 +683,25 @@ AppConfigData fromJson(const QJsonObject &object, QStringList *warnings)
             p.backend = readString(o, "backend", QStringLiteral("openssh"));
             p.authMethod = readString(o, "authMethod", QStringLiteral("auto"));
             data.profiles.append(p);
+        }
+    }
+
+    const QJsonValue shortcutsValue = object.value(QStringLiteral("shortcuts"));
+    if (shortcutsValue.isObject()) {
+        const QJsonObject shortcutsObject = shortcutsValue.toObject();
+        for (auto it = shortcutsObject.constBegin(); it != shortcutsObject.constEnd(); ++it) {
+            if (!it.value().isArray())
+                continue;
+            QStringList keys;
+            for (const QJsonValue &key : it.value().toArray()) {
+                if (key.isString())
+                    keys.append(key.toString());
+            }
+            if (!keys.isEmpty()) {
+                ShortcutState state;
+                state.keys = keys;
+                data.shortcuts.insert(it.key(), state);
+            }
         }
     }
 

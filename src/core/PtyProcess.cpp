@@ -224,12 +224,12 @@ bool PtyProcess::start(const LaunchSpec &spec, int cols, int rows, QString *erro
         // Child
         std::signal(SIGPIPE, SIG_DFL);
         if (!workingDir.isEmpty() && ::chdir(workingDir.constData()) != 0) {
-            const char *msg = "[zerminal] 无法进入工作目录\n";
+            const char *msg = "[Zerminal] 无法进入工作目录\n";
             (void)!::write(STDERR_FILENO, msg, std::strlen(msg));
             _exit(127);
         }
         ::execve(program.constData(), argv.data(), envp.data());
-        const char *msg = "[zerminal] 无法启动程序\n";
+        const char *msg = "[Zerminal] 无法启动程序\n";
         (void)!::write(STDERR_FILENO, msg, std::strlen(msg));
         _exit(127);
     }

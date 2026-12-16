@@ -1,0 +1,126 @@
+#include "core/CredentialVault.h"
+#include "core/Models.h"
+#include "core/ShortcutModel.h"
+#include "ui/MainWindow.h"
+#include "ui/SettingsDialog.h"
+#include "ui/ZTabBar.h"
+
+#include <QKeySequenceEdit>
+#include <QTemporaryDir>
+#include <QtTest>
+
+using namespace zerminal;
+
+class TestShortcutBindings : public QObject {
+    Q_OBJECT
+
+private slots:
+    void customBindingOpensTab();
+    void overriddenDefaultNoLongerFires();
+    void settingsEditorUpdatesConfig();
+    void resetRestoresDefault();
+    void everyConfigurableActionHasEditor();
+};
+
+void TestShortcutBindings::customBindingOpensTab()
+{
+    QTemporaryDir dir;
+    QVERIFY(dir.isValid());
+    AppConfigData config;
+    config.terminal.shell = QStringLiteral("/bin/sh");
+    ShortcutState state;
+    state.keys = QStringList{QStringLiteral("Ctrl+Alt+N")};
+    config.shortcuts.insert(QStringLiteral("new-local"), state);
+
+    MainWindow window(dir.path(), config, {}, false);
+    window.show();
+    QVERIFY(QTest::qWaitForWindowExposed(&window));
+    window.activateWindow();
+    auto *bar = window.findChild<ZTabBar *>();
+    QVERIFY(bar);
+    QCOMPARE(bar->count(), 0);
+
+    QTest::keyClick(&window, Qt::Key_N, Qt::ControlModifier | Qt::AltModifier);
+    QTRY_COMPARE(bar->count(), 1);
+    window.close();
+}
+
+void TestShortcutBindings::overriddenDefaultNoLongerFires()
+{
+    QTemporaryDir dir;
+    QVERIFY(dir.isValid());
+    AppConfigData config;
+    config.terminal.shell = QStringLiteral("/bin/sh");
+    ShortcutState state;
+    state.keys = QStringList{QStringLiteral("Ctrl+Alt+N")};
+    config.shortcuts.insert(QStringLiteral("new-local"), state);
+
+    MainWindow window(dir.path(), config, {}, false);
+    window.show();
+    QVERIFY(QTest::qWaitForWindowExposed(&window));
+    window.activateWindow();
+    auto *bar = window.findChild<ZTabBar *>();
+    QVERIFY(bar);
+    QTest::keyClick(&window, Qt::Key_T, Qt::ControlModifier | Qt::ShiftModifier);
+    QTest::qWait(50);
+    QCOMPARE(bar->count(), 0);
+    window.close();
+}
+
+void TestShortcutBindings::settingsEditorUpdatesConfig()
+{
+    QTemporaryDir dir;
+    QVERIFY(dir.isValid());
+    AppConfigData config;
+    CredentialVault vault(CredentialVault::vaultFilePath(dir.path()));
+    SettingsDialog dialog(config, &vault, dir.path(), nullptr, QStringLiteral("shortcuts"));
+    auto *edit = dialog.findChild<QKeySequenceEdit *>(QStringLiteral("shortcut_split-right"));
+    QVERIFY(edit);
+    QCOMPARE(edit->keySequence(), QKeySequence(QStringLiteral("Ctrl+Shift+E")));
+
+    edit->setKeySequence(QKeySequence(QStringLiteral("Ctrl+Alt+Right")));
+    const ShortcutState state = dialog.data().shortcuts.value(QStringLiteral("split-right"));
+    QCOMPARE(state.keys, QStringList{QStringLiteral("Ctrl+Alt+Right")});
+}
+
+void TestShortcutBindings::resetRestoresDefault()
+{
+    QTemporaryDir dir;
+    QVERIFY(dir.isValid());
+    AppConfigData config;
+    ShortcutState state;
+    state.keys = QStringList{QStringLiteral("Ctrl+Alt+O")};
+    config.shortcuts.insert(QStringLiteral("split-down"), state);
+    CredentialVault vault(CredentialVault::vaultFilePath(dir.path()));
+    SettingsDialog dialog(config, &vault, dir.path(), nullptr, QStringLiteral("shortcuts"));
+    auto *edit = dialog.findChild<QKeySequenceEdit *>(QStringLiteral("shortcut_split-down"));
+    QVERIFY(edit);
+    QCOMPARE(edit->keySequence(), QKeySequence(QStringLiteral("Ctrl+Alt+O")));
+
+    edit->setKeySequence(QKeySequence());
+    QVERIFY(!dialog.data().shortcuts.contains(QStringLiteral("split-down")));
+}
+
+void TestShortcutBindings::everyConfigurableActionHasEditor()
+{
+    QTemporaryDir dir;
+    QVERIFY(dir.isValid());
+    AppConfigData config;
+    CredentialVault vault(CredentialVault::vaultFilePath(dir.path()));
+    SettingsDialog dialog(config, &vault, dir.path(), nullptr, QStringLiteral("shortcuts"));
+    dialog.show();
+    QVERIFY(QTest::qWaitForWindowExposed(&dialog));
+    for (const ShortcutSpec &spec : shortcutSpecs()) {
+        if (!spec.userConfigurable)
+            continue;
+        auto *edit = dialog.findChild<QKeySequenceEdit *>(
+            QStringLiteral("shortcut_%1").arg(spec.id));
+        QVERIFY2(edit, qPrintable(spec.id));
+        QVERIFY2(edit->isVisible(), qPrintable(spec.id));
+        QVERIFY2(!edit->keySequence().isEmpty(), qPrintable(spec.id));
+    }
+    dialog.close();
+}
+
+QTEST_MAIN(TestShortcutBindings)
+#include "test_shortcutbindings.moc"

@@ -55,6 +55,8 @@ set(ZERMINAL_CORE_SOURCES
     src/core/UnixFd.h
     src/core/ConfigStore.h
     src/core/ConfigStore.cpp
+    src/core/ShortcutModel.h
+    src/core/ShortcutModel.cpp
     src/core/SshCommandBuilder.h
     src/core/SshCommandBuilder.cpp
     src/core/SessionLauncher.h

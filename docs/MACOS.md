@@ -80,7 +80,8 @@ zerminal 不改变这个系统级映射，而是在终端输入层做适配：
 
 - CMake 在 Apple 平台创建 `zerminal.app`，生成自定义 `Info.plist`（bundle identifier、图标、版本、
   `NSHighResolutionCapable`、`NSPrincipalClass` 和最低系统版本）。
-- 应用图标由 `scripts/generate-icons.py` 从代码生成的 1024px 源图打包为 `assets/zerminal.icns`。
+- 应用图标由 `scripts/generate-icons.py` 生成透明背景的超椭圆圆角方块与白色 `Z_` 字形，
+  同时输出 256px PNG、矢量 SVG 和 1024px `assets/zerminal.icns`。
 - `scripts/package-macos.sh` 调用 Homebrew Qt 提供的 `macdeployqt` 部署 Qt 框架和插件，并在 macOS 上
   使用 `codesign --force --deep --sign -` 做本地临时签名。签名身份可通过 `ZERMINAL_CODESIGN_IDENTITY` 覆盖。
 

@@ -15,38 +15,40 @@ QColor col(const char *hex)
 
 Theme makeTabbyDark()
 {
+    // Tabby's "Tabby Default" color scheme: neutral dark gray chrome, blue
+    // primary accent (palette color 4) and the full colorful ANSI palette.
     Theme t;
     t.id = QStringLiteral("tabby-dark");
     t.name = QStringLiteral("Tabby Dark");
-    t.description = QStringLiteral("石墨灰与薄荷绿");
-    t.windowBg = col("#15181C");
-    t.titleBarBg = col("#171A1F");
-    t.sidebarBg = col("#121519");
-    t.panelBg = col("#1C2026");
-    t.headerBg = col("#15181D");
-    t.terminalBg = col("#101216");
-    t.terminalFg = col("#D8DEE6");
-    t.terminalCursor = col("#7EE1C0");
-    t.border = col("#2A2F36");
-    t.borderStrong = col("#3D444E");
-    t.hoverBg = col("#252B32");
-    t.activeBg = col("#2C343D");
-    t.inputBg = col("#13161B");
-    t.textPrimary = col("#EDF1F5");
-    t.textSecondary = col("#B3BDC9");
-    t.textMuted = col("#8E99A8");
-    t.accent = col("#78DFBC");
-    t.accentHover = col("#99E9CF");
-    t.accentText = col("#0B221C");
-    t.selection = col("#72CBB4");
-    t.danger = col("#FF858A");
-    t.success = col("#6DD9AB");
-    t.warning = col("#F0C37B");
+    t.description = QStringLiteral("Tabby 默认配色，中性深灰与蓝色高亮");
+    t.windowBg = col("#171717");
+    t.titleBarBg = col("#0D0D0D");
+    t.sidebarBg = col("#151515");
+    t.panelBg = col("#1F1F1F");
+    t.headerBg = col("#171717");
+    t.terminalBg = col("#171717");
+    t.terminalFg = col("#CACACA");
+    t.terminalCursor = col("#BBBBBB");
+    t.border = col("#242424");
+    t.borderStrong = col("#333333");
+    t.hoverBg = col("#232323");
+    t.activeBg = col("#2B2B2B");
+    t.inputBg = col("#111111");
+    t.textPrimary = col("#E8E8E8");
+    t.textSecondary = col("#B3B3B3");
+    t.textMuted = col("#777777");
+    t.accent = col("#5DA9F6");
+    t.accentHover = col("#7BB8FF");
+    t.accentText = col("#0D0D0D");
+    t.selection = col("#5DA9F6");
+    t.danger = col("#FF615A");
+    t.success = col("#B1E969");
+    t.warning = col("#EBD99C");
     t.terminalPalette = {
-        col("#22262D"), col("#F8838F"), col("#78D8AC"), col("#EFBE78"),
-        col("#81AEF5"), col("#C0A0EF"), col("#71CCDA"), col("#D8DEE6"),
-        col("#798492"), col("#FF9BA4"), col("#94E8BE"), col("#FFD596"),
-        col("#9CC4FF"), col("#D3B7FF"), col("#98DFEA"), col("#F8FAFC"),
+        col("#000000"), col("#FF615A"), col("#B1E969"), col("#EBD99C"),
+        col("#5DA9F6"), col("#E86AFF"), col("#82FFF7"), col("#DEDACF"),
+        col("#313131"), col("#F58C80"), col("#DDF88F"), col("#EEE5B2"),
+        col("#A5C7FF"), col("#DDAAFF"), col("#B7FFF9"), col("#FFFFFF"),
     };
     return t;
 }
@@ -506,7 +508,6 @@ QString styleSheetFor(const Theme &t)
 
     qss += QStringLiteral(
         "QWidget#homePage { background: %1; }\n"
-        "QLabel#homeTitle { color: %7; }\n"
         "QFrame#homeActions {\n"
         "  background: %2; border: 1px solid %3; border-radius: 10px;\n"
         "}\n"
@@ -516,15 +517,23 @@ QString styleSheetFor(const Theme &t)
         "}\n"
         "QPushButton[role=\"homeAction\"]:hover { background: %5; color: %4; }\n"
         "QPushButton[role=\"homeAction\"]:pressed { background: %6; }\n"
-        "QPushButton[role=\"homeAction\"]:focus { border-color: %7; }\n"
         "QPushButton[role=\"homeFooterLink\"] {\n"
         "  background: %2; border: 1px solid %3; border-radius: 8px;\n"
-        "  color: %8; padding: 8px 12px; min-height: 16px; font-size: 12px;\n"
+        "  color: %7; padding: 8px 12px; min-height: 16px; font-size: 12px;\n"
         "}\n"
         "QPushButton[role=\"homeFooterLink\"]:hover { background: %5; color: %4; }\n"
-        "QPushButton[role=\"homeFooterLink\"]:focus { border-color: %7; }\n"
-        "QFrame#homeFooter { background: %9; border-top: 1px solid %3; }\n")
-        .arg(windowBg, panelBg, border, primary, hoverBg, activeBg, accent, muted, sidebarBg);
+        "QFrame#homeFooter { background: %8; border-top: 1px solid %3; }\n")
+        .arg(windowBg, panelBg, border, primary, hoverBg, activeBg, muted, sidebarBg);
+
+    qss += QStringLiteral(
+        "QLabel#homeTitle { color: %1; }\n"
+        "QPushButton[role=\"homeAction\"]:focus { border-color: %1; }\n"
+        "QPushButton[role=\"homeFooterLink\"]:focus { border-color: %1; }\n")
+        .arg(cssColor(t.textSecondary));
+
+    qss += QStringLiteral(
+        "QLineEdit[shortcutConflict=\"true\"] { border-color: %1; }\n")
+        .arg(cssColor(t.danger));
     return qss;
 }
 

@@ -6,6 +6,7 @@
 
 #include <QVBoxLayout>
 #include <QVector>
+#include <QMap>
 
 class QFrame;
 class QPushButton;
@@ -45,6 +46,8 @@ private:
     void rebuildHosts();
     void rebuildJumps();
     void rebuildVault();
+    void rebuildShortcuts();
+    void resetShortcut(const QString &actionId);
     void clearLayout(QVBoxLayout *layout);
     QWidget *makeHostRow(int index);
     QWidget *makeJumpRow(int index);
@@ -76,6 +79,8 @@ private:
     QVBoxLayout *jumpsLayout_ = nullptr;
     QWidget *vaultContainer_ = nullptr;
     QVBoxLayout *vaultLayout_ = nullptr;
+    QWidget *shortcutsContainer_ = nullptr;
+    QVBoxLayout *shortcutsLayout_ = nullptr;
 };
 
 } // namespace zerminal

@@ -10,6 +10,7 @@
 #include "Version.h"
 #include "core/ConfigStore.h"
 #include "core/CredentialVault.h"
+#include "core/ShortcutModel.h"
 #include "ui/Editors.h"
 #include "ui/IconButton.h"
 #include "ui/IconPainter.h"
@@ -27,6 +28,7 @@
 #include <QHBoxLayout>
 #include <QLabel>
 #include <QLineEdit>
+#include <QKeySequenceEdit>
 #include <QMessageBox>
 #include <QPainter>
 #include <QPainterPath>
@@ -234,7 +236,7 @@ protected:
         bold.setBold(true);
 
         drawSegments(baseline, {
-            {QStringLiteral("dev@zerminal"), t.terminalPalette[2]},
+            {QStringLiteral("dev@Zerminal"), t.terminalPalette[2]},
             {QStringLiteral(" ~/workspace "), t.terminalPalette[4]},
             {QStringLiteral("main"), t.terminalPalette[5]},
         }, bold, static_cast<int>(rightLimit));
@@ -321,16 +323,12 @@ SettingsDialog::SettingsDialog(const AppConfigData &config, CredentialVault *vau
         {QStringLiteral("快捷键与关于"), IconType::Keyboard},
     };
     for (int i = 0; i < navItems.size(); ++i) {
-        if (i == 2 || i == 5)
-            navLayout->addSpacing(12);
         QPushButton *button = makeNavButton(navItems.at(i).first, navItems.at(i).second, i);
+        button->setMinimumHeight(40);
         navLayout->addWidget(button);
         navButtons_.append(button);
     }
     navLayout->addStretch(1);
-    auto *version = hintLabel(QStringLiteral("zerminal  %1").arg(QStringLiteral(ZERMINAL_VERSION_STRING)), nav);
-    version->setIndent(12);
-    navLayout->addWidget(version);
 
     auto *bodyRow = new QWidget(this);
     auto *bodyRowLayout = new QHBoxLayout(bodyRow);
@@ -341,13 +339,16 @@ SettingsDialog::SettingsDialog(const AppConfigData &config, CredentialVault *vau
     bodyLayout()->addWidget(bodyRow);
 
     footerLayout()->setContentsMargins(24, 14, 24, 14);
+    auto *version = hintLabel(QStringLiteral("Zerminal  %1").arg(QStringLiteral(ZERMINAL_VERSION_STRING)), this);
+    version->setContentsMargins(12, 0, 12, 0);
+    footerLayout()->addWidget(version);
+    footerLayout()->addStretch(1);
     auto *cancel = new QPushButton(QStringLiteral("取消"), this);
     cancel->setProperty("role", "ghost");
     cancel->setAutoDefault(false);
     auto *saveButton = new QPushButton(QStringLiteral("保存并应用"), this);
     saveButton->setProperty("role", "primary");
     saveButton->setDefault(true);
-    footerLayout()->addStretch(1);
     footerLayout()->addWidget(cancel);
     footerLayout()->addWidget(saveButton);
     connect(cancel, &QPushButton::clicked, this, &QDialog::reject);
@@ -356,6 +357,7 @@ SettingsDialog::SettingsDialog(const AppConfigData &config, CredentialVault *vau
     rebuildHosts();
     rebuildJumps();
     rebuildVault();
+    rebuildShortcuts();
 
     int initialIndex = 0;
     if (!initialPage.isEmpty()) {
@@ -621,94 +623,97 @@ QWidget *SettingsDialog::buildVaultPage()
     return page;
 }
 
+void SettingsDialog::rebuildShortcuts()
+{
+    if (!shortcutsContainer_ || !shortcutsLayout_)
+        return;
+    clearLayout(shortcutsLayout_);
+    for (const ShortcutSpec &spec : shortcutSpecs()) {
+        QFrame *card = makeCard(shortcutsContainer_);
+        auto *row = new QHBoxLayout(card);
+        row->setContentsMargins(14, 10, 10, 10);
+        row->setSpacing(10);
+        auto *textLayout = new QVBoxLayout;
+        textLayout->setContentsMargins(0, 0, 0, 0);
+        textLayout->setSpacing(2);
+        auto *title = new QLabel(spec.title, card);
+        title->setFont(uiFont(13, QFont::DemiBold));
+        textLayout->addWidget(title);
+        if (!spec.description.isEmpty()) {
+            auto *hint = new QLabel(spec.description, card);
+            hint->setProperty("role", "hint");
+            hint->setWordWrap(true);
+            textLayout->addWidget(hint);
+        }
+        row->addLayout(textLayout, 1);
+        auto *edit = new QKeySequenceEdit(card);
+        edit->setObjectName(QStringLiteral("shortcut_%1").arg(spec.id));
+        edit->setFixedWidth(210);
+        edit->setKeySequence(QKeySequence(effectiveShortcutKeys(spec.id, data_.shortcuts.value(spec.id)).value(0)));
+        connect(edit, &QKeySequenceEdit::keySequenceChanged, this,
+                [this, edit, id = spec.id](const QKeySequence &sequence) {
+                    const QString portable = sequence.toString(QKeySequence::PortableText);
+                    if (portable.isEmpty()) {
+                        data_.shortcuts.remove(id);
+                        return;
+                    }
+                    ShortcutState state;
+                    state.keys = QStringList{portable};
+                    data_.shortcuts.insert(id, state);
+                    bool conflict = false;
+                    QString conflictTitle;
+                    for (const ShortcutSpec &other : shortcutSpecs()) {
+                        if (other.id == id)
+                            continue;
+                        if (shortcutKeysConflict(state.keys,
+                                                 effectiveShortcutKeys(other.id, data_.shortcuts.value(other.id)))) {
+                            conflict = true;
+                            conflictTitle = other.title;
+                            break;
+                        }
+                    }
+                    edit->setToolTip(conflict ? QStringLiteral("与“%1”冲突").arg(conflictTitle)
+                                              : QString());
+                    if (auto *line = edit->findChild<QLineEdit *>()) {
+                        line->setProperty("shortcutConflict", conflict);
+                        line->style()->unpolish(line);
+                        line->style()->polish(line);
+                    }
+                });
+        row->addWidget(edit, 0, Qt::AlignVCenter);
+        auto *reset = new QPushButton(QStringLiteral("恢复默认"), card);
+        reset->setProperty("role", "small");
+        reset->setAutoDefault(false);
+        connect(reset, &QPushButton::clicked, this, [this, id = spec.id]() { resetShortcut(id); });
+        row->addWidget(reset, 0, Qt::AlignVCenter);
+        shortcutsLayout_->addWidget(card);
+    }
+    shortcutsLayout_->addStretch(1);
+}
+
+void SettingsDialog::resetShortcut(const QString &actionId)
+{
+    data_.shortcuts.remove(actionId);
+    rebuildShortcuts();
+}
+
 QWidget *SettingsDialog::buildShortcutsPage()
 {
     QVBoxLayout *layout = nullptr;
     QWidget *page = makePage(QStringLiteral("快捷键与关于"),
-                             QString(),
+                             QStringLiteral("点击快捷键输入框后按下新组合键；清空可恢复默认。Esc 取消当前输入。"),
                              &layout);
-    QFrame *shortcutCard = makeCard(page);
-    auto *grid = new QGridLayout(shortcutCard);
-    grid->setContentsMargins(16, 14, 16, 14);
-    grid->setHorizontalSpacing(18);
-    grid->setVerticalSpacing(6);
-    grid->setColumnStretch(1, 1);
-
-#ifdef Q_OS_MACOS
-    const QString nextTabKey =
-        QKeySequence(Qt::META | Qt::Key_Tab).toString(QKeySequence::NativeText);
-    const QString previousTabKey =
-        QKeySequence(Qt::META | Qt::SHIFT | Qt::Key_Tab).toString(QKeySequence::NativeText);
-    const struct {
-        QStringList keys;
-        QString description;
-    } shortcuts[] = {
-        {{shortcutText(QStringLiteral("Ctrl+T")), shortcutText(QStringLiteral("Ctrl+Shift+T"))},
-         QStringLiteral("新建本地终端")},
-        {{shortcutText(QStringLiteral("Ctrl+W"))}, QStringLiteral("关闭当前标签页")},
-        {{shortcutText(QStringLiteral("Ctrl+Shift+W"))},
-         QStringLiteral("关闭当前窗格（仅剩一个窗格时关闭标签页）")},
-        {{shortcutText(QStringLiteral("Ctrl+Shift+E"))},
-         QStringLiteral("向右分割窗格（左右分屏）")},
-        {{shortcutText(QStringLiteral("Ctrl+Shift+O"))},
-         QStringLiteral("向下分割窗格（上下分屏）")},
-        {{QStringLiteral("⇧⌘方向键")}, QStringLiteral("按方向切换窗格焦点")},
-        {{nextTabKey, previousTabKey, shortcutText(QStringLiteral("Ctrl+Shift+]")),
-          shortcutText(QStringLiteral("Ctrl+Shift+["))},
-         QStringLiteral("切换到下一个 / 上一个标签页")},
-        {{shortcutText(QStringLiteral("Ctrl+,"))}, QStringLiteral("打开设置")},
-        {{shortcutText(QStringLiteral("Ctrl+=")), shortcutText(QStringLiteral("Ctrl+-")),
-          shortcutText(QStringLiteral("Ctrl+0"))},
-         QStringLiteral("放大 / 缩小 / 重置终端字体")},
-        {{shortcutText(QStringLiteral("Ctrl+C")), shortcutText(QStringLiteral("Ctrl+V")),
-          shortcutText(QStringLiteral("Ctrl+Shift+C")), shortcutText(QStringLiteral("Ctrl+Shift+V"))},
-         QStringLiteral("复制 / 粘贴")},
-    };
-#else
-    const struct {
-        QStringList keys;
-        QString description;
-    } shortcuts[] = {
-        {{QStringLiteral("Ctrl+Shift+T")}, QStringLiteral("新建本地终端")},
-        {{QStringLiteral("Ctrl+Shift+W")}, QStringLiteral("关闭当前窗格（仅剩一个窗格时关闭标签页）")},
-        {{QStringLiteral("Ctrl+Shift+E")}, QStringLiteral("向右分割窗格（左右分屏）")},
-        {{QStringLiteral("Ctrl+Shift+O")}, QStringLiteral("向下分割窗格（上下分屏）")},
-        {{QStringLiteral("Ctrl+Shift+方向键")}, QStringLiteral("按方向切换窗格焦点")},
-        {{QStringLiteral("Ctrl+Tab"), QStringLiteral("Ctrl+Shift+Tab"),
-          QStringLiteral("Ctrl+PgDown"), QStringLiteral("Ctrl+PgUp")},
-         QStringLiteral("切换到下一个 / 上一个标签页")},
-        {{QStringLiteral("Ctrl+,")}, QStringLiteral("打开设置")},
-        {{QStringLiteral("Ctrl+Shift+="), QStringLiteral("Ctrl+Shift+-"), QStringLiteral("Ctrl+Shift+0")},
-         QStringLiteral("放大 / 缩小 / 重置终端字体")},
-        {{QStringLiteral("Ctrl+Shift+C"), QStringLiteral("Ctrl+Shift+V")},
-         QStringLiteral("复制 / 粘贴（也可用 Shift+Insert 粘贴）")},
-    };
-#endif
-    int row = 0;
-    for (const auto &item : shortcuts) {
-        auto *keysWidget = new QWidget(shortcutCard);
-        auto *keysLayout = new QHBoxLayout(keysWidget);
-        keysLayout->setContentsMargins(0, 0, 0, 0);
-        keysLayout->setSpacing(6);
-        for (const QString &key : item.keys) {
-            auto *keyLabel = new QLabel(key, keysWidget);
-            keyLabel->setProperty("role", "keycap");
-            keysLayout->addWidget(keyLabel);
-        }
-        keysLayout->addStretch(1);
-        grid->addWidget(keysWidget, row, 0, Qt::AlignLeft | Qt::AlignVCenter);
-        auto *desc = new QLabel(item.description, shortcutCard);
-        desc->setWordWrap(true);
-        grid->addWidget(desc, row, 1);
-        ++row;
-    }
-    layout->addWidget(shortcutCard);
-    layout->addWidget(sectionLabel(QStringLiteral("关于 zerminal"), page));
+    shortcutsContainer_ = new QWidget(page);
+    shortcutsLayout_ = new QVBoxLayout(shortcutsContainer_);
+    shortcutsLayout_->setContentsMargins(0, 0, 0, 0);
+    shortcutsLayout_->setSpacing(6);
+    layout->addWidget(shortcutsContainer_);
+    layout->addWidget(sectionLabel(QStringLiteral("关于 Zerminal"), page));
     QFrame *aboutCard = makeCard(page);
     auto *aboutLayout = new QVBoxLayout(aboutCard);
     aboutLayout->setContentsMargins(16, 14, 16, 14);
     aboutLayout->setSpacing(8);
-    auto *name = new QLabel(QStringLiteral("zerminal %1").arg(QStringLiteral(ZERMINAL_VERSION_STRING)),
+    auto *name = new QLabel(QStringLiteral("Zerminal %1").arg(QStringLiteral(ZERMINAL_VERSION_STRING)),
                             aboutCard);
     name->setFont(uiFont(16, QFont::DemiBold));
     aboutLayout->addWidget(name);

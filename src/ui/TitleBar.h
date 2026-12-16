@@ -1,7 +1,9 @@
 #pragma once
 
+#include "core/Models.h"
 #include "ui/IconPainter.h"
 
+#include <QMap>
 #include <QPoint>
 #include <QWidget>
 
@@ -22,6 +24,7 @@ public:
 
     ZTabBar *tabBar() const { return tabBar_; }
     void setMaximized(bool maximized);
+    void setShortcutConfig(const QMap<QString, ShortcutState> &shortcuts);
 
 signals:
     void newTabRequested();
@@ -46,6 +49,7 @@ private:
     IconButton *minimizeButton_ = nullptr;
     IconButton *maximizeButton_ = nullptr;
     IconButton *closeButton_ = nullptr;
+    QMap<QString, ShortcutState> shortcuts_;
 
     bool dragging_ = false;
     bool wasMaximized_ = false;

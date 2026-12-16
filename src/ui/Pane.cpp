@@ -193,19 +193,19 @@ public:
         splitRight_ = new IconButton(IconType::SplitRight, IconButton::Variant::Normal,
                                      QSize(28, 28), this);
         splitRight_->setToolTip(QStringLiteral("向右分割 (%1)")
-                                    .arg(shortcutText(QStringLiteral("Ctrl+Shift+E"))));
+                                    .arg(shortcutTextFor(QStringLiteral("split-right"), shortcuts_)));
         splitRight_->setAccessibleName(QStringLiteral("向右分割"));
         layout->addWidget(splitRight_);
         splitDown_ = new IconButton(IconType::SplitDown, IconButton::Variant::Normal,
                                     QSize(28, 28), this);
         splitDown_->setToolTip(QStringLiteral("向下分割 (%1)")
-                                   .arg(shortcutText(QStringLiteral("Ctrl+Shift+O"))));
+                                   .arg(shortcutTextFor(QStringLiteral("split-down"), shortcuts_)));
         splitDown_->setAccessibleName(QStringLiteral("向下分割"));
         layout->addWidget(splitDown_);
         close_ = new IconButton(IconType::Close, IconButton::Variant::Normal,
                                 QSize(28, 28), this);
         close_->setToolTip(QStringLiteral("关闭窗格 (%1)")
-                               .arg(shortcutText(QStringLiteral("Ctrl+Shift+W"))));
+                               .arg(shortcutTextFor(QStringLiteral("close-pane"), shortcuts_)));
         close_->setAccessibleName(QStringLiteral("关闭窗格"));
         layout->addWidget(close_);
 
@@ -283,6 +283,20 @@ public:
         dragHandle_->setVisible(visible);
         dragHandle_->update();
         update();
+    }
+
+    void setShortcutConfig(const QMap<QString, ShortcutState> &shortcuts)
+    {
+        shortcuts_ = shortcuts;
+        if (splitRight_)
+            splitRight_->setToolTip(QStringLiteral("向右分割 (%1)")
+                                        .arg(shortcutTextFor(QStringLiteral("split-right"), shortcuts_)));
+        if (splitDown_)
+            splitDown_->setToolTip(QStringLiteral("向下分割 (%1)")
+                                       .arg(shortcutTextFor(QStringLiteral("split-down"), shortcuts_)));
+        if (close_)
+            close_->setToolTip(QStringLiteral("关闭窗格 (%1)")
+                                   .arg(shortcutTextFor(QStringLiteral("close-pane"), shortcuts_)));
     }
 
 signals:
@@ -364,6 +378,7 @@ private:
     IconButton *splitRight_ = nullptr;
     IconButton *splitDown_ = nullptr;
     IconButton *close_ = nullptr;
+    QMap<QString, ShortcutState> shortcuts_;
     QString badge_;
     QString label_;
     TabInfo::Status status_ = TabInfo::Running;
@@ -693,6 +708,14 @@ void Pane::applySettings(const AppearanceSettings &appearance, const TerminalSet
 {
     view_->applyAppearance(appearance);
     view_->applyTerminalSettings(terminal);
+}
+
+void Pane::applyShortcutSettings(const QMap<QString, ShortcutState> &shortcuts)
+{
+    shortcuts_ = shortcuts;
+    view_->setShortcutConfig(shortcuts);
+    if (statusBar_)
+        statusBar_->setShortcutConfig(shortcuts);
 }
 
 void Pane::setActive(bool active)

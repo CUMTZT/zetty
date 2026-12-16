@@ -13,8 +13,10 @@
 #include <QWidget>
 #include <QtGlobal>
 
+class QAction;
 class QCloseEvent;
 class QEvent;
+class QShortcut;
 class QMenuBar;
 class QStackedWidget;
 class QTimer;
@@ -45,6 +47,8 @@ protected:
 private:
     void buildUi();
     void buildShortcuts();
+    void refreshShortcutBindings();
+    QKeySequence shortcutSequence(const QString &actionId) const;
     void performStartup();
     void restoreSavedSession();
     void startNextPendingBuiltin();
@@ -118,6 +122,9 @@ private:
     QVector<TabPage *> tabs_;
     int currentTab_ = -1;
     QTimer *saveTimer_ = nullptr;
+    QMap<QString, std::function<void()>> shortcutActions_;
+    QMap<QString, QAction *> shortcutMenuActions_;
+    QVector<QShortcut *> shortcutObjects_;
     QVector<QPair<QPointer<Pane>, LaunchSpec>> pendingBuiltinStarts_;
     bool startingBuiltin_ = false;
 };
