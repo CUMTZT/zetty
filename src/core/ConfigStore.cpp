@@ -359,7 +359,7 @@ void normalize(AppConfigData *data)
     if (!data)
         return;
 
-    data->version = 1;
+    data->version = 2;
 
     AppearanceSettings &a = data->appearance;
     a.themeId = a.themeId.trimmed();
@@ -520,6 +520,7 @@ QJsonObject toJson(const AppConfigData &data)
     terminal.insert(QStringLiteral("workingDirectory"), data.terminal.workingDirectory);
     terminal.insert(QStringLiteral("scrollback"), data.terminal.scrollbackLines);
     terminal.insert(QStringLiteral("copyOnSelect"), data.terminal.copyOnSelect);
+    terminal.insert(QStringLiteral("rightClickPaste"), data.terminal.rightClickPaste);
     root.insert(QStringLiteral("terminal"), terminal);
 
     QJsonObject ssh;
@@ -592,6 +593,7 @@ QJsonObject toJson(const AppConfigData &data)
 AppConfigData fromJson(const QJsonObject &object, QStringList *warnings)
 {
     AppConfigData data;
+    const int sourceVersion = object.value(QStringLiteral("version")).toInt(1);
 
     const QJsonObject appearance = object.value(QStringLiteral("appearance")).toObject();
     data.appearance.themeId = readString(appearance, "theme", data.appearance.themeId);
@@ -606,7 +608,10 @@ AppConfigData fromJson(const QJsonObject &object, QStringList *warnings)
     data.terminal.shell = readString(terminal, "shell");
     data.terminal.workingDirectory = readString(terminal, "workingDirectory");
     data.terminal.scrollbackLines = readInt(terminal, "scrollback", data.terminal.scrollbackLines);
-    data.terminal.copyOnSelect = readBool(terminal, "copyOnSelect", false);
+    data.terminal.copyOnSelect = readBool(terminal, "copyOnSelect", true);
+    data.terminal.rightClickPaste = readBool(terminal, "rightClickPaste", true);
+    if (sourceVersion < 2)
+        data.terminal.copyOnSelect = true;
 
     const QJsonObject ssh = object.value(QStringLiteral("ssh")).toObject();
     data.ssh.connectTimeout = readInt(ssh, "connectTimeout", data.ssh.connectTimeout);

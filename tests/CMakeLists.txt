@@ -47,3 +47,7 @@ set_tests_properties(test_closeconfirm PROPERTIES TIMEOUT 30)
 zerminal_add_test(test_sftpsearch)
 target_link_libraries(test_sftpsearch PRIVATE zerminal_ui)
 set_tests_properties(test_sftpsearch PROPERTIES TIMEOUT 30)
+
+zerminal_add_test(test_terminaltab)
+target_link_libraries(test_terminaltab PRIVATE zerminal_ui)
+set_tests_properties(test_terminaltab PROPERTIES TIMEOUT 30)

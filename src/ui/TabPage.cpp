@@ -462,19 +462,20 @@ void TabPage::buildDropZones(Pane *source)
         const QRect rect(pane->mapTo(this, QPoint(0, 0)), pane->size());
         if (rect.width() < 2 || rect.height() < 2)
             continue;
-        // Generous edge bands so dropping in one of the four directions does
-        // not require aiming at the exact pane border.
-        const int band = qBound(40, qMin(rect.width(), rect.height()) * 2 / 5, 72);
+        // Each edge claims two fifths of its axis, leaving the middle fifth as
+        // a neutral area while making all four drop directions easy to reach.
+        const int horizontalBand = qMax(1, rect.width() * 2 / 5);
+        const int verticalBand = qMax(1, rect.height() * 2 / 5);
         dropZones_.append(DropZone{pane, Qt::Horizontal, false, rect,
-                                   QRect(rect.left(), rect.top(), band, rect.height())});
+                                   QRect(rect.left(), rect.top(), horizontalBand, rect.height())});
         dropZones_.append(DropZone{pane, Qt::Horizontal, true, rect,
-                                   QRect(rect.left() + rect.width() - band, rect.top(),
-                                         band, rect.height())});
+                                   QRect(rect.left() + rect.width() - horizontalBand, rect.top(),
+                                         horizontalBand, rect.height())});
         dropZones_.append(DropZone{pane, Qt::Vertical, false, rect,
-                                   QRect(rect.left(), rect.top(), rect.width(), band)});
+                                   QRect(rect.left(), rect.top(), rect.width(), verticalBand)});
         dropZones_.append(DropZone{pane, Qt::Vertical, true, rect,
-                                   QRect(rect.left(), rect.top() + rect.height() - band,
-                                         rect.width(), band)});
+                                   QRect(rect.left(), rect.top() + rect.height() - verticalBand,
+                                         rect.width(), verticalBand)});
     }
 }
 

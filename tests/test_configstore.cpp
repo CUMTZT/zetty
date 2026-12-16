@@ -21,6 +21,7 @@ private slots:
     void cursorStyleStrings();
     void normalizedBackendAndAuth();
     void hostGroupNormalization();
+    void terminalClipboardDefaultsAndMigration();
     void savedSessionRoundTrip();
     void savedSessionPrunedAgainstProfiles();
 };
@@ -40,6 +41,8 @@ void TestConfigStore::defaultsOnFirstRun()
     QCOMPARE(data.appearance.fontFamily, QStringLiteral("JetBrains Mono"));
     QVERIFY(data.appearance.fontSize > 1);
     QCOMPARE(data.appearance.cursorStyle, CursorStyle::Block);
+    QVERIFY(data.terminal.copyOnSelect);
+    QVERIFY(data.terminal.rightClickPaste);
     QVERIFY(data.profiles.isEmpty());
     QVERIFY(data.jumpHosts.isEmpty());
     QVERIFY(!QFile::exists(ConfigStore::configFilePath(dir.path())));
@@ -60,6 +63,7 @@ void TestConfigStore::roundTrip()
     data.terminal.workingDirectory = QStringLiteral("~/work");
     data.terminal.scrollbackLines = 9000;
     data.terminal.copyOnSelect = true;
+    data.terminal.rightClickPaste = false;
     data.ssh.connectTimeout = 25;
     data.ssh.keepAlive = false;
     data.session.restoreOnStartup = false;
@@ -110,6 +114,7 @@ void TestConfigStore::roundTrip()
     QCOMPARE(loaded.terminal.shell, data.terminal.shell);
     QCOMPARE(loaded.terminal.scrollbackLines, 9000);
     QCOMPARE(loaded.terminal.copyOnSelect, true);
+    QCOMPARE(loaded.terminal.rightClickPaste, false);
     QCOMPARE(loaded.ssh.connectTimeout, 25);
     QCOMPARE(loaded.ssh.keepAlive, false);
     QCOMPARE(loaded.window.hasGeometry, true);
@@ -337,6 +342,27 @@ void TestConfigStore::hostGroupNormalization()
              {QStringLiteral("host"), QStringLiteral("legacy.example.com")}}}}});
     QCOMPARE(legacy.profiles.size(), 1);
     QVERIFY(legacy.profiles.first().group.isEmpty());
+}
+
+void TestConfigStore::terminalClipboardDefaultsAndMigration()
+{
+    QJsonObject legacyRoot;
+    legacyRoot.insert(QStringLiteral("version"), 1);
+    legacyRoot.insert(QStringLiteral("terminal"),
+                      QJsonObject{{QStringLiteral("copyOnSelect"), false}});
+    AppConfigData legacy = ConfigStore::fromJson(legacyRoot);
+    QVERIFY(legacy.terminal.copyOnSelect);
+    QVERIFY(legacy.terminal.rightClickPaste);
+    QCOMPARE(legacy.version, 2);
+
+    QJsonObject currentRoot;
+    currentRoot.insert(QStringLiteral("version"), 2);
+    currentRoot.insert(QStringLiteral("terminal"),
+                       QJsonObject{{QStringLiteral("copyOnSelect"), false},
+                                   {QStringLiteral("rightClickPaste"), false}});
+    const AppConfigData current = ConfigStore::fromJson(currentRoot);
+    QVERIFY(!current.terminal.copyOnSelect);
+    QVERIFY(!current.terminal.rightClickPaste);
 }
 
 void TestConfigStore::savedSessionRoundTrip()

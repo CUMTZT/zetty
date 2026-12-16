@@ -15,6 +15,9 @@ class TestSplitPane : public QObject {
 private slots:
     void alternatingSplitAndClose();
     void closeDuringDrag();
+    void statusBarAboveTerminal();
+    void dragHandleUsesMoveCursor();
+    void dropZoneUsesTwoFifths();
 };
 
 static IconButton *buttonFor(Pane *pane, IconType type)
@@ -90,6 +93,57 @@ void TestSplitPane::closeDuringDrag()
     QVERIFY(tree.isSplit);
     QCOMPARE(tree.orientation, Qt::Horizontal);
     QCOMPARE(tree.children.size(), 2);
+}
+
+void TestSplitPane::statusBarAboveTerminal()
+{
+    Pane pane(SessionRequest::local());
+    pane.resize(600, 400);
+    pane.show();
+    QVERIFY(QTest::qWaitForWindowExposed(&pane));
+
+    IconButton *split = buttonFor(&pane, IconType::SplitRight);
+    QVERIFY(split);
+    const int controlY = split->mapTo(&pane, QPoint(0, 0)).y();
+    const int viewY = pane.view()->mapTo(&pane, QPoint(0, 0)).y();
+    QVERIFY(controlY < viewY);
+    pane.close();
+}
+
+void TestSplitPane::dragHandleUsesMoveCursor()
+{
+    Pane pane(SessionRequest::local());
+    QWidget *handle = nullptr;
+    for (QWidget *widget : pane.findChildren<QWidget *>()) {
+        if (widget->accessibleName() == QStringLiteral("拖动以调整分屏")) {
+            handle = widget;
+            break;
+        }
+    }
+    QVERIFY(handle);
+    QCOMPARE(handle->cursor().shape(), Qt::SizeAllCursor);
+}
+
+void TestSplitPane::dropZoneUsesTwoFifths()
+{
+    auto *left = new Pane(SessionRequest::local());
+    auto *right = new Pane(SessionRequest::local());
+    TabPage page(left);
+    page.resize(1000, 600);
+    page.show();
+    QVERIFY(QTest::qWaitForWindowExposed(&page));
+    page.insertPane(left, right, Qt::Horizontal);
+    QTRY_VERIFY(right->height() > 100 && right->width() > 100);
+    QCOMPARE(page.layoutState().orientation, Qt::Horizontal);
+
+    const QPoint drop = right->mapToGlobal(
+        QPoint(right->width() / 2, qRound(right->height() * 0.35)));
+    left->paneDragStarted(left, drop);
+    left->paneDragFinished(left, drop);
+
+    const SessionNodeState tree = page.layoutState();
+    QVERIFY(tree.isSplit);
+    QCOMPARE(tree.orientation, Qt::Vertical);
 }
 
 QTEST_MAIN(TestSplitPane)

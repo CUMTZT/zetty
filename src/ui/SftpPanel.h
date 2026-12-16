@@ -49,6 +49,12 @@ private:
         QString remotePath;
     };
 
+    enum class SearchMode {
+        Substring,
+        Regex,
+        Glob,
+    };
+
     void buildUi(const QString &host);
     void applyTheme();
     void startConnection();
@@ -59,7 +65,7 @@ private:
     void updateBreadcrumb();
     void applyFilter();
     void openAdvancedSearch();
-    void startSearch(const QString &pattern, bool useRegex, bool recursive);
+    void startSearch(const QString &pattern, SearchMode mode, bool recursive);
     void requestNextSearchDirectory();
     void handleSearchDirectoryListed(const QString &path, const QVector<SftpEntry> &entries,
                                      const QString &error);
@@ -114,7 +120,7 @@ private:
     bool searchActive_ = false;
     bool searchRunning_ = false;
     bool searchCancelRequested_ = false;
-    bool searchUseRegex_ = false;
+    SearchMode searchMode_ = SearchMode::Substring;
     bool searchRecursive_ = false;
     QString searchPattern_;
     QString searchRoot_;

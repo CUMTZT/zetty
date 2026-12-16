@@ -348,7 +348,7 @@ void SftpPanel::buildUi(const QString &host)
 
     searchButton_ = new IconButton(IconType::Search, IconButton::Variant::Normal,
                                    buttonSize, header_);
-    searchButton_->setToolTip(QStringLiteral("高级搜索（支持正则和子目录）"));
+    searchButton_->setToolTip(QStringLiteral("高级搜索（正则/通配符和子目录）"));
     searchButton_->setAccessibleName(QStringLiteral("高级搜索"));
     headerLayout->addWidget(searchButton_);
 
@@ -658,7 +658,7 @@ void SftpPanel::openAdvancedSearch()
     scope->setTextInteractionFlags(Qt::TextSelectableByMouse);
 
     auto *edit = new QLineEdit(&dialog);
-    edit->setPlaceholderText(QStringLiteral("文件名或正则表达式"));
+    edit->setPlaceholderText(QStringLiteral("文件名、*.py 或正则表达式"));
     edit->setClearButtonEnabled(true);
     edit->setText(filterText_);
     edit->selectAll();
@@ -674,7 +674,7 @@ void SftpPanel::openAdvancedSearch()
     options->addStretch(1);
 
     auto *hint = new QLabel(
-        QStringLiteral("不区分大小写；普通模式按文件名包含匹配，正则模式按表达式匹配。"),
+        QStringLiteral("不区分大小写；普通模式按文件名包含匹配，正则模式也兼容 *.py 这类通配符。"),
         &dialog);
     hint->setProperty("role", "hint");
     hint->setWordWrap(true);
@@ -702,7 +702,7 @@ void SftpPanel::openAdvancedSearch()
     connect(cancel, &QPushButton::clicked, &dialog, &QDialog::reject);
 
     QString pattern;
-    bool useRegex = false;
+    SearchMode mode = SearchMode::Substring;
     bool recursive = true;
     connect(search, &QPushButton::clicked, &dialog, [&]() {
         pattern = edit->text().trimmed();
@@ -714,14 +714,29 @@ void SftpPanel::openAdvancedSearch()
         }
         if (regexBox->isChecked()) {
             const QRegularExpression expression(pattern, QRegularExpression::CaseInsensitiveOption);
-            if (!expression.isValid()) {
-                error->setText(QStringLiteral("正则表达式无效：%1").arg(expression.errorString()));
+            if (expression.isValid()) {
+                mode = SearchMode::Regex;
+            } else if (pattern.contains(QLatin1Char('*')) || pattern.contains(QLatin1Char('?'))) {
+                const QRegularExpression glob(
+                    QRegularExpression::wildcardToRegularExpression(pattern),
+                    QRegularExpression::CaseInsensitiveOption);
+                if (!glob.isValid()) {
+                    error->setText(QStringLiteral("通配符表达式无效：%1").arg(glob.errorString()));
+                    error->show();
+                    edit->setFocus();
+                    return;
+                }
+                mode = SearchMode::Glob;
+            } else {
+                error->setText(QStringLiteral("正则表达式无效：%1\n可改用 .*\\.py 或 *.py。")
+                                   .arg(expression.errorString()));
                 error->show();
                 edit->setFocus();
                 return;
             }
+        } else {
+            mode = SearchMode::Substring;
         }
-        useRegex = regexBox->isChecked();
         recursive = recursiveBox->isChecked();
         dialog.accept();
     });
@@ -735,10 +750,10 @@ void SftpPanel::openAdvancedSearch()
         return;
     if (!canOperate() || searchActive_)
         return;
-    startSearch(pattern, useRegex, recursive);
+    startSearch(pattern, mode, recursive);
 }
 
-void SftpPanel::startSearch(const QString &pattern, bool useRegex, bool recursive)
+void SftpPanel::startSearch(const QString &pattern, SearchMode mode, bool recursive)
 {
     if (!canOperate() || pattern.trimmed().isEmpty())
         return;
@@ -748,7 +763,7 @@ void SftpPanel::startSearch(const QString &pattern, bool useRegex, bool recursiv
     searchActive_ = true;
     searchRunning_ = true;
     searchCancelRequested_ = false;
-    searchUseRegex_ = useRegex;
+    searchMode_ = mode;
     searchRecursive_ = recursive;
     searchPattern_ = pattern.trimmed();
     searchRoot_ = currentPath_;
@@ -818,17 +833,20 @@ void SftpPanel::handleSearchDirectoryListed(const QString &path,
         const QString relativePrefix =
             parentRelative.isEmpty() ? QString() : parentRelative + QLatin1Char('/');
         QRegularExpression expression;
-        if (searchUseRegex_) {
+        if (searchMode_ == SearchMode::Regex) {
             expression = QRegularExpression(searchPattern_,
+                                            QRegularExpression::CaseInsensitiveOption);
+        } else if (searchMode_ == SearchMode::Glob) {
+            expression = QRegularExpression(QRegularExpression::wildcardToRegularExpression(searchPattern_),
                                             QRegularExpression::CaseInsensitiveOption);
         }
         for (const SftpEntry &entry : entries) {
             if (entry.name == QLatin1String(".") || entry.name == QLatin1String(".."))
                 continue;
             const QString remotePath = joinRemotePath(path, entry.name);
-            const bool matched = searchUseRegex_
-                ? expression.match(entry.name).hasMatch()
-                : entry.name.contains(searchPattern_, Qt::CaseInsensitive);
+            const bool matched = searchMode_ == SearchMode::Substring
+                ? entry.name.contains(searchPattern_, Qt::CaseInsensitive)
+                : expression.match(entry.name).hasMatch();
             if (matched) {
                 SearchHit hit;
                 hit.entry = entry;
@@ -884,7 +902,7 @@ void SftpPanel::resetSearchState()
     searchActive_ = false;
     searchRunning_ = false;
     searchCancelRequested_ = false;
-    searchUseRegex_ = false;
+    searchMode_ = SearchMode::Substring;
     searchRecursive_ = false;
     searchPattern_.clear();
     searchRoot_.clear();
@@ -952,8 +970,10 @@ void SftpPanel::updateSearchSummary()
     } else {
         text = QStringLiteral("搜索 “%1” · %2 项")
                    .arg(searchPattern_, QString::number(searchHits_.size()));
-        if (searchUseRegex_)
+        if (searchMode_ == SearchMode::Regex)
             text += QStringLiteral(" · 正则");
+        else if (searchMode_ == SearchMode::Glob)
+            text += QStringLiteral(" · 通配符");
         if (searchRecursive_)
             text += QStringLiteral(" · 递归");
         if (searchFailedDirs_ > 0)

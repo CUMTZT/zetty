@@ -1067,6 +1067,12 @@ void TerminalView::keyPressEvent(QKeyEvent *event)
     handleKeyPress(event);
 }
 
+bool TerminalView::focusNextPrevChild(bool next)
+{
+    Q_UNUSED(next);
+    return false;
+}
+
 void TerminalView::focusInEvent(QFocusEvent *event)
 {
     QWidget::focusInEvent(event);
@@ -1126,6 +1132,14 @@ void TerminalView::mousePressEvent(QMouseEvent *event)
 
     const QPoint cell = cellAt(pos);
     const bool shift = event->modifiers().testFlag(Qt::ShiftModifier);
+    if (terminalSettings_.copyOnSelect && hasSelection_ && !shift
+        && selectionContains(cell.y(), cell.x())) {
+        copySelection();
+        clearSelection();
+        update();
+        event->accept();
+        return;
+    }
     if (shift && hasSelection_) {
         selectionHead_ = cell;
         selecting_ = true;
@@ -1154,8 +1168,6 @@ void TerminalView::mouseDoubleClickEvent(QMouseEvent *event)
     }
     const QPoint cell = cellAt(pos);
     selectWordAt(cell);
-    if (hasSelection_ && terminalSettings_.copyOnSelect)
-        copySelection();
     event->accept();
 }
 
@@ -1281,10 +1293,7 @@ void TerminalView::mouseReleaseEvent(QMouseEvent *event)
     }
     if (event->button() == Qt::LeftButton && selecting_) {
         selecting_ = false;
-        if (hasSelection_) {
-            if (terminalSettings_.copyOnSelect)
-                copySelection();
-        } else {
+        if (!hasSelection_) {
             selectionAnchor_ = QPoint();
             selectionHead_ = QPoint();
         }
@@ -1333,6 +1342,15 @@ void TerminalView::wheelEvent(QWheelEvent *event)
 
 void TerminalView::contextMenuEvent(QContextMenuEvent *event)
 {
+    if (terminalSettings_.rightClickPaste && isSessionActive()
+        && event->reason() == QContextMenuEvent::Mouse
+        && !event->modifiers().testFlag(Qt::ShiftModifier)) {
+        setFocus(Qt::MouseFocusReason);
+        pasteClipboard();
+        event->accept();
+        return;
+    }
+
     const Theme &t = theme();
     QMenu menu(this);
   QAction *copy = menu.addAction(makeIcon(IconType::Copy, t.textSecondary, 16),

@@ -35,7 +35,8 @@ struct TerminalSettings {
     QString shell;              // empty -> $SHELL -> login shell -> /bin/bash
     QString workingDirectory;   // empty -> home directory
     int scrollbackLines = 5000;
-    bool copyOnSelect = false;
+    bool copyOnSelect = true;   // legacy key: copy when clicking an existing selection
+    bool rightClickPaste = true;
 };
 
 struct SshSettings {
@@ -164,7 +165,7 @@ enum class LaunchBackend {
 };
 
 struct AppConfigData {
-    int version = 1;
+    int version = 2;
     AppearanceSettings appearance;
     TerminalSettings terminal;
     SshSettings ssh;

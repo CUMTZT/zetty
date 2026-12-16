@@ -61,7 +61,7 @@ public:
     {
         setFixedSize(18, 26);
         setFocusPolicy(Qt::NoFocus);
-        setCursor(Qt::OpenHandCursor);
+        setCursor(Qt::SizeAllCursor);
         setToolTip(QStringLiteral("拖动以调整分屏（拖到其他窗格的上/下/左/右边缘）"));
         setAccessibleName(QStringLiteral("拖动以调整分屏"));
     }
@@ -112,7 +112,6 @@ protected:
                 return;
             }
             dragging_ = true;
-            setCursor(Qt::ClosedHandCursor);
             emit dragStarted(mouseGlobalPosition(event));
         }
         emit dragMoved(mouseGlobalPosition(event));
@@ -126,7 +125,6 @@ protected:
         }
         if (dragging_) {
             emit dragFinished(mouseGlobalPosition(event));
-            setCursor(Qt::OpenHandCursor);
         }
         pressed_ = false;
         dragging_ = false;
@@ -328,7 +326,7 @@ protected:
         painter.setRenderHint(QPainter::Antialiasing, true);
 
         painter.fillRect(rect(), t.headerBg);
-        painter.fillRect(0, 0, width(), 1, t.border);
+        painter.fillRect(0, height() - 1, width(), 1, t.border);
         const qreal dotX = dragHandle_->isVisible() ? dragHandle_->geometry().right() + 12 : 19;
         QColor dotColor = t.textMuted;
         if (status_ == TabInfo::Running)
@@ -479,8 +477,8 @@ Pane::Pane(const SessionRequest &request, QWidget *parent)
     contentSplitter_->addWidget(view_);
     connect(contentSplitter_, &QSplitter::splitterMoved, this,
             [this]() { layoutBanner(); });
-    layout->addWidget(contentSplitter_, 1);
     layout->addWidget(statusBar_);
+    layout->addWidget(contentSplitter_, 1);
     connect(view_, &TerminalView::gridResized, statusBar_, &PaneStatusBar::setGridSize);
 
     banner_ = new PaneBanner(this);

@@ -24,6 +24,7 @@ private slots:
     void regexRecursiveSearch();
     void plainNonRecursiveSearch();
     void plainRecursiveSearch();
+    void globWildcardSearch();
 };
 
 static QString writeFakeSftp(const QString &dir)
@@ -44,12 +45,14 @@ LIST
 drwxr-xr-x    2 user  staff    64 Dec 15 21:56 /searchroot/sub/deep
 -rw-r--r--    1 user  staff    26 Dec 15 21:56 /searchroot/sub/alpha.log
 -rw-r--r--    1 user  staff    26 Dec 15 21:56 /searchroot/sub/gamma.txt
+-rw-r--r--    1 user  staff    26 Dec 15 21:56 /searchroot/sub/tool.py
 LIST
         ;;
     *searchroot*) cat <<'LIST'
 drwxr-xr-x    2 user  staff    64 Dec 15 21:56 /searchroot/sub
 -rw-r--r--    1 user  staff    26 Dec 15 21:56 /searchroot/alpha.txt
 -rw-r--r--    1 user  staff    26 Dec 15 21:56 /searchroot/beta.log
+-rw-r--r--    1 user  staff    26 Dec 15 21:56 /searchroot/script.py
 lrwxr-xr-x    1 user  staff    12 Dec 15 21:57 /searchroot/loop -> /searchroot
 LIST
         ;;
@@ -220,6 +223,25 @@ void TestSftpSearch::plainRecursiveSearch()
     waitForSearchResult(*panel);
 
     const QStringList expected = {QStringLiteral("sub/gamma.txt")};
+    QCOMPARE(resultNames(*panel), expected);
+    panel->close();
+}
+
+void TestSftpSearch::globWildcardSearch()
+{
+    QTemporaryDir dir;
+    QVERIFY(dir.isValid());
+    const QString program = writeFakeSftp(dir.path());
+    QVERIFY(!program.isEmpty());
+
+    auto panel = createPanel(program);
+    QVERIFY(QTest::qWaitForWindowExposed(panel.get()));
+    QTRY_VERIFY(resultNames(*panel).contains(QStringLiteral("alpha.txt")));
+
+    submitAdvancedSearch(*panel, QStringLiteral("*.py"), true, true);
+    waitForSearchResult(*panel);
+
+    const QStringList expected = {QStringLiteral("script.py"), QStringLiteral("sub/tool.py")};
     QCOMPARE(resultNames(*panel), expected);
     panel->close();
 }
