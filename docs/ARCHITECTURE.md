@@ -12,6 +12,12 @@ zerminal 分为核心层与界面层：
     SSH 主机/跳板机配置生成内置 libssh2 连接计划，供内置终端与内置 SFTP 共用。
   - `SshCommandBuilder`：为 OpenSSH 生成命令、参数校验和临时 ssh config（跳板链）。ControlMaster socket 优先使用
     Qt 的运行目录，路径过长时回退到 `/tmp` 下的用户私有目录，以适配 macOS 较短的 Unix socket 路径限制。
+  - `SshConnectionTester`：为设置页的连接测试运行一次独立 SSH 连接。OpenSSH 主机生成带 `BatchMode=yes` 的
+    `ssh ... true` 命令，跳板链使用临时 config 并在跳板块中加入 `BatchMode yes`；能区分连接失败与需要
+    交互认证/主机密钥确认的情况。内置 SSH 主机通过 `BuiltinSshBackend` 建立连接。跳板机测试寻找引用该
+    跳板机的主机后端；被 OpenSSH 主机引用时用 OpenSSH，被仅内置主机引用时用内置 SSH。未引用时默认 OpenSSH，
+    只有显式配置密码认证时才使用内置 SSH。内置 SSH 跳板机测试会把 libssh2 目标主机的
+    `profile:<id>:*` 保险库键映射为 `jump:<id>:*`，并支持密码、口令和主机密钥提示。
   - `PtyProcess`：基于 `forkpty` 的本地进程。macOS 使用 `<util.h>`，其他 Unix 使用 `<pty.h>`；程序名在父进程中
     按 `PATH` 解析后通过 `execve()` 启动，不依赖 GNU `execvpe()`。通过 `tcgetpgrp()` 判断 PTY 是否有前台作业，
     供关闭会话前确认。
@@ -46,7 +52,8 @@ zerminal 分为核心层与界面层：
   - `ZDialog` 是所有现代对话框的基类：Linux 使用无边框自定义标题栏；macOS 使用原生标题栏并隐藏自定义标题栏。
     静态表单由 `.ui` 文件生成。
     `ZDialog::confirm/information/warning/about` 统一提供确认、提示和关于对话框，
-    替换系统 `QMessageBox`，确保标题栏关闭按钮和底部按钮样式与应用一致。
+    替换系统 `QMessageBox`，确保标题栏关闭按钮和底部按钮样式与应用一致；消息正文会显式按内容宽度计算
+    换行后的高度，避免长错误信息在底部被裁切。
   - `ShortcutModel` 定义可配置动作清单（id、名称、说明、平台默认值）与生效规则：用户在配置中保存的组合
     优先，缺失或无法解析时回退到默认值。`MainWindow` 依据清单重建 `QShortcut`，同时刷新标题栏、窗格
     按钮提示和 macOS 原生菜单；`TerminalView` 在终端获得焦点时直接匹配复制/粘贴组合，
@@ -170,6 +177,14 @@ OSC 7 与 OSC 1337;CurrentDir，`MainWindow` 把 `Pane::currentDirectory()` 传�
 - 以 `QSaveFile` 原子写入，配置目录与文件权限限制为所有者可读写。
 
 如果配置文件无法解析，`main()` 会先备份后以默认配置启动，并在界面中提示用户。
+
+## SSH 连接测试
+
+设置页的 SSH 主机与跳板机条目右侧有“测试”按钮；测试进行期间禁用所有测试按钮，完成后使用 `ZDialog`
+显示结果。SSH 主机按其配置的后端测试，并可验证完整的跳板链；跳板机按照引用它的主机后端选择测试后端，
+因此不会因为强制使用 libssh2 1.8（不支持现代服务器仅提供的 curve25519/ECDH 密钥交换）而误报连接失败。
+每条测试在 `SshConnectionTester` 中拥有独立超时，OpenSSH 启动的进程和内置 libssh2 会话在结果返回、
+取消或设置窗口关闭时都会停止并释放。
 
 ## 窗口与主题
 

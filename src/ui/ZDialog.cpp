@@ -84,10 +84,19 @@ public:
                   const QString &acceptText, QWidget *parent)
         : ZDialog(title, parent)
     {
-        setFixedWidth(440);
+        constexpr int kDialogWidth = 440;
+        constexpr int kBodyHorizontalMargins = 24 * 2;
+        constexpr int kFrameBorders = 1 * 2;
+        constexpr int kLabelWidth = kDialogWidth - kBodyHorizontalMargins - kFrameBorders;
+        setFixedWidth(kDialogWidth);
         auto *label = new QLabel(message, this);
         label->setTextFormat(Qt::PlainText);
         label->setWordWrap(true);
+        // QDialog does not always propagate QLabel's heightForWidth through
+        // the body layout, which clips the last wrapped line of long errors.
+        label->ensurePolished();
+        label->setFixedWidth(kLabelWidth);
+        label->setMinimumHeight(label->heightForWidth(kLabelWidth));
         bodyLayout()->addWidget(label);
 
         auto *accept = new QPushButton(acceptText, this);

@@ -1,5 +1,7 @@
 #include "core/Models.h"
+#include "core/CredentialVault.h"
 #include "ui/Editors.h"
+#include "ui/SettingsDialog.h"
 
 #include <QApplication>
 #include <QComboBox>
@@ -7,6 +9,7 @@
 #include <QLineEdit>
 #include <QPushButton>
 #include <QTimer>
+#include <QTemporaryDir>
 #include <QtTest>
 
 using namespace zerminal;
@@ -18,6 +21,7 @@ private slots:
     void groupComboShowsExistingGroups();
     void newGroupButtonAddsAndSelectsGroup();
     void newGroupValidatesNames();
+    void settingsRowsHaveConnectionTestButtons();
 };
 
 void TestProfileEditor::groupComboShowsExistingGroups()
@@ -121,6 +125,33 @@ void TestProfileEditor::newGroupValidatesNames()
     QVERIFY(duplicateError);
     QCOMPARE(combo->currentText(), QStringLiteral("未分组"));
     QCOMPARE(combo->count(), 2);
+}
+
+void TestProfileEditor::settingsRowsHaveConnectionTestButtons()
+{
+    QTemporaryDir dir;
+    QVERIFY(dir.isValid());
+    AppConfigData config;
+    SshProfile profile;
+    profile.id = QStringLiteral("host-1");
+    profile.name = QStringLiteral("主机");
+    profile.host = QStringLiteral("host.example");
+    config.profiles.append(profile);
+    JumpHost jump;
+    jump.id = QStringLiteral("jump-1");
+    jump.name = QStringLiteral("跳板机");
+    jump.host = QStringLiteral("jump.example");
+    config.jumpHosts.append(jump);
+
+    CredentialVault vault(CredentialVault::vaultFilePath(dir.path()));
+    SettingsDialog dialog(config, &vault, dir.path(), nullptr, QStringLiteral("hosts"));
+    const QList<QPushButton *> buttons =
+        dialog.findChildren<QPushButton *>(QStringLiteral("connectionTestButton"));
+    QCOMPARE(buttons.size(), 2);
+    for (QPushButton *button : buttons) {
+        QCOMPARE(button->accessibleName(), QStringLiteral("测试连接"));
+        QVERIFY(button->isEnabled());
+    }
 }
 
 QTEST_MAIN(TestProfileEditor)

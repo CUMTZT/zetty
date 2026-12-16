@@ -1,6 +1,7 @@
 #pragma once
 
 #include "core/Models.h"
+#include "core/SshPrompt.h"
 #include "ui/IconPainter.h"
 #include "ui/ZDialog.h"
 
@@ -17,6 +18,7 @@ namespace zerminal {
 
 class CredentialVault;
 class FontPreviewWidget;
+class SshConnectionTester;
 class ThemeCard;
 
 /// Full settings window with appearance, terminal, host, jump host, vault,
@@ -28,7 +30,8 @@ class SettingsDialog : public ZDialog {
 public:
     SettingsDialog(const AppConfigData &config, CredentialVault *vault,
                    const QString &configDir, QWidget *parent = nullptr,
-                   const QString &initialPage = QStringLiteral("appearance"));
+                   const QString &initialPage = QStringLiteral("appearance"),
+                   SshPromptHandler promptHandler = {});
 
     const AppConfigData &data() const { return data_; }
 
@@ -58,6 +61,7 @@ private:
     void addJumpHost();
     void editJumpHost(int index);
     void deleteJumpHost(int index);
+    void startConnectionTest(QPushButton *button, int index, bool jumpHost);
     void updateFontPreview();
     QString vaultEntryLabel(const QString &key) const;
     void save();
@@ -67,6 +71,8 @@ private:
     AppConfigData data_;
     CredentialVault *vault_ = nullptr;
     QString configDir_;
+    SshPromptHandler promptHandler_;
+    SshConnectionTester *connectionTester_ = nullptr;
     QStackedWidget *pages_ = nullptr;
     QVector<QString> pageIds_;
     QVector<QPushButton *> navButtons_;

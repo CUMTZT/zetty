@@ -59,6 +59,8 @@ set(ZERMINAL_CORE_SOURCES
     src/core/ShortcutModel.cpp
     src/core/SshCommandBuilder.h
     src/core/SshCommandBuilder.cpp
+    src/core/SshConnectionTester.h
+    src/core/SshConnectionTester.cpp
     src/core/SessionLauncher.h
     src/core/SessionLauncher.cpp
     src/core/PtyProcess.h

@@ -944,7 +944,10 @@ void MainWindow::showAbout()
 
 void MainWindow::showSettings(const QString &page)
 {
-    SettingsDialog dialog(data_, &vault_, configDir_, this, page);
+    SettingsDialog dialog(data_, &vault_, configDir_, this, page,
+                          [this](const SshPromptRequest &request) {
+                              return handleSshPrompt(request);
+                          });
     const int result = dialog.exec();
     if (result == QDialog::Accepted)
         applySettingsData(dialog.data());

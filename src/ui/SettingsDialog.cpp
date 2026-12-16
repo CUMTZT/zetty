@@ -11,6 +11,7 @@
 #include "core/ConfigStore.h"
 #include "core/CredentialVault.h"
 #include "core/ShortcutModel.h"
+#include "core/SshConnectionTester.h"
 #include "ui/Editors.h"
 #include "ui/IconButton.h"
 #include "ui/IconPainter.h"
@@ -272,16 +273,35 @@ private:
 };
 
 SettingsDialog::SettingsDialog(const AppConfigData &config, CredentialVault *vault,
-                               const QString &configDir, QWidget *parent, const QString &initialPage)
+                               const QString &configDir, QWidget *parent, const QString &initialPage,
+                               SshPromptHandler promptHandler)
     : ZDialog(QStringLiteral("设置"), parent)
     , data_(config)
     , vault_(vault)
     , configDir_(configDir)
+    , promptHandler_(std::move(promptHandler))
 {
     setMinimumSize(864, 540);
     resize(990, 680);
     bodyLayout()->setContentsMargins(0, 0, 0, 0);
     bodyLayout()->setSpacing(0);
+
+    connectionTester_ = new SshConnectionTester(this);
+    connect(connectionTester_, &SshConnectionTester::finished, this,
+            [this](bool success, bool needsInteraction, const QString &message) {
+                for (QPushButton *button :
+                     findChildren<QPushButton *>(QStringLiteral("connectionTestButton"))) {
+                    button->setEnabled(true);
+                    if (button->text() == QStringLiteral("测试中…"))
+                        button->setText(QStringLiteral("测试"));
+                }
+                if (success)
+                    ZDialog::information(this, QStringLiteral("连接成功"), message);
+                else if (needsInteraction)
+                    ZDialog::information(this, QStringLiteral("需要交互认证"), message);
+                else
+                    ZDialog::warning(this, QStringLiteral("连接失败"), message);
+            });
 
     auto *nav = new QWidget(this);
     nav->setObjectName(QStringLiteral("settingsNav"));
@@ -811,6 +831,17 @@ QWidget *SettingsDialog::makeHostRow(int index)
         QLabel *chip = chipLabel(QStringLiteral("跳板 ×%1").arg(profile.jumpHostIds.size()), row);
         layout->addWidget(chip, 0, Qt::AlignVCenter);
     }
+    auto *test = new QPushButton(QStringLiteral("测试"), row);
+    test->setObjectName(QStringLiteral("connectionTestButton"));
+    test->setProperty("role", "small");
+    test->setAutoDefault(false);
+    test->setMinimumWidth(58);
+    test->setToolTip(QStringLiteral("测试 SSH 连接（包含跳板链）"));
+    test->setAccessibleName(QStringLiteral("测试连接"));
+    test->setEnabled(!connectionTester_ || !connectionTester_->isRunning());
+    connect(test, &QPushButton::clicked, this,
+            [this, index, test]() { startConnectionTest(test, index, false); });
+    layout->addWidget(test, 0, Qt::AlignVCenter);
     auto *edit = new IconButton(IconType::Edit, IconButton::Variant::Normal, QSize(28, 28), row);
     edit->setToolTip(QStringLiteral("编辑 SSH 主机"));
     edit->setAccessibleName(QStringLiteral("编辑"));
@@ -863,6 +894,17 @@ QWidget *SettingsDialog::makeJumpRow(int index)
     if (usedBy > 0)
         layout->addWidget(chipLabel(QStringLiteral("用于 %1 台主机").arg(usedBy), row), 0,
                           Qt::AlignVCenter);
+    auto *test = new QPushButton(QStringLiteral("测试"), row);
+    test->setObjectName(QStringLiteral("connectionTestButton"));
+    test->setProperty("role", "small");
+    test->setAutoDefault(false);
+    test->setMinimumWidth(58);
+    test->setToolTip(QStringLiteral("测试跳板机连接"));
+    test->setAccessibleName(QStringLiteral("测试连接"));
+    test->setEnabled(!connectionTester_ || !connectionTester_->isRunning());
+    connect(test, &QPushButton::clicked, this,
+            [this, index, test]() { startConnectionTest(test, index, true); });
+    layout->addWidget(test, 0, Qt::AlignVCenter);
     auto *edit = new IconButton(IconType::Edit, IconButton::Variant::Normal, QSize(28, 28), row);
     edit->setToolTip(QStringLiteral("编辑跳板机"));
     edit->setAccessibleName(QStringLiteral("编辑"));
@@ -874,6 +916,29 @@ QWidget *SettingsDialog::makeJumpRow(int index)
     connect(remove, &QAbstractButton::clicked, this, [this, index]() { deleteJumpHost(index); });
     layout->addWidget(remove, 0, Qt::AlignVCenter);
     return row;
+}
+
+void SettingsDialog::startConnectionTest(QPushButton *button, int index, bool jumpHost)
+{
+    if (!connectionTester_ || connectionTester_->isRunning() || !button)
+        return;
+    if (jumpHost) {
+        if (index < 0 || index >= data_.jumpHosts.size())
+            return;
+    } else if (index < 0 || index >= data_.profiles.size()) {
+        return;
+    }
+
+    for (QPushButton *candidate :
+         findChildren<QPushButton *>(QStringLiteral("connectionTestButton"))) {
+        candidate->setEnabled(false);
+    }
+    button->setText(QStringLiteral("测试中…"));
+
+    if (jumpHost)
+        connectionTester_->testJumpHost(data_.jumpHosts.at(index), data_, promptHandler_);
+    else
+        connectionTester_->testProfile(data_.profiles.at(index), data_, promptHandler_);
 }
 
 void SettingsDialog::rebuildHosts()

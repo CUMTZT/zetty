@@ -3,6 +3,8 @@
 #include <QMetaType>
 #include <QString>
 
+#include <functional>
+
 namespace zerminal {
 
 /// A request from the built-in SSH worker. The UI can use the encrypted vault
@@ -38,8 +40,9 @@ struct SshPromptResponse {
     QString secret;
 };
 
+using SshPromptHandler = std::function<SshPromptResponse(const SshPromptRequest &)>;
+
 } // namespace zerminal
 
 Q_DECLARE_METATYPE(zerminal::SshPromptRequest)
 Q_DECLARE_METATYPE(zerminal::SshPromptResponse)
-
