@@ -121,6 +121,9 @@ private:
     void scrollToBottom();
     void setScrollOffset(int offset);
     int maxScrollOffset() const;
+    int globalRowForViewportRow(int row) const;
+    int viewportRowForGlobalRow(int row) const;
+    const Row *lineForGlobalRow(int row) const;
     const Row *lineForViewportRow(int row) const;
 
     void clearSelection();
@@ -133,7 +136,7 @@ private:
     QColor effectiveBackground(const Cell &cell) const;
     void visibleColors(const Cell &cell, QColor *fg, QColor *bg) const;
     QColor indexedColor(int index) const;
-    bool selectionContains(int row, int col) const;
+    bool selectionContains(int globalRow, int col) const;
 
     void writeRaw(const QByteArray &data);
     void sendText(const QString &text);
@@ -184,6 +187,9 @@ private:
 
     bool selecting_ = false;
     bool hasSelection_ = false;
+    // Selection coordinates are stored in the full buffer (scrollback plus
+    // screen) row space, so scrolling the viewport does not change what is
+    // selected. Paint and hit-testing translate them to viewport rows.
     QPoint selectionAnchor_;
     QPoint selectionHead_;
     int mouseReportButton_ = -1;

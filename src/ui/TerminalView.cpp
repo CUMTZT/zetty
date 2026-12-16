@@ -432,7 +432,6 @@ void TerminalView::onScrollBarValueChanged(int value)
     if (offset == scrollOffset_)
         return;
     scrollOffset_ = offset;
-    clearSelection();
     resetCursorBlink();
     update();
 }
@@ -448,7 +447,6 @@ void TerminalView::setScrollOffset(int offset)
     if (offset == scrollOffset_)
         return;
     scrollOffset_ = offset;
-    clearSelection();
     resetCursorBlink();
     updateScrollBar();
     update();
@@ -553,17 +551,37 @@ const Row *TerminalView::lineForViewportRow(int row) const
 {
     if (row < 0 || row >= rows_)
         return nullptr;
+    return lineForGlobalRow(globalRowForViewportRow(row));
+}
+
+int TerminalView::globalRowForViewportRow(int row) const
+{
     if (emulator_->isAlternateScreen())
-        return &emulator_->screenRow(row);
+        return row;
     const int history = emulator_->historySize();
     const int offset = qBound(0, scrollOffset_, history);
-    const int topGlobal = history - offset;
-    const int global = topGlobal + row;
-    if (global < 0)
+    return history - offset + row;
+}
+
+int TerminalView::viewportRowForGlobalRow(int row) const
+{
+    if (emulator_->isAlternateScreen())
+        return row;
+    const int history = emulator_->historySize();
+    const int offset = qBound(0, scrollOffset_, history);
+    return row - (history - offset);
+}
+
+const Row *TerminalView::lineForGlobalRow(int row) const
+{
+    if (emulator_->isAlternateScreen())
+        return row >= 0 && row < rows_ ? &emulator_->screenRow(row) : nullptr;
+    const int history = emulator_->historySize();
+    if (row < 0)
         return nullptr;
-    if (global < history)
-        return &emulator_->historyRow(global);
-    const int screenRow = global - history;
+    if (row < history)
+        return &emulator_->historyRow(row);
+    const int screenRow = row - history;
     if (screenRow >= 0 && screenRow < rows_)
         return &emulator_->screenRow(screenRow);
     return nullptr;
@@ -637,18 +655,18 @@ void TerminalView::visibleColors(const Cell &cell, QColor *fg, QColor *bg) const
         *bg = background;
 }
 
-bool TerminalView::selectionContains(int row, int col) const
+bool TerminalView::selectionContains(int globalRow, int col) const
 {
     if (!hasSelection_)
         return false;
     const auto range = normalizedSelection(selectionAnchor_, selectionHead_);
     const QPoint &start = range.first;
     const QPoint &end = range.second;
-    if (row < start.y() || row > end.y())
+    if (globalRow < start.y() || globalRow > end.y())
         return false;
-    if (row == start.y() && col < start.x())
+    if (globalRow == start.y() && col < start.x())
         return false;
-    if (row == end.y() && col > end.x())
+    if (globalRow == end.y() && col > end.x())
         return false;
     return true;
 }
@@ -677,7 +695,7 @@ void TerminalView::updateSelectionTo(const QPoint &cell)
 {
     if (!selecting_)
         return;
-    selectionHead_ = cell;
+    selectionHead_ = QPoint(cell.x(), globalRowForViewportRow(cell.y()));
     hasSelection_ = (selectionHead_ != selectionAnchor_);
     update();
 }
@@ -696,8 +714,9 @@ void TerminalView::selectWordAt(const QPoint &cell)
         while (right + 1 < cols_ && cellWordClass(line->cells.at(right + 1)) == 2)
             ++right;
     }
-    selectionAnchor_ = QPoint(left, cell.y());
-    selectionHead_ = QPoint(right, cell.y());
+    const int selectionRow = globalRowForViewportRow(cell.y());
+    selectionAnchor_ = QPoint(left, selectionRow);
+    selectionHead_ = QPoint(right, selectionRow);
     hasSelection_ = true;
     selecting_ = false;
     update();
@@ -712,7 +731,7 @@ QString TerminalView::selectionText() const
     const QPoint end = range.second;
     QString result;
     for (int row = start.y(); row <= end.y(); ++row) {
-        const Row *line = lineForViewportRow(row);
+        const Row *line = lineForGlobalRow(row);
         if (!line || line->cells.isEmpty())
             continue;
         const int from = row == start.y() ? qBound(0, start.x(), cols_ - 1) : 0;
@@ -755,8 +774,8 @@ void TerminalView::selectAll()
 {
     if (cols_ < 1 || rows_ < 1)
         return;
-    selectionAnchor_ = QPoint(0, 0);
-    selectionHead_ = QPoint(cols_ - 1, rows_ - 1);
+    selectionAnchor_ = QPoint(0, globalRowForViewportRow(0));
+    selectionHead_ = QPoint(cols_ - 1, globalRowForViewportRow(rows_ - 1));
     hasSelection_ = true;
     selecting_ = false;
     update();
@@ -1131,9 +1150,10 @@ void TerminalView::mousePressEvent(QMouseEvent *event)
     }
 
     const QPoint cell = cellAt(pos);
+    const int selectionRow = globalRowForViewportRow(cell.y());
     const bool shift = event->modifiers().testFlag(Qt::ShiftModifier);
     if (terminalSettings_.copyOnSelect && hasSelection_ && !shift
-        && selectionContains(cell.y(), cell.x())) {
+        && selectionContains(selectionRow, cell.x())) {
         copySelection();
         clearSelection();
         update();
@@ -1141,12 +1161,12 @@ void TerminalView::mousePressEvent(QMouseEvent *event)
         return;
     }
     if (shift && hasSelection_) {
-        selectionHead_ = cell;
+        selectionHead_ = QPoint(cell.x(), selectionRow);
         selecting_ = true;
         update();
     } else {
-        selectionAnchor_ = cell;
-        selectionHead_ = cell;
+        selectionAnchor_ = QPoint(cell.x(), selectionRow);
+        selectionHead_ = selectionAnchor_;
         hasSelection_ = false;
         selecting_ = true;
         update();
@@ -1468,6 +1488,8 @@ void TerminalView::paintEvent(QPaintEvent *)
     const auto range = normalizedSelection(selectionAnchor_, selectionHead_);
     const QPoint selStart = range.first;
     const QPoint selEnd = range.second;
+    const int selStartViewport = viewportRowForGlobalRow(selStart.y());
+    const int selEndViewport = viewportRowForGlobalRow(selEnd.y());
     const QColor selectionColor = [&]() {
         QColor c = t.selection;
         c.setAlpha(t.light ? 70 : 88);
@@ -1500,9 +1522,11 @@ void TerminalView::paintEvent(QPaintEvent *)
         }
 
         // 2. Selection overlay.
-        if (hasSelection_ && row >= selStart.y() && row <= selEnd.y()) {
-            const int from = row == selStart.y() ? selStart.x() : 0;
-            const int to = row == selEnd.y() ? selEnd.x() : cols_ - 1;
+        if (hasSelection_ && row >= selStartViewport && row <= selEndViewport) {
+            const int from =
+                row == selStartViewport ? qBound(0, selStart.x(), cols_ - 1) : 0;
+            const int to =
+                row == selEndViewport ? qBound(0, selEnd.x(), cols_ - 1) : cols_ - 1;
             if (to >= from) {
                 painter.fillRect(QRectF(kPadLeft + from * cellWidth_, top,
                                         (to - from + 1) * cellWidth_, cellHeight_),
