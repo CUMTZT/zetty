@@ -16,4 +16,5 @@
 *.user
 *.swp
 *~
-
+.codex/
+.aws/
