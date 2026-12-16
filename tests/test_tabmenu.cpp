@@ -20,6 +20,7 @@ class TestTabMenu : public QObject {
 private slots:
     void contextMenuRequestsTab();
     void menuClosesTabRanges();
+    void tabWidthsAreUniform();
 };
 
 static IconButton *tabAddButton(MainWindow &window)
@@ -128,6 +129,26 @@ void TestTabMenu::menuClosesTabRanges()
     QVERIFY(triggerTabMenuAction(bar, 2, QStringLiteral("关闭其他标签页")));
     QTRY_COMPARE(bar->count(), 1);
     window.close();
+}
+
+void TestTabMenu::tabWidthsAreUniform()
+{
+    ZTabBar bar;
+    bar.resize(800, 46);
+    TabInfo shortTab;
+    shortTab.title = QStringLiteral("a");
+    TabInfo longTab;
+    longTab.title = QString(32, QLatin1Char('W'));
+    QVector<TabInfo> tabs = {shortTab, longTab};
+    bar.setTabs(tabs, 0);
+    bar.show();
+    QVERIFY(QTest::qWaitForWindowExposed(&bar));
+
+    QSignalSpy spy(&bar, &ZTabBar::tabSelected);
+    const QPoint pos(150, 23);
+    QTest::mouseClick(&bar, Qt::LeftButton, Qt::NoModifier, pos);
+    QCOMPARE(spy.count(), 1);
+    QCOMPARE(spy.takeFirst().at(0).toInt(), 0);
 }
 
 QTEST_MAIN(TestTabMenu)

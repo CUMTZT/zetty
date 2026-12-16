@@ -43,13 +43,32 @@ private:
         bool directory;
     };
 
+    struct SearchHit {
+        SftpEntry entry;
+        QString relativePath;
+        QString remotePath;
+    };
+
     void buildUi(const QString &host);
     void applyTheme();
     void startConnection();
     void navigate(const QString &path);
     void populate(const QString &path, const QVector<SftpEntry> &entries);
+    QTreeWidgetItem *addEntryItem(const QString &displayName, const SftpEntry &entry,
+                                  const QString &remotePath);
     void updateBreadcrumb();
     void applyFilter();
+    void openAdvancedSearch();
+    void startSearch(const QString &pattern, bool useRegex, bool recursive);
+    void requestNextSearchDirectory();
+    void handleSearchDirectoryListed(const QString &path, const QVector<SftpEntry> &entries,
+                                     const QString &error);
+    void finishSearch();
+    void resetSearchState();
+    void leaveSearchResults();
+    void cancelSearch();
+    void stopOrLeaveSearch();
+    void updateSearchSummary();
     void setBusy(bool busy);
     void setStatus(const QString &text, bool error = false);
     void showError(const QString &title, const QString &message);
@@ -65,11 +84,15 @@ private:
     QWidget *crumbBar_ = nullptr;
     QHBoxLayout *crumbLayout_ = nullptr;
     QLineEdit *filterEdit_ = nullptr;
+    QWidget *searchSummaryBar_ = nullptr;
+    QLabel *searchSummaryLabel_ = nullptr;
+    QPushButton *searchReturnButton_ = nullptr;
     QTreeWidget *tree_ = nullptr;
     QLabel *statusLabel_ = nullptr;
     QProgressBar *progressBar_ = nullptr;
     IconButton *refreshButton_ = nullptr;
     IconButton *filterButton_ = nullptr;
+    IconButton *searchButton_ = nullptr;
     IconButton *newDirButton_ = nullptr;
     IconButton *uploadButton_ = nullptr;
     IconButton *downloadButton_ = nullptr;
@@ -87,6 +110,19 @@ private:
     QString transferError_;
     bool transfersAreUploads_ = false;
     QString filterText_;
+
+    bool searchActive_ = false;
+    bool searchRunning_ = false;
+    bool searchCancelRequested_ = false;
+    bool searchUseRegex_ = false;
+    bool searchRecursive_ = false;
+    QString searchPattern_;
+    QString searchRoot_;
+    QString searchPendingPath_;
+    QStringList searchQueue_;
+    int searchQueueIndex_ = 0;
+    QVector<SearchHit> searchHits_;
+    int searchFailedDirs_ = 0;
 };
 
 } // namespace zerminal

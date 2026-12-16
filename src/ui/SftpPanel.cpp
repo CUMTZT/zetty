@@ -6,6 +6,7 @@
 #include "ui/Theme.h"
 #include "ui/ZDialog.h"
 
+#include <QCheckBox>
 #include <QComboBox>
 #include <QDateTime>
 #include <QDir>
@@ -22,6 +23,7 @@
 #include <QPointer>
 #include <QProgressBar>
 #include <QPushButton>
+#include <QRegularExpression>
 #include <QResizeEvent>
 #include <QTimer>
 #include <QTreeWidget>
@@ -43,6 +45,7 @@ enum Role {
     EntrySizeRole,
     EntryMtimeRole,
     EntryModeRole,
+    RemotePathRole,
 };
 
 QString joinRemotePath(const QString &directory, const QString &name)
@@ -81,6 +84,17 @@ QString normalizedRemotePath(const QString &path)
     if (!p.startsWith(QLatin1Char('/')))
         p.prepend(QLatin1Char('/'));
     return p;
+}
+
+QString relativeRemotePath(const QString &root, const QString &path)
+{
+    if (path == root)
+        return QString();
+    if (root == QLatin1String("/"))
+        return path.startsWith(QLatin1Char('/')) ? path.mid(1) : path;
+    if (path.startsWith(root + QLatin1Char('/')))
+        return path.mid(root.size() + 1);
+    return QFileInfo(path).fileName();
 }
 
 QString resolveSftpStartPath(const QString &reported, const QString &home)
@@ -178,6 +192,10 @@ SftpPanel::SftpPanel(const SftpLaunchSpec &spec, SftpPromptHandler promptHandler
     });
     connect(client_, &SftpClient::directoryListed, this,
             [this](const QString &path, const QVector<SftpEntry> &entries, const QString &error) {
+                if (!searchPendingPath_.isEmpty() && path == searchPendingPath_) {
+                    handleSearchDirectoryListed(path, entries, error);
+                    return;
+                }
                 if (!ready_ || closedByUser_ || requestedPath_.isEmpty() || path != requestedPath_)
                     return;
                 requestedPath_.clear();
@@ -262,6 +280,8 @@ SftpPanel::SftpPanel(const SftpLaunchSpec &spec, SftpPromptHandler promptHandler
     connect(client_, &SftpClient::connectionClosed, this, [this](const QString &message) {
         if (closedByUser_)
             return;
+        if (searchActive_)
+            resetSearchState();
         if (!ready_) {
             setBusy(true);
             setStatus(QStringLiteral("连接失败"), true);
@@ -326,6 +346,12 @@ void SftpPanel::buildUi(const QString &host)
     filterButton_->setCheckable(true);
     headerLayout->addWidget(filterButton_);
 
+    searchButton_ = new IconButton(IconType::Search, IconButton::Variant::Normal,
+                                   buttonSize, header_);
+    searchButton_->setToolTip(QStringLiteral("高级搜索（支持正则和子目录）"));
+    searchButton_->setAccessibleName(QStringLiteral("高级搜索"));
+    headerLayout->addWidget(searchButton_);
+
     newDirButton_ = new IconButton(IconType::Plus, IconButton::Variant::Normal,
                                    buttonSize, header_);
     newDirButton_->setToolTip(QStringLiteral("新建目录"));
@@ -364,6 +390,23 @@ void SftpPanel::buildUi(const QString &host)
     filterEdit_->setPlaceholderText(QStringLiteral("按文件名筛选"));
     filterEdit_->hide();
     root->addWidget(filterEdit_);
+
+    searchSummaryBar_ = new QWidget(this);
+    searchSummaryBar_->setObjectName(QStringLiteral("sftpSearchSummary"));
+    auto *summaryLayout = new QHBoxLayout(searchSummaryBar_);
+    summaryLayout->setContentsMargins(14, 8, 12, 0);
+    summaryLayout->setSpacing(8);
+    searchSummaryLabel_ = new QLabel(searchSummaryBar_);
+    searchSummaryLabel_->setTextFormat(Qt::PlainText);
+    searchSummaryLabel_->setProperty("role", "hint");
+    searchSummaryLabel_->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Preferred);
+    summaryLayout->addWidget(searchSummaryLabel_, 1);
+    searchReturnButton_ = new QPushButton(QStringLiteral("返回目录"), searchSummaryBar_);
+    searchReturnButton_->setProperty("role", "small");
+    searchReturnButton_->setAutoDefault(false);
+    summaryLayout->addWidget(searchReturnButton_);
+    searchSummaryBar_->hide();
+    root->addWidget(searchSummaryBar_);
 
     tree_ = new QTreeWidget(this);
     tree_->setObjectName(QStringLiteral("sftpList"));
@@ -421,6 +464,8 @@ void SftpPanel::buildUi(const QString &host)
         filterText_ = text.trimmed();
         applyFilter();
     });
+    connect(searchButton_, &QAbstractButton::clicked, this, [this]() { openAdvancedSearch(); });
+    connect(searchReturnButton_, &QPushButton::clicked, this, [this]() { stopOrLeaveSearch(); });
     connect(newDirButton_, &QAbstractButton::clicked, this, [this]() { createDirectory(); });
     connect(uploadButton_, &QAbstractButton::clicked, this, [this]() { uploadFiles(); });
     connect(downloadButton_, &QAbstractButton::clicked, this, [this]() {
@@ -444,7 +489,7 @@ void SftpPanel::buildUi(const QString &host)
                     return;
                 }
                 if (item->data(0, IsDirectoryRole).toBool()) {
-                    navigate(joinRemotePath(currentPath_, item->text(0)));
+                    navigate(entrySelection(*item).remotePath);
                     return;
                 }
                 downloadItems({entrySelection(*item)});
@@ -523,6 +568,8 @@ void SftpPanel::navigate(const QString &path)
 {
     if (!canOperate())
         return;
+    if (searchActive_)
+        resetSearchState();
     requestedPath_ = normalizedRemotePath(path);
     setBusy(true);
     setStatus(QStringLiteral("读取目录…"));
@@ -547,31 +594,39 @@ void SftpPanel::populate(const QString &path, const QVector<SftpEntry> &entries)
         return a.name.compare(b.name, Qt::CaseInsensitive) < 0;
     });
     for (const SftpEntry &entry : sorted) {
-        auto *item = new QTreeWidgetItem(tree_);
-        item->setText(0, entry.name);
-        item->setIcon(0, iconForEntry(entry.isDirectory, entry.isSymlink));
-        item->setText(1, entry.isDirectory ? QString() : formatSize(entry.size));
-        item->setText(2, formatDate(entry.mtime));
-        item->setText(3, modeString(entry.permissions));
-        item->setTextAlignment(1, Qt::AlignRight | Qt::AlignVCenter);
-        item->setTextAlignment(2, Qt::AlignRight | Qt::AlignVCenter);
-        item->setTextAlignment(3, Qt::AlignRight | Qt::AlignVCenter);
-        QFont metaFont = uiFont(12);
-        metaFont.setFamily(QStringLiteral("JetBrains Mono"));
-        for (int column = 1; column <= 3; ++column) {
-            item->setFont(column, metaFont);
-            item->setForeground(column, QBrush(theme().textMuted));
-        }
-        item->setData(0, IsDirectoryRole, entry.isDirectory);
-        item->setData(0, IsSymlinkRole, entry.isSymlink);
-        item->setData(0, EntrySizeRole, entry.size);
-        item->setData(0, EntryMtimeRole, entry.mtime);
-        item->setData(0, EntryModeRole, entry.permissions);
-        item->setToolTip(0, entry.name);
+        addEntryItem(entry.name, entry, joinRemotePath(path, entry.name));
     }
     applyFilter();
     if (filterText_.isEmpty())
         tree_->scrollToTop();
+}
+
+QTreeWidgetItem *SftpPanel::addEntryItem(const QString &displayName, const SftpEntry &entry,
+                                         const QString &remotePath)
+{
+    auto *item = new QTreeWidgetItem(tree_);
+    item->setText(0, displayName);
+    item->setIcon(0, iconForEntry(entry.isDirectory, entry.isSymlink));
+    item->setText(1, entry.isDirectory ? QString() : formatSize(entry.size));
+    item->setText(2, formatDate(entry.mtime));
+    item->setText(3, modeString(entry.permissions));
+    item->setTextAlignment(1, Qt::AlignRight | Qt::AlignVCenter);
+    item->setTextAlignment(2, Qt::AlignRight | Qt::AlignVCenter);
+    item->setTextAlignment(3, Qt::AlignRight | Qt::AlignVCenter);
+    QFont metaFont = uiFont(12);
+    metaFont.setFamily(QStringLiteral("JetBrains Mono"));
+    for (int column = 1; column <= 3; ++column) {
+        item->setFont(column, metaFont);
+        item->setForeground(column, QBrush(theme().textMuted));
+    }
+    item->setData(0, IsDirectoryRole, entry.isDirectory);
+    item->setData(0, IsSymlinkRole, entry.isSymlink);
+    item->setData(0, EntrySizeRole, entry.size);
+    item->setData(0, EntryMtimeRole, entry.mtime);
+    item->setData(0, EntryModeRole, entry.permissions);
+    item->setData(0, RemotePathRole, remotePath);
+    item->setToolTip(0, remotePath);
+    return item;
 }
 
 void SftpPanel::applyFilter()
@@ -586,6 +641,326 @@ void SftpPanel::applyFilter()
         item->setHidden(!needle.isEmpty()
                         && !item->text(0).contains(needle, Qt::CaseInsensitive));
     }
+}
+
+void SftpPanel::openAdvancedSearch()
+{
+    if (!canOperate() || searchActive_)
+        return;
+
+    ZDialog dialog(QStringLiteral("高级搜索"), this);
+    dialog.setFixedWidth(460);
+
+    auto *scope = new QLabel(QStringLiteral("搜索位置：%1").arg(currentPath_), &dialog);
+    scope->setTextFormat(Qt::PlainText);
+    scope->setProperty("role", "hint");
+    scope->setWordWrap(true);
+    scope->setTextInteractionFlags(Qt::TextSelectableByMouse);
+
+    auto *edit = new QLineEdit(&dialog);
+    edit->setPlaceholderText(QStringLiteral("文件名或正则表达式"));
+    edit->setClearButtonEnabled(true);
+    edit->setText(filterText_);
+    edit->selectAll();
+
+    auto *regexBox = new QCheckBox(QStringLiteral("使用正则表达式"), &dialog);
+    auto *recursiveBox = new QCheckBox(QStringLiteral("递归搜索子文件夹"), &dialog);
+    recursiveBox->setChecked(true);
+    auto *options = new QHBoxLayout;
+    options->setContentsMargins(0, 0, 0, 0);
+    options->setSpacing(18);
+    options->addWidget(regexBox);
+    options->addWidget(recursiveBox);
+    options->addStretch(1);
+
+    auto *hint = new QLabel(
+        QStringLiteral("不区分大小写；普通模式按文件名包含匹配，正则模式按表达式匹配。"),
+        &dialog);
+    hint->setProperty("role", "hint");
+    hint->setWordWrap(true);
+
+    auto *error = new QLabel(&dialog);
+    error->setWordWrap(true);
+    error->setStyleSheet(QStringLiteral("color: %1;").arg(theme().danger.name()));
+    error->hide();
+
+    dialog.bodyLayout()->addWidget(scope);
+    dialog.bodyLayout()->addWidget(edit);
+    dialog.bodyLayout()->addLayout(options);
+    dialog.bodyLayout()->addWidget(hint);
+    dialog.bodyLayout()->addWidget(error);
+
+    auto *cancel = new QPushButton(QStringLiteral("取消"), &dialog);
+    cancel->setProperty("role", "small");
+    cancel->setAutoDefault(false);
+    auto *search = new QPushButton(QStringLiteral("搜索"), &dialog);
+    search->setProperty("role", "primarySmall");
+    search->setDefault(true);
+    dialog.footerLayout()->addStretch(1);
+    dialog.footerLayout()->addWidget(cancel);
+    dialog.footerLayout()->addWidget(search);
+    connect(cancel, &QPushButton::clicked, &dialog, &QDialog::reject);
+
+    QString pattern;
+    bool useRegex = false;
+    bool recursive = true;
+    connect(search, &QPushButton::clicked, &dialog, [&]() {
+        pattern = edit->text().trimmed();
+        if (pattern.isEmpty()) {
+            error->setText(QStringLiteral("请输入要搜索的文件名或正则表达式。"));
+            error->show();
+            edit->setFocus();
+            return;
+        }
+        if (regexBox->isChecked()) {
+            const QRegularExpression expression(pattern, QRegularExpression::CaseInsensitiveOption);
+            if (!expression.isValid()) {
+                error->setText(QStringLiteral("正则表达式无效：%1").arg(expression.errorString()));
+                error->show();
+                edit->setFocus();
+                return;
+            }
+        }
+        useRegex = regexBox->isChecked();
+        recursive = recursiveBox->isChecked();
+        dialog.accept();
+    });
+    connect(edit, &QLineEdit::returnPressed, search, &QPushButton::click);
+    connect(edit, &QLineEdit::textChanged, &dialog, [error]() { error->hide(); });
+    connect(regexBox, &QCheckBox::toggled, &dialog, [error]() { error->hide(); });
+    connect(recursiveBox, &QCheckBox::toggled, &dialog, [error]() { error->hide(); });
+
+    edit->setFocus();
+    if (dialog.exec() != QDialog::Accepted || pattern.isEmpty())
+        return;
+    if (!canOperate() || searchActive_)
+        return;
+    startSearch(pattern, useRegex, recursive);
+}
+
+void SftpPanel::startSearch(const QString &pattern, bool useRegex, bool recursive)
+{
+    if (!canOperate() || pattern.trimmed().isEmpty())
+        return;
+    if (filterButton_ && filterButton_->isChecked())
+        filterButton_->setChecked(false);
+
+    searchActive_ = true;
+    searchRunning_ = true;
+    searchCancelRequested_ = false;
+    searchUseRegex_ = useRegex;
+    searchRecursive_ = recursive;
+    searchPattern_ = pattern.trimmed();
+    searchRoot_ = currentPath_;
+    searchQueue_.clear();
+    searchQueue_.append(searchRoot_);
+    searchQueueIndex_ = 0;
+    searchPendingPath_.clear();
+    searchHits_.clear();
+    searchFailedDirs_ = 0;
+    requestedPath_.clear();
+
+    searchSummaryBar_->show();
+    searchReturnButton_->setText(QStringLiteral("停止搜索"));
+    searchReturnButton_->setEnabled(true);
+    updateSearchSummary();
+    setBusy(true);
+    setStatus(QStringLiteral("正在搜索…"));
+    requestNextSearchDirectory();
+}
+
+void SftpPanel::requestNextSearchDirectory()
+{
+    if (!searchRunning_)
+        return;
+    if (searchCancelRequested_) {
+        resetSearchState();
+        setBusy(false);
+        setStatus(QStringLiteral("已停止搜索"));
+        return;
+    }
+    while (searchQueueIndex_ < searchQueue_.size()) {
+        const QString path = searchQueue_.at(searchQueueIndex_++);
+        if (path.isEmpty())
+            continue;
+        searchPendingPath_ = path;
+        client_->listDirectory(path);
+        return;
+    }
+    finishSearch();
+}
+
+void SftpPanel::handleSearchDirectoryListed(const QString &path,
+                                            const QVector<SftpEntry> &entries,
+                                            const QString &error)
+{
+    if (!searchActive_ || !searchRunning_)
+        return;
+    searchPendingPath_.clear();
+    if (searchCancelRequested_) {
+        resetSearchState();
+        setBusy(false);
+        setStatus(QStringLiteral("已停止搜索"));
+        return;
+    }
+    if (!error.isEmpty()) {
+        if (path == searchRoot_) {
+            const QString rootError = error;
+            resetSearchState();
+            setBusy(false);
+            setStatus(QStringLiteral("搜索失败"), true);
+            showError(QStringLiteral("搜索失败"), rootError);
+            return;
+        }
+        ++searchFailedDirs_;
+    } else {
+        const QString parentRelative = relativeRemotePath(searchRoot_, path);
+        const QString relativePrefix =
+            parentRelative.isEmpty() ? QString() : parentRelative + QLatin1Char('/');
+        QRegularExpression expression;
+        if (searchUseRegex_) {
+            expression = QRegularExpression(searchPattern_,
+                                            QRegularExpression::CaseInsensitiveOption);
+        }
+        for (const SftpEntry &entry : entries) {
+            if (entry.name == QLatin1String(".") || entry.name == QLatin1String(".."))
+                continue;
+            const QString remotePath = joinRemotePath(path, entry.name);
+            const bool matched = searchUseRegex_
+                ? expression.match(entry.name).hasMatch()
+                : entry.name.contains(searchPattern_, Qt::CaseInsensitive);
+            if (matched) {
+                SearchHit hit;
+                hit.entry = entry;
+                hit.relativePath = relativePrefix + entry.name;
+                hit.remotePath = remotePath;
+                searchHits_.append(hit);
+            }
+            if (searchRecursive_ && entry.isDirectory && !entry.isSymlink)
+                searchQueue_.append(remotePath);
+        }
+    }
+    updateSearchSummary();
+    setStatus(QStringLiteral("正在搜索… 已找到 %1 项").arg(searchHits_.size()));
+    requestNextSearchDirectory();
+}
+
+void SftpPanel::finishSearch()
+{
+    searchRunning_ = false;
+    searchPendingPath_.clear();
+    searchCancelRequested_ = false;
+    searchQueue_.clear();
+    searchQueueIndex_ = 0;
+
+    std::sort(searchHits_.begin(), searchHits_.end(),
+              [](const SearchHit &a, const SearchHit &b) {
+                  const int nameOrder = a.relativePath.compare(b.relativePath, Qt::CaseInsensitive);
+                  if (nameOrder != 0)
+                      return nameOrder < 0;
+                  return a.remotePath.compare(b.remotePath, Qt::CaseInsensitive) < 0;
+              });
+
+    tree_->clear();
+    for (const SearchHit &hit : searchHits_)
+        addEntryItem(hit.relativePath, hit.entry, hit.remotePath);
+    tree_->scrollToTop();
+
+    searchReturnButton_->setText(QStringLiteral("返回目录"));
+    searchReturnButton_->setEnabled(true);
+    updateSearchSummary();
+    if (searchFailedDirs_ > 0) {
+        setStatus(QStringLiteral("搜索完成 · %1 项，%2 个目录无法访问")
+                      .arg(searchHits_.size())
+                      .arg(searchFailedDirs_));
+    } else {
+        setStatus(QStringLiteral("搜索完成 · %1 项").arg(searchHits_.size()));
+    }
+    setBusy(false);
+}
+
+void SftpPanel::resetSearchState()
+{
+    searchActive_ = false;
+    searchRunning_ = false;
+    searchCancelRequested_ = false;
+    searchUseRegex_ = false;
+    searchRecursive_ = false;
+    searchPattern_.clear();
+    searchRoot_.clear();
+    searchPendingPath_.clear();
+    searchQueue_.clear();
+    searchQueueIndex_ = 0;
+    searchHits_.clear();
+    searchFailedDirs_ = 0;
+    if (searchSummaryBar_)
+        searchSummaryBar_->hide();
+    if (searchReturnButton_) {
+        searchReturnButton_->setText(QStringLiteral("返回目录"));
+        searchReturnButton_->setEnabled(true);
+    }
+}
+
+void SftpPanel::leaveSearchResults()
+{
+    if (!searchActive_ || searchRunning_)
+        return;
+    const QString root = searchRoot_.isEmpty() ? currentPath_ : searchRoot_;
+    resetSearchState();
+    navigate(root);
+}
+
+void SftpPanel::cancelSearch()
+{
+    if (!searchRunning_) {
+        leaveSearchResults();
+        return;
+    }
+    if (searchCancelRequested_)
+        return;
+    searchCancelRequested_ = true;
+    if (searchReturnButton_) {
+        searchReturnButton_->setText(QStringLiteral("正在停止…"));
+        searchReturnButton_->setEnabled(false);
+    }
+    updateSearchSummary();
+    if (searchPendingPath_.isEmpty()) {
+        resetSearchState();
+        setBusy(false);
+        setStatus(QStringLiteral("已停止搜索"));
+    }
+}
+
+void SftpPanel::stopOrLeaveSearch()
+{
+    if (searchRunning_)
+        cancelSearch();
+    else if (searchActive_)
+        leaveSearchResults();
+}
+
+void SftpPanel::updateSearchSummary()
+{
+    if (!searchSummaryLabel_)
+        return;
+    QString text;
+    if (searchCancelRequested_) {
+        text = QStringLiteral("正在停止搜索 “%1”…").arg(searchPattern_);
+    } else if (searchRunning_) {
+        text = QStringLiteral("正在搜索 “%1”… 已找到 %2 项")
+                   .arg(searchPattern_, QString::number(searchHits_.size()));
+    } else {
+        text = QStringLiteral("搜索 “%1” · %2 项")
+                   .arg(searchPattern_, QString::number(searchHits_.size()));
+        if (searchUseRegex_)
+            text += QStringLiteral(" · 正则");
+        if (searchRecursive_)
+            text += QStringLiteral(" · 递归");
+        if (searchFailedDirs_ > 0)
+            text += QStringLiteral(" · %1 个目录无法访问").arg(searchFailedDirs_);
+    }
+    searchSummaryLabel_->setText(text);
+    searchSummaryLabel_->setToolTip(text);
 }
 
 void SftpPanel::updateBreadcrumb()
@@ -658,7 +1033,9 @@ void SftpPanel::setBusy(bool busy)
     if (downloadButton_)
         downloadButton_->setEnabled(!busy && ready_);
     if (filterButton_)
-        filterButton_->setEnabled(true);
+        filterButton_->setEnabled(!searchActive_);
+    if (searchButton_)
+        searchButton_->setEnabled(!searchActive_ && !busy && ready_);
     if (tree_)
         tree_->setEnabled(!busy);
     crumbBar_->setEnabled(!busy);
@@ -688,8 +1065,11 @@ void SftpPanel::showError(const QString &title, const QString &message)
 
 SftpPanel::EntrySelection SftpPanel::entrySelection(const QTreeWidgetItem &item) const
 {
-    const QString name = item.text(0);
-    return {name, joinRemotePath(currentPath_, name),
+    const QString storedPath = item.data(0, RemotePathRole).toString();
+    const QString remotePath = storedPath.isEmpty()
+        ? joinRemotePath(currentPath_, item.text(0))
+        : storedPath;
+    return {QFileInfo(remotePath).fileName(), remotePath,
             item.data(0, EntrySizeRole).toLongLong(), item.data(0, IsDirectoryRole).toBool()};
 }
 

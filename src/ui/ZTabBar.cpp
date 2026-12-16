@@ -88,15 +88,18 @@ void ZTabBar::relayout()
 {
     const QFontMetricsF metrics(uiFont(13, QFont::Medium));
     const qreal top = (height() - kTabHeight) / 2.0;
+    qreal tabWidth = 132.0;
+    for (const Entry &entry : entries_) {
+        const qreal textWidth = metrics.horizontalAdvance(entry.info.title);
+        tabWidth = qMax(tabWidth, qBound<qreal>(132.0, std::ceil(textWidth) + 72.0, 242.0));
+    }
     qreal x = 0;
     for (Entry &entry : entries_) {
-        const qreal textWidth = metrics.horizontalAdvance(entry.info.title);
-        const qreal width = qBound<qreal>(132.0, std::ceil(textWidth) + 72.0, 242.0);
-        entry.rect = QRectF(x, top, width, kTabHeight);
-        entry.closeRect = QRectF(x + width - kCloseSize - 5.0,
+        entry.rect = QRectF(x, top, tabWidth, kTabHeight);
+        entry.closeRect = QRectF(x + tabWidth - kCloseSize - 5.0,
                                  top + (kTabHeight - kCloseSize) / 2.0,
                                  kCloseSize, kCloseSize);
-        x += width + kTabGap;
+        x += tabWidth + kTabGap;
     }
     totalWidth_ = entries_.isEmpty() ? 0 : x - kTabGap;
     clampScroll();
