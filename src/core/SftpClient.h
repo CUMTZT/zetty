@@ -19,6 +19,8 @@ struct SftpLaunchSpec {
     SshProfile profile;
     QVector<JumpHost> jumpHosts;
     SshSettings sshSettings;
+    /// Exact OpenSSH ControlPath captured with the terminal's SSH snapshot.
+    QString controlPath;
     QString sftpProgram;
     QString knownHostsPath;
     /// Initial remote directory reported by the terminal (OSC 7 / OSC 1337).
@@ -42,9 +44,10 @@ public:
     virtual bool start(QString *error = nullptr) = 0;
     virtual void stop() = 0;
     virtual void listDirectory(const QString &path) = 0;
-    virtual void uploadFile(const QString &localPath, const QString &remotePath) = 0;
+    virtual void uploadFile(const QString &localPath, const QString &remotePath,
+                            bool allowOverwrite = false) = 0;
     virtual void downloadFile(const QString &remotePath, const QString &localPath,
-                              qint64 totalSize = -1) = 0;
+                              qint64 totalSize = -1, bool allowOverwrite = false) = 0;
     virtual void createDirectory(const QString &path) = 0;
     virtual void removeFile(const QString &path) = 0;
     virtual void removeDirectory(const QString &path) = 0;

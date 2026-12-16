@@ -15,6 +15,7 @@
 #include <QProcessEnvironment>
 #include <QQueue>
 #include <QRegularExpression>
+#include <QSet>
 #include <QStandardPaths>
 #include <QTemporaryFile>
 #include <QTimer>
@@ -78,6 +79,37 @@ QString parsePwd(const QByteArray &output)
             result = line;
     }
     return result;
+}
+
+QString remoteParentPath(const QString &path)
+{
+    const int slash = path.lastIndexOf(QLatin1Char('/'));
+    if (slash < 0)
+        return QStringLiteral(".");
+    return slash == 0 ? QStringLiteral("/") : path.left(slash);
+}
+
+QString remoteBaseName(const QString &path)
+{
+    const int slash = path.lastIndexOf(QLatin1Char('/'));
+    return slash < 0 ? path : path.mid(slash + 1);
+}
+
+QString octalPermissions(quint32 permissions)
+{
+    return QString::number(static_cast<qulonglong>(permissions & 07777), 8)
+        .rightJustified(3, QLatin1Char('0'));
+}
+
+QString localFileOctalMode(const QString &path)
+{
+    struct stat st;
+    const QByteArray encoded = QFile::encodeName(path);
+    if (::stat(encoded.constData(), &st) != 0)
+        return QString();
+    // Ordinary put() only carries the rwx bits; do not propagate setuid,
+    // setgid or sticky bits to a newly created remote file.
+    return octalPermissions(static_cast<quint32>(st.st_mode & 0777));
 }
 
 quint32 modeFromPermissions(const QString &permissions)
@@ -229,14 +261,16 @@ public:
     bool start(QString *error) override { return backend_->startSftp(plan_, error); }
     void stop() override { backend_->stop(); }
     void listDirectory(const QString &path) override { backend_->listSftpDirectory(path); }
-    void uploadFile(const QString &localPath, const QString &remotePath) override
+    void uploadFile(const QString &localPath, const QString &remotePath,
+                    bool allowOverwrite) override
     {
-        backend_->uploadSftpFile(localPath, remotePath);
+        backend_->uploadSftpFile(localPath, remotePath, allowOverwrite);
     }
-    void downloadFile(const QString &remotePath, const QString &localPath, qint64 totalSize) override
+    void downloadFile(const QString &remotePath, const QString &localPath, qint64 totalSize,
+                      bool allowOverwrite) override
     {
         Q_UNUSED(totalSize);
-        backend_->downloadSftpFile(remotePath, localPath);
+        backend_->downloadSftpFile(remotePath, localPath, allowOverwrite);
     }
     void createDirectory(const QString &path) override { backend_->createSftpDirectory(path); }
     void removeFile(const QString &path) override { backend_->removeSftpFile(path); }
@@ -285,7 +319,9 @@ public:
         if (QFileInfo::exists(userConfig) && QFileInfo(userConfig).isFile())
             options.userConfigPath = userConfig;
         options.sftp = true;
-        options.controlPath = SshCommandBuilder::sharedControlPath(spec_.profile, spec_.jumpHosts);
+        options.controlPath = spec_.controlPath.isEmpty()
+            ? SshCommandBuilder::sharedControlPath(spec_.profile, spec_.jumpHosts)
+            : spec_.controlPath;
         options.reuseControlMaster = true;
         options.knownHostsPath = spec_.knownHostsPath;
 
@@ -332,6 +368,24 @@ public:
     {
         if (currentJob_.type == JobType::Download && !currentJob_.tempLocalPath.isEmpty())
             QFile::remove(currentJob_.tempLocalPath);
+
+        const bool canCleanRemote = started_ && !program_.isEmpty();
+        QStringList remoteTemps;
+        auto collectJobTemp = [&remoteTemps](const Job &job) {
+            QString path;
+            if (job.type == JobType::UploadPut || job.type == JobType::UploadCheck
+                || job.type == JobType::UploadRename) {
+                path = job.tempRemotePath;
+            } else if (job.type == JobType::CleanupTemp) {
+                path = job.path;
+            }
+            if (!path.isEmpty() && !remoteTemps.contains(path))
+                remoteTemps.append(path);
+        };
+        collectJobTemp(currentJob_);
+        for (const Job &job : queue_)
+            collectJobTemp(job);
+
         stopping_ = true;
         started_ = false;
         queue_.clear();
@@ -344,6 +398,27 @@ public:
             proc->waitForFinished(1000);
             proc->deleteLater();
         }
+        for (const QString &stage : localUploadStages_)
+            QFile::remove(stage);
+        localUploadStages_.clear();
+
+        if (canCleanRemote && !remoteTemps.isEmpty()) {
+            QProcess cleanup;
+            cleanup.setProcessChannelMode(QProcess::MergedChannels);
+            cleanup.setProcessEnvironment(sftpProcessEnvironment());
+            cleanup.start(program_, args_);
+            if (cleanup.waitForStarted(500)) {
+                QByteArray batch;
+                for (const QString &path : remoteTemps)
+                    batch += QStringLiteral("-rm %1\n").arg(quoteSftpArgument(path));
+                cleanup.write(batch);
+                cleanup.closeWriteChannel();
+                if (!cleanup.waitForFinished(1500)) {
+                    cleanup.kill();
+                    cleanup.waitForFinished(300);
+                }
+            }
+        }
         configFile_.reset();
     }
 
@@ -351,21 +426,27 @@ public:
     {
         enqueue(Job{JobType::List, path, QString(), QString()});
     }
-    void uploadFile(const QString &localPath, const QString &remotePath) override
+    void uploadFile(const QString &localPath, const QString &remotePath,
+                    bool allowOverwrite) override
     {
         Job job;
-        job.type = JobType::Upload;
         job.localPath = localPath;
         job.remotePath = remotePath;
+        job.allowOverwrite = allowOverwrite;
         job.tempRemotePath = transferTempPath(remotePath);
+        job.type = JobType::UploadStage;
+        job.stagedLocalPath = transferTempPath(
+            QDir(QDir::tempPath()).filePath(QStringLiteral("zerminal-upload")));
         enqueue(job);
     }
-    void downloadFile(const QString &remotePath, const QString &localPath, qint64 totalSize) override
+    void downloadFile(const QString &remotePath, const QString &localPath, qint64 totalSize,
+                      bool allowOverwrite) override
     {
         Job job;
         job.type = JobType::Download;
         job.localPath = localPath;
         job.remotePath = remotePath;
+        job.allowOverwrite = allowOverwrite;
         job.totalSize = totalSize;
         job.tempLocalPath = transferTempPath(localPath);
         enqueue(job);
@@ -387,7 +468,10 @@ private:
     enum class JobType {
         Pwd,
         List,
-        Upload,
+        UploadStage,
+        UploadPut,
+        UploadCheck,
+        UploadRename,
         Download,
         Mkdir,
         Unlink,
@@ -402,6 +486,10 @@ private:
         qint64 totalSize = -1;
         QString tempLocalPath;
         QString tempRemotePath;
+        bool allowOverwrite = false;
+        QString sourceMode;
+        QString stagedLocalPath;
+        QString targetMode;
     };
 
     void enqueue(const Job &job)
@@ -420,6 +508,10 @@ private:
 
     void emitFailure(const Job &job, const QString &message)
     {
+        if (!job.stagedLocalPath.isEmpty()) {
+            QFile::remove(job.stagedLocalPath);
+            localUploadStages_.remove(job.stagedLocalPath);
+        }
         switch (job.type) {
         case JobType::Pwd:
             emit connectionClosed(message);
@@ -427,7 +519,10 @@ private:
         case JobType::List:
             emit directoryListed(job.path, SftpEntryList(), message);
             break;
-        case JobType::Upload:
+        case JobType::UploadStage:
+        case JobType::UploadPut:
+        case JobType::UploadCheck:
+        case JobType::UploadRename:
         case JobType::Download:
             emit transferFinished(false, job.localPath, job.remotePath, message);
             break;
@@ -452,16 +547,38 @@ private:
             return QStringLiteral("pwd\n");
         case JobType::List:
             return QStringLiteral("ls -l %1\n").arg(quoteSftpArgument(job.path));
-        case JobType::Upload:
-            if (job.tempRemotePath.isEmpty())
-                return QStringLiteral("put %1 %2\n")
-                    .arg(quoteSftpArgument(job.localPath),
-                         quoteSftpArgument(job.remotePath));
-            return QStringLiteral("put %1 %2\nrename %3 %4\n")
-                .arg(quoteSftpArgument(job.localPath),
-                     quoteSftpArgument(job.tempRemotePath),
-                     quoteSftpArgument(job.tempRemotePath),
-                     quoteSftpArgument(job.remotePath));
+        case JobType::UploadStage:
+            return QString();
+        case JobType::UploadPut:
+            return QStringLiteral("put -p %1 %2\n")
+                .arg(quoteSftpArgument(job.stagedLocalPath.isEmpty()
+                                           ? job.localPath : job.stagedLocalPath),
+                     quoteSftpArgument(job.tempRemotePath));
+        case JobType::UploadCheck:
+            return QStringLiteral("ls -la %1\n")
+                .arg(quoteSftpArgument(remoteParentPath(job.remotePath)));
+        case JobType::UploadRename: {
+            QString commands;
+            if (!job.targetMode.isEmpty()) {
+                commands += QStringLiteral("chmod %1 %2\n")
+                                .arg(job.targetMode,
+                                     quoteSftpArgument(job.tempRemotePath));
+            }
+            if (job.allowOverwrite) {
+                commands += QStringLiteral("rename %1 %2\n")
+                                .arg(quoteSftpArgument(job.tempRemotePath),
+                                     quoteSftpArgument(job.remotePath));
+            } else {
+                // Use the server-side hard-link operation for a commit that
+                // cannot replace an existing target.  Ordinary sftp rename
+                // overwrites on OpenSSH, so it is only allowed after an
+                // explicit overwrite confirmation.
+                commands += QStringLiteral("ln %1 %2\n")
+                                .arg(quoteSftpArgument(job.tempRemotePath),
+                                     quoteSftpArgument(job.remotePath));
+            }
+            return commands;
+        }
         case JobType::Download:
             return QStringLiteral("get %1 %2\n")
                 .arg(quoteSftpArgument(job.remotePath),
@@ -484,20 +601,41 @@ private:
         if (stopping_ || process_ || queue_.isEmpty())
             return;
         currentJob_ = queue_.dequeue();
-        const bool isTransfer = currentJob_.type == JobType::Upload
+        const bool isTransfer = currentJob_.type == JobType::UploadPut
             || currentJob_.type == JobType::Download;
         transferJob_ = isTransfer ? currentJob_ : Job();
         transferTotal_ = 0;
         transferDone_ = 0;
         if (isTransfer) {
-            if (currentJob_.type == JobType::Upload)
-                transferTotal_ = qMax<qint64>(0, QFileInfo(currentJob_.localPath).size());
-            else
+            if (currentJob_.type == JobType::UploadPut) {
+                const QString source = currentJob_.stagedLocalPath.isEmpty()
+                    ? currentJob_.localPath : currentJob_.stagedLocalPath;
+                transferTotal_ = qMax<qint64>(0, QFileInfo(source).size());
+            } else {
                 transferTotal_ = qMax<qint64>(0, currentJob_.totalSize);
+            }
             emit transferProgress(currentJob_.localPath, currentJob_.remotePath,
                                   0, transferTotal_);
         }
-        const QByteArray batch = batchCommand(currentJob_).toUtf8();
+        QString program = program_;
+        QStringList args = args_;
+        QByteArray batch = batchCommand(currentJob_).toUtf8();
+        if (currentJob_.type == JobType::UploadStage) {
+            localUploadStages_.insert(currentJob_.stagedLocalPath);
+            currentJob_.sourceMode = localFileOctalMode(currentJob_.localPath);
+            bool modeValid = false;
+            currentJob_.sourceMode.toUInt(&modeValid, 8);
+            if (!modeValid)
+                currentJob_.sourceMode = QStringLiteral("644");
+            program = QStringLiteral("/bin/sh");
+            args = QStringList{
+                QStringLiteral("-c"),
+                QStringLiteral("umask 077; exec cp \"$1\" \"$2\""),
+                QStringLiteral("zerminal-copy"),
+                currentJob_.localPath,
+                currentJob_.stagedLocalPath};
+            batch.clear();
+        }
 
         process_ = new QProcess(this);
         process_->setProcessChannelMode(QProcess::SeparateChannels);
@@ -507,7 +645,7 @@ private:
                 return;
             process_->write(batch);
             process_->closeWriteChannel();
-            if (currentJob_.type == JobType::Upload || currentJob_.type == JobType::Download)
+            if (currentJob_.type == JobType::UploadPut || currentJob_.type == JobType::Download)
                 transferTimer_->start();
         });
         connect(process_, QOverload<int, QProcess::ExitStatus>::of(&QProcess::finished), this,
@@ -519,7 +657,7 @@ private:
                     if (error == QProcess::FailedToStart && process_)
                         finishFailedToStart();
                 });
-        process_->start(program_, args_);
+        process_->start(program, args);
     }
 
     void finishProcess(int exitCode, QProcess::ExitStatus status)
@@ -534,7 +672,7 @@ private:
         if (stopping_)
             return;
         const bool ok = (status == QProcess::NormalExit && exitCode == 0);
-        if (currentJob_.type == JobType::Upload || currentJob_.type == JobType::Download) {
+        if (currentJob_.type == JobType::UploadPut || currentJob_.type == JobType::Download) {
             if (ok)
                 emit transferProgress(currentJob_.localPath, currentJob_.remotePath,
                                       transferTotal_, transferTotal_);
@@ -554,7 +692,7 @@ private:
         proc->deleteLater();
         if (stopping_)
             return;
-        if (currentJob_.type == JobType::Upload || currentJob_.type == JobType::Download)
+        if (currentJob_.type == JobType::UploadPut || currentJob_.type == JobType::Download)
             stopTransferMonitor();
         finishJob(false, QByteArray(), message.toLocal8Bit(), -1);
         runNext();
@@ -578,7 +716,7 @@ private:
             }
             return;
         }
-        if (transferJob_.type == JobType::Upload && transferTotal_ > 0 && !pollProcess_)
+        if (transferJob_.type == JobType::UploadPut && transferTotal_ > 0 && !pollProcess_)
             startUploadSizePoll();
     }
 
@@ -657,16 +795,31 @@ private:
             if (success) {
                 QString replaceError;
                 if (!commitLocalTransferFile(currentJob_.tempLocalPath,
-                                             currentJob_.localPath, &replaceError)) {
+                                             currentJob_.localPath,
+                                             currentJob_.allowOverwrite, &replaceError)) {
                     success = false;
-                    error = QStringLiteral("无法保存下载文件 %1：%2（临时文件：%3）")
-                                .arg(currentJob_.localPath, replaceError,
-                                     currentJob_.tempLocalPath);
+                    error = QStringLiteral("无法保存下载文件 %1：%2")
+                                .arg(currentJob_.localPath, replaceError);
+                    QFile::remove(currentJob_.tempLocalPath);
                 }
             } else {
                 QFile::remove(currentJob_.tempLocalPath);
             }
         }
+        if (currentJob_.type == JobType::UploadPut
+            && !currentJob_.stagedLocalPath.isEmpty()) {
+            QFile::remove(currentJob_.stagedLocalPath);
+            localUploadStages_.remove(currentJob_.stagedLocalPath);
+            currentJob_.stagedLocalPath.clear();
+        }
+        auto queueCleanupTemp = [this]() {
+            if (currentJob_.tempRemotePath.isEmpty())
+                return;
+            Job cleanup;
+            cleanup.type = JobType::CleanupTemp;
+            cleanup.path = currentJob_.tempRemotePath;
+            queue_.enqueue(cleanup);
+        };
         switch (currentJob_.type) {
         case JobType::Pwd: {
             if (!success) {
@@ -692,15 +845,80 @@ private:
             emit directoryListed(currentJob_.path,
                                  success ? parseListing(out) : SftpEntryList(), error);
             break;
-        case JobType::Upload:
-        case JobType::Download:
-            if (!success && currentJob_.type == JobType::Upload
-                && !currentJob_.tempRemotePath.isEmpty()) {
-                Job cleanup;
-                cleanup.type = JobType::CleanupTemp;
-                cleanup.path = currentJob_.tempRemotePath;
-                queue_.enqueue(cleanup);
+        case JobType::UploadStage: {
+            if (!success) {
+                QFile::remove(currentJob_.stagedLocalPath);
+                localUploadStages_.remove(currentJob_.stagedLocalPath);
+                emit transferFinished(false, currentJob_.localPath,
+                                      currentJob_.remotePath, error);
+                break;
             }
+            Job upload = currentJob_;
+            upload.type = JobType::UploadPut;
+            queue_.enqueue(upload);
+            break;
+        }
+        case JobType::UploadPut: {
+            if (!success) {
+                queueCleanupTemp();
+                emit transferFinished(false, currentJob_.localPath,
+                                      currentJob_.remotePath, error);
+                break;
+            }
+            Job check = currentJob_;
+            check.type = JobType::UploadCheck;
+            check.targetMode.clear();
+            queue_.enqueue(check);
+            break;
+        }
+        case JobType::UploadCheck: {
+            if (!success) {
+                queueCleanupTemp();
+                emit transferFinished(false, currentJob_.localPath,
+                                      currentJob_.remotePath, error);
+                break;
+            }
+            const SftpEntryList entries = parseListing(out);
+            const QString targetName = remoteBaseName(currentJob_.remotePath);
+            bool targetFound = false;
+            SftpEntry targetEntry;
+            for (const SftpEntry &entry : entries) {
+                if (entry.name == targetName) {
+                    targetFound = true;
+                    targetEntry = entry;
+                    break;
+                }
+            }
+            if (targetFound && targetEntry.isDirectory) {
+                queueCleanupTemp();
+                emit transferFinished(
+                    false, currentJob_.localPath, currentJob_.remotePath,
+                    QStringLiteral("远端目标是目录，无法用文件覆盖：%1")
+                        .arg(currentJob_.remotePath));
+                break;
+            }
+            if (targetFound && !currentJob_.allowOverwrite) {
+                queueCleanupTemp();
+                emit transferFinished(
+                    false, currentJob_.localPath, currentJob_.remotePath,
+                    QStringLiteral("远端文件已存在，未确认覆盖：%1")
+                        .arg(currentJob_.remotePath));
+                break;
+            }
+            Job commit = currentJob_;
+            commit.type = JobType::UploadRename;
+            commit.targetMode = targetFound
+                ? octalPermissions(targetEntry.permissions)
+                : currentJob_.sourceMode;
+            queue_.enqueue(commit);
+            break;
+        }
+        case JobType::UploadRename:
+            if (!success || !currentJob_.allowOverwrite)
+                queueCleanupTemp();
+            emit transferFinished(success, currentJob_.localPath, currentJob_.remotePath, error);
+            break;
+        case JobType::Download:
             emit transferFinished(success, currentJob_.localPath, currentJob_.remotePath, error);
             break;
         case JobType::Mkdir:
@@ -730,6 +948,7 @@ private:
     qint64 transferDone_ = 0;
     bool started_ = false;
     bool stopping_ = false;
+    QSet<QString> localUploadStages_;
     std::shared_ptr<QFile> configFile_;
 };
 
@@ -754,6 +973,7 @@ SftpLaunchSpec sftpLaunchSpecForSession(const LaunchSpec &launch,
     spec.profile = launch.sshProfile;
     spec.jumpHosts = launch.sshJumpHosts;
     spec.sshSettings = launch.sshSettings;
+    spec.controlPath = launch.sshControlPath;
     spec.initialDirectory = initialDirectory;
     const QByteArray knownHostsOverride = qgetenv("ZERMINAL_KNOWN_HOSTS");
     if (!knownHostsOverride.isEmpty())

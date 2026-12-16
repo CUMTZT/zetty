@@ -581,6 +581,7 @@ void Pane::closeSftpPanel()
     statusBar_->setSftpOpen(false);
     SftpPanel *panel = sftpPanel_;
     sftpPanel_ = nullptr;
+    panel->shutdown();
     panel->hide();
     panel->setParent(nullptr);
     panel->deleteLater();

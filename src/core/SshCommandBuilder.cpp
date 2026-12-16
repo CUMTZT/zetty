@@ -7,6 +7,7 @@
 #include <QFile>
 #include <QFileInfo>
 #include <QStandardPaths>
+#include <QUuid>
 
 #include <sys/un.h>
 #include <unistd.h>
@@ -320,7 +321,8 @@ SshBuildResult SshCommandBuilder::build(const SshProfile &profile,
 }
 
 QString SshCommandBuilder::sharedControlPath(const SshProfile &profile,
-                                             const QVector<JumpHost> &jumpHosts)
+                                             const QVector<JumpHost> &jumpHosts,
+                                             const QString &sessionToken)
 {
     QCryptographicHash hash(QCryptographicHash::Sha1);
     auto add = [&hash](const QString &value) {
@@ -342,6 +344,11 @@ QString SshCommandBuilder::sharedControlPath(const SshProfile &profile,
         add(jump.identityFile);
         add(jump.authMethod);
     }
+    static const QString processToken =
+        QStringLiteral("%1-%2")
+            .arg(static_cast<qulonglong>(::getpid()))
+            .arg(QUuid::createUuid().toString(QUuid::WithoutBraces));
+    add(sessionToken.isEmpty() ? processToken : sessionToken);
 
     // OpenSSH's ControlPath is a Unix-domain socket and has a short length
     // limit (104 bytes on macOS).  Prefer the per-user runtime directory, but

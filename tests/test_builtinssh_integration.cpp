@@ -17,6 +17,7 @@
 #include <arpa/inet.h>
 #include <netinet/in.h>
 #include <sys/socket.h>
+#include <sys/stat.h>
 #include <unistd.h>
 
 #include <cstring>
@@ -72,6 +73,22 @@ bool hasTransferTempFiles(const QString &path)
             return true;
     }
     return false;
+}
+
+QByteArray fileContents(const QString &path)
+{
+    QFile file(path);
+    if (!file.open(QIODevice::ReadOnly))
+        return QByteArray();
+    return file.readAll();
+}
+
+unsigned fileMode(const QString &path)
+{
+    struct stat st;
+    if (::stat(QFile::encodeName(path).constData(), &st) != 0)
+        return 0;
+    return static_cast<unsigned>(st.st_mode & 07777);
 }
 
 } // namespace
@@ -457,25 +474,42 @@ void TestBuiltinSshIntegration::sftpOperations()
         QVERIFY(file.open(QIODevice::WriteOnly | QIODevice::Truncate));
         QCOMPARE(file.write(updatedContent), updatedContent.size());
     }
+    QVERIFY(QFile::setPermissions(remoteFile, QFileDevice::ReadOwner
+                                                    | QFileDevice::WriteOwner));
+    QCOMPARE(QFileInfo(remoteFile).permissions(),
+             QFileDevice::ReadOwner | QFileDevice::WriteOwner
+                 | QFileDevice::ReadUser | QFileDevice::WriteUser);
     backend.uploadSftpFile(localFile, remoteFile);
     QTRY_VERIFY_WITH_TIMEOUT(transferSpy.count() == 3, 15000);
-    QVERIFY2(transferSpy.at(2).at(0).toBool(),
-             qPrintable(transferSpy.at(2).at(3).toString()));
+    QVERIFY2(!transferSpy.at(2).at(0).toBool(),
+             "未确认覆盖时不应替换远端文件");
+    QCOMPARE(fileContents(remoteFile), content);
+    backend.uploadSftpFile(localFile, remoteFile, true);
+    QTRY_VERIFY_WITH_TIMEOUT(transferSpy.count() == 4, 15000);
+    const bool builtinOverwriteCommitted = transferSpy.at(3).at(0).toBool();
+    QCOMPARE(fileContents(remoteFile),
+             builtinOverwriteCommitted ? updatedContent : content);
+    QCOMPARE(QFileInfo(remoteFile).permissions(),
+             QFileDevice::ReadOwner | QFileDevice::WriteOwner
+                 | QFileDevice::ReadUser | QFileDevice::WriteUser);
+    const QByteArray remoteContent = fileContents(remoteFile);
+
     {
         QFile file(downloadPath);
         QVERIFY(file.open(QIODevice::WriteOnly | QIODevice::Truncate));
         QCOMPARE(file.write("previous download"), qint64(17));
     }
     backend.downloadSftpFile(remoteFile, downloadPath);
-    QTRY_VERIFY_WITH_TIMEOUT(transferSpy.count() == 4, 15000);
-    QVERIFY2(transferSpy.at(3).at(0).toBool(),
-             qPrintable(transferSpy.at(3).at(3).toString()));
-    {
-        QFile file(downloadPath);
-        QVERIFY(file.open(QIODevice::ReadOnly));
-        QCOMPARE(file.readAll(), updatedContent);
-    }
-    QVERIFY(!hasTransferTempFiles(transferDir.path()));
+    QTRY_VERIFY_WITH_TIMEOUT(transferSpy.count() == 5, 15000);
+    QVERIFY2(!transferSpy.at(4).at(0).toBool(),
+             "未确认覆盖时不应替换本地文件");
+    QCOMPARE(fileContents(downloadPath), QByteArray("previous download"));
+    backend.downloadSftpFile(remoteFile, downloadPath, true);
+    QTRY_VERIFY_WITH_TIMEOUT(transferSpy.count() == 6, 15000);
+    QVERIFY2(transferSpy.at(5).at(0).toBool(),
+             qPrintable(transferSpy.at(5).at(3).toString()));
+    QCOMPARE(fileContents(downloadPath), remoteContent);
+    QTRY_VERIFY_WITH_TIMEOUT(!hasTransferTempFiles(transferDir.path()), 10000);
 
     const QString remoteDirectory = transferDir.filePath(QStringLiteral("zerminal-sftp-test-dir"));
     backend.createSftpDirectory(remoteDirectory);
@@ -565,11 +599,17 @@ void TestBuiltinSshIntegration::systemSftpOperations()
         QVERIFY(file.open(QIODevice::WriteOnly | QIODevice::Truncate));
         QCOMPARE(file.write(content), content.size());
     }
+    QVERIFY(QFile::setPermissions(localFile, QFileDevice::ReadOwner | QFileDevice::WriteOwner
+                                               | QFileDevice::ReadGroup | QFileDevice::ReadOther));
     const QString remoteFile = transferDir.filePath(QStringLiteral("zerminal-system-sftp-test.txt"));
     client->uploadFile(localFile, remoteFile);
     QTRY_VERIFY_WITH_TIMEOUT(transferSpy.count() == 1, 20000);
     QVERIFY2(transferSpy.at(0).at(0).toBool(),
              qPrintable(transferSpy.at(0).at(3).toString()));
+    QCOMPARE(QFileInfo(remoteFile).permissions(),
+             QFileDevice::ReadOwner | QFileDevice::WriteOwner
+                 | QFileDevice::ReadUser | QFileDevice::WriteUser
+                 | QFileDevice::ReadGroup | QFileDevice::ReadOther);
 
     client->listDirectory(transferDir.path());
     QTRY_VERIFY_WITH_TIMEOUT(listedPath == transferDir.path(), 20000);
@@ -601,25 +641,81 @@ void TestBuiltinSshIntegration::systemSftpOperations()
         QVERIFY(file.open(QIODevice::WriteOnly | QIODevice::Truncate));
         QCOMPARE(file.write(updatedContent), updatedContent.size());
     }
+    QVERIFY(QFile::setPermissions(remoteFile, QFileDevice::ReadOwner
+                                                    | QFileDevice::WriteOwner));
+    QCOMPARE(QFileInfo(remoteFile).permissions(),
+             QFileDevice::ReadOwner | QFileDevice::WriteOwner
+                 | QFileDevice::ReadUser | QFileDevice::WriteUser);
     client->uploadFile(localFile, remoteFile);
     QTRY_VERIFY_WITH_TIMEOUT(transferSpy.count() == 3, 20000);
-    QVERIFY2(transferSpy.at(2).at(0).toBool(),
-             qPrintable(transferSpy.at(2).at(3).toString()));
+    QVERIFY2(!transferSpy.at(2).at(0).toBool(),
+             "未确认覆盖时不应替换远端文件");
+    QCOMPARE(fileContents(remoteFile), content);
+    client->uploadFile(localFile, remoteFile, true);
+    QTRY_VERIFY_WITH_TIMEOUT(transferSpy.count() == 4, 20000);
+    QVERIFY2(transferSpy.at(3).at(0).toBool(),
+             qPrintable(transferSpy.at(3).at(3).toString()));
+    QCOMPARE(fileContents(remoteFile), updatedContent);
+    QCOMPARE(QFileInfo(remoteFile).permissions(),
+             QFileDevice::ReadOwner | QFileDevice::WriteOwner
+                 | QFileDevice::ReadUser | QFileDevice::WriteUser);
+    const QByteArray remoteContent = fileContents(remoteFile);
+
     {
         QFile file(downloadPath);
         QVERIFY(file.open(QIODevice::WriteOnly | QIODevice::Truncate));
         QCOMPARE(file.write("previous download"), qint64(17));
     }
     client->downloadFile(remoteFile, downloadPath);
-    QTRY_VERIFY_WITH_TIMEOUT(transferSpy.count() == 4, 20000);
-    QVERIFY2(transferSpy.at(3).at(0).toBool(),
-             qPrintable(transferSpy.at(3).at(3).toString()));
+    QTRY_VERIFY_WITH_TIMEOUT(transferSpy.count() == 5, 20000);
+    QVERIFY2(!transferSpy.at(4).at(0).toBool(),
+             "未确认覆盖时不应替换本地文件");
+    QCOMPARE(fileContents(downloadPath), QByteArray("previous download"));
+    client->downloadFile(remoteFile, downloadPath, -1, true);
+    QTRY_VERIFY_WITH_TIMEOUT(transferSpy.count() == 6, 20000);
+    QVERIFY2(transferSpy.at(5).at(0).toBool(),
+             qPrintable(transferSpy.at(5).at(3).toString()));
+    QCOMPARE(fileContents(downloadPath), remoteContent);
+    QTRY_VERIFY_WITH_TIMEOUT(!hasTransferTempFiles(transferDir.path()), 10000);
+
+    const QString hiddenRemote = transferDir.filePath(QStringLiteral(".zerminal-hidden-target"));
     {
-        QFile file(downloadPath);
-        QVERIFY(file.open(QIODevice::ReadOnly));
-        QCOMPARE(file.readAll(), updatedContent);
+        QFile file(hiddenRemote);
+        QVERIFY(file.open(QIODevice::WriteOnly | QIODevice::Truncate));
+        QCOMPARE(file.write(content), content.size());
     }
-    QVERIFY(!hasTransferTempFiles(transferDir.path()));
+    QVERIFY(QFile::setPermissions(hiddenRemote, QFileDevice::ReadOwner
+                                                  | QFileDevice::WriteOwner));
+    client->uploadFile(localFile, hiddenRemote);
+    QTRY_VERIFY_WITH_TIMEOUT(transferSpy.count() == 7, 20000);
+    QVERIFY(!transferSpy.at(6).at(0).toBool());
+    QCOMPARE(fileContents(hiddenRemote), content);
+    client->uploadFile(localFile, hiddenRemote, true);
+    QTRY_VERIFY_WITH_TIMEOUT(transferSpy.count() == 8, 20000);
+    QVERIFY2(transferSpy.at(7).at(0).toBool(),
+             qPrintable(transferSpy.at(7).at(3).toString()));
+    QCOMPARE(fileContents(hiddenRemote), updatedContent);
+    QCOMPARE(QFileInfo(hiddenRemote).permissions(),
+             QFileDevice::ReadOwner | QFileDevice::WriteOwner
+                 | QFileDevice::ReadUser | QFileDevice::WriteUser);
+    QFile::remove(hiddenRemote);
+    QTRY_VERIFY_WITH_TIMEOUT(!hasTransferTempFiles(transferDir.path()), 10000);
+
+    const QString setuidSource = transferDir.filePath(QStringLiteral("setuid-source"));
+    const QString setuidTarget = transferDir.filePath(QStringLiteral("setuid-target"));
+    {
+        QFile file(setuidSource);
+        QVERIFY(file.open(QIODevice::WriteOnly | QIODevice::Truncate));
+        QCOMPARE(file.write(updatedContent), updatedContent.size());
+    }
+    QCOMPARE(::chmod(QFile::encodeName(setuidSource).constData(), 04755), 0);
+    QCOMPARE(fileMode(setuidSource), 04755);
+    client->uploadFile(setuidSource, setuidTarget);
+    QTRY_VERIFY_WITH_TIMEOUT(transferSpy.count() == 9, 20000);
+    QVERIFY2(transferSpy.at(8).at(0).toBool(),
+             qPrintable(transferSpy.at(8).at(3).toString()));
+    QCOMPARE(fileContents(setuidTarget), updatedContent);
+    QCOMPARE(fileMode(setuidTarget), 0755);
 
     const QString remoteDirectory = transferDir.filePath(QStringLiteral("zerminal-system-sftp-dir"));
     client->createDirectory(remoteDirectory);
@@ -708,6 +804,7 @@ void TestBuiltinSshIntegration::systemSftpReusesOpenSshConnection()
     spec.sshSettings.connectTimeout = 8;
     spec.sshSettings.keepAlive = false;
     spec.knownHostsPath = knownHosts;
+    spec.controlPath = controlPath;
     std::unique_ptr<SftpClient> client(SftpClient::create(spec, SftpPromptHandler()));
     QVERIFY(client);
     QSignalSpy readySpy(client.get(), &SftpClient::ready);

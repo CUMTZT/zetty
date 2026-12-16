@@ -4,10 +4,16 @@
 #include "ui/SftpPanel.h"
 #include "core/SftpClient.h"
 
+#include <QDir>
+#include <QFile>
+#include <QFileInfo>
 #include <QPushButton>
 #include <QSplitter>
 #include <QTemporaryDir>
 #include <QtTest>
+
+#include <signal.h>
+#include <unistd.h>
 
 using namespace zerminal;
 
@@ -21,6 +27,7 @@ private slots:
     void dragHandleUsesMoveCursor();
     void dropZoneUsesTwoFifths();
     void reconnectClosesSftpPanel();
+    void reconnectStopsInFlightSftp();
 };
 
 static IconButton *buttonFor(Pane *pane, IconType type)
@@ -165,6 +172,53 @@ void TestSplitPane::reconnectClosesSftpPanel()
     local.displayName = QStringLiteral("local");
     local.isLocal = true;
     pane.startSession(local);
+    QVERIFY(panel && panel->isShuttingDown());
+    QCoreApplication::sendPostedEvents(nullptr, QEvent::DeferredDelete);
+    QVERIFY(panel.isNull());
+}
+
+void TestSplitPane::reconnectStopsInFlightSftp()
+{
+    QTemporaryDir dir;
+    QVERIFY(dir.isValid());
+    const QString marker = dir.filePath(QStringLiteral("sftp.pid"));
+    const QString program = dir.filePath(QStringLiteral("fake-sftp"));
+    {
+        QFile script(program);
+        QVERIFY(script.open(QIODevice::WriteOnly | QIODevice::Truncate));
+        script.write(QStringLiteral("#!/bin/sh\necho $$ > '%1'\nexec sleep 30\n")
+                         .arg(marker)
+                         .toUtf8());
+    }
+    QVERIFY(QFile::setPermissions(program, QFileDevice::ReadOwner | QFileDevice::WriteOwner
+                                               | QFileDevice::ExeOwner));
+
+    Pane pane(SessionRequest::ssh(QStringLiteral("unused")));
+    SftpLaunchSpec sftp;
+    sftp.useSystemSftp = true;
+    sftp.profile.host = QStringLiteral("localhost");
+    sftp.profile.user = QStringLiteral("user");
+    sftp.sftpProgram = program;
+    pane.openSftpPanel(sftp);
+    QPointer<SftpPanel> panel = pane.findChild<SftpPanel *>();
+    QVERIFY(panel);
+    QTRY_VERIFY_WITH_TIMEOUT(QFileInfo::exists(marker), 10000);
+
+    QFile pidFile(marker);
+    QVERIFY(pidFile.open(QIODevice::ReadOnly));
+    const qint64 pid = pidFile.readAll().trimmed().toLongLong();
+    QVERIFY(pid > 0);
+    QCOMPARE(::kill(static_cast<pid_t>(pid), 0), 0);
+
+    LaunchSpec local;
+    local.program = QStringLiteral("/bin/sh");
+    local.args = QStringList{QStringLiteral("-c"), QStringLiteral("exit")};
+    local.displayName = QStringLiteral("local");
+    local.isLocal = true;
+    pane.startSession(local);
+
+    QVERIFY(panel && panel->isShuttingDown());
+    QTRY_VERIFY(::kill(static_cast<pid_t>(pid), 0) != 0);
     QCoreApplication::sendPostedEvents(nullptr, QEvent::DeferredDelete);
     QVERIFY(panel.isNull());
 }

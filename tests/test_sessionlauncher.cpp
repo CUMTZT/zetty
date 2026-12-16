@@ -3,6 +3,7 @@
 #include "core/SftpClient.h"
 
 #include <QDir>
+#include <QStandardPaths>
 #include <QtTest>
 
 using namespace zerminal;
@@ -16,6 +17,7 @@ private slots:
     void builtinRequiresUsername();
     void builtinPlanCarriesJumpHosts();
     void sftpSpecUsesLaunchSnapshot();
+    void opensshControlPathsAreUnique();
 };
 
 void TestSessionLauncher::localSessionUsesConfiguredShell()
@@ -151,11 +153,42 @@ void TestSessionLauncher::sftpSpecUsesLaunchSnapshot()
     openssh.backend = LaunchBackend::Process;
     openssh.sshProfile = profile;
     openssh.sshJumpHosts = QVector<JumpHost>{jump};
+    openssh.sshControlPath = QStringLiteral("/tmp/zerminal-session-a.sock");
     const SftpLaunchSpec fromSnapshot =
         sftpLaunchSpecForSession(openssh, QStringLiteral("/srv"));
     QVERIFY(fromSnapshot.useSystemSftp);
     QCOMPARE(fromSnapshot.profile.host, QStringLiteral("target.example.com"));
     QCOMPARE(fromSnapshot.jumpHosts.first().host, QStringLiteral("bastion.example.com"));
+    QCOMPARE(fromSnapshot.controlPath, openssh.sshControlPath);
+}
+
+void TestSessionLauncher::opensshControlPathsAreUnique()
+{
+    if (QStandardPaths::findExecutable(QStringLiteral("ssh")).isEmpty())
+        QSKIP("未找到 ssh 命令");
+
+    AppConfigData config;
+    SshProfile profile;
+    profile.id = QStringLiteral("openssh");
+    profile.name = QStringLiteral("OpenSSH");
+    profile.host = QStringLiteral("localhost");
+    profile.user = QStringLiteral("user");
+    profile.backend = QStringLiteral("openssh");
+    profile.authMethod = QStringLiteral("auto");
+    config.profiles.append(profile);
+    ConfigStore::normalize(&config);
+
+    const LaunchResult first = SessionLauncher::create(
+        SessionRequest::ssh(profile.id), config, QStringLiteral("0.1.0"));
+    const LaunchResult second = SessionLauncher::create(
+        SessionRequest::ssh(profile.id), config, QStringLiteral("0.1.0"));
+    QVERIFY2(first.ok, qPrintable(first.error));
+    QVERIFY2(second.ok, qPrintable(second.error));
+    QVERIFY(!first.spec.sshControlPath.isEmpty());
+    QVERIFY(!second.spec.sshControlPath.isEmpty());
+    QVERIFY(first.spec.sshControlPath != second.spec.sshControlPath);
+    QCOMPARE(sftpLaunchSpecForSession(first.spec).controlPath,
+             first.spec.sshControlPath);
 }
 
 QTEST_GUILESS_MAIN(TestSessionLauncher)

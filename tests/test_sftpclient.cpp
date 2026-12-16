@@ -1,6 +1,7 @@
 #include "core/SftpClient.h"
 #include "core/SftpTransfer.h"
 
+#include <QDir>
 #include <QFile>
 #include <QFileInfo>
 #include <QTemporaryDir>
@@ -13,8 +14,30 @@ class TestSftpClient : public QObject {
 
 private slots:
     void systemDirectoryListing();
+    void systemTransferFailurePreservesTarget();
+    void systemStopCleansRemoteTemp();
+    void systemCleanupFailureDoesNotUndoCommit();
     void localTransferCommit();
 };
+
+static bool hasTransferTempFiles(const QString &path)
+{
+    const QStringList entries = QDir(path).entryList(
+        QDir::Files | QDir::Hidden | QDir::NoDotAndDotDot);
+    for (const QString &entry : entries) {
+        if (entry.startsWith(QStringLiteral(".zerminal-part-")))
+            return true;
+    }
+    return false;
+}
+
+static QByteArray fileContents(const QString &path)
+{
+    QFile file(path);
+    if (!file.open(QIODevice::ReadOnly))
+        return QByteArray();
+    return file.readAll();
+}
 
 void TestSftpClient::systemDirectoryListing()
 {
@@ -63,6 +86,219 @@ esac
     QVERIFY(entries.at(2).isSymlink);
 }
 
+void TestSftpClient::systemTransferFailurePreservesTarget()
+{
+    QTemporaryDir dir;
+    QVERIFY(dir.isValid());
+    const QString programPath = dir.filePath(QStringLiteral("fake-sftp-failure"));
+    const QString markerPath = dir.filePath(QStringLiteral("failure-marker"));
+    QFile program(programPath);
+    QVERIFY(program.open(QIODevice::WriteOnly | QIODevice::Truncate));
+    QString script = QString::fromUtf8(R"SCRIPT(#!/bin/sh
+while IFS= read -r command; do
+    case "$command" in
+        pwd)
+            echo 'Remote working directory: /home/user'
+            ;;
+        put*|get*)
+            path=$(printf '%s\n' "$command" | sed -E 's/^[^"]*"[^"]*" "([^"]*)"$/\1/')
+            if [ -z "$path" ]; then
+                exit 2
+            fi
+            printf 'partial' > "$path"
+            printf '%s\n' "$path" >> '@MARKER@'
+            exit 1
+            ;;
+        rm*)
+            path=$(printf '%s\n' "$command" | sed -E 's/^[^"]*"([^"]*)"$/\1/')
+            if [ -n "$path" ]; then
+                rm -f "$path"
+            fi
+            ;;
+        *)
+            exit 1
+            ;;
+    esac
+done
+)SCRIPT");
+    script.replace(QStringLiteral("@MARKER@"), markerPath);
+    program.write(script.toUtf8());
+    program.close();
+    QVERIFY(program.setPermissions(QFile::ReadOwner | QFile::ExeOwner));
+
+    const QString uploadTarget = dir.filePath(QStringLiteral("upload-target.txt"));
+    const QString localSource = dir.filePath(QStringLiteral("source.txt"));
+    const QString downloadTarget = dir.filePath(QStringLiteral("download-target.txt"));
+    {
+        QFile file(uploadTarget);
+        QVERIFY(file.open(QIODevice::WriteOnly | QIODevice::Truncate));
+        file.write("original-upload");
+    }
+    {
+        QFile file(localSource);
+        QVERIFY(file.open(QIODevice::WriteOnly | QIODevice::Truncate));
+        file.write("new-upload");
+    }
+    {
+        QFile file(downloadTarget);
+        QVERIFY(file.open(QIODevice::WriteOnly | QIODevice::Truncate));
+        file.write("original-download");
+    }
+
+    SftpLaunchSpec spec;
+    spec.useSystemSftp = true;
+    spec.profile.host = QStringLiteral("localhost");
+    spec.sftpProgram = programPath;
+    std::unique_ptr<SftpClient> client(SftpClient::create(spec, {}));
+    QSignalSpy ready(client.get(), &SftpClient::ready);
+    QSignalSpy transfer(client.get(), &SftpClient::transferFinished);
+    QString error;
+    QVERIFY2(client->start(&error), qPrintable(error));
+    QTRY_COMPARE(ready.count(), 1);
+
+    client->uploadFile(localSource, uploadTarget, true);
+    QTRY_COMPARE(transfer.count(), 1);
+    QVERIFY(!transfer.at(0).at(0).toBool());
+    QCOMPARE(fileContents(uploadTarget), QByteArray("original-upload"));
+    QVERIFY(QFileInfo::exists(markerPath));
+    QVERIFY(fileContents(markerPath).contains(".zerminal-part-"));
+    QTRY_VERIFY(!hasTransferTempFiles(dir.path()));
+
+    QFile::remove(markerPath);
+    client->downloadFile(QStringLiteral("/remote/file"), downloadTarget, -1, true);
+    QTRY_COMPARE(transfer.count(), 2);
+    QVERIFY(!transfer.at(1).at(0).toBool());
+    QCOMPARE(fileContents(downloadTarget), QByteArray("original-download"));
+    QVERIFY(QFileInfo::exists(markerPath));
+    QVERIFY(fileContents(markerPath).contains(".zerminal-part-"));
+    QVERIFY(!hasTransferTempFiles(dir.path()));
+    client->stop();
+}
+
+void TestSftpClient::systemStopCleansRemoteTemp()
+{
+    QTemporaryDir dir;
+    QVERIFY(dir.isValid());
+    const QString markerPath = dir.filePath(QStringLiteral("stop-marker"));
+    const QString programPath = dir.filePath(QStringLiteral("fake-sftp-stop"));
+    QFile program(programPath);
+    QVERIFY(program.open(QIODevice::WriteOnly | QIODevice::Truncate));
+    QString script = QString::fromUtf8(R"SCRIPT(#!/bin/sh
+while IFS= read -r command; do
+    case "$command" in
+        pwd)
+            echo 'Remote working directory: /home/user'
+            ;;
+        put\ -p*)
+            printf 'put-started\n' >> '@MARKER@'
+            exec sleep 30
+            ;;
+        -rm*)
+            printf 'cleanup-ran\n' >> '@MARKER@'
+            ;;
+        *)
+            ;;
+    esac
+done
+)SCRIPT");
+    script.replace(QStringLiteral("@MARKER@"), markerPath);
+    program.write(script.toUtf8());
+    program.close();
+    QVERIFY(program.setPermissions(QFile::ReadOwner | QFile::ExeOwner));
+
+    const QString source = dir.filePath(QStringLiteral("source.txt"));
+    {
+        QFile file(source);
+        QVERIFY(file.open(QIODevice::WriteOnly | QIODevice::Truncate));
+        file.write("stop-test");
+    }
+    const QString target = dir.filePath(QStringLiteral("target.txt"));
+
+    SftpLaunchSpec spec;
+    spec.useSystemSftp = true;
+    spec.profile.host = QStringLiteral("localhost");
+    spec.sftpProgram = programPath;
+    std::unique_ptr<SftpClient> client(SftpClient::create(spec, {}));
+    QSignalSpy ready(client.get(), &SftpClient::ready);
+    QString error;
+    QVERIFY2(client->start(&error), qPrintable(error));
+    QTRY_COMPARE(ready.count(), 1);
+
+    client->uploadFile(source, target, false);
+    QTRY_VERIFY_WITH_TIMEOUT(fileContents(markerPath).contains("put-started"), 10000);
+    client->stop();
+    QVERIFY(fileContents(markerPath).contains("cleanup-ran"));
+}
+
+void TestSftpClient::systemCleanupFailureDoesNotUndoCommit()
+{
+    QTemporaryDir dir;
+    QVERIFY(dir.isValid());
+    const QString markerPath = dir.filePath(QStringLiteral("cleanup-marker"));
+    const QString programPath = dir.filePath(QStringLiteral("fake-sftp-cleanup"));
+    QFile program(programPath);
+    QVERIFY(program.open(QIODevice::WriteOnly | QIODevice::Truncate));
+    QString script = QString::fromUtf8(R"SCRIPT(#!/bin/sh
+while IFS= read -r command; do
+    case "$command" in
+        pwd)
+            echo 'Remote working directory: /home/user'
+            ;;
+        put\ -p*|ln*)
+            first=$(printf '%s\n' "$command" | sed -E 's/^[^"]*"([^"]*)" "([^"]*)"$/\1/')
+            second=$(printf '%s\n' "$command" | sed -E 's/^[^"]*"([^"]*)" "([^"]*)"$/\2/')
+            case "$command" in
+                put\ -p*) cp "$first" "$second" ;;
+                ln*) ln "$first" "$second" ;;
+            esac
+            ;;
+        ls*)
+            ;;
+        rm*)
+            printf 'cleanup-failed\n' >> '@MARKER@'
+            exit 1
+            ;;
+        *)
+            ;;
+    esac
+done
+)SCRIPT");
+    script.replace(QStringLiteral("@MARKER@"), markerPath);
+    program.write(script.toUtf8());
+    program.close();
+    QVERIFY(program.setPermissions(QFile::ReadOwner | QFile::ExeOwner));
+
+    const QString source = dir.filePath(QStringLiteral("source.txt"));
+    const QByteArray content = QByteArrayLiteral("commit-content");
+    {
+        QFile file(source);
+        QVERIFY(file.open(QIODevice::WriteOnly | QIODevice::Truncate));
+        QCOMPARE(file.write(content), content.size());
+    }
+    const QString target = dir.filePath(QStringLiteral("target.txt"));
+
+    SftpLaunchSpec spec;
+    spec.useSystemSftp = true;
+    spec.profile.host = QStringLiteral("localhost");
+    spec.sftpProgram = programPath;
+    std::unique_ptr<SftpClient> client(SftpClient::create(spec, {}));
+    QSignalSpy ready(client.get(), &SftpClient::ready);
+    QSignalSpy transfer(client.get(), &SftpClient::transferFinished);
+    QString error;
+    QVERIFY2(client->start(&error), qPrintable(error));
+    QTRY_COMPARE(ready.count(), 1);
+
+    client->uploadFile(source, target, false);
+    QTRY_COMPARE(transfer.count(), 1);
+    QVERIFY2(transfer.at(0).at(0).toBool(),
+             qPrintable(transfer.at(0).at(3).toString()));
+    QCOMPARE(fileContents(target), content);
+    QTRY_VERIFY_WITH_TIMEOUT(fileContents(markerPath).contains("cleanup-failed"), 10000);
+    QCOMPARE(transfer.count(), 1);
+    QVERIFY(hasTransferTempFiles(dir.path()));
+    client->stop();
+}
+
 void TestSftpClient::localTransferCommit()
 {
     QTemporaryDir dir;
@@ -84,20 +320,40 @@ void TestSftpClient::localTransferCommit()
     QVERIFY(nextTemp != target);
 
     QString error;
-    QVERIFY2(commitLocalTransferFile(temp, target, &error), qPrintable(error));
+    QVERIFY(!commitLocalTransferFile(temp, target, false, &error));
+    {
+        QFile file(target);
+        QVERIFY(file.open(QIODevice::ReadOnly));
+        QCOMPARE(file.readAll(), QByteArray("original"));
+    }
+    QVERIFY(QFileInfo::exists(temp));
+    QVERIFY(QFile::setPermissions(target, QFileDevice::ReadOwner | QFileDevice::WriteOwner));
+    QVERIFY2(commitLocalTransferFile(temp, target, true, &error), qPrintable(error));
     {
         QFile file(target);
         QVERIFY(file.open(QIODevice::ReadOnly));
         QCOMPARE(file.readAll(), QByteArray("replacement"));
     }
     QVERIFY(!QFileInfo::exists(temp));
+    QCOMPARE(QFileInfo(target).permissions(),
+             QFileDevice::ReadOwner | QFileDevice::WriteOwner
+                 | QFileDevice::ReadUser | QFileDevice::WriteUser);
 
-    QVERIFY(!commitLocalTransferFile(dir.filePath(QStringLiteral("missing")), target, &error));
+    const QString newTarget = dir.filePath(QStringLiteral("new-target.txt"));
+    const QString newTemp = dir.filePath(QStringLiteral("new-staged.txt"));
+    {
+        QFile file(newTemp);
+        QVERIFY(file.open(QIODevice::WriteOnly | QIODevice::Truncate));
+        file.write("new");
+    }
+    QVERIFY2(commitLocalTransferFile(newTemp, newTarget, false, &error), qPrintable(error));
     {
         QFile file(target);
         QVERIFY(file.open(QIODevice::ReadOnly));
         QCOMPARE(file.readAll(), QByteArray("replacement"));
     }
+    QVERIFY(!QFileInfo::exists(newTemp));
+    QVERIFY(!commitLocalTransferFile(dir.filePath(QStringLiteral("missing")), target, true, &error));
 }
 
 QTEST_GUILESS_MAIN(TestSftpClient)

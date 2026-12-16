@@ -60,12 +60,15 @@ public:
     static QStringList splitArguments(const QString &text, bool *ok = nullptr,
                                       QString *error = nullptr);
 
-    /// Stable per-profile control socket path used by OpenSSH connection
-    /// sharing so the SFTP browser can reuse the terminal's authenticated
-    /// session (and modern SSH algorithms). Returns empty if the socket
-    /// directory cannot be created.
+    /// Control socket path used by OpenSSH connection sharing so the SFTP
+    /// browser can reuse the terminal's authenticated session (and modern SSH
+    /// algorithms). Callers should pass a fresh token per terminal session so
+    /// independent windows/panes never contend for the same socket. When the
+    /// token is empty, a per-process token is used. Returns empty if the
+    /// socket directory cannot be created.
     static QString sharedControlPath(const SshProfile &profile,
-                                     const QVector<JumpHost> &jumpHosts);
+                                     const QVector<JumpHost> &jumpHosts,
+                                     const QString &sessionToken = QString());
 };
 
 } // namespace zerminal

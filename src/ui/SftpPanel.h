@@ -28,6 +28,12 @@ public:
                        QWidget *parent = nullptr);
     ~SftpPanel() override;
 
+    /// Stops any in-flight connection/transfer immediately.  The panel may
+    /// still be alive while deleteLater() is pending, so this must not wait
+    /// for the destructor.
+    void shutdown();
+    bool isShuttingDown() const { return shutdownRequested_; }
+
 signals:
     void closed();
 
@@ -111,6 +117,7 @@ private:
     bool ready_ = false;
     bool busy_ = false;
     bool closedByUser_ = false;
+    bool shutdownRequested_ = false;
     int transferRemaining_ = 0;
     int transferSucceeded_ = 0;
     QString transferError_;

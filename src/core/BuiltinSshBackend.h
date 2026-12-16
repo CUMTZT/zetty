@@ -37,8 +37,10 @@ public:
 
     /// SFTP operations (valid after sftpReady()).
     void listSftpDirectory(const QString &path);
-    void uploadSftpFile(const QString &localPath, const QString &remotePath);
-    void downloadSftpFile(const QString &remotePath, const QString &localPath);
+    void uploadSftpFile(const QString &localPath, const QString &remotePath,
+                        bool allowOverwrite = false);
+    void downloadSftpFile(const QString &remotePath, const QString &localPath,
+                          bool allowOverwrite = false);
     void createSftpDirectory(const QString &path);
     void removeSftpFile(const QString &path);
     void removeSftpDirectory(const QString &path);
@@ -71,8 +73,10 @@ private:
     Q_SIGNAL void writeRequested(const QByteArray &data);
     Q_SIGNAL void resizeRequested(int cols, int rows);
     Q_SIGNAL void listRequested(const QString &path);
-    Q_SIGNAL void uploadRequested(const QString &localPath, const QString &remotePath);
-    Q_SIGNAL void downloadRequested(const QString &remotePath, const QString &localPath);
+    Q_SIGNAL void uploadRequested(const QString &localPath, const QString &remotePath,
+                                  bool allowOverwrite);
+    Q_SIGNAL void downloadRequested(const QString &remotePath, const QString &localPath,
+                                    bool allowOverwrite);
     Q_SIGNAL void mkdirRequested(const QString &path);
     Q_SIGNAL void unlinkRequested(const QString &path);
     Q_SIGNAL void rmdirRequested(const QString &path);

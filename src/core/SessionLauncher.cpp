@@ -7,6 +7,7 @@
 #include <QFileInfo>
 #include <QStandardPaths>
 #include <QTemporaryFile>
+#include <QUuid>
 
 #include <pwd.h>
 #include <unistd.h>
@@ -386,7 +387,8 @@ LaunchResult SessionLauncher::create(const SessionRequest &request,
 
     SshBuildOptions options;
     options.inheritOpenSshConfig = true;
-    options.controlPath = SshCommandBuilder::sharedControlPath(*profile, jumps);
+    options.controlPath = SshCommandBuilder::sharedControlPath(
+        *profile, jumps, QUuid::createUuid().toString(QUuid::WithoutBraces));
     options.systemConfigPath = QStringLiteral("/etc/ssh/ssh_config");
     const QString userConfig = QDir(QDir::homePath()).filePath(QStringLiteral(".ssh/config"));
     if (QFileInfo::exists(userConfig) && QFileInfo(userConfig).isFile())
@@ -405,6 +407,7 @@ LaunchResult SessionLauncher::create(const SessionRequest &request,
     spec.detail = build.target;
     spec.isLocal = false;
     spec.jumpHostNames = jumpNames;
+    spec.sshControlPath = options.controlPath;
 
     if (build.usesConfigFile) {
         QString error;

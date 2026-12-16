@@ -201,6 +201,9 @@ struct LaunchSpec {
     SshProfile sshProfile;
     QVector<JumpHost> sshJumpHosts;
     SshSettings sshSettings;
+    // The per-terminal OpenSSH ControlPath.  The SFTP entry point reuses this
+    // exact path so its client can attach to this terminal's shared session.
+    QString sshControlPath;
 
     // Keeps ephemeral files (generated ssh_config) alive while the session runs.
     std::vector<std::shared_ptr<QFile>> keepAliveFiles;

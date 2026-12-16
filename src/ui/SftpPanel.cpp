@@ -29,6 +29,7 @@
 #include <QTimer>
 #include <QTreeWidget>
 #include <QTreeWidgetItem>
+#include <QTemporaryFile>
 #include <QVBoxLayout>
 
 #include <sys/stat.h>
@@ -176,6 +177,29 @@ QString limitedNameList(const QStringList &names, int limit = 6)
     return shown.join(QLatin1Char('\n'));
 }
 
+bool directoryIsCaseInsensitive(const QString &directory)
+{
+    QTemporaryFile probe(QDir(directory).filePath(QStringLiteral(".zerminal-case-XXXXXX")));
+    if (!probe.open())
+        return true;
+    const QFileInfo info(probe.fileName());
+    QString alternate = info.fileName();
+    bool toggled = false;
+    for (QChar &ch : alternate) {
+        if (!ch.isLetter())
+            continue;
+        const QChar replacement = ch.isUpper() ? ch.toLower() : ch.toUpper();
+        if (replacement == ch)
+            continue;
+        ch = replacement;
+        toggled = true;
+        break;
+    }
+    if (!toggled)
+        return false;
+    return QFileInfo(QDir(directory).filePath(alternate)).exists();
+}
+
 } // namespace
 
 SftpPanel::SftpPanel(const SftpLaunchSpec &spec, SftpPromptHandler promptHandler,
@@ -312,6 +336,14 @@ SftpPanel::SftpPanel(const SftpLaunchSpec &spec, SftpPromptHandler promptHandler
 
 SftpPanel::~SftpPanel()
 {
+    shutdown();
+}
+
+void SftpPanel::shutdown()
+{
+    if (shutdownRequested_)
+        return;
+    shutdownRequested_ = true;
     closedByUser_ = true;
     if (client_) {
         client_->disconnect(this);
@@ -564,8 +596,10 @@ void SftpPanel::applyTheme()
 
 void SftpPanel::startConnection()
 {
+    if (closedByUser_ || shutdownRequested_ || !client_)
+        return;
     QString error;
-    if (!client_ || !client_->start(&error)) {
+    if (!client_->start(&error)) {
         setBusy(true);
         setStatus(QStringLiteral("连接失败"), true);
         if (!error.isEmpty())
@@ -1183,6 +1217,9 @@ void SftpPanel::uploadFiles()
             QStringLiteral("覆盖"))) {
         return;
     }
+    QSet<QString> overwriteNames;
+    for (const QString &name : conflicts)
+        overwriteNames.insert(name);
 
     transferRemaining_ = files.size();
     transferSucceeded_ = 0;
@@ -1192,8 +1229,9 @@ void SftpPanel::uploadFiles()
     progressBar_->setRange(0, 0);
     progressBar_->show();
     for (const QString &file : files) {
-        const QString remote = joinRemotePath(directory, QFileInfo(file).fileName());
-        client_->uploadFile(file, remote);
+        const QString name = QFileInfo(file).fileName();
+        const QString remote = joinRemotePath(directory, name);
+        client_->uploadFile(file, remote, overwriteNames.contains(name));
         if (!guard || closedByUser_)
             return;
     }
@@ -1219,10 +1257,13 @@ void SftpPanel::downloadItems(QList<EntrySelection> entries)
     const bool singleFile = entries.size() == 1;
     const QString destination = singleFile
         ? QFileDialog::getSaveFileName(this, QStringLiteral("保存文件"),
-                                       QDir::home().filePath(entries.first().name))
+                                       QDir::home().filePath(entries.first().name),
+                                       QString(), nullptr, QFileDialog::DontConfirmOverwrite)
         : QFileDialog::getExistingDirectory(this, QStringLiteral("选择下载目录"), QDir::homePath());
     if (!guard || !canOperate() || destination.isEmpty())
         return;
+    bool singleOverwrite = false;
+    QSet<QString> batchOverwriteNames;
 
     if (singleFile) {
         if (QFileInfo(destination).isDir()) {
@@ -1230,18 +1271,32 @@ void SftpPanel::downloadItems(QList<EntrySelection> entries)
                                  QStringLiteral("目标位置是一个目录，请选择文件名。"));
             return;
         }
+        if (QFileInfo(destination).exists()) {
+            QPointer<SftpPanel> confirmGuard(this);
+            if (!ZDialog::confirm(
+                    this, QStringLiteral("下载"),
+                    QStringLiteral("目标文件已存在：\n%1\n\n继续将覆盖该文件，下载完成前原文件不会被修改。")
+                        .arg(destination),
+                    QStringLiteral("覆盖"))
+                || !confirmGuard || !canOperate()) {
+                return;
+            }
+            singleOverwrite = true;
+        }
     } else {
-        QStringList seenNames;
+        QSet<QString> seenNames;
         QStringList duplicateNames;
         QStringList existingNames;
         QStringList directoryNames;
+        const bool caseInsensitive = directoryIsCaseInsensitive(destination);
         for (const EntrySelection &entry : entries) {
-            if (seenNames.contains(entry.name)) {
+            const QString key = caseInsensitive ? entry.name.toCaseFolded() : entry.name;
+            if (seenNames.contains(key)) {
                 if (!duplicateNames.contains(entry.name))
                     duplicateNames.append(entry.name);
                 continue;
             }
-            seenNames.append(entry.name);
+            seenNames.insert(key);
             const QString target = QDir(destination).filePath(entry.name);
             const QFileInfo info(target);
             if (info.isDir())
@@ -1272,6 +1327,8 @@ void SftpPanel::downloadItems(QList<EntrySelection> entries)
                 QStringLiteral("覆盖"))) {
             return;
         }
+        for (const QString &name : existingNames)
+            batchOverwriteNames.insert(name);
     }
 
     transferRemaining_ = entries.size();
@@ -1283,7 +1340,9 @@ void SftpPanel::downloadItems(QList<EntrySelection> entries)
     progressBar_->show();
     for (const EntrySelection &entry : entries) {
         const QString target = singleFile ? destination : QDir(destination).filePath(entry.name);
-        client_->downloadFile(entry.remotePath, target, entry.size);
+        const bool overwrite = singleFile ? singleOverwrite
+                                          : batchOverwriteNames.contains(entry.name);
+        client_->downloadFile(entry.remotePath, target, entry.size, overwrite);
         if (!guard || closedByUser_)
             return;
     }
