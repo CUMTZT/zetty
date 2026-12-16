@@ -94,7 +94,8 @@ int main(int argc, char **argv)
 #else
     const QString translationsPath = QLibraryInfo::location(QLibraryInfo::TranslationsPath);
 #endif
-    if (qtTranslator.load(QStringLiteral("qt_zh_CN"), translationsPath))
+    if (qtTranslator.load(QStringLiteral("qtbase_zh_CN"), translationsPath)
+        || qtTranslator.load(QStringLiteral("qt_zh_CN"), translationsPath))
         app.installTranslator(&qtTranslator);
 
     loadBundledFonts();

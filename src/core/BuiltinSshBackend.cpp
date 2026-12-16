@@ -1,6 +1,7 @@
 #include "core/BuiltinSshBackend.h"
 
 #include "core/ConfigStore.h"
+#include "core/UnixFd.h"
 
 #include <QDir>
 #include <QElapsedTimer>
@@ -41,6 +42,11 @@ namespace {
 constexpr int kIoIntervalMs = 8;
 constexpr size_t kMaxRelayBuffer = 512 * 1024;
 constexpr int kKeepAliveIntervalSeconds = 30;
+#ifdef Q_OS_MACOS
+constexpr int kSendFlags = 0; // SO_NOSIGPIPE is set on the socket.
+#else
+constexpr int kSendFlags = MSG_NOSIGNAL;
+#endif
 
 void ensureLibssh2()
 {
@@ -78,6 +84,43 @@ bool setNonBlocking(int fd, bool enabled)
     return ::fcntl(fd, F_SETFL, wanted) == 0;
 }
 
+#ifdef Q_OS_MACOS
+int configureSocket(int fd)
+{
+    if (fd < 0)
+        return -1;
+    const int flags = ::fcntl(fd, F_GETFD);
+    const int one = 1;
+    if (flags >= 0 && ::fcntl(fd, F_SETFD, flags | FD_CLOEXEC) == 0
+        && ::setsockopt(fd, SOL_SOCKET, SO_NOSIGPIPE, &one, sizeof(one)) == 0)
+        return fd;
+    const int saved = errno;
+    ::close(fd);
+    errno = saved;
+    return -1;
+}
+#endif
+
+int createSocket(int family, int type, int protocol)
+{
+#ifdef Q_OS_MACOS
+    std::lock_guard<std::mutex> guard(socketForkMutex);
+    return configureSocket(::socket(family, type, protocol));
+#else
+    return ::socket(family, type | SOCK_CLOEXEC, protocol);
+#endif
+}
+
+int acceptSocket(int listener)
+{
+#ifdef Q_OS_MACOS
+    std::lock_guard<std::mutex> guard(socketForkMutex);
+    return configureSocket(::accept(listener, nullptr, nullptr));
+#else
+    return ::accept4(listener, nullptr, nullptr, SOCK_CLOEXEC);
+#endif
+}
+
 int connectTcp(const QString &host, int port, int timeoutMs,
                const std::atomic<bool> &cancel, QString *error)
 {
@@ -108,7 +151,7 @@ int connectTcp(const QString &host, int port, int timeoutMs,
         if (cancel.load())
             break;
         const int remaining = qMax(200, static_cast<int>(deadline - elapsed.elapsed()));
-        const int fd = ::socket(ai->ai_family, ai->ai_socktype | SOCK_CLOEXEC, ai->ai_protocol);
+        const int fd = createSocket(ai->ai_family, ai->ai_socktype, ai->ai_protocol);
         if (fd < 0) {
             lastError = QString::fromLocal8Bit(std::strerror(errno));
             continue;
@@ -238,7 +281,7 @@ public:
 
     bool start(QString *error)
     {
-        listenFd_ = ::socket(AF_INET, SOCK_STREAM | SOCK_CLOEXEC, 0);
+        listenFd_ = createSocket(AF_INET, SOCK_STREAM, 0);
         if (listenFd_ < 0) {
             if (error)
                 *error = QStringLiteral("无法创建本地隧道套接字：%1")
@@ -253,7 +296,7 @@ public:
         addr.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
         addr.sin_port = 0;
         if (::bind(listenFd_, reinterpret_cast<struct sockaddr *>(&addr), sizeof(addr)) != 0
-            || ::listen(listenFd_, 1) != 0) {
+            || ::listen(listenFd_, 1) != 0 || !setNonBlocking(listenFd_, true)) {
             if (error)
                 *error = QStringLiteral("无法监听本地隧道：%1")
                              .arg(QString::fromLocal8Bit(std::strerror(errno)));
@@ -264,7 +307,6 @@ public:
         socklen_t len = sizeof(addr);
         ::getsockname(listenFd_, reinterpret_cast<struct sockaddr *>(&addr), &len);
         port_ = ntohs(addr.sin_port);
-        setNonBlocking(listenFd_, true);
         try {
             thread_ = std::thread([this]() { run(); });
         } catch (const std::exception &) {
@@ -302,7 +344,7 @@ private:
             pfd.revents = 0;
             const int pr = ::poll(&pfd, 1, 80);
             if (pr > 0 && (pfd.revents & POLLIN)) {
-                clientFd_ = ::accept4(listenFd_, nullptr, nullptr, SOCK_CLOEXEC);
+                clientFd_ = acceptSocket(listenFd_);
                 if (clientFd_ >= 0)
                     setNonBlocking(clientFd_, true);
             }
@@ -353,7 +395,7 @@ private:
             // Flush buffered bytes toward the local client.
             while (!toClient.isEmpty()) {
                 const ssize_t n = ::send(clientFd_, toClient.constData(),
-                                         static_cast<size_t>(toClient.size()), MSG_NOSIGNAL);
+                                         static_cast<size_t>(toClient.size()), kSendFlags);
                 if (n > 0) {
                     toClient.remove(0, static_cast<int>(n));
                     continue;

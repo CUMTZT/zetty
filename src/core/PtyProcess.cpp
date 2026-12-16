@@ -1,14 +1,15 @@
 #include "core/PtyProcess.h"
 
 #include "core/QtCompat.h"
+#include "core/UnixFd.h"
 
+#include <QCoreApplication>
 #include <QDir>
 #include <QElapsedTimer>
 #include <QFile>
 #include <QFileInfo>
 #include <QProcessEnvironment>
 #include <QSocketNotifier>
-#include <QThread>
 
 #include <cerrno>
 #include <csignal>
@@ -35,6 +36,50 @@ void ignoreSigpipeOnce()
     static std::once_flag once;
     std::call_once(once, []() { std::signal(SIGPIPE, SIG_IGN); });
 }
+
+// A pane can disappear (or reconnect) before its child exits. Keep the old
+// PID separate from the next session and never block the GUI in waitpid.
+class ChildReaper final : public QTimer {
+public:
+    explicit ChildReaper(pid_t child)
+        : QTimer(QCoreApplication::instance()), child_(child)
+    {
+        elapsed_.start();
+        connect(this, &QTimer::timeout, this, [this]() {
+            if (reaped()) {
+                stop();
+                deleteLater();
+            } else if (!killed_ && elapsed_.elapsed() >= 250) {
+                ::kill(child_, SIGKILL);
+                killed_ = true;
+            }
+        });
+        start(25);
+    }
+
+    ~ChildReaper() override
+    {
+        // The event loop may already have stopped at application shutdown.
+        if (child_ > 0 && !reaped() && !killed_)
+            ::kill(child_, SIGKILL);
+    }
+
+private:
+    bool reaped()
+    {
+        pid_t result;
+        do {
+            result = ::waitpid(child_, nullptr, WNOHANG);
+        } while (result < 0 && errno == EINTR);
+        if (result != 0)
+            child_ = -1;
+        return child_ < 0;
+    }
+
+    pid_t child_;
+    QElapsedTimer elapsed_;
+    bool killed_ = false;
+};
 
 QString resolveProgram(const QString &program, const QProcessEnvironment &environment)
 {
@@ -96,7 +141,6 @@ PtyProcess::PtyProcess(QObject *parent)
 {
     ignoreSigpipeOnce();
     childTimer_ = new QTimer(this);
-    childTimer_->setInterval(100);
     connect(childTimer_, &QTimer::timeout, this, &PtyProcess::checkChild);
 }
 
@@ -162,7 +206,15 @@ bool PtyProcess::start(const LaunchSpec &spec, int cols, int rows, QString *erro
     // forkpty handles setsid() and the controlling terminal.
 #endif
     int master = -1;
+#ifdef Q_OS_MACOS
+    std::unique_lock<std::mutex> guard(socketForkMutex);
+#endif
     const pid_t child = forkpty(&master, nullptr, nullptr, &ws);
+#ifdef Q_OS_MACOS
+    // The child only calls execve or _exit. Never touch the mutex there.
+    if (child != 0)
+        guard.unlock();
+#endif
     if (child < 0) {
         if (error)
             *error = QStringLiteral("无法创建伪终端：%1").arg(QString::fromLocal8Bit(std::strerror(errno)));
@@ -185,8 +237,6 @@ bool PtyProcess::start(const LaunchSpec &spec, int cols, int rows, QString *erro
     masterFd_ = master;
     pid_ = child;
     running_ = true;
-    stopping_ = false;
-    readEof_ = false;
     writeBuffer_.clear();
 
     const int flags = ::fcntl(masterFd_, F_GETFL, 0);
@@ -199,42 +249,43 @@ bool PtyProcess::start(const LaunchSpec &spec, int cols, int rows, QString *erro
     writeNotifier_ = new QSocketNotifier(masterFd_, QSocketNotifier::Write, this);
     writeNotifier_->setEnabled(false);
     connect(writeNotifier_, &QSocketNotifier::activated, this, &PtyProcess::onWriteReady);
-    childTimer_->start();
+    childExited_ = false;
+    childTimer_->start(100);
     return true;
 }
 
-bool PtyProcess::drainAvailable()
+void PtyProcess::drainAvailable()
 {
     if (masterFd_ < 0)
-        return false;
-    bool sawData = false;
+        return;
+    // Bound each notifier activation. The descriptor stays readable if a
+    // busy shell has more output, allowing pending UI events to run first.
+    constexpr int budget = 16384;
     QByteArray chunk;
-    for (;;) {
-        char buffer[65536];
-        const ssize_t n = ::read(masterFd_, buffer, sizeof(buffer));
+    while (chunk.size() < budget) {
+        char buffer[budget];
+        const ssize_t n = ::read(masterFd_, buffer, budget - chunk.size());
         if (n > 0) {
             chunk.append(buffer, static_cast<int>(n));
-            sawData = true;
             continue;
         }
         if (n < 0 && errno == EINTR)
             continue;
         if (n < 0 && (errno == EAGAIN || errno == EWOULDBLOCK))
             break;
-        if (n == 0 || (n < 0 && errno == EIO)) {
-            readEof_ = true;
-            if (readNotifier_)
-                readNotifier_->setEnabled(false);
-            break;
-        }
-        readEof_ = true;
         if (readNotifier_)
             readNotifier_->setEnabled(false);
         break;
     }
-    if (sawData)
+    const bool more = chunk.size() == budget;
+    if (!chunk.isEmpty())
         emit dataReceived(chunk);
-    return sawData;
+    if (childExited_ && running_) {
+        if (more)
+            childTimer_->start(1);
+        else
+            finalize(exitStatus_);
+    }
 }
 
 void PtyProcess::onReadReady()
@@ -303,23 +354,19 @@ void PtyProcess::resize(int cols, int rows)
 
 void PtyProcess::checkChild()
 {
-    if (!running_ || pid_ <= 0)
+    if (!running_)
         return;
-    int status = 0;
-    const pid_t result = ::waitpid(static_cast<pid_t>(pid_), &status, WNOHANG);
-    if (result == 0)
-        return;
-    if (result < 0 && errno == EINTR)
-        return;
-    if (result < 0) {
-        // ECHILD: somebody else reaped the child; report a generic end.
-        status = 0;
+    if (!childExited_) {
+        int status = 0;
+        const pid_t result = ::waitpid(static_cast<pid_t>(pid_), &status, WNOHANG);
+        if (result == 0 || (result < 0 && errno == EINTR))
+            return;
+        childExited_ = true;
+        pid_ = -1;
+        exitStatus_ = result > 0 ? status : 0;
     }
-    if (result > 0) {
-        // Collect whatever the child wrote before exiting.
-        drainAvailable();
-        finalize(status);
-    }
+    // Deliver trailing output before finished(), in the same bounded chunks.
+    drainAvailable();
 }
 
 void PtyProcess::closeMaster()
@@ -349,10 +396,6 @@ void PtyProcess::finalize(int waitStatus)
     running_ = false;
     pid_ = -1;
     writeBuffer_.clear();
-    if (stopping_) {
-        stopping_ = false;
-        return;
-    }
     int exitCode = -1;
     bool normalExit = false;
     const QByteArray message = waitStatusMessage(waitStatus, &exitCode, &normalExit);
@@ -362,39 +405,17 @@ void PtyProcess::finalize(int waitStatus)
 void PtyProcess::stop()
 {
     childTimer_->stop();
-    if (pid_ > 0 && running_) {
-        stopping_ = true;
-        ::kill(static_cast<pid_t>(pid_), SIGHUP);
-
-        // Give well-behaved shells a short moment to exit, then force it.
-        QElapsedTimer timer;
-        timer.start();
-        int status = 0;
-        bool reaped = false;
-        while (timer.elapsed() < 250) {
-            const pid_t result = ::waitpid(static_cast<pid_t>(pid_), &status, WNOHANG);
-            if (result == static_cast<pid_t>(pid_)) {
-                reaped = true;
-                break;
-            }
-            if (result < 0 && errno != EINTR)
-                break;
-            QThread::msleep(5);
-        }
-        if (!reaped) {
-            ::kill(static_cast<pid_t>(pid_), SIGKILL);
-            for (;;) {
-                const pid_t result = ::waitpid(static_cast<pid_t>(pid_), &status, 0);
-                if (result >= 0 || errno != EINTR)
-                    break;
-            }
-        }
-    }
-    closeMaster();
+    const pid_t child = static_cast<pid_t>(pid_);
     running_ = false;
-    stopping_ = false;
     pid_ = -1;
     writeBuffer_.clear();
+    if (child > 0)
+        ::kill(child, SIGHUP);
+    // On macOS an exiting shell can wait for pending terminal output to
+    // drain. Close the master before trying to reap it, even after SIGKILL.
+    closeMaster();
+    if (child > 0)
+        new ChildReaper(child);
 }
 
 } // namespace zerminal

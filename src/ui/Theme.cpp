@@ -18,35 +18,35 @@ Theme makeTabbyDark()
     Theme t;
     t.id = QStringLiteral("tabby-dark");
     t.name = QStringLiteral("Tabby Dark");
-    t.description = QStringLiteral("中性深灰、扁平紧凑，参考 Tabby 的默认深色风格");
-    t.windowBg = col("#171717");
-    t.titleBarBg = col("#0d0d0d");
-    t.sidebarBg = col("#151515");
-    t.panelBg = col("#1f1f1f");
-    t.headerBg = col("#171717");
-    t.terminalBg = col("#171717");
-    t.terminalFg = col("#d8d8d8");
-    t.terminalCursor = col("#bbbbbb");  // Tabby Default color scheme cursor
-    t.border = col("#242424");
-    t.borderStrong = col("#333333");
-    t.hoverBg = col("#232323");
-    t.activeBg = col("#2b2b2b");
-    t.inputBg = col("#111111");
-    t.textPrimary = col("#e8e8e8");
-    t.textSecondary = col("#b3b3b3");
-    t.textMuted = col("#777777");
-    t.accent = col("#5da9f6");
-    t.accentHover = col("#7bb8ff");
-    t.accentText = col("#0d0d0d");
-    t.selection = col("#5da9f6");
-    t.danger = col("#f07178");
-    t.success = col("#b1e969");
-    t.warning = col("#ffcb6b");
+    t.description = QStringLiteral("石墨灰与薄荷绿");
+    t.windowBg = col("#15181C");
+    t.titleBarBg = col("#171A1F");
+    t.sidebarBg = col("#121519");
+    t.panelBg = col("#1C2026");
+    t.headerBg = col("#15181D");
+    t.terminalBg = col("#101216");
+    t.terminalFg = col("#D8DEE6");
+    t.terminalCursor = col("#7EE1C0");
+    t.border = col("#2A2F36");
+    t.borderStrong = col("#3D444E");
+    t.hoverBg = col("#252B32");
+    t.activeBg = col("#2C343D");
+    t.inputBg = col("#13161B");
+    t.textPrimary = col("#EDF1F5");
+    t.textSecondary = col("#B3BDC9");
+    t.textMuted = col("#8E99A8");
+    t.accent = col("#78DFBC");
+    t.accentHover = col("#99E9CF");
+    t.accentText = col("#0B221C");
+    t.selection = col("#72CBB4");
+    t.danger = col("#FF858A");
+    t.success = col("#6DD9AB");
+    t.warning = col("#F0C37B");
     t.terminalPalette = {
-        col("#1c1c1c"), col("#f07178"), col("#b1e969"), col("#ffcb6b"),
-        col("#5da9f6"), col("#c792ea"), col("#4ec9b0"), col("#d8d8d8"),
-        col("#5c5c5c"), col("#ff8b92"), col("#c9f29b"), col("#ffe1a1"),
-        col("#8fc1ff"), col("#dbb5ff"), col("#8ee6f2"), col("#ffffff"),
+        col("#22262D"), col("#F8838F"), col("#78D8AC"), col("#EFBE78"),
+        col("#81AEF5"), col("#C0A0EF"), col("#71CCDA"), col("#D8DEE6"),
+        col("#798492"), col("#FF9BA4"), col("#94E8BE"), col("#FFD596"),
+        col("#9CC4FF"), col("#D3B7FF"), col("#98DFEA"), col("#F8FAFC"),
     };
     return t;
 }
@@ -248,32 +248,32 @@ Theme makeDaylight()
     t.name = QStringLiteral("日光");
     t.description = QStringLiteral("明亮浅色主题，适合日间办公");
     t.light = true;
-    t.windowBg = col("#eef1f7");
+    t.windowBg = col("#F8F9FB");
     t.titleBarBg = col("#f7f9fc");
     t.sidebarBg = col("#f3f6fb");
     t.panelBg = col("#ffffff");
     t.headerBg = col("#f8fafc");
     t.terminalBg = col("#ffffff");
     t.terminalFg = col("#1f2430");
-    t.terminalCursor = col("#3b6cff");
+    t.terminalCursor = col("#156F67");
     t.border = col("#dce2ed");
     t.borderStrong = col("#c5cede");
     t.hoverBg = col("#e9edf5");
-    t.activeBg = col("#dfe7f7");
+    t.activeBg = col("#DDEEEB");
     t.inputBg = col("#ffffff");
     t.textPrimary = col("#1f2430");
     t.textSecondary = col("#566176");
-    t.textMuted = col("#8c96aa");
-    t.accent = col("#3b6cff");
-    t.accentHover = col("#2f5ce0");
+    t.textMuted = col("#697588");
+    t.accent = col("#156F67");
+    t.accentHover = col("#0E6059");
     t.accentText = col("#ffffff");
-    t.selection = col("#3b6cff");
+    t.selection = col("#156F67");
     t.danger = col("#d6455d");
     t.success = col("#2f9e62");
     t.warning = col("#b7791f");
     t.terminalPalette = {
         col("#1f2430"), col("#d6455d"), col("#2f9e62"), col("#b7791f"),
-        col("#3b6cff"), col("#8f5bd7"), col("#1d9bb5"), col("#d9dee8"),
+        col("#156F67"), col("#8f5bd7"), col("#1d9bb5"), col("#d9dee8"),
         col("#7c8699"), col("#e8667a"), col("#4bb77b"), col("#d49a33"),
         col("#5e86ff"), col("#a777ea"), col("#3bb8cf"), col("#f8faff"),
     };
@@ -329,7 +329,7 @@ QString styleSheetFor(const Theme &t)
     const QString sidebarBg = cssColor(t.sidebarBg);
     const QString danger = cssColor(t.danger);
     const QString dangerSoft = cssColor(QColor(t.danger.red(), t.danger.green(), t.danger.blue(), 28));
-    const QString accentSoft = cssColor(QColor(t.accent.red(), t.accent.green(), t.accent.blue(), 32));
+    const QString accentSoft = cssColor(mix(t.panelBg, t.accent, t.light ? 0.11 : 0.13));
     const QString arrowDown = t.light ? QStringLiteral(":/icons/chevron-down-light.png")
                                       : QStringLiteral(":/icons/chevron-down.png");
     const QString arrowUp = t.light ? QStringLiteral(":/icons/chevron-up-light.png")
@@ -341,8 +341,8 @@ QString styleSheetFor(const Theme &t)
         "QLabel { color: %2; background: transparent; }\n"
         "QLabel[role=\"hint\"] { color: %3; font-size: 12px; }\n"
         "QLabel[role=\"subtitle\"] { color: %4; font-size: 12px; }\n"
-        "QLabel[role=\"title\"] { color: %2; font-size: 20px; font-weight: 600; }\n"
-        "QLabel[role=\"section\"] { color: %4; font-size: 12px; font-weight: 600; }\n"
+        "QLabel[role=\"title\"] { color: %2; font-size: 21px; font-weight: 600; }\n"
+        "QLabel[role=\"section\"] { color: %4; font-size: 13px; font-weight: 600; }\n"
         "QLabel[role=\"menuGroup\"] { color: %3; font-size: 11px; font-weight: 600; }\n"
         "QLabel[role=\"fieldLabel\"] { color: %4; font-size: 12px; }\n"
         "QLabel[role=\"danger\"] { color: %5; }\n"
@@ -357,8 +357,8 @@ QString styleSheetFor(const Theme &t)
         .arg(cssColor(t.windowBg), borderStrong, primary);
 
     qss += QStringLiteral(
-        "QFrame[role=\"card\"], QFrame[role=\"rowCard\"] { background: %1; border: 1px solid %2; border-radius: 10px; }\n"
-        "QLabel[role=\"chip\"] { background: %3; color: %4; border-radius: 8px; padding: 3px 8px; font-size: 11px; font-weight: 600; }\n"
+        "QFrame[role=\"card\"], QFrame[role=\"rowCard\"] { background: %1; border: 1px solid %2; border-radius: 9px; }\n"
+        "QLabel[role=\"chip\"] { background: %3; color: %4; border-radius: 6px; padding: 3px 8px; font-size: 11px; font-weight: 600; }\n"
         "QLabel[role=\"keycap\"] { background: %1; color: %5; border: 1px solid %6; border-radius: 6px; padding: 3px 7px; font-size: 11px; font-weight: 600; }\n"
         "QWidget#settingsNav { background: %7; border: none; border-right: 1px solid %2; }\n")
         .arg(panelBg, border, accentSoft, accent, primary, borderStrong, sidebarBg);
@@ -366,7 +366,7 @@ QString styleSheetFor(const Theme &t)
     qss += QStringLiteral(
         "QPushButton {\n"
         "  background: %1; color: %2; border: 1px solid %3;\n"
-        "  border-radius: 8px; padding: 7px 15px; min-height: 18px;\n"
+        "  border-radius: 6px; padding: 7px 16px; min-height: 18px;\n"
         "  font-size: 13px;\n"
         "}\n"
         "QPushButton:hover { background: %4; border-color: %5; }\n"
@@ -381,22 +381,22 @@ QString styleSheetFor(const Theme &t)
         "QPushButton[role=\"primarySmall\"]:hover { background: %11; border-color: %11; }\n"
         "QPushButton[role=\"ghost\"] { background: transparent; border-color: transparent; color: %12; }\n"
         "QPushButton[role=\"ghost\"]:hover { background: %4; border-color: transparent; color: %2; }\n"
-        "QPushButton[role=\"danger\"] { background: transparent; color: %5; border-color: %3; }\n"
-        "QPushButton[role=\"danger\"]:hover { background: %13; border-color: %5; }\n"
+        "QPushButton[role=\"danger\"] { background: transparent; color: %15; border-color: %3; }\n"
+        "QPushButton[role=\"danger\"]:hover { background: %13; border-color: %15; }\n"
         "QPushButton[role=\"small\"] { padding: 4px 10px; min-height: 16px; border-radius: 6px; font-size: 12px; }\n"
         "QPushButton[role=\"nav\"] {\n"
-        "  text-align: left; padding: 10px 13px; border-radius: 9px;\n"
+        "  text-align: left; padding: 9px 12px; border-radius: 7px;\n"
         "  background: transparent; border: 1px solid transparent; color: %12; font-weight: 500;\n"
         "}\n"
         "QPushButton[role=\"nav\"]:hover { background: %4; color: %2; }\n"
-        "QPushButton[role=\"nav\"]:checked { background: %4; color: %2; border-color: %3; font-weight: 600; }\n")
+        "QPushButton[role=\"nav\"]:checked { background: %14; color: %7; border-color: transparent; font-weight: 600; }\n")
         .arg(panelBg, primary, border, hoverBg, borderStrong, activeBg, accent, muted,
              windowBg)
-        .arg(accentText, accentHover, secondary, dangerSoft);
+        .arg(accentText, accentHover, secondary, dangerSoft, accentSoft, danger);
 
     qss += QStringLiteral(
         "QLineEdit, QSpinBox, QDoubleSpinBox, QComboBox {\n"
-        "  background: %1; color: %2; border: 1px solid %3; border-radius: 8px;\n"
+        "  background: %1; color: %2; border: 1px solid %3; border-radius: 6px;\n"
         "  padding: 6px 10px; min-height: 20px; font-size: 13px;\n"
         "  selection-background-color: %4; selection-color: %5;\n"
         "}\n"
@@ -407,7 +407,7 @@ QString styleSheetFor(const Theme &t)
         "QComboBox::drop-down { border: none; width: 28px; }\n"
         "QComboBox::down-arrow { image: url(%8); width: 12px; height: 12px; }\n"
         "QComboBox QAbstractItemView {\n"
-        "  background: %9; color: %2; border: 1px solid %3; border-radius: 8px;\n"
+        "  background: %9; color: %2; border: 1px solid %3; border-radius: 6px;\n"
         "  padding: 4px; outline: 0; selection-background-color: %10; selection-color: %2;\n"
         "}\n"
         "QSpinBox::up-button, QDoubleSpinBox::up-button {\n"
@@ -427,7 +427,7 @@ QString styleSheetFor(const Theme &t)
     qss += QStringLiteral(
         "QCheckBox { spacing: 9px; color: %1; background: transparent; font-size: 13px; }\n"
         "QCheckBox::indicator {\n"
-        "  width: 18px; height: 18px; border: 1px solid %2; border-radius: 5px; background: %3;\n"
+        "  width: 15px; height: 15px; border: 1px solid %2; border-radius: 5px; background: %3;\n"
         "}\n"
         "QCheckBox::indicator:hover { border-color: %4; }\n"
         "QCheckBox::indicator:checked { background: %4; border-color: %4; image: url(:/icons/check.png); }\n"
@@ -440,7 +440,7 @@ QString styleSheetFor(const Theme &t)
         "QListWidget::item:hover { background: %8; }\n"
         "QListWidget::item:selected { background: %9; color: %1; }\n"
         "QListWidget::indicator {\n"
-        "  width: 17px; height: 17px; border: 1px solid %10; border-radius: 5px; background: %6;\n"
+        "  width: 15px; height: 15px; border: 1px solid %10; border-radius: 5px; background: %6;\n"
         "}\n"
         "QListWidget::indicator:checked { background: %4; border-color: %4; image: url(:/icons/check.png); }\n")
         .arg(primary, borderStrong, inputBg, accent, sidebarBg, inputBg, border, hoverBg,
@@ -482,15 +482,27 @@ QString styleSheetFor(const Theme &t)
         .arg(borderStrong, secondary, panelBg, primary, border, hoverBg, muted);
 
     qss += QStringLiteral(
-        "QPushButton#paneReconnectButton, QPushButton#paneSftpButton {\n"
+        "QPushButton#paneSftpButton {\n"
         "  background: transparent; border: none; color: %1; padding: 2px 6px;\n"
         "  min-height: 0; font-size: 12px; border-radius: 6px;\n"
         "}\n"
-        "QPushButton#paneReconnectButton:hover, QPushButton#paneSftpButton:hover {\n"
+        "QPushButton#paneSftpButton:hover {\n"
         "  background: %2; color: %3;\n"
         "}\n")
         .arg(secondary, hoverBg, primary);
 
+    qss += QStringLiteral(
+        "QPushButton#connections { background: transparent; color: %1; border: none; padding: 4px 9px; }\n"
+        "QPushButton#connections:hover { background: %2; color: %3; }\n"
+        "QPushButton#paneSftpButton[panelOpen=\"true\"] { background: %4; color: %5; }\n"
+        "QWidget#dialogFooter { border-top: 1px solid %6; }\n"
+        "QComboBox QLineEdit { padding: 0; border: none; background: transparent; }\n"
+        "QFileDialog QTreeView, QFileDialog QListView { border: 1px solid %6; border-radius: 6px; padding: 5px; }\n"
+        "QFileDialog QTreeView::item, QFileDialog QListView::item { padding: 4px; }\n"
+        "QFileDialog QHeaderView::section { background: %2; color: %1; border: none; padding: 6px; }\n"
+        "QFileDialog QToolButton { background: transparent; border: none; border-radius: 5px; padding: 4px; }\n"
+        "QFileDialog QToolButton:hover { background: %2; }\n")
+        .arg(secondary, hoverBg, primary, accentSoft, accent, border);
     return qss;
 }
 
@@ -534,7 +546,6 @@ void ThemeManager::setTheme(const QString &id)
     }
     if (!found)
         wanted = fallbackId_;
-    const bool changed = (wanted != currentId_);
     currentId_ = wanted;
 
     if (qApp) {
@@ -555,10 +566,7 @@ void ThemeManager::setTheme(const QString &id)
         palette.setColor(QPalette::PlaceholderText, t.textMuted);
         qApp->setPalette(palette);
     }
-    if (changed)
-        emit themeChanged();
-    else
-        emit themeChanged(); // stylesheet/palette may have been reset by the app
+    emit themeChanged(); // stylesheet/palette may have been reset by the app
 }
 
 } // namespace zerminal

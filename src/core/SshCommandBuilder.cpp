@@ -8,6 +8,7 @@
 #include <QFileInfo>
 #include <QStandardPaths>
 
+#include <sys/un.h>
 #include <unistd.h>
 
 namespace zerminal {
@@ -181,6 +182,8 @@ SshBuildResult SshCommandBuilder::build(const SshProfile &profile,
         return fail(QStringLiteral("SSH 端口必须在 1-65535 之间"));
     if (!isValidPath(profile.identityFile))
         return fail(QStringLiteral("SSH 私钥路径无效"));
+    if (!isValidPath(options.controlPath) || !isValidPath(options.knownHostsPath))
+        return fail(QStringLiteral("SSH 连接共享或主机密钥文件路径无效"));
     if (profile.jumpHostIds.size() != jumpHosts.size())
         return fail(QStringLiteral("跳板机配置不完整，无法生成连接链"));
 
@@ -230,7 +233,13 @@ SshBuildResult SshCommandBuilder::build(const SshProfile &profile,
         }
     };
 
-    auto appendControlOptions = [&](QStringList *args) {
+    auto appendPathOptions = [&](QStringList *args) {
+        // OpenSSH parses -o values as config lines even with separate argv
+        // entries. RuntimeLocation on macOS can contain "Application Support".
+        if (!options.knownHostsPath.isEmpty())
+            args->append(QStringList{QStringLiteral("-o"),
+                                     QStringLiteral("UserKnownHostsFile=%1")
+                                         .arg(quoteConfigValue(options.knownHostsPath))});
         if (options.controlPath.isEmpty())
             return;
         args->append(QStringList{QStringLiteral("-o"),
@@ -238,13 +247,14 @@ SshBuildResult SshCommandBuilder::build(const SshProfile &profile,
                                      ? QStringLiteral("ControlMaster=no")
                                      : QStringLiteral("ControlMaster=auto"),
                                  QStringLiteral("-o"),
-                                 QStringLiteral("ControlPath=%1").arg(options.controlPath)});
+                                 QStringLiteral("ControlPath=%1")
+                                     .arg(quoteConfigValue(options.controlPath))});
     };
 
     if (!hasJumps) {
         appendCommonOptions(&result.args);
         result.args.append(extraArgs);
-        appendControlOptions(&result.args);
+        appendPathOptions(&result.args);
         result.args.append(target);
         result.ok = true;
         return result;
@@ -303,7 +313,7 @@ SshBuildResult SshCommandBuilder::build(const SshProfile &profile,
     result.args.append(QStringList{QStringLiteral("-J"), aliases.join(QLatin1Char(','))});
     appendCommonOptions(&result.args);
     result.args.append(extraArgs);
-    appendControlOptions(&result.args);
+    appendPathOptions(&result.args);
     result.args.append(target);
     result.ok = true;
     return result;
@@ -351,14 +361,18 @@ QString SshCommandBuilder::sharedControlPath(const SshProfile &profile,
         if (base.isEmpty())
             continue;
         const QString dir = QDir(base).filePath(suffix);
-        if (dir.size() > 70)
+        const QString path = QDir(dir).filePath(key + QStringLiteral(".sock"));
+        // The master first binds a temporary name with a dot and 16 random
+        // bytes. sun_path also needs a terminating NUL. Count bytes, not QChars.
+        constexpr int maxPathBytes = int(sizeof(sockaddr_un::sun_path)) - 18;
+        if (QFile::encodeName(path).size() > maxPathBytes)
             continue;
         if (!QDir().mkpath(dir))
             continue;
         if (!QFile::setPermissions(dir, QFileDevice::ReadOwner | QFileDevice::WriteOwner
                                        | QFileDevice::ExeOwner))
             continue;
-        return QDir(dir).filePath(key + QStringLiteral(".sock"));
+        return path;
     }
     return QString();
 }

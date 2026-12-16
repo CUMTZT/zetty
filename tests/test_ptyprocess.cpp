@@ -4,6 +4,9 @@
 #include <QSignalSpy>
 #include <QtTest>
 
+#include <cerrno>
+#include <csignal>
+
 using namespace zerminal;
 
 class TestPtyProcess : public QObject {
@@ -15,6 +18,8 @@ private slots:
     void initialPtySize();
     void interactiveRoundTrip();
     void stopTerminatesChild();
+    void stopAndRestartWhileOldChildIgnoresHangup();
+    void largeOutputBeforeExit();
 };
 
 void TestPtyProcess::runsCommandAndReportsExit()
@@ -110,6 +115,53 @@ void TestPtyProcess::stopTerminatesChild()
     QTest::qWait(200);
     // Intentional stop suppresses the finished signal.
     QCOMPARE(finishedSpy.count(), 0);
+}
+
+void TestPtyProcess::stopAndRestartWhileOldChildIgnoresHangup()
+{
+    LaunchSpec spec;
+    spec.program = QStringLiteral("/bin/sh");
+    spec.args = QStringList{QStringLiteral("-c"),
+                            QStringLiteral("trap '' HUP; printf ready; exec sleep 10")};
+    PtyProcess pty;
+    QSignalSpy output(&pty, &PtyProcess::dataReceived);
+    QSignalSpy finished(&pty, &PtyProcess::finished);
+    QVERIFY(pty.start(spec, 80, 24));
+    const pid_t oldPid = static_cast<pid_t>(pty.processId());
+    QVERIFY(oldPid > 0);
+    QTRY_VERIFY(!output.isEmpty());
+    QElapsedTimer elapsed;
+    elapsed.start();
+    pty.stop();
+    QVERIFY2(elapsed.elapsed() < 200, "stop blocked the GUI during the SIGHUP grace period");
+
+    spec.program = QStringLiteral("/bin/cat");
+    spec.args.clear();
+    QVERIFY(pty.start(spec, 80, 24));
+    QTRY_VERIFY_WITH_TIMEOUT(::kill(oldPid, 0) < 0 && errno == ESRCH, 3000);
+    QVERIFY(pty.isRunning());
+    QCOMPARE(finished.count(), 0);
+    pty.stop();
+}
+
+void TestPtyProcess::largeOutputBeforeExit()
+{
+    LaunchSpec spec;
+    spec.program = QStringLiteral("/bin/sh");
+    spec.args = QStringList{QStringLiteral("-c"),
+        QStringLiteral("dd if=/dev/zero bs=1024 count=128 2>/dev/null && printf tail")};
+    PtyProcess pty;
+    QByteArray output;
+    int largest = 0;
+    connect(&pty, &PtyProcess::dataReceived, this, [&](const QByteArray &chunk) {
+        output.append(chunk);
+        largest = qMax(largest, int(chunk.size()));
+    });
+    QSignalSpy finished(&pty, &PtyProcess::finished);
+    QVERIFY(pty.start(spec, 80, 24));
+    QTRY_COMPARE_WITH_TIMEOUT(finished.count(), 1, 5000);
+    QCOMPARE(output, QByteArray(128 * 1024, '\0') + "tail");
+    QVERIFY(largest <= 16384);
 }
 
 QTEST_GUILESS_MAIN(TestPtyProcess)

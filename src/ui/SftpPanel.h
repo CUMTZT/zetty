@@ -18,9 +18,7 @@ namespace zerminal {
 
 class IconButton;
 
-/// Tabby-inspired SFTP browser shown as a right sidebar inside an SSH pane.
-/// It uses the built-in libssh2 transport, so it works for both OpenSSH and
-/// built-in SSH profiles while sharing the same host-key/password prompts.
+/// Remote file browser for both SFTP backends, embedded beside the terminal.
 class SftpPanel : public QWidget {
     Q_OBJECT
 
@@ -37,7 +35,7 @@ protected:
     void resizeEvent(QResizeEvent *event) override;
 
 private:
-    void buildUi();
+    void buildUi(const QString &host);
     void applyTheme();
     void startConnection();
     void navigate(const QString &path);

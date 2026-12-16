@@ -70,6 +70,7 @@ public slots:
 signals:
     void titleChanged(const QString &title);
     void stateChanged();
+    void gridResized(int columns, int rows);
     void focusGainedTerminal();
     void splitRequested(Qt::Orientation orientation);
     void closePaneRequested();

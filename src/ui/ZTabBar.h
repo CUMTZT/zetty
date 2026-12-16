@@ -38,7 +38,7 @@ public:
     const TabInfo &tabInfo(int index) const { return entries_.at(index).info; }
 
     QSize sizeHint() const override;
-    QSize minimumSizeHint() const override { return QSize(120, 38); }
+    QSize minimumSizeHint() const override { return QSize(120, 46); }
 
 signals:
     void tabSelected(int index);

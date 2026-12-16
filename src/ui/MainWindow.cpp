@@ -162,6 +162,7 @@ void MainWindow::buildShortcuts()
 void MainWindow::buildMacMenuBar()
 {
     macMenuBar_ = new QMenuBar(nullptr);
+    macMenuBar_->setAttribute(Qt::WA_QuitOnClose, false);
     macMenuBar_->setNativeMenuBar(true);
 
     auto addAction = [this](QMenu *menu, const QString &label, const QKeySequence &shortcut,
@@ -328,7 +329,9 @@ void MainWindow::buildMacMenuBar()
     QMenu *helpMenu = macMenuBar_->addMenu(QStringLiteral("帮助"));
     addMainAction(helpMenu, QStringLiteral("快捷键"), QKeySequence(),
               [this]() { showSettings(QStringLiteral("shortcuts")); });
-    macMenuBar_->show();
+    // Without a native menu (e.g. offscreen), show() creates a stray window.
+    if (macMenuBar_->isNativeMenuBar())
+        macMenuBar_->show();
 }
 #endif
 

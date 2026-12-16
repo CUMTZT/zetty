@@ -8,7 +8,7 @@ zerminal 现在同时支持 Linux 与 macOS。macOS 版本尽量使用系统原�
 ### 窗口与对话框
 
 - 主窗口在 macOS 上使用系统标题栏和交通灯按钮（`Qt::Window` 默认窗口装饰），不再绘制 Linux 版的无边框窗口；
-  内容区仍保留 Tabby 风格的标签栏、新建标签、配置与连接和设置按钮。
+  内容区顶栏提供标签、新建终端、连接和设置，窗格底部提供重连、SFTP 和分屏操作。
 - `ZDialog` 及其子类（设置、SSH 主机/跳板机编辑、密码提示等）使用原生标题栏和关闭按钮，隐藏原有的自绘标题栏。
 - `ProfileSelectorDialog` 仍是一个无边框的搜索弹层，这是它有意的 Tabby 风格交互，而不是系统窗口。
 
@@ -68,7 +68,10 @@ zerminal 不改变这个系统级映射，而是在终端输入层做适配：
   `execve()`，避免在 `fork()` 后做不必要的内存分配。
 - 未配置 Shell 时，除 `$SHELL` 外还会查询当前用户的登录 Shell（`getpwuid()->pw_shell`），这与终端用户的预期一致。
 - OpenSSH `ControlPath` 在 macOS 上若遇到运行目录过长导致 Unix socket 路径超限，会自动回退到 `/tmp` 下的
-  用户私有目录（0700）；优先使用 Qt 的运行目录（`QStandardPaths::RuntimeLocation`）。
+  用户私有目录（0700）。路径按编码后的字节长度检查，并为 OpenSSH 创建临时套接字预留空间。
+  默认优先使用 Qt 运行目录，传递给 `-o` 的路径按 OpenSSH 配置语法加引号，以兼容 `Application Support`。
+- 内置 SSH 在 macOS 上使用 `socket`、`accept` 和 `fcntl(FD_CLOEXEC)`，与本地 PTY 的 `forkpty` 同步，
+  避免子进程在设置标志前继承套接字。Linux 保留 `SOCK_CLOEXEC` 和 `accept4`。
 - 配置目录在 macOS 上默认为 `~/Library/Application Support/zerminal`（`$XDG_CONFIG_HOME` 仍然优先）。
 - 界面字体优先使用系统中日韩字体，macOS 上会优先选择 `PingFang SC`。
 
@@ -151,26 +154,33 @@ macOS 14.4+，因此不要仅通过修改 Info.plist 来假定旧系统可以运
 ./scripts/package-macos.sh
 ```
 
-脚本会在 `build/zerminal.app` 上：
+脚本从开发构建 `build/zerminal.app` 复制出独立的应用包，成功后放在 `build/dist/zerminal.app`。
+如设置了 `ZERMINAL_BUILD_DIR`，则使用对应构建目录下的 `dist`。可以重复打包，开发构建仍可直接运行。
 
-1. 使用 `macdeployqt -always-overwrite` 复制 Qt 框架、平台插件和图片格式插件；
-2. 用 `codesign` 做本地临时签名（默认 `-`）。
-
-注意：
-
-- `macdeployqt` 只负责 Qt。OpenSSL 与 libssh2 来自 Homebrew，默认**不会**被复制进 `.app`；目标机器仍需通过
-  Homebrew 或手动部署提供这两个库。若用于分发，应把这两个动态库一并放入 `Contents/Frameworks` 并修复
-  `install_name`，或改用静态链接。
-- 本地临时签名只适合在本机或受控环境运行。对外分发需要 Developer ID 签名与 Apple notarization。
-- 若要分发给 Intel 和 Apple Silicon 用户，应分别提供对应架构的 `.app`，或构建上述通用二进制。
+- 脚本通过 Qt 的 `qmake` 查询插件和翻译目录，显式部署 Cocoa 平台插件及可用的 Qt 简体中文翻译。
+  当前应用使用内嵌 PNG 与字体。若引入依赖额外 Qt 插件的新功能，需同步调整部署列表。
+- `macdeployqt` 负责复制和重写依赖。即便返回码为零，日志中有 `ERROR:` 时脚本也会中止。
+  本机验证中，Cocoa、Qt、libcrypto 和 libssh2 均从包内加载。其他工具链的产物需单独核对。
+- 脚本检查 Mach-O 最低版本声明。若主程序或随包依赖声明的最低系统版本更高，就提高分发包的
+  `LSMinimumSystemVersion`。本次构建中主程序和 libharfbuzz 要求 27.2。若要支持旧系统，需要为对应的
+  `CMAKE_OSX_DEPLOYMENT_TARGET` 准备兼容的依赖并重新构建。
+- 签名默认为本地临时签名，完成后执行 `codesign --verify --deep --strict`。公开分发仍需单独完成
+  Developer ID 签名、公证和目标系统实测。
 
 ## 测试状态
 
-- Linux：Qt 5.12.12、Qt 5.15.13、Qt 6.12.1 均已通过完整构建和 7 项测试。
-- macOS 条件编译分支：已使用 Qt 5.15.13 和 Qt 6.12.1 头文件做过编译检查；`Info.plist` 与 `.icns`
-  已做格式校验。当前开发环境是 Linux，尚未在真实 macOS 上执行窗口、菜单栏、原生对话框和 `.app` 的运行时验证。
-- 首次在 Mac 上运行时，建议先执行 `./scripts/build.sh && ./scripts/test.sh`，再检查菜单栏、⌘C/⌘V、
-  物理 Control+C、窗口缩小/全屏和 `.app` 图标。若遇到 macOS 构建或运行报错，请把完整日志和目标架构一并发回。
+在 macOS 27.2.1 arm64、Qt 6.12.1、OpenSSL 3.5.10、libssh2 1.11.1、OpenSSH 10.5p1 下使用以下命令验证。
 
-`test_builtinssh_integration` 在 macOS 上默认会自动跳过（它需要的用户态 sshd 沙盒来自 Linux 的
-`.deps/openssh-server`）。可以在本机安装 OpenSSH 服务端后令 `ZERMINAL_TEST_SSHD=/usr/sbin/sshd` 再运行测试。
+```bash
+./scripts/build.sh
+ZERMINAL_TEST_SSHD=/usr/sbin/sshd ./scripts/test.sh
+./scripts/package-macos.sh
+build/dist/zerminal.app/Contents/MacOS/zerminal --version
+```
+
+- 8 个 CTest 目标全部通过，含 65 个业务测试用例。集成套件通过临时密钥和仅监听回环地址的 sshd 测试
+  直连、已知主机复用、两级跳板、内置与系统 SFTP、连接共享和进度。未指定 sshd 时该套件显示为跳过。
+- 临时窗口测试分别用 Cocoa 和 offscreen 平台触发菜单分屏、检查两个本地窗格、关闭并重启恢复。
+  两种平台都能随主窗口关闭退出。原生菜单测试通过 Qt 动作触发，未逐项验证物理快捷键。
+- 实机验证限于本机 Apple Silicon 和 Qt 6。未复测 Intel、Qt 5、其他 macOS 版本或无 Homebrew 的独立机器。
+  集成套件不申请远端 PTY，实际交互式远端 Shell 仍需单独验证。

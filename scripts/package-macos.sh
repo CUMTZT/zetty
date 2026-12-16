@@ -3,7 +3,7 @@ set -euo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 BUILD_DIR="${ZERMINAL_BUILD_DIR:-$ROOT/build}"
-APP="$BUILD_DIR/zerminal.app"
+SOURCE_APP="$BUILD_DIR/zerminal.app"
 QT_MAJOR="${ZERMINAL_QT_MAJOR:-}"
 
 if [ -z "$QT_MAJOR" ] && [ -f "$BUILD_DIR/CMakeCache.txt" ]; then
@@ -22,7 +22,7 @@ if [ "$(uname -s)" != "Darwin" ]; then
     echo "This script only runs on macOS." >&2
     exit 1
 fi
-if [ ! -d "$APP" ]; then
+if [ ! -x "$SOURCE_APP/Contents/MacOS/zerminal" ]; then
     echo "zerminal.app was not found; run scripts/build.sh first." >&2
     exit 1
 fi
@@ -44,20 +44,74 @@ if [ ! -x "$QT_PREFIX/bin/macdeployqt" ]; then
     exit 1
 fi
 
-echo "==> deploying Qt frameworks into $APP"
-"$QT_PREFIX/bin/macdeployqt" "$APP" -always-overwrite
+# Deploy a clean copy. macdeployqt rewrites install names, which would
+# otherwise affect subsequent builds and repeated packaging.
+mkdir -p "$BUILD_DIR/dist"
+DIST="$(cd "$BUILD_DIR/dist" && pwd)"
+stage="$(mktemp -d "$DIST/.deploy.XXXXXX")"
+trap 'rm -rf "$stage"' EXIT
+APP="$stage/zerminal.app"
+ditto "$SOURCE_APP" "$APP"
 
-# Homebrew OpenSSL/libssh2 are not Qt components, so macdeployqt does not
-# copy them automatically.  They need to be present on this Mac or bundled
-# separately for distribution.
-identity="${ZERMINAL_CODESIGN_IDENTITY:--}"
-if command -v codesign >/dev/null 2>&1; then
-    echo "==> codesigning $APP (identity: $identity)"
-    codesign --force --deep --sign "$identity" "$APP"
+# The app uses Widgets, built-in PNG support and embedded fonts. Deploy only
+# Cocoa to avoid pulling in unrelated PDF, SVG and virtual keyboard plugins.
+plugins="$("$QT_PREFIX/bin/qmake" -query QT_INSTALL_PLUGINS)"
+cocoa="$APP/Contents/PlugIns/platforms/libqcocoa.dylib"
+mkdir -p "$(dirname "$cocoa")"
+cp "$plugins/platforms/libqcocoa.dylib" "$cocoa"
+resources="$APP/Contents/Resources"
+cat > "$resources/qt.conf" <<'CONF'
+[Paths]
+Plugins = PlugIns
+Translations = Resources/translations
+CONF
+translations="$("$QT_PREFIX/bin/qmake" -query QT_INSTALL_TRANSLATIONS)"
+if [ -f "$translations/qtbase_zh_CN.qm" ]; then
+    mkdir -p "$resources/translations"
+    cp "$translations/qtbase_zh_CN.qm" "$resources/translations/"
 fi
 
-echo
-echo "Packaged: $APP"
-echo "Run     : open \"$APP\""
-echo "Note    : Homebrew OpenSSL and libssh2 are not copied by macdeployqt."
-echo "          See docs/MACOS.md before distributing this bundle."
+echo "==> deploying Qt frameworks and Cocoa"
+"$QT_PREFIX/bin/macdeployqt" "$APP" -always-overwrite -no-plugins \
+    "-executable=$cocoa" 2>&1 | tee "$stage/deploy.log"
+# Some macdeployqt versions return success even for unresolved libraries.
+if grep -q '^ERROR:' "$stage/deploy.log"; then
+    exit 1
+fi
+
+# The SDK and Homebrew libraries can require a newer OS than Qt itself.
+# Never lower a minimum explicitly selected by the packager.
+plist="$APP/Contents/Info.plist"
+requested="$(/usr/libexec/PlistBuddy -c 'Print :LSMinimumSystemVersion' "$plist")"
+minimum="$(find "$APP/Contents" -type f \( -name '*.dylib' -o -perm -100 \) \
+    -exec otool -arch all -l {} + | awk -v minimum="$requested" '
+    function version(s, parts) {
+        split(s, parts, /[.]/)
+        return parts[1] * 10000 + parts[2] * 100 + parts[3]
+    }
+    $2 == "LC_VERSION_MIN_MACOSX" { legacy=1 }
+    $1 == "minos" || (legacy && $1 == "version") {
+        if (version($2) > version(minimum)) minimum=$2
+        legacy=0
+    }
+    END { print minimum }')"
+if [ "$minimum" != "$requested" ]; then
+    echo "==> raising minimum macOS from $requested to $minimum to match bundled binaries"
+    /usr/libexec/PlistBuddy -c "Set :LSMinimumSystemVersion $minimum" "$plist"
+fi
+
+identity="${ZERMINAL_CODESIGN_IDENTITY:--}"
+echo "==> codesigning (identity: $identity)"
+codesign --force --deep --sign "$identity" "$APP"
+codesign --verify --deep --strict "$APP"
+if [ -d "$DIST/zerminal.app" ]; then
+    mv "$DIST/zerminal.app" "$stage/previous.app"
+fi
+if ! mv "$APP" "$DIST/zerminal.app"; then
+    if [ -d "$stage/previous.app" ]; then
+        mv "$stage/previous.app" "$DIST/zerminal.app"
+    fi
+    exit 1
+fi
+echo "Packaged: $DIST/zerminal.app"
+echo "Run     : open \"$DIST/zerminal.app\""

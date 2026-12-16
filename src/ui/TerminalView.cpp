@@ -32,9 +32,9 @@ namespace zerminal {
 
 namespace {
 
-constexpr qreal kPadLeft = 14.0;
+constexpr qreal kPadLeft = 18.0;
 constexpr qreal kPadRight = 6.0;
-constexpr qreal kPadTop = 10.0;
+constexpr qreal kPadTop = 14.0;
 constexpr qreal kPadBottom = 10.0;
 constexpr qreal kScrollGutter = 14.0;
 constexpr qreal kCornerRadius = 0.0;
@@ -527,6 +527,7 @@ void TerminalView::recalcGrid()
     cols_ = newCols;
     rows_ = newRows;
     emulator_->resize(cols_, rows_);
+    emit gridResized(cols_, rows_);
     if (pty_)
         pty_->resize(cols_, rows_);
     if (builtin_)

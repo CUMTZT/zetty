@@ -9,14 +9,14 @@
 #include <QPainterPath>
 #include <QWheelEvent>
 
-#include <algorithm>
+#include <cmath>
 
 namespace zerminal {
 
 namespace {
 
-constexpr qreal kTabHeight = 38.0;
-constexpr qreal kTabGap = 0.0;
+constexpr qreal kTabHeight = 32.0;
+constexpr qreal kTabGap = 4.0;
 constexpr qreal kCloseSize = 22.0;
 
 } // namespace
@@ -28,7 +28,7 @@ ZTabBar::ZTabBar(QWidget *parent)
     setFocusPolicy(Qt::NoFocus);
     setSizePolicy(QSizePolicy::Preferred, QSizePolicy::Fixed);
     setMinimumWidth(120);
-    setFixedHeight(38);
+    setFixedHeight(46);
     connect(&ThemeManager::instance(), &ThemeManager::themeChanged, this,
             [this]() { update(); });
 }
@@ -87,14 +87,11 @@ void ZTabBar::updateTab(int index, const TabInfo &info)
 void ZTabBar::relayout()
 {
     const QFontMetricsF metrics(uiFont(13, QFont::Medium));
-    const QFontMetricsF numberMetrics(uiFont(11, QFont::Medium));
-    const qreal numberWidth =
-        numberMetrics.horizontalAdvance(QString::number(qMax(1, entries_.size())));
-    const qreal top = 0.0;
+    const qreal top = (height() - kTabHeight) / 2.0;
     qreal x = 0;
     for (Entry &entry : entries_) {
         const qreal textWidth = metrics.horizontalAdvance(entry.info.title);
-        const qreal width = qBound<qreal>(116.0, textWidth + numberWidth + 58.0, 224.0);
+        const qreal width = qBound<qreal>(132.0, std::ceil(textWidth) + 72.0, 242.0);
         entry.rect = QRectF(x, top, width, kTabHeight);
         entry.closeRect = QRectF(x + width - kCloseSize - 5.0,
                                  top + (kTabHeight - kCloseSize) / 2.0,
@@ -107,7 +104,7 @@ void ZTabBar::relayout()
 
 QSize ZTabBar::sizeHint() const
 {
-    return QSize(qMax(120, qRound(totalWidth_)), 38);
+    return QSize(qMax(120, qRound(totalWidth_)), height());
 }
 
 void ZTabBar::clampScroll()
@@ -154,11 +151,6 @@ void ZTabBar::paintEvent(QPaintEvent *)
 
     const QFont titleFont = uiFont(13, QFont::Medium);
     const QFontMetricsF titleMetrics(titleFont);
-    const QFont numberFont = uiFont(11, QFont::Medium);
-    const QFontMetricsF numberMetrics(numberFont);
-    const qreal numberWidth =
-        numberMetrics.horizontalAdvance(QString::number(qMax(1, entries_.size())));
-
     for (int i = 0; i < entries_.size(); ++i) {
         const Entry &entry = entries_[i];
         if (!entry.rect.intersects(QRectF(scrollOffset_ - 2, 0, width() + 4, height())))
@@ -167,49 +159,38 @@ void ZTabBar::paintEvent(QPaintEvent *)
         const bool hovered = (i == hover_);
         const QRectF tabRect = entry.rect;
 
-        if (active) {
-            painter.setPen(Qt::NoPen);
-            painter.setBrush(t.windowBg);
-            painter.drawRect(tabRect);
-        } else if (hovered) {
-            painter.setPen(Qt::NoPen);
-            painter.setBrush(t.hoverBg);
-            painter.drawRect(tabRect);
+        if (active || hovered) {
+            painter.setPen(active ? QPen(t.borderStrong, 1) : QPen(Qt::NoPen));
+            painter.setBrush(active ? t.activeBg : t.hoverBg);
+            painter.drawRoundedRect(tabRect.adjusted(0.5, 0.5, -0.5, -0.5), 7, 7);
         }
 
-        // Tabby-style index: muted at rest, tinted for non-running sessions.
-        QColor numberColor = t.textMuted;
+        QColor iconColor = active ? t.accent : t.textMuted;
         if (entry.info.status == TabInfo::Starting)
-            numberColor = t.warning;
+            iconColor = t.warning;
         else if (entry.info.status == TabInfo::Exited)
-            numberColor = t.danger;
-        else if (active)
-            numberColor = t.textSecondary;
-        const QRectF numberRect(tabRect.left() + 12.0, tabRect.top(), numberWidth, kTabHeight);
-        painter.setFont(numberFont);
-        painter.setPen(numberColor);
-        painter.drawText(numberRect, Qt::AlignVCenter | Qt::AlignLeft, QString::number(i + 1));
-
-        // Title.
+            iconColor = t.danger;
+        const auto icon = entry.info.kind == TabInfo::Local ? IconType::Terminal : IconType::Server;
+        paintIcon(painter, QRectF(tabRect.left() + 10, tabRect.center().y() - 9, 18, 18),
+                  icon, iconColor);
         painter.setFont(titleFont);
         painter.setPen(active ? t.textPrimary : t.textSecondary);
-        const qreal titleLeft = numberRect.right() + 6.0;
+        const qreal titleLeft = tabRect.left() + 35;
         const qreal titleRight = entry.closeRect.left() - 4.0;
         const qreal available = qMax<qreal>(10.0, titleRight - titleLeft);
         const QString elided = titleMetrics.elidedText(entry.info.title, Qt::ElideRight, available);
         const QRectF textRect(titleLeft, tabRect.top(), available, kTabHeight);
         painter.drawText(textRect, Qt::AlignVCenter | Qt::AlignLeft, elided);
 
-        // Tabby hides the close affordance until the tab is hovered.
-        if (hovered) {
-            if (closeHover_) {
+        if (active || hovered) {
+            if (hovered && closeHover_) {
                 painter.setPen(Qt::NoPen);
                 painter.setBrush(t.activeBg);
                 painter.drawRoundedRect(entry.closeRect.adjusted(1, 1, -1, -1), 4.0, 4.0);
             }
-            const QColor closeColor = closeHover_ ? t.textPrimary
+            const QColor closeColor = hovered && closeHover_ ? t.textPrimary
                                                   : (active ? t.textSecondary : t.textMuted);
-            paintIcon(painter, entry.closeRect.adjusted(4.5, 4.5, -4.5, -4.5), IconType::Close,
+            paintIcon(painter, entry.closeRect.adjusted(3, 3, -3, -3), IconType::Close,
                       closeColor, 1.9);
         }
     }

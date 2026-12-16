@@ -34,6 +34,7 @@
 #include <QScrollArea>
 #include <QSpinBox>
 #include <QStackedWidget>
+#include <QTimer>
 
 #include <algorithm>
 #include <cmath>
@@ -41,13 +42,6 @@
 namespace zerminal {
 
 namespace {
-
-QLabel *fieldLabel(const QString &text, QWidget *parent)
-{
-    auto *label = new QLabel(text, parent);
-    label->setProperty("role", "fieldLabel");
-    return label;
-}
 
 QLabel *hintLabel(const QString &text, QWidget *parent)
 {
@@ -67,15 +61,13 @@ QLabel *sectionLabel(const QString &text, QWidget *parent)
 QLabel *chipLabel(const QString &text, QWidget *parent)
 {
     auto *label = new QLabel(text, parent);
+    label->setTextFormat(Qt::PlainText);
+    label->setToolTip(text);
+    label->setText(QFontMetrics(uiFont(11, QFont::DemiBold)).elidedText(text, Qt::ElideMiddle, 128));
     label->setProperty("role", "chip");
     label->setAlignment(Qt::AlignCenter);
     label->setSizePolicy(QSizePolicy::Fixed, QSizePolicy::Fixed);
     return label;
-}
-
-QColor withAlpha(const QColor &color, int alpha)
-{
-    return QColor(color.red(), color.green(), color.blue(), alpha);
 }
 
 QString authDisplayName(const QString &authMethod)
@@ -101,8 +93,9 @@ public:
     {
         setCheckable(true);
         setCursor(Qt::PointingHandCursor);
-        setFocusPolicy(Qt::NoFocus);
-        setFixedSize(216, 132);
+        setFocusPolicy(Qt::StrongFocus);
+        setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Fixed);
+        setFixedHeight(92);
         setAccessibleName(previewTheme.name);
         setToolTip(previewTheme.description);
         connect(&ThemeManager::instance(), &ThemeManager::themeChanged, this,
@@ -137,93 +130,33 @@ protected:
         QPainter painter(this);
         painter.setRenderHint(QPainter::Antialiasing, true);
 
-        const QRectF card = QRectF(rect()).adjusted(0.5, 0.5, -0.5, -0.5);
-        QPainterPath cardPath;
-        cardPath.addRoundedRect(card, 12.0, 12.0);
-        painter.fillPath(cardPath, ui.panelBg);
+        const QRectF swatch(1, 1, width() - 2, 62);
+        const QColor outline = isChecked() || hasFocus() ? ui.accent
+            : (hovered_ ? ui.textSecondary : ui.borderStrong);
+        painter.setPen(QPen(outline, isChecked() ? 2.0 : 1.0));
+        painter.setBrush(p.terminalBg);
+        painter.drawRoundedRect(swatch, 8, 8);
 
-        const QRectF preview(10.0, 10.0, width() - 20.0, 70.0);
-        QPainterPath previewPath;
-        previewPath.addRoundedRect(preview, 8.0, 8.0);
-        painter.save();
-        painter.setClipPath(previewPath);
-        painter.fillRect(preview, p.terminalBg);
-
-        const QColor promptColor = p.accent;
-        const QColor fgColor = p.terminalFg;
         QFont mono(QStringLiteral("JetBrains Mono"));
-        mono.setPixelSize(11);
+        mono.setPixelSize(14);
+        mono.setWeight(QFont::DemiBold);
         painter.setFont(mono);
-        const QFontMetricsF fm(mono);
-        const qreal baseX = preview.left() + 11.0;
-        qreal x = baseX;
-        painter.setPen(promptColor);
-        painter.drawText(QPointF(x, preview.top() + 23.0), QStringLiteral(">"));
-        x += fm.horizontalAdvance(QStringLiteral(">")); 
-        painter.setPen(fgColor);
-        painter.drawText(QPointF(x, preview.top() + 23.0), QStringLiteral(" git status"));
+        painter.setPen(p.terminalFg);
+        painter.drawText(QPointF(12, 25), QStringLiteral(">_"));
+        if (isChecked())
+            paintIcon(painter, QRectF(width() - 27, 9, 18, 18), IconType::Check, p.accent, 2.6);
 
-        // A little syntax-colored "code" made of rounded bars.
-        const struct {
-            qreal x;
-            qreal width;
-            int colorIndex;
-        } bars[] = {
-            {0.0, 34.0, 2},
-            {42.0, 20.0, 3},
-            {70.0, 44.0, 4},
-            {122.0, 24.0, 5},
-            {0.0, 22.0, 6},
-            {30.0, 48.0, 8},
-            {86.0, 30.0, 2},
-            {124.0, 40.0, 7},
-        };
-        int barRow = 0;
-        for (int i = 0; i < 8; ++i) {
-            if (i == 4)
-                barRow = 1;
-            const qreal bx = baseX + bars[i].x;
-            const qreal by = preview.top() + 35.0 + barRow * 17.0;
-            if (bx + bars[i].width > preview.right() - 10.0)
-                continue;
-            painter.setPen(Qt::NoPen);
-            painter.setBrush(p.terminalPalette[static_cast<size_t>(bars[i].colorIndex)]);
-            painter.drawRoundedRect(QRectF(bx, by, bars[i].width, 5.0), 2.5, 2.5);
+        painter.setPen(Qt::NoPen);
+        const qreal step = qMin<qreal>((width() - 34) / 4.0, 15);
+        for (int i = 0; i < 5; ++i) {
+            painter.setBrush(p.terminalPalette[i + 1]);
+            painter.drawEllipse(QPointF(17 + step * i, 45), 4.7, 4.7);
         }
-        painter.restore();
-        painter.setPen(QPen(p.border, 1.0));
-        painter.setBrush(Qt::NoBrush);
-        painter.drawPath(previewPath);
-
-        painter.setFont(uiFont(13, QFont::DemiBold));
-        painter.setPen(ui.textPrimary);
-        const QFontMetricsF nameMetrics(uiFont(13, QFont::DemiBold));
-        painter.drawText(QRectF(11.0, 83.0, width() - 22.0, 20.0),
-                         Qt::AlignVCenter | Qt::AlignLeft,
-                         nameMetrics.elidedText(p.name, Qt::ElideRight, width() - 22.0));
-        const QFont descFont = uiFont(11);
-        painter.setFont(descFont);
-        painter.setPen(ui.textMuted);
-        const QFontMetricsF descMetrics(descFont);
-        painter.drawText(QRectF(11.0, 103.0, width() - 22.0, 18.0),
-                         Qt::AlignVCenter | Qt::AlignLeft,
-                         descMetrics.elidedText(p.description, Qt::ElideRight, width() - 22.0));
-
-        QColor borderColor = isChecked() ? ui.accent : (hovered_ ? ui.borderStrong : ui.border);
-        QPen borderPen(borderColor);
-        borderPen.setWidthF(isChecked() ? 2.0 : 1.0);
-        painter.setPen(borderPen);
-        painter.setBrush(Qt::NoBrush);
-        painter.drawPath(cardPath);
-
-        if (isChecked()) {
-            const QPointF center(card.right() - 21.0, card.top() + 21.0);
-            painter.setPen(Qt::NoPen);
-            painter.setBrush(ui.accent);
-            painter.drawEllipse(center, 9.0, 9.0);
-            paintIcon(painter, QRectF(center.x() - 5.5, center.y() - 5.5, 11.0, 11.0),
-                      IconType::Check, ui.accentText, 2.1);
-        }
+        const QFont font = uiFont(12, isChecked() ? QFont::DemiBold : QFont::Normal);
+        painter.setFont(font);
+        painter.setPen(isChecked() ? ui.accent : ui.textSecondary);
+        painter.drawText(QRect(0, 66, width(), 24), Qt::AlignCenter,
+                         QFontMetrics(font).elidedText(p.name, Qt::ElideRight, width()));
     }
 
 private:
@@ -238,18 +171,27 @@ public:
         : QWidget(parent)
     {
         setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Fixed);
-        setFixedHeight(132);
+        blink_.setInterval(530);
+        connect(&blink_, &QTimer::timeout, this, [this]() {
+            cursorVisible_ = !cursorVisible_;
+            update();
+        });
     }
 
     void setAppearance(const AppearanceSettings &appearance)
     {
         appearance_ = appearance;
+        cursorVisible_ = true;
+        if (appearance.cursorBlink)
+            blink_.start();
+        else
+            blink_.stop();
         QFont font(appearance_.fontFamily);
         font.setPixelSize(qBound(8, appearance_.fontSize, 48));
         const QFontMetricsF fm(font);
         const qreal lineHeight = qMax<qreal>(fm.height(), std::ceil(fm.height() * qBound(1.0, appearance_.lineHeight, 2.0)));
         const int wanted = static_cast<int>(lineHeight * 3.0 + 28.0);
-        setFixedHeight(qBound(118, wanted, 250));
+        setFixedHeight(qMax(118, wanted));
         update();
     }
 
@@ -270,8 +212,8 @@ protected:
         font.setPixelSize(qBound(8, appearance_.fontSize, 48));
         const QFontMetricsF fm(font);
         const qreal lineHeight = qMax<qreal>(fm.height(), std::ceil(fm.height() * qBound(1.0, appearance_.lineHeight, 2.0)));
-        const qreal left = 14.0;
-        const qreal baseline = 12.0 + fm.ascent() + (lineHeight - fm.height()) / 2.0;
+        const qreal left = 18.0;
+        const qreal baseline = (height() - 3 * lineHeight) / 2 + fm.ascent() + (lineHeight - fm.height()) / 2.0;
         auto drawSegments = [&](qreal y, const QVector<QPair<QString, QColor>> &segments,
                                 const QFont &useFont, int limit) {
             painter.setFont(useFont);
@@ -292,26 +234,30 @@ protected:
         bold.setBold(true);
 
         drawSegments(baseline, {
-            {QStringLiteral("# zerminal · 字体与主题预览"), t.terminalPalette[8]},
-        }, font, static_cast<int>(rightLimit));
-        drawSegments(baseline + lineHeight, {
             {QStringLiteral("dev@zerminal"), t.terminalPalette[2]},
-            {QStringLiteral(":"), fg},
-            {QStringLiteral("~"), t.terminalPalette[4]},
-            {QStringLiteral("$ "), fg},
-            {QStringLiteral("echo "), t.terminalPalette[10]},
-            {QStringLiteral("\"你好，世界\""), t.terminalPalette[3]},
+            {QStringLiteral(" ~/workspace "), t.terminalPalette[4]},
+            {QStringLiteral("main"), t.terminalPalette[5]},
         }, bold, static_cast<int>(rightLimit));
-        drawSegments(baseline + lineHeight * 2.0, {
-            {QStringLiteral("fn "), t.terminalPalette[5]},
-            {QStringLiteral("main"), t.terminalPalette[4]},
-            {QStringLiteral("() -> "), fg},
-            {QStringLiteral("Result"), t.terminalPalette[3]},
-            {QStringLiteral("<()>"), fg},
-            {QStringLiteral(" { "), fg},
-            {QStringLiteral("true"), t.terminalPalette[2]},
-            {QStringLiteral(" }"), fg},
+        drawSegments(baseline + lineHeight, {
+            {QStringLiteral("$ "), t.terminalPalette[2]},
+            {QStringLiteral("echo "), fg},
+            {QStringLiteral("\"你好，世界\""), t.terminalPalette[3]},
         }, font, static_cast<int>(rightLimit));
+        drawSegments(baseline + lineHeight * 2.0, {
+            {QStringLiteral("你好，世界"), fg},
+        }, font, static_cast<int>(rightLimit));
+        if (cursorVisible_) {
+            const qreal x = left + fm.horizontalAdvance(QStringLiteral("你好，世界 "));
+            const qreal y = baseline + lineHeight * 2 - fm.ascent();
+            const qreal w = fm.horizontalAdvance(QLatin1Char('M'));
+            const qreal h = fm.height();
+            QRectF cursor(x, y, w, h);
+            if (appearance_.cursorStyle == CursorStyle::Bar)
+                cursor.setWidth(2);
+            if (appearance_.cursorStyle == CursorStyle::Underline)
+                cursor.setTop(y + h - 2);
+            painter.fillRect(cursor, t.terminalCursor);
+        }
         painter.restore();
         painter.setPen(QPen(t.border, 1.0));
         painter.setBrush(Qt::NoBrush);
@@ -319,6 +265,8 @@ protected:
     }
 
 private:
+    QTimer blink_;
+    bool cursorVisible_ = true;
     AppearanceSettings appearance_;
 };
 
@@ -329,15 +277,16 @@ SettingsDialog::SettingsDialog(const AppConfigData &config, CredentialVault *vau
     , vault_(vault)
     , configDir_(configDir)
 {
-    setFixedSize(1020, 704);
+    setMinimumSize(864, 540);
+    resize(990, 680);
     bodyLayout()->setContentsMargins(0, 0, 0, 0);
     bodyLayout()->setSpacing(0);
 
     auto *nav = new QWidget(this);
     nav->setObjectName(QStringLiteral("settingsNav"));
-    nav->setFixedWidth(196);
+    nav->setFixedWidth(184);
     auto *navLayout = new QVBoxLayout(nav);
-    navLayout->setContentsMargins(12, 16, 12, 12);
+    navLayout->setContentsMargins(12, 20, 12, 18);
     navLayout->setSpacing(4);
 
     pages_ = new QStackedWidget(this);
@@ -372,13 +321,16 @@ SettingsDialog::SettingsDialog(const AppConfigData &config, CredentialVault *vau
         {QStringLiteral("快捷键与关于"), IconType::Keyboard},
     };
     for (int i = 0; i < navItems.size(); ++i) {
+        if (i == 2 || i == 5)
+            navLayout->addSpacing(12);
         QPushButton *button = makeNavButton(navItems.at(i).first, navItems.at(i).second, i);
         navLayout->addWidget(button);
         navButtons_.append(button);
     }
     navLayout->addStretch(1);
-    navLayout->addWidget(hintLabel(QStringLiteral("zerminal %1").arg(QStringLiteral(ZERMINAL_VERSION_STRING)),
-                                   nav));
+    auto *version = hintLabel(QStringLiteral("zerminal  %1").arg(QStringLiteral(ZERMINAL_VERSION_STRING)), nav);
+    version->setIndent(12);
+    navLayout->addWidget(version);
 
     auto *bodyRow = new QWidget(this);
     auto *bodyRowLayout = new QHBoxLayout(bodyRow);
@@ -388,7 +340,7 @@ SettingsDialog::SettingsDialog(const AppConfigData &config, CredentialVault *vau
     bodyRowLayout->addWidget(pages_, 1);
     bodyLayout()->addWidget(bodyRow);
 
-    footerLayout()->setContentsMargins(22, 10, 22, 18);
+    footerLayout()->setContentsMargins(24, 14, 24, 14);
     auto *cancel = new QPushButton(QStringLiteral("取消"), this);
     cancel->setProperty("role", "ghost");
     cancel->setAutoDefault(false);
@@ -421,12 +373,15 @@ SettingsDialog::SettingsDialog(const AppConfigData &config, CredentialVault *vau
 
 QPushButton *SettingsDialog::makeNavButton(const QString &text, IconType icon, int pageIndex)
 {
-    auto *button = new QPushButton(text, this);
+    auto *button = new QPushButton(QStringLiteral("  ") + text, this);
+    button->setAccessibleName(text);
     button->setProperty("role", "nav");
     button->setCheckable(true);
     button->setAutoExclusive(true);
     button->setAutoDefault(false);
-    button->setIcon(makeIcon(icon, theme().textSecondary, 18));
+    QIcon symbol = makeIcon(icon, theme().textSecondary, 18);
+    symbol.addPixmap(makeIcon(icon, theme().accent, 18).pixmap(36), QIcon::Normal, QIcon::On);
+    button->setIcon(symbol);
     button->setIconSize(QSize(18, 18));
     connect(button, &QPushButton::clicked, this, [this, pageIndex]() {
         pages_->setCurrentIndex(pageIndex);
@@ -461,7 +416,8 @@ QWidget *SettingsDialog::makePage(const QString &title, const QString &subtitle,
     auto *titleLabel = new QLabel(title, page);
     titleLabel->setProperty("role", "title");
     layout->addWidget(titleLabel);
-    layout->addWidget(hintLabel(subtitle, page));
+    if (!subtitle.isEmpty())
+        layout->addWidget(hintLabel(subtitle, page));
     if (outLayout)
         *outLayout = layout;
     return page;
@@ -483,15 +439,14 @@ QWidget *SettingsDialog::buildAppearancePage()
 
     auto *themeGrid = new QGridLayout(ui.themeCardsHost);
     themeGrid->setContentsMargins(0, 0, 0, 0);
-    themeGrid->setHorizontalSpacing(12);
-    themeGrid->setVerticalSpacing(12);
-    themeGrid->setColumnStretch(3, 1);
+    themeGrid->setHorizontalSpacing(10);
     themeCards_.clear();
     const QVector<Theme> &themes = ThemeManager::instance().themes();
     for (int i = 0; i < themes.size(); ++i) {
         auto *card = new ThemeCard(themes.at(i), ui.themeCardsHost);
         themeCards_.append(card);
-        themeGrid->addWidget(card, i / 3, i % 3);
+        themeGrid->setColumnStretch(i, 1);
+        themeGrid->addWidget(card, 0, i);
         card->setChecked(themes.at(i).id == data_.appearance.themeId);
         connect(card, &QAbstractButton::clicked, this, [this, card, id = themes.at(i).id]() {
             data_.appearance.themeId = id;
@@ -521,6 +476,9 @@ QWidget *SettingsDialog::buildAppearancePage()
         0, ui.cursorStyleCombo->findData(
                ConfigStore::cursorStyleToString(data_.appearance.cursorStyle))));
     ui.cursorBlinkCheck->setChecked(data_.appearance.cursorBlink);
+    ui.fontFamilyCombo->setSizeAdjustPolicy(QComboBox::AdjustToMinimumContentsLengthWithIcon);
+    ui.fontGrid->setColumnMinimumWidth(0, 72);
+    ui.fontGrid->setColumnMinimumWidth(2, 60);
     ui.fontGrid->setColumnStretch(1, 1);
     ui.fontGrid->setColumnStretch(3, 1);
 
@@ -549,9 +507,11 @@ QWidget *SettingsDialog::buildAppearancePage()
             [this, combo = ui.cursorStyleCombo](int) {
                 data_.appearance.cursorStyle =
                     ConfigStore::cursorStyleFromString(combo->currentData().toString());
+                updateFontPreview();
             });
     connect(ui.cursorBlinkCheck, &QCheckBox::toggled, this, [this](bool checked) {
         data_.appearance.cursorBlink = checked;
+        updateFontPreview();
     });
     return page;
 }
@@ -561,6 +521,7 @@ QWidget *SettingsDialog::buildTerminalPage()
     auto *page = new QWidget(this);
     Ui::SettingsTerminalPage ui;
     ui.setupUi(page);
+    ui.sshGrid->setColumnStretch(2, 1);
 
     ui.shellEdit->setText(data_.terminal.shell);
     ui.workingDirectoryEdit->setText(data_.terminal.workingDirectory);
@@ -599,7 +560,7 @@ QWidget *SettingsDialog::buildHostsPage()
 {
     QVBoxLayout *layout = nullptr;
     QWidget *page = makePage(QStringLiteral("SSH 主机"),
-                             QStringLiteral("管理可快速打开的 SSH 连接；每个主机可选择 OpenSSH 或内置 SSH 后端，并配置跳板机链。"),
+                             QStringLiteral("管理连接方式、登录账号和跳板路径。"),
                              &layout);
     auto *actions = new QWidget(page);
     auto *actionsLayout = new QHBoxLayout(actions);
@@ -624,7 +585,7 @@ QWidget *SettingsDialog::buildJumpsPage()
 {
     QVBoxLayout *layout = nullptr;
     QWidget *page = makePage(QStringLiteral("跳板机"),
-                             QStringLiteral("维护可复用的跳板机（堡垒机）。SSH 主机可以按顺序组合多个跳板机构成多级跳板链。"),
+                             QStringLiteral("可在多个 SSH 主机中复用跳板机，并按顺序连接。"),
                              &layout);
     auto *actions = new QWidget(page);
     auto *actionsLayout = new QHBoxLayout(actions);
@@ -649,7 +610,7 @@ QWidget *SettingsDialog::buildVaultPage()
 {
     QVBoxLayout *layout = nullptr;
     QWidget *page = makePage(QStringLiteral("密码保险库"),
-                             QStringLiteral("内置 SSH 使用的密码与密钥口令保存在本机加密保险库中，以主密码解锁。主密码本身不会被保存。"),
+                             QStringLiteral("用主密码保护本机保存的 SSH 密码和私钥口令。主密码不会被保存。"),
                              &layout);
     vaultContainer_ = new QWidget(page);
     vaultLayout_ = new QVBoxLayout(vaultContainer_);
@@ -664,14 +625,13 @@ QWidget *SettingsDialog::buildShortcutsPage()
 {
     QVBoxLayout *layout = nullptr;
     QWidget *page = makePage(QStringLiteral("快捷键与关于"),
-                             QStringLiteral("常用键盘快捷键以及版本、配置位置和字体许可信息。"),
+                             QString(),
                              &layout);
-    layout->addWidget(sectionLabel(QStringLiteral("键盘快捷键"), page));
     QFrame *shortcutCard = makeCard(page);
     auto *grid = new QGridLayout(shortcutCard);
     grid->setContentsMargins(16, 14, 16, 14);
     grid->setHorizontalSpacing(18);
-    grid->setVerticalSpacing(8);
+    grid->setVerticalSpacing(6);
     grid->setColumnStretch(1, 1);
 
 #ifdef Q_OS_MACOS
@@ -753,9 +713,7 @@ QWidget *SettingsDialog::buildShortcutsPage()
     name->setFont(uiFont(16, QFont::DemiBold));
     aboutLayout->addWidget(name);
     auto *description = new QLabel(
-        QStringLiteral("Qt 5 / Qt 6 + C++17 现代终端：自定义 VT 终端渲染、Tabby 风格 JetBrains Mono 字体、"
-                       "Kerminal 式嵌套分屏、OpenSSH 与内置 libssh2 双 SSH 后端、"
-                       "主密码 AES-256-GCM 保险库以及会话布局恢复。"),
+        QStringLiteral("支持本地终端、嵌套分屏、SSH 多级跳板与 SFTP 文件传输。"),
         aboutCard);
     description->setWordWrap(true);
     aboutLayout->addWidget(description);
@@ -800,7 +758,10 @@ QWidget *SettingsDialog::makeHostRow(int index)
     row->setProperty("role", "rowCard");
     auto *layout = new QHBoxLayout(row);
     layout->setContentsMargins(14, 10, 8, 10);
-    layout->setSpacing(8);
+    layout->setSpacing(12);
+    auto *icon = new QLabel(row);
+    icon->setPixmap(makeIcon(IconType::Server, theme().textSecondary, 20).pixmap(20));
+    layout->addWidget(icon);
     auto *textLayout = new QVBoxLayout;
     textLayout->setContentsMargins(0, 0, 0, 0);
     textLayout->setSpacing(2);
@@ -824,7 +785,7 @@ QWidget *SettingsDialog::makeHostRow(int index)
     layout->addLayout(textLayout, 1);
 
     if (!profile.group.trimmed().isEmpty()) {
-        QLabel *chip = chipLabel(QStringLiteral("分组 · %1").arg(profile.group.trimmed()), row);
+        QLabel *chip = chipLabel(profile.group.trimmed(), row);
         layout->addWidget(chip, 0, Qt::AlignVCenter);
     }
     if (!profile.jumpHostIds.isEmpty()) {
@@ -853,7 +814,10 @@ QWidget *SettingsDialog::makeJumpRow(int index)
     row->setProperty("role", "rowCard");
     auto *layout = new QHBoxLayout(row);
     layout->setContentsMargins(14, 10, 8, 10);
-    layout->setSpacing(8);
+    layout->setSpacing(12);
+    auto *icon = new QLabel(row);
+    icon->setPixmap(makeIcon(IconType::Shield, theme().textSecondary, 20).pixmap(20));
+    layout->addWidget(icon);
     auto *textLayout = new QVBoxLayout;
     textLayout->setContentsMargins(0, 0, 0, 0);
     textLayout->setSpacing(2);

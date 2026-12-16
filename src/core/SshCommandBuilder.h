@@ -22,6 +22,7 @@ struct SshBuildOptions {
     /// When true, connect through an existing shared connection instead of
     /// creating one (used by the SFTP browser).
     bool reuseControlMaster = false;
+    QString knownHostsPath;
 };
 
 struct SshBuildResult {

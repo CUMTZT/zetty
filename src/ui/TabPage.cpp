@@ -298,7 +298,13 @@ TabInfo TabPage::tabInfo() const
 
 void TabPage::insertPane(Pane *target, Pane *newPane, Qt::Orientation orientation)
 {
+    if (!target || !panes_.contains(target))
+        return;
+    // Do not truncate existing rows to the temporary size of a new splitter.
+    target->view()->setLayoutFrozen(true);
     insertPaneRelative(target, newPane, orientation, true);
+    layout_->activate();
+    target->view()->setLayoutFrozen(false);
 }
 
 void TabPage::insertPaneRelative(Pane *target, Pane *newPane, Qt::Orientation orientation,
@@ -591,6 +597,14 @@ void TabPage::closePane(Pane *pane)
         emit closeRequested(this);
         return;
     }
+    // A drag can still hold this pane in its cached drop targets.
+    if (dragSource_) {
+        dragSource_ = nullptr;
+        activeDropZone_ = -1;
+        dropZones_.clear();
+        if (dropOverlay_)
+            dropOverlay_->hide();
+    }
     const bool wasActive = (pane == activePane_);
     Pane *next = wasActive ? nearestPane(pane) : activePane_;
     disconnect(pane, nullptr, this, nullptr);
@@ -598,7 +612,9 @@ void TabPage::closePane(Pane *pane)
     updatePaneFrames();
     if (wasActive)
         activePane_ = nullptr;
-    pane->hide();
+    // Collapse the split synchronously. Otherwise alternate split/close
+    // cycles accumulate one-child splitters and ever deeper layout passes.
+    detachPaneFromTree(pane);
     pane->deleteLater();
     if (wasActive) {
         activePane_ = next;

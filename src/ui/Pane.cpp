@@ -20,17 +20,13 @@
 #include <QPushButton>
 #include <QSplitter>
 #include <QSysInfo>
+#include <QStyle>
 #include <QTimer>
 #include <QVBoxLayout>
 
 namespace zerminal {
 
 namespace {
-
-QColor withAlpha(const QColor &c, int alpha)
-{
-    return QColor(c.red(), c.green(), c.blue(), alpha);
-}
 
 QColor blend(const QColor &a, const QColor &b, qreal amount)
 {
@@ -63,7 +59,7 @@ public:
     explicit PaneDragHandle(QWidget *parent = nullptr)
         : QWidget(parent)
     {
-        setFixedSize(14, 24);
+        setFixedSize(18, 26);
         setFocusPolicy(Qt::NoFocus);
         setCursor(Qt::OpenHandCursor);
         setToolTip(QStringLiteral("拖动以调整分屏（拖到其他窗格的上/下/左/右边缘）"));
@@ -160,31 +156,24 @@ private:
 
 /// Compact pane header with connection status/label and reconnect/SFTP/split/close
 /// controls. The connection label is painted, while the controls are real buttons.
-class PaneHeader : public QWidget {
+class PaneStatusBar : public QWidget {
     Q_OBJECT
 
 public:
-    explicit PaneHeader(QWidget *parent = nullptr)
+    explicit PaneStatusBar(QWidget *parent = nullptr)
         : QWidget(parent)
     {
-        setFixedHeight(32);
+        setFixedHeight(34);
         setAttribute(Qt::WA_Hover, false);
         auto *layout = new QHBoxLayout(this);
-        layout->setContentsMargins(0, 3, 7, 3);
-        layout->setSpacing(2);
+        layout->setContentsMargins(6, 3, 8, 3);
+        layout->setSpacing(1);
         layout->addStretch(1);
         dragHandle_ = new PaneDragHandle(this);
         dragHandle_->hide();
         layout->insertWidget(0, dragHandle_);
-        reconnect_ = new QPushButton(this);
-        reconnect_->setObjectName(QStringLiteral("paneReconnectButton"));
-        reconnect_->setFlat(true);
-        reconnect_->setText(QStringLiteral("重新连接"));
-        reconnect_->setIcon(makeIcon(IconType::Reconnect, theme().textSecondary, 16));
-        reconnect_->setIconSize(QSize(16, 16));
-        reconnect_->setFixedHeight(24);
-        reconnect_->setCursor(Qt::PointingHandCursor);
-        reconnect_->setFocusPolicy(Qt::NoFocus);
+        reconnect_ = new IconButton(IconType::Reconnect, IconButton::Variant::Normal,
+                                    QSize(28, 28), this);
         reconnect_->setToolTip(QStringLiteral("重新连接当前会话"));
         reconnect_->setAccessibleName(QStringLiteral("重新连接"));
         layout->addWidget(reconnect_);
@@ -202,19 +191,19 @@ public:
         sftp_->hide();
         layout->addWidget(sftp_);
         splitRight_ = new IconButton(IconType::SplitRight, IconButton::Variant::Normal,
-                                     QSize(24, 24), this);
+                                     QSize(28, 28), this);
         splitRight_->setToolTip(QStringLiteral("向右分割 (%1)")
                                     .arg(shortcutText(QStringLiteral("Ctrl+Shift+E"))));
         splitRight_->setAccessibleName(QStringLiteral("向右分割"));
         layout->addWidget(splitRight_);
         splitDown_ = new IconButton(IconType::SplitDown, IconButton::Variant::Normal,
-                                    QSize(24, 24), this);
+                                    QSize(28, 28), this);
         splitDown_->setToolTip(QStringLiteral("向下分割 (%1)")
                                    .arg(shortcutText(QStringLiteral("Ctrl+Shift+O"))));
         splitDown_->setAccessibleName(QStringLiteral("向下分割"));
         layout->addWidget(splitDown_);
         close_ = new IconButton(IconType::Close, IconButton::Variant::Normal,
-                                QSize(24, 24), this);
+                                QSize(28, 28), this);
         close_->setToolTip(QStringLiteral("关闭窗格 (%1)")
                                .arg(shortcutText(QStringLiteral("Ctrl+Shift+W"))));
         close_->setAccessibleName(QStringLiteral("关闭窗格"));
@@ -228,7 +217,7 @@ public:
                 [this](const QPoint &globalPos) { emit dragMoved(globalPos); });
         connect(dragHandle_, &PaneDragHandle::dragFinished, this,
                 [this](const QPoint &globalPos) { emit dragFinished(globalPos); });
-        connect(reconnect_, &QPushButton::clicked, this,
+        connect(reconnect_, &QAbstractButton::clicked, this,
                 [this]() { emit reconnectRequested(); });
         connect(sftp_, &QPushButton::clicked, this,
                 [this]() { emit sftpRequested(); });
@@ -239,12 +228,24 @@ public:
         connect(close_, &QAbstractButton::clicked, this, [this]() { emit closeRequested(); });
         connect(&ThemeManager::instance(), &ThemeManager::themeChanged, this,
                 [this]() {
-                    reconnect_->setIcon(makeIcon(IconType::Reconnect,
-                                                 theme().textSecondary, 16));
                     sftp_->setIcon(makeIcon(IconType::FolderOpen, theme().textSecondary, 16));
                     dragHandle_->update();
                     update();
                 });
+    }
+
+    void setGridSize(int cols, int rows)
+    {
+        grid_ = QStringLiteral("%1 × %2").arg(cols).arg(rows);
+        update();
+    }
+
+    void setSftpOpen(bool open)
+    {
+        sftp_->setProperty("panelOpen", open);
+        sftp_->style()->unpolish(sftp_);
+        sftp_->style()->polish(sftp_);
+        sftp_->update();
     }
 
     void setBadge(const QString &badge)
@@ -312,20 +313,9 @@ protected:
         QPainter painter(this);
         painter.setRenderHint(QPainter::Antialiasing, true);
 
-        QPainterPath shape;
-        const qreal radius = 0.0;
-        shape.moveTo(0, height());
-        shape.lineTo(0, radius);
-        shape.quadTo(0, 0, radius, 0);
-        shape.lineTo(width() - radius, 0);
-        shape.quadTo(width(), 0, width(), radius);
-        shape.lineTo(width(), height());
-        shape.closeSubpath();
-        const QColor bg = t.headerBg;
-        painter.fillPath(shape, bg);
-
-        const qreal contentLeft = dragHandle_ && dragHandle_->isVisible()
-            ? dragHandle_->geometry().right() + 4.0 : 0.0;
+        painter.fillRect(rect(), t.headerBg);
+        painter.fillRect(0, 0, width(), 1, t.border);
+        const qreal dotX = dragHandle_->isVisible() ? dragHandle_->geometry().right() + 12 : 19;
         QColor dotColor = t.textMuted;
         if (status_ == TabInfo::Running)
             dotColor = t.success;
@@ -335,48 +325,41 @@ protected:
             dotColor = t.danger;
         painter.setPen(Qt::NoPen);
         painter.setBrush(dotColor);
-        painter.drawEllipse(QPointF(contentLeft + 14.0, height() / 2.0), 3.4, 3.4);
+        painter.drawEllipse(QPointF(dotX, height() / 2.0), 3.2, 3.2);
 
-        const qreal buttonLeft = reconnect_ && reconnect_->x() > 50
-            ? reconnect_->x() - 7.0
-            : (sftp_ && sftp_->isVisible() && sftp_->x() > 50
-                   ? sftp_->x() - 7.0
-                   : (splitRight_ && splitRight_->x() > 50 ? splitRight_->x() - 7.0
-                                                           : width() - 86.0));
-        qreal rightLimit = buttonLeft;
-
-        if (!badge_.isEmpty()) {
-            const QFont badgeFont = uiFont(10, QFont::DemiBold);
-            const QFontMetricsF bm(badgeFont);
-            const qreal badgeWidth = bm.horizontalAdvance(badge_) + 14.0;
-            const qreal labelStart = contentLeft + 25.0;
-            const qreal badgeLeft = rightLimit - badgeWidth;
-            if (badgeLeft > labelStart + 63.0) {
-                const QRectF badgeRect(badgeLeft, 8.0, badgeWidth, 18.0);
-                painter.setPen(Qt::NoPen);
-                painter.setBrush(withAlpha(t.accent, 36));
-                painter.drawRoundedRect(badgeRect, 9.0, 9.0);
-                painter.setFont(badgeFont);
-                painter.setPen(t.accent);
-                painter.drawText(badgeRect, Qt::AlignCenter, badge_);
-                rightLimit = badgeLeft - 7.0;
-            }
+        const qreal left = dotX + 11;
+        qreal right = reconnect_->x() - 10;
+        if (right <= left)
+            return;
+        QFont mono(QStringLiteral("JetBrains Mono"));
+        mono.setPixelSize(12);
+        painter.setFont(mono);
+        const QFontMetricsF metrics(mono);
+        const qreal gridWidth = metrics.horizontalAdvance(grid_);
+        if (!grid_.isEmpty() && right - left > gridWidth + 180) {
+            painter.setPen(t.textMuted);
+            painter.drawText(QRectF(right - gridWidth, 0, gridWidth, height()),
+                             Qt::AlignVCenter | Qt::AlignRight, grid_);
+            right -= gridWidth + 16;
         }
-
-        const QFont labelFont = uiFont(12, QFont::Medium);
-        const QFontMetricsF labelMetrics(labelFont);
-        const qreal labelLeft = contentLeft + 25.0;
-        const qreal labelWidth = qMax<qreal>(10.0, rightLimit - labelLeft);
-        painter.setFont(labelFont);
-        painter.setPen(active_ ? t.textPrimary : t.textSecondary);
-        painter.drawText(QRectF(labelLeft, 0, labelWidth, height()),
-                         Qt::AlignVCenter | Qt::AlignLeft,
-                         labelMetrics.elidedText(label_, Qt::ElideRight, labelWidth));
+        const qreal badgeWidth = QFontMetricsF(uiFont(11)).horizontalAdvance(badge_);
+        const bool showBadge = !badge_.isEmpty() && right - left > badgeWidth + 105;
+        const qreal available = right - left - (showBadge ? badgeWidth + 16 : 0);
+        const QString label = metrics.elidedText(label_, Qt::ElideMiddle, available);
+        painter.setPen(active_ ? t.textSecondary : t.textMuted);
+        painter.drawText(QRectF(left, 0, available, height()), Qt::AlignVCenter | Qt::AlignLeft, label);
+        if (showBadge) {
+            painter.setFont(uiFont(11));
+            painter.setPen(t.textMuted);
+            painter.drawText(QRectF(left + metrics.horizontalAdvance(label) + 14, 0,
+                                    badgeWidth + 2, height()), Qt::AlignVCenter | Qt::AlignLeft, badge_);
+        }
     }
 
 private:
     PaneDragHandle *dragHandle_ = nullptr;
-    QPushButton *reconnect_ = nullptr;
+    IconButton *reconnect_ = nullptr;
+    QString grid_;
     QPushButton *sftp_ = nullptr;
     IconButton *splitRight_ = nullptr;
     IconButton *splitDown_ = nullptr;
@@ -471,7 +454,7 @@ Pane::Pane(const SessionRequest &request, QWidget *parent)
     auto *layout = new QVBoxLayout(this);
     layout->setContentsMargins(1, 1, 1, 1);
     layout->setSpacing(0);
-    header_ = new PaneHeader(this);
+    statusBar_ = new PaneStatusBar(this);
     contentSplitter_ = new QSplitter(Qt::Horizontal, this);
     contentSplitter_->setObjectName(QStringLiteral("paneContentSplitter"));
     contentSplitter_->setChildrenCollapsible(false);
@@ -481,30 +464,31 @@ Pane::Pane(const SessionRequest &request, QWidget *parent)
     contentSplitter_->addWidget(view_);
     connect(contentSplitter_, &QSplitter::splitterMoved, this,
             [this]() { layoutBanner(); });
-    layout->addWidget(header_);
     layout->addWidget(contentSplitter_, 1);
+    layout->addWidget(statusBar_);
+    connect(view_, &TerminalView::gridResized, statusBar_, &PaneStatusBar::setGridSize);
 
     banner_ = new PaneBanner(this);
     banner_->hide();
 
-    connect(header_, &PaneHeader::activated, this, &Pane::activatePane);
-    connect(header_, &PaneHeader::reconnectRequested, this,
+    connect(statusBar_, &PaneStatusBar::activated, this, &Pane::activatePane);
+    connect(statusBar_, &PaneStatusBar::reconnectRequested, this,
             [this]() { emit reconnectRequested(this); });
-    connect(header_, &PaneHeader::dragStarted, this,
+    connect(statusBar_, &PaneStatusBar::dragStarted, this,
             [this](const QPoint &globalPos) { emit paneDragStarted(this, globalPos); });
-    connect(header_, &PaneHeader::dragMoved, this,
+    connect(statusBar_, &PaneStatusBar::dragMoved, this,
             [this](const QPoint &globalPos) { emit paneDragMoved(this, globalPos); });
-    connect(header_, &PaneHeader::dragFinished, this,
+    connect(statusBar_, &PaneStatusBar::dragFinished, this,
             [this](const QPoint &globalPos) { emit paneDragFinished(this, globalPos); });
-    connect(header_, &PaneHeader::sftpRequested, this,
+    connect(statusBar_, &PaneStatusBar::sftpRequested, this,
             [this]() { emit sftpRequested(this); });
-    connect(header_, &PaneHeader::splitRightRequested, this, [this]() {
+    connect(statusBar_, &PaneStatusBar::splitRightRequested, this, [this]() {
         emit splitRequested(this, Qt::Horizontal, request_);
     });
-    connect(header_, &PaneHeader::splitDownRequested, this, [this]() {
+    connect(statusBar_, &PaneStatusBar::splitDownRequested, this, [this]() {
         emit splitRequested(this, Qt::Vertical, request_);
     });
-    connect(header_, &PaneHeader::closeRequested, this,
+    connect(statusBar_, &PaneStatusBar::closeRequested, this,
             [this]() { emit closeRequested(this); });
     connect(view_, &TerminalView::stateChanged, this, &Pane::onViewStateChanged);
     connect(view_, &TerminalView::titleChanged, this, &Pane::onViewTitleChanged);
@@ -532,7 +516,7 @@ Pane::Pane(const SessionRequest &request, QWidget *parent)
     connect(&ThemeManager::instance(), &ThemeManager::themeChanged, this,
             [this]() { update(); });
 
-    updateHeaderState();
+    updateStatusBar();
 }
 
 Pane::~Pane()
@@ -557,6 +541,10 @@ void Pane::openSftpPanel(const SftpLaunchSpec &spec)
         return;
     }
 
+    // QSplitter may first shrink the view to its minimum before setSizes().
+    // Only send the final grid size to the emulator and the remote PTY.
+    view_->setLayoutFrozen(true);
+    statusBar_->setSftpOpen(true);
     sftpPanel_ = new SftpPanel(spec, promptHandler_, contentSplitter_);
     connect(sftpPanel_, &SftpPanel::closed, this, [this]() { closeSftpPanel(); });
     sftpPanel_->setMinimumWidth(380);
@@ -568,6 +556,7 @@ void Pane::openSftpPanel(const SftpLaunchSpec &spec)
     const int total = contentSplitter_->width() > 0 ? contentSplitter_->width() : width();
     const int sidebar = qBound(380, qRound(total * 0.38), 560);
     contentSplitter_->setSizes({qMax(1, total - sidebar), sidebar});
+    view_->setLayoutFrozen(false);
     layoutBanner();
     QTimer::singleShot(0, this, [this]() { layoutBanner(); });
 }
@@ -576,11 +565,13 @@ void Pane::closeSftpPanel()
 {
     if (!sftpPanel_)
         return;
+    statusBar_->setSftpOpen(false);
     SftpPanel *panel = sftpPanel_;
     sftpPanel_ = nullptr;
     panel->hide();
     panel->setParent(nullptr);
     panel->deleteLater();
+    view_->setMinimumWidth(120);
     layoutBanner();
     QTimer::singleShot(0, this, [this]() { layoutBanner(); });
     if (view_ && isVisible())
@@ -611,7 +602,7 @@ void Pane::updateMetadata(const LaunchSpec &spec)
     builtinSsh_ = (spec.backend == LaunchBackend::BuiltinSsh);
     local_ = spec.isLocal;
     request_ = spec.request;
-    header_->setSftpAvailable(!local_);
+    statusBar_->setSftpAvailable(!local_);
 }
 
 QString Pane::connectionBadge() const
@@ -629,19 +620,19 @@ QString Pane::connectionBadge() const
     return jump;
 }
 
-void Pane::updateHeaderState()
+void Pane::updateStatusBar()
 {
-    header_->setStatus(tabStatus());
-    header_->setActive(active_);
-    header_->setBadge(connectionBadge());
-    header_->setConnectionLabel(connectionLabel_);
+    statusBar_->setStatus(tabStatus());
+    statusBar_->setActive(active_);
+    statusBar_->setBadge(connectionBadge());
+    statusBar_->setConnectionLabel(connectionLabel_);
     QString tip = displayName_;
     if (!detail_.isEmpty())
         tip += QLatin1Char('\n') + detail_;
     const QString terminalTitle = view_->terminalTitle().trimmed();
     if (!terminalTitle.isEmpty() && terminalTitle != displayName_)
         tip += QStringLiteral("\n终端标题：") + terminalTitle;
-    header_->setToolTip(tip);
+    statusBar_->setToolTip(tip);
 }
 
 void Pane::updateConnectionBanner()
@@ -682,7 +673,7 @@ bool Pane::startSession(const LaunchSpec &spec)
 {
     updateMetadata(spec);
     const bool started = view_->startSession(spec);
-    updateHeaderState();
+    updateStatusBar();
     updateConnectionBanner();
     // The view emits stateChanged while starting; emit titleChanged so the tab
     // picks up the new profile name even if the terminal title stayed empty.
@@ -694,7 +685,7 @@ void Pane::showDisconnected(const LaunchSpec &spec, const QString &reason)
 {
     updateMetadata(spec);
     view_->showDisconnected(spec, reason);
-    updateHeaderState();
+    updateStatusBar();
     updateConnectionBanner();
 }
 
@@ -709,7 +700,7 @@ void Pane::setActive(bool active)
     if (active_ == active)
         return;
     active_ = active;
-    header_->setActive(active);
+    statusBar_->setActive(active);
     update();
 }
 
@@ -723,8 +714,8 @@ void Pane::setFramed(bool framed)
 
 void Pane::setDragHandleVisible(bool visible)
 {
-    if (header_)
-        header_->setDragHandleVisible(visible);
+    if (statusBar_)
+        statusBar_->setDragHandleVisible(visible);
 }
 
 void Pane::focusTerminal()
@@ -768,14 +759,14 @@ TabInfo::Status Pane::tabStatus() const
 
 void Pane::onViewStateChanged()
 {
-    updateHeaderState();
+    updateStatusBar();
     updateConnectionBanner();
     emit stateChanged(this);
 }
 
 void Pane::onViewTitleChanged()
 {
-    updateHeaderState();
+    updateStatusBar();
     emit titleChanged(this);
 }
 
@@ -793,8 +784,8 @@ void Pane::paintEvent(QPaintEvent *)
         return;
     painter.setRenderHint(QPainter::Antialiasing, true);
     const QRectF outer = QRectF(rect()).adjusted(0.5, 0.5, -0.5, -0.5);
-    QPen pen(active_ ? blend(t.borderStrong, t.textSecondary, 0.65) : t.borderStrong);
-    pen.setWidthF(active_ ? 1.25 : 1.0);
+    QPen pen(active_ ? blend(t.borderStrong, t.accent, 0.52) : t.border);
+    pen.setWidthF(1.0);
     painter.setPen(pen);
     painter.setBrush(Qt::NoBrush);
     painter.drawRect(outer);

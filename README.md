@@ -3,7 +3,7 @@
 zerminal 是一个面向 **Qt 5 / Qt 6 + C++17** 的现代终端，支持 Linux 与 macOS。Linux 使用无边框自绘窗口，
 macOS 使用系统原生标题栏、系统菜单栏和 Command 快捷键；两端共享 JetBrains Mono 字体、多标签与嵌套分屏、
 双 SSH 后端（系统 OpenSSH / 内置 libssh2）、多级跳板机、SFTP 文件传输，以及由主密码加密的本地密码保险库。
-界面为简体中文，整体视觉参考 Tabby 的紧凑扁平深色风格，主界面不保留常驻侧栏；配置与会话布局会自动保存。
+界面为简体中文，默认采用石墨灰底色和薄荷绿高亮。顶栏管理标签和连接，窗格底部显示状态与常用操作。配置与会话布局自动保存。
 
 ![zerminal 主界面（Tabby Dark，无侧栏）](docs/screenshots/main.png)
 
@@ -12,22 +12,19 @@ macOS 使用系统原生标题栏、系统菜单栏和 Command 快捷键；两�
 - **现代界面**：Linux 使用无边框窗口与自绘标题栏，macOS 使用系统标题栏、交通灯和原生菜单栏；标签栏与终端继续自绘。
   提供 7 套主题（Tabby Dark、午夜蓝、Tokyo Night、One Dark、Dracula、Nord、日光），新配置默认使用 Tabby Dark；
   JetBrains Mono 字体，支持字体、字号、行高、光标样式与光标闪烁设置。
-  顶栏和窗口控制图标直接使用 Tabby 源码中的 SVG（新增标签、配置与连接、设置齿轮、关闭、勾选、上传/下载等），
-  其余通用图标使用 Line Awesome 线条图标集。
+  外观设置可预览字体、配色和光标闪烁效果。
 - **macOS 原生集成**：系统菜单栏（文件/编辑/终端/视图/窗口/帮助）、⌘T/⌘W/⌘C/⌘V/⌘A/⌘Q 等 Command 快捷键、
   原生标题栏和原生 ZDialog 对话框、`zerminal.app` 应用包与 `.icns` 图标。终端输入仍使用物理 Control 作为 Ctrl、
   Option 作为 Meta；`Cmd+Tab` 不再用于标签切换，改用物理 Control+Tab 或 ⇧⌘[ / ⇧⌘]。详见
   [macOS 构建与集成说明](docs/MACOS.md)。
 - **Qt 5 / Qt 6**：同一套代码兼容 Qt 5 与最新版 Qt 6；CMake 不锁定 Qt 5 的具体小版本，Linux 上已验证 Qt 5.12、5.15 和 Qt 6.12。
-- **Tabby 风格选择器**：顶栏标签从左侧开始，`+` 新建本地终端，旁边的“配置与连接”按钮打开 Tabby 风格的搜索选择器：
-  搜索框、分组标题、主机图标和地址、上下键/Enter 选择，以及“新建 SSH 主机 / 管理 SSH 主机”入口。
-- **标签与分屏**：多标签页；顶栏标签参考 Tabby 风格，使用扁平选中态和序号，悬停标签显示关闭按钮；
-  窗格可向右或向下分割，支持多层嵌套；`Ctrl+Shift+方向键`（macOS 为 `Cmd+Shift+方向键`）在窗格间按方向切换。分屏时每个窗格标题栏左侧
-  有六点拖动手柄，可拖到另一个窗格的上/下/左/右边缘来重新排列拆分；拖动时显示目标窗格和落点，且不会破坏
-  终端会话内容。
-  单窗格时不显示边框；分屏后以细边框区分各窗格，当前焦点窗格使用亮灰色边框。窗格顶部显示连接信息
-  （SSH 为 `user@host:port`，本地终端为本机 `user@host`），每个窗格都有“重新连接”按钮（运行中也可点击重启当前会话），
-  右侧保留 SFTP（SSH 窗格）、分屏和关闭按钮，不再显示标题文字。
+- **连接选择器**　顶栏左侧的 `+` 新建本地终端。点击右侧“连接”可按主机名、分组和地址搜索，
+  通过方向键和 Enter 选择主机，按 Esc 退出。列表底部提供新建和管理入口。
+- **标签与分屏**　图标区分本地终端和 SSH 主机。当前标签和悬停标签显示关闭按钮。
+  支持多层嵌套分屏，使用 `Ctrl+Shift+方向键`（macOS 为 `Cmd+Shift+方向键`）切换焦点。
+  拖动窗格底部左侧的六点手柄，可将窗格移到另一窗格的上、下、左、右。
+  焦点窗格以主题色细边框标示。底部状态栏显示连接、状态点，空间充足时显示终端列数和行数。
+  右侧提供重连、SFTP（仅 SSH）、分屏和关闭操作。重连会重启当前会话。
 - **会话恢复**：保存打开的标签、分屏树、分隔比例、活动标签和窗口几何信息。默认恢复上次布局，
   并且默认自动重连 SSH 主机；两项行为都可以在设置中关闭。
 - **双 SSH 后端**：
@@ -37,7 +34,7 @@ macOS 使用系统原生标题栏、系统菜单栏和 Command 快捷键；两�
 - **多级跳板机**：跳板机可复用、排序；OpenSSH 后端生成临时 ssh config 串联跳板链，内置后端通过 direct-tcpip 通道逐级转发。
 - **SSH 主机分组**：每个 SSH 主机可设置可选分组；“配置与连接”选择器按分组展示，未分组主机集中放在最后；
   设置页的主机条目会显示分组标签。
-- **SFTP 文件传输**：SSH 窗格顶部有 Tabby 风格的 SFTP 入口；打开后 SFTP 以可调整宽度的右侧栏与终端并排显示，
+- **SFTP 文件传输**：SSH 窗格底部提供 SFTP 入口。打开后 SFTP 以可调整宽度的右侧栏与终端并排显示，
   点击终端不会关闭侧栏，打开侧栏也不会抢走终端键盘焦点。可通过面包屑浏览远程目录、筛选列表、上传/下载文件、
   新建目录和删除文件/空目录；侧栏底部显示传输进度、百分比和已传/总大小。窄侧栏会自动隐藏修改时间/权限列，
   优先保证文件名可见。打开侧栏时优先定位到终端当前工作目录（通过 OSC 7 或 OSC 1337;CurrentDir 的 shell
@@ -57,7 +54,9 @@ macOS 使用系统原生标题栏、系统菜单栏和 Command 快捷键；两�
 
 ![外观设置](docs/screenshots/settings-appearance.png)
 
-顶栏“配置与连接”选择器：Tabby 风格的搜索弹层，按分组列出 SSH 主机，支持键盘选择及新建/管理入口。
+[查看日光主题](docs/screenshots/daylight.png)
+
+从顶栏“连接”打开搜索面板，可按分组选择 SSH 主机。
 
 ![配置与连接选择器](docs/screenshots/profile-selector.png)
 
@@ -74,11 +73,11 @@ SSH 窗格右侧的 SFTP 侧栏：面包屑路径、目录列表、筛选/新建
 ![拖动分屏手柄](docs/screenshots/pane-drag.png)
 
 选择私钥文件时使用非原生 Qt 文件对话框，隐藏文件和隐藏目录（包括 `.ssh`）始终显示；
-标准 Qt 文件对话框会加载系统的 `qt_zh_CN` 翻译。
+标准 Qt 文件对话框会使用可用的简体中文翻译。
 
 ![私钥文件浏览](docs/screenshots/file-dialog.png)
 
-以上截图来自 Linux 的无边框窗口版本；macOS 版使用系统标题栏和菜单栏，内容区布局与配色保持一致。
+截图来自 macOS 上的 Qt 内容区，使用示例主机、文件和终端输出，不含系统标题栏。
 
 ## 构建与运行
 
@@ -143,7 +142,7 @@ brew install cmake ninja qt openssl@3 libssh2
 
 - macOS 默认 Qt 6，产物为 `build/zerminal.app`；`ZERMINAL_QT_MAJOR=5` 可搭配 Homebrew `qt@5` 使用。
 - 支持 Apple Silicon 与 Intel，默认按本机构建。通用二进制要求 Qt、OpenSSL、libssh2 同时包含两个架构。
-- `./scripts/package-macos.sh` 会运行 `macdeployqt` 并用本地临时签名打包；OpenSSL/libssh2 不会自动复制进应用包。
+- `./scripts/package-macos.sh` 会在 `build/dist/zerminal.app` 生成独立的本地签名包，保留开发构建。实际最低系统版本取决于程序及随包动态库，详见打包日志。
 - 原生窗口/菜单、快捷键、打包、最低系统版本和已知限制详见 [docs/MACOS.md](docs/MACOS.md)。
 
 ### 手动 CMake
@@ -273,7 +272,7 @@ add-zsh-hook precmd _zerminal_osc7
 | `Shift+Insert` | 粘贴 |
 
 终端内的鼠标选择、双击选词、中键粘贴、右键菜单（复制、粘贴、全选、清空回滚、分屏、重新连接、关闭窗格）
-以及窗格顶部的重新连接按钮
+以及窗格底部的重新连接按钮
 均遵循 xterm 习惯；应用启用鼠标报告时会按住 `Shift` 进行本地选择。
 
 ## 测试
@@ -290,13 +289,13 @@ add-zsh-hook precmd _zerminal_osc7
 - PTY 进程；
 - 凭据保险库加密；
 - 会话启动器（内置 SSH 计划、缺少用户名校验）；
+- 系统 SFTP 目录输出解析（无需 sshd，覆盖绝对路径、空格和符号链接）；
 - 内置 SSH 集成测试（使用本地用户态 `sshd` 验证认证、known_hosts 复用、两级跳板、libssh2 与系统 sftp 文件传输、
   OpenSSH 连接共享和系统 SFTP 传输进度）。
 
-Linux 上集成测试会在 `.deps/openssh-server/usr/sbin/sshd` 可用时自动运行；macOS 上默认跳过，除非设置
-`ZERMINAL_TEST_SSHD`。当前 Linux 环境已验证 Qt 5.12.12、Qt 5.15.13 和 Qt 6.12.1 的完整构建与 7 项测试；
-macOS 条件代码已完成编译检查，但真实 Mac 上的窗口、菜单和 `.app` 运行时验证仍需在 macOS 上执行，详见
-[docs/MACOS.md](docs/MACOS.md)。
+Linux 上集成测试会在 `.deps/openssh-server/usr/sbin/sshd` 可用时自动运行。macOS 默认将该套件标为
+`Skipped`，使用 `ZERMINAL_TEST_SSHD=/usr/sbin/sshd ./scripts/test.sh` 可启用它。
+在 macOS arm64、Qt 6.12.1 环境已运行全部 8 个测试目标。平台验证范围见 [docs/MACOS.md](docs/MACOS.md)。
 
 ## 项目结构
 
@@ -323,5 +322,5 @@ docs/          架构说明、macOS 说明与截图
 
 顶栏和窗口控制图标来自 [Tabby](https://github.com/Eugeny/tabby) 源码（MIT License，许可证见
 `assets/icons/tabby/LICENSE`），包括新增标签、配置与连接、设置齿轮、关闭/勾选、上传/下载图标以及窗口控制形状。
-其余通用线条图标采用 [Line Awesome](https://icons8.com/line-awesome)（基于 Font Awesome 5 的线条版本，
+当前主要操作图标由 QPainter 绘制，文件与链接图标采用 [Line Awesome](https://icons8.com/line-awesome)（基于 Font Awesome 5 的线条版本，
 MIT / Good Boy License）；许可证见 `assets/fonts/LineAwesome-LICENSE.md`。

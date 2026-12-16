@@ -262,6 +262,7 @@ void TerminalEmulator::resize(int cols, int rows)
     if (cols == cols_ && rows == rows_)
         return;
 
+    const bool widthChanged = cols != cols_;
     cols_ = cols;
     rows_ = rows;
 
@@ -277,9 +278,12 @@ void TerminalEmulator::resize(int cols, int rows)
     };
     fitLines(primaryLines_);
     fitLines(altLines_);
-    for (Row &row : history_) {
-        resizeRow(row, cols_);
-        sanitizeRow(row);
+    // A horizontal divider only changes the number of visible rows.
+    if (widthChanged) {
+        for (Row &row : history_) {
+            resizeRow(row, cols_);
+            sanitizeRow(row);
+        }
     }
 
     tabStops_.resize(cols_);

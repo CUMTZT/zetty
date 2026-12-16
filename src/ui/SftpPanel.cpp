@@ -162,7 +162,7 @@ SftpPanel::SftpPanel(const SftpLaunchSpec &spec, SftpPromptHandler promptHandler
     setAttribute(Qt::WA_StyledBackground, true);
     setFocusPolicy(Qt::StrongFocus);
     initialDirectory_ = spec.initialDirectory;
-    buildUi();
+    buildUi(spec.profile.host);
     applyTheme();
 
     client_ = SftpClient::create(spec, std::move(promptHandler), this);
@@ -287,7 +287,7 @@ SftpPanel::~SftpPanel()
     }
 }
 
-void SftpPanel::buildUi()
+void SftpPanel::buildUi(const QString &host)
 {
     auto *root = new QVBoxLayout(this);
     root->setContentsMargins(0, 0, 0, 0);
@@ -295,16 +295,21 @@ void SftpPanel::buildUi()
 
     header_ = new QWidget(this);
     auto *headerLayout = new QHBoxLayout(header_);
-    headerLayout->setContentsMargins(12, 6, 8, 6);
+    headerLayout->setContentsMargins(16, 8, 8, 6);
     headerLayout->setSpacing(2);
-    crumbBar_ = new QWidget(header_);
-    crumbLayout_ = new QHBoxLayout(crumbBar_);
-    crumbLayout_->setContentsMargins(0, 0, 0, 0);
-    crumbLayout_->setSpacing(0);
-    headerLayout->addWidget(crumbBar_);
+    auto *title = new QLabel(QStringLiteral("SFTP"), header_);
+    title->setFont(uiFont(14, QFont::DemiBold));
+    headerLayout->addWidget(title);
+    headerLayout->addSpacing(8);
+    auto *endpoint = new QLabel(header_);
+    endpoint->setTextFormat(Qt::PlainText);
+    endpoint->setProperty("role", "hint");
+    endpoint->setText(QFontMetrics(uiFont(12)).elidedText(host, Qt::ElideMiddle, 98));
+    endpoint->setToolTip(host);
+    headerLayout->addWidget(endpoint);
     headerLayout->addStretch(1);
 
-    const QSize buttonSize(26, 26);
+    const QSize buttonSize(28, 28);
     refreshButton_ = new IconButton(IconType::Refresh, IconButton::Variant::Normal,
                                     buttonSize, header_);
     refreshButton_->setToolTip(QStringLiteral("刷新"));
@@ -343,9 +348,17 @@ void SftpPanel::buildUi()
     headerLayout->addWidget(closeButton_);
     root->addWidget(header_);
 
+    crumbBar_ = new QWidget(this);
+    crumbBar_->setObjectName(QStringLiteral("sftpPath"));
+    crumbBar_->setFixedHeight(34);
+    crumbLayout_ = new QHBoxLayout(crumbBar_);
+    crumbLayout_->setContentsMargins(10, 0, 10, 5);
+    crumbLayout_->setSpacing(2);
+    root->addWidget(crumbBar_);
+
     filterEdit_ = new QLineEdit(this);
     filterEdit_->setObjectName(QStringLiteral("sftpFilter"));
-    filterEdit_->setPlaceholderText(QStringLiteral("筛选…"));
+    filterEdit_->setPlaceholderText(QStringLiteral("按文件名筛选"));
     filterEdit_->hide();
     root->addWidget(filterEdit_);
 
@@ -364,23 +377,27 @@ void SftpPanel::buildUi()
     tree_->header()->setSectionResizeMode(1, QHeaderView::Fixed);
     tree_->header()->setSectionResizeMode(2, QHeaderView::Fixed);
     tree_->header()->setSectionResizeMode(3, QHeaderView::Fixed);
-    tree_->setColumnWidth(1, 92);
+    tree_->setIconSize(QSize(18, 18));
+    tree_->setColumnWidth(1, 82);
     tree_->setColumnWidth(2, 148);
     tree_->setColumnWidth(3, 96);
     root->addWidget(tree_, 1);
 
     auto *footer = new QWidget(this);
+    footer->setObjectName(QStringLiteral("sftpFooter"));
     auto *footerLayout = new QHBoxLayout(footer);
-    footerLayout->setContentsMargins(14, 5, 12, 6);
+    footerLayout->setContentsMargins(16, 9, 16, 9);
     footerLayout->setSpacing(8);
     statusLabel_ = new QLabel(footer);
+    statusLabel_->setTextFormat(Qt::PlainText);
+    statusLabel_->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Preferred);
     statusLabel_->setObjectName(QStringLiteral("sftpStatus"));
     footerLayout->addWidget(statusLabel_, 1);
     progressBar_ = new QProgressBar(footer);
     progressBar_->setObjectName(QStringLiteral("sftpProgress"));
     progressBar_->setTextVisible(false);
-    progressBar_->setFixedWidth(170);
-    progressBar_->setFixedHeight(6);
+    progressBar_->setFixedWidth(100);
+    progressBar_->setFixedHeight(4);
     progressBar_->hide();
     footerLayout->addWidget(progressBar_);
     root->addWidget(footer);
@@ -425,7 +442,7 @@ void SftpPanel::buildUi()
             });
     connect(tree_, &QWidget::customContextMenuRequested, this, [this](const QPoint &pos) {
         QTreeWidgetItem *item = tree_->itemAt(pos);
-        if (!item)
+        if (!item || item->data(0, IsParentRole).toBool())
             return;
         if (!tree_->selectedItems().contains(item))
             tree_->setCurrentItem(item);
@@ -449,22 +466,33 @@ void SftpPanel::applyTheme()
     const Theme &t = theme();
     const QString style = QStringLiteral(
         "QWidget#sftpPanel { background: %1; border-left: 1px solid %2; }\n"
-        "QPushButton#sftpCrumb { background: transparent; border: none; color: %3; padding: 2px 4px;"
-        " min-height: 0; font-size: 13px; }\n"
+        "QWidget#sftpPath { border-bottom: 1px solid %2; }\n"
+        "QWidget#sftpFooter { border-top: 1px solid %2; }\n"
+        "QPushButton#sftpCrumb[current=\"true\"] { color: %4; font-weight: 600; }\n"
+        "QPushButton#sftpCrumb { background: transparent; border: none; color: %3; padding: 2px 5px;"
+        " min-height: 0; font-size: 12px; }\n"
         "QPushButton#sftpCrumb:hover { color: %4; background: %5; border-radius: 4px; }\n"
-        "QLabel#sftpCrumbSlash { color: %6; }\n"
-        "QLineEdit#sftpFilter { margin: 2px 12px 4px 12px; }\n"
-        "QTreeWidget#sftpList { background: transparent; border: none; color: %4; font-size: 13px; outline: 0; }\n"
-        "QTreeWidget#sftpList::item { padding: 4px 6px; border-radius: 4px; }\n"
+        "QLineEdit#sftpFilter { margin: 8px 12px 0 12px; }\n"
+        "QTreeWidget#sftpList { background: transparent; border: none; padding: 6px 8px; color: %4; font-size: 13px; outline: 0; }\n"
+        "QTreeWidget#sftpList::item { padding: 6px; border-radius: 4px; }\n"
         "QTreeWidget#sftpList::item:hover { background: %5; }\n"
         "QTreeWidget#sftpList::item:selected { background: %7; color: %4; }\n"
-        "QLabel#sftpStatus { color: %3; font-size: 12px; }\n"
+        "QLabel#sftpStatus { color: %6; font-size: 12px; }\n"
         "QProgressBar#sftpProgress { border: none; background: %2; border-radius: 3px; }\n"
         "QProgressBar#sftpProgress::chunk { background: %8; border-radius: 3px; }\n")
         .arg(t.panelBg.name(), t.border.name(), t.textSecondary.name(), t.textPrimary.name(),
              t.hoverBg.name())
         .arg(t.textMuted.name(), t.activeBg.name(), t.accent.name());
     setStyleSheet(style);
+    if (!currentPath_.isEmpty())
+        updateBreadcrumb();
+    for (int i = 0; i < tree_->topLevelItemCount(); ++i) {
+        auto *item = tree_->topLevelItem(i);
+        item->setIcon(0, iconForEntry(item->data(0, IsDirectoryRole).toBool(),
+                                      item->data(0, IsSymlinkRole).toBool()));
+        for (int column = 1; column < 4; ++column)
+            item->setForeground(column, t.textMuted);
+    }
 }
 
 void SftpPanel::startConnection()
@@ -498,7 +526,7 @@ void SftpPanel::populate(const QString &path, const QVector<SftpEntry> &entries)
 {
     tree_->clear();
     auto *parent = new QTreeWidgetItem(tree_);
-    parent->setText(0, QStringLiteral(".."));
+    parent->setText(0, QStringLiteral("上一级"));
     parent->setIcon(0, iconForEntry(true, false));
     parent->setData(0, IsParentRole, true);
     parent->setData(0, IsDirectoryRole, true);
@@ -556,37 +584,56 @@ void SftpPanel::applyFilter()
 void SftpPanel::updateBreadcrumb()
 {
     while (QLayoutItem *entry = crumbLayout_->takeAt(0)) {
-        if (QWidget *w = entry->widget())
+        if (QWidget *w = entry->widget()) {
+            w->hide();
             w->deleteLater();
+        }
         delete entry;
     }
-    auto addCrumb = [this](const QString &label, const QString &path, bool bold) {
-        auto *button = new QPushButton(label, crumbBar_);
+    crumbBar_->setToolTip(currentPath_);
+    auto addCrumb = [this](const QString &label, const QString &path) {
+        auto *button = new QPushButton(crumbBar_);
         button->setObjectName(QStringLiteral("sftpCrumb"));
-        button->setFlat(true);
+        button->setProperty("current", path == currentPath_);
         button->setCursor(Qt::PointingHandCursor);
         button->setFocusPolicy(Qt::NoFocus);
         button->setToolTip(path);
-        if (bold) {
-            QFont f = button->font();
-            f.setWeight(QFont::DemiBold);
-            button->setFont(f);
-        }
+        const QFontMetrics metrics(uiFont(12, QFont::DemiBold));
+        const QString text = metrics.elidedText(label, Qt::ElideMiddle, 72);
+        button->setText(QString(text).replace(QLatin1Char('&'), QStringLiteral("&&")));
         connect(button, &QPushButton::clicked, this, [this, path]() { navigate(path); });
         crumbLayout_->addWidget(button);
     };
-
-    addCrumb(QStringLiteral("SFTP"), QStringLiteral("/"), true);
-    if (currentPath_ != QLatin1String("/")) {
-        const QStringList segments = currentPath_.split(QLatin1Char('/'), ZERMINAL_SKIP_EMPTY_PARTS);
-        QString prefix;
-        for (const QString &segment : segments) {
-            auto *slash = new QLabel(QStringLiteral("/"), crumbBar_);
-            slash->setObjectName(QStringLiteral("sftpCrumbSlash"));
-            crumbLayout_->addWidget(slash);
-            prefix += QLatin1Char('/') + segment;
-            addCrumb(segment, prefix, false);
+    addCrumb(QStringLiteral("/"), QStringLiteral("/"));
+    const auto parts = currentPath_.split(QLatin1Char('/'), ZERMINAL_SKIP_EMPTY_PARTS);
+    // Keep every ancestor reachable without forcing the terminal narrower.
+    const int hidden = qMax(0, int(parts.size()) - 3);
+    QMenu *ancestors = nullptr;
+    if (hidden) {
+        auto *more = new IconButton(IconType::More, IconButton::Variant::Normal,
+                                    QSize(26, 26), crumbBar_);
+        more->setAccessibleName(QStringLiteral("上级目录"));
+        more->setToolTip(QStringLiteral("上级目录"));
+        ancestors = new QMenu(more);
+        connect(more, &QAbstractButton::clicked, ancestors, [more, ancestors]() {
+            ancestors->popup(more->mapToGlobal(QPoint(0, more->height())));
+        });
+        crumbLayout_->addWidget(more);
+    }
+    QString prefix;
+    for (int i = 0; i < parts.size(); ++i) {
+        prefix += QLatin1Char('/') + parts.at(i);
+        if (ancestors && i < hidden) {
+            auto *action = ancestors->addAction(QString(prefix).replace(QLatin1Char('&'), QStringLiteral("&&")));
+            connect(action, &QAction::triggered, this, [this, prefix]() { navigate(prefix); });
+            continue;
         }
+        if (i > 0) {
+            auto *chevron = new QLabel(crumbBar_);
+            chevron->setPixmap(makeIcon(IconType::ChevronRight, theme().textMuted, 12).pixmap(12));
+            crumbLayout_->addWidget(chevron);
+        }
+        addCrumb(parts.at(i), prefix);
     }
     crumbLayout_->addStretch(1);
     crumbBar_->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Fixed);
@@ -607,6 +654,7 @@ void SftpPanel::setBusy(bool busy)
         filterButton_->setEnabled(true);
     if (tree_)
         tree_->setEnabled(!busy);
+    crumbBar_->setEnabled(!busy);
 }
 
 void SftpPanel::setStatus(const QString &text, bool error)
@@ -614,6 +662,7 @@ void SftpPanel::setStatus(const QString &text, bool error)
     if (!statusLabel_)
         return;
     statusLabel_->setText(text);
+    statusLabel_->setToolTip(text);
     const Theme &t = theme();
     statusLabel_->setStyleSheet(error
                                     ? QStringLiteral("color: %1;").arg(t.danger.name())
@@ -760,7 +809,7 @@ void SftpPanel::resizeEvent(QResizeEvent *event)
     // nothing. Drop them progressively; widening the sidebar brings them back.
     const int width = event->size().width();
     tree_->setColumnHidden(3, width < 600);
-    tree_->setColumnHidden(2, width < 420);
+    tree_->setColumnHidden(2, width < 440);
 }
 
 void SftpPanel::keyPressEvent(QKeyEvent *event)

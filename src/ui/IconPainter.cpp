@@ -30,13 +30,7 @@ void drawRoundedRect(QPainter &p, qreal x, qreal y, qreal w, qreal h, qreal r)
 QString tabbyBitmapPath(IconType type)
 {
     switch (type) {
-    case IconType::Plus: return QStringLiteral(":/icons/tabby/plus.png");
-    case IconType::Close: return QStringLiteral(":/icons/tabby/times.png");
     case IconType::Settings: return QStringLiteral(":/icons/tabby/cog.png");
-    case IconType::Connections: return QStringLiteral(":/icons/tabby/profiles.png");
-    case IconType::Check: return QStringLiteral(":/icons/tabby/check.png");
-    case IconType::Upload: return QStringLiteral(":/icons/tabby/upload.png");
-    case IconType::Download: return QStringLiteral(":/icons/tabby/download.png");
     case IconType::Minimize: return QStringLiteral(":/icons/tabby/window-minimize.png");
     case IconType::Maximize: return QStringLiteral(":/icons/tabby/window-maximize.png");
     case IconType::Restore: return QStringLiteral(":/icons/tabby/window-restore.png");
@@ -109,67 +103,12 @@ QString lineAwesomeFamily()
     return family;
 }
 
-ushort lineAwesomeGlyph(IconType type, bool *rotate)
-{
-    if (rotate)
-        *rotate = false;
-    switch (type) {
-    case IconType::Terminal: return 0xf120;
-    case IconType::Server: return 0xf233;
-    case IconType::Shield: return 0xf3ed;
-    case IconType::Plus: return 0xf067;
-    case IconType::Close: return 0xf00d;
-    case IconType::Settings: return 0xf013;
-    case IconType::Connections: return 0xf2d2;
-    case IconType::Search: return 0xf002;
-    case IconType::More: return 0xf141;
-    case IconType::SplitRight: return 0xf0db;
-    case IconType::SplitDown:
-        if (rotate)
-            *rotate = true;
-        return 0xf0db;
-    case IconType::Reconnect: return 0xf2f9;
-    case IconType::Copy: return 0xf0c5;
-    case IconType::Paste: return 0xf0ea;
-    case IconType::Trash: return 0xf2ed;
-    case IconType::Edit: return 0xf044;
-    case IconType::Lock: return 0xf023;
-    case IconType::Unlock: return 0xf3c1;
-    case IconType::Key: return 0xf084;
-    case IconType::Vault: return 0xf084;
-    case IconType::Palette: return 0xf53f;
-    case IconType::Keyboard: return 0xf11c;
-    case IconType::Info: return 0xf05a;
-    case IconType::Check: return 0xf00c;
-    case IconType::ChevronDown: return 0xf078;
-    case IconType::ChevronRight: return 0xf054;
-    case IconType::Upload: return 0xf093;
-    case IconType::Download: return 0xf019;
-    case IconType::Folder:
-    case IconType::FolderOpen:
-        if (rotate)
-            *rotate = true;
-        return type == IconType::Folder ? 0xf07b : 0xf07c;
-    case IconType::File: return 0xf15b;
-    case IconType::Link: return 0xf0c1;
-    case IconType::Refresh: return 0xf021;
-    case IconType::Filter: return 0xf0b0;
-    case IconType::Minimize:
-    case IconType::Maximize:
-    case IconType::Restore:
-    case IconType::WindowClose:
-        return 0;
-    }
-    return 0;
-}
-
 bool paintLineAwesomeIcon(QPainter &painter, const QRectF &rect, IconType type,
                           const QColor &color)
 {
-    bool rotate = false;
-    const ushort codepoint = lineAwesomeGlyph(type, &rotate);
+    const ushort codepoint = type == IconType::File ? 0xf15b : 0xf0c1;
     const QString family = lineAwesomeFamily();
-    if (codepoint == 0 || family.isEmpty())
+    if (family.isEmpty())
         return false;
 
     QFont font(family);
@@ -178,8 +117,6 @@ bool paintLineAwesomeIcon(QPainter &painter, const QRectF &rect, IconType type,
     path.addText(QPointF(0, 0), font, QString(QChar(codepoint)));
     if (path.isEmpty())
         return false;
-    if (rotate)
-        path = QTransform().rotate(-90).map(path);
 
     const QRectF bounds = path.boundingRect();
     if (bounds.width() <= 0 || bounds.height() <= 0)
@@ -304,12 +241,46 @@ static void paintVectorIcon(QPainter &painter, const QRectF &rect, IconType type
         painter.drawLine(QPointF(5.5, 5.5), QPointF(18.5, 18.5));
         painter.drawLine(QPointF(18.5, 5.5), QPointF(5.5, 18.5));
         break;
+    case IconType::Refresh:
     case IconType::Reconnect: {
-        QPainterPath arc;
-        arc.arcMoveTo(QRectF(4.2, 4.2, 15.6, 15.6), 55.0);
-        arc.arcTo(QRectF(4.2, 4.2, 15.6, 15.6), 55.0, 300.0);
-        painter.drawPath(arc);
-        painter.drawPolyline(QPolygonF({QPointF(20.2, 4.7), QPointF(20.2, 9.6), QPointF(15.3, 9.6)}));
+        painter.drawArc(QRectF(4, 4, 16, 16), 35 * 16, 290 * 16);
+        painter.drawPolyline(QPolygonF({QPointF(19, 3), QPointF(19, 8), QPointF(14, 8)}));
+        break;
+    }
+    case IconType::Upload:
+    case IconType::Download: {
+        const bool upload = type == IconType::Upload;
+        const qreal tip = upload ? 3 : 15;
+        const qreal base = upload ? 8 : 10;
+        painter.drawPolyline(QPolygonF({QPointF(7, base), QPointF(12, tip), QPointF(17, base)}));
+        painter.drawLine(QPointF(12, 3), QPointF(12, 15));
+        painter.drawPolyline(QPolygonF({QPointF(4, 15), QPointF(4, 20),
+                                        QPointF(20, 20), QPointF(20, 15)}));
+        break;
+    }
+    case IconType::Filter:
+        painter.drawLine(QPointF(3, 6), QPointF(21, 6));
+        painter.drawLine(QPointF(6, 12), QPointF(18, 12));
+        painter.drawLine(QPointF(10, 18), QPointF(14, 18));
+        break;
+    case IconType::Folder:
+    case IconType::FolderOpen: {
+        QPainterPath folder;
+        folder.moveTo(3, 7);
+        folder.quadTo(3, 5, 5, 5);
+        folder.lineTo(10, 5);
+        folder.lineTo(12.5, 7.5);
+        folder.lineTo(19, 7.5);
+        folder.quadTo(21, 7.5, 21, 9.5);
+        folder.lineTo(21, 17);
+        folder.quadTo(21, 19, 19, 19);
+        folder.lineTo(5, 19);
+        folder.quadTo(3, 19, 3, 17);
+        folder.closeSubpath();
+        QColor fill = color;
+        fill.setAlpha(28);
+        painter.setBrush(fill);
+        painter.drawPath(folder);
         break;
     }
     case IconType::Copy:
@@ -428,8 +399,10 @@ void paintIcon(QPainter &painter, const QRectF &rect, IconType type, const QColo
 {
     if (paintTabbyBitmap(painter, rect, type, color))
         return;
-    if (!paintLineAwesomeIcon(painter, rect, type, color))
-        paintVectorIcon(painter, rect, type, color, strokeWidth);
+    if ((type == IconType::File || type == IconType::Link)
+        && paintLineAwesomeIcon(painter, rect, type, color))
+        return;
+    paintVectorIcon(painter, rect, type, color, strokeWidth);
 }
 
 QIcon makeIcon(IconType type, const QColor &color, int pixelSize)
@@ -439,7 +412,7 @@ QIcon makeIcon(IconType type, const QColor &color, int pixelSize)
     pixmap.fill(Qt::transparent);
     QPainter painter(&pixmap);
     painter.setRenderHint(QPainter::Antialiasing, true);
-    paintIcon(painter, QRectF(2, 2, pixmap.width() - 4, pixmap.height() - 4), type, color, 1.7);
+    paintIcon(painter, QRectF(0, 0, pixmap.width(), pixmap.height()), type, color, 1.7);
     painter.end();
     pixmap.setDevicePixelRatio(scale);
     return QIcon(pixmap);

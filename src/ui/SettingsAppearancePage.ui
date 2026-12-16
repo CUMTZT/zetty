@@ -15,7 +15,7 @@
   </property>
   <layout class="QVBoxLayout" name="rootLayout">
    <property name="spacing">
-    <number>12</number>
+    <number>14</number>
    </property>
    <property name="leftMargin">
     <number>26</number>
@@ -42,7 +42,7 @@
    <item>
     <widget class="QLabel" name="pageSubtitle">
      <property name="text">
-      <string>选择界面与终端的主题、终端字体及光标样式。保存后立即应用到所有窗格。</string>
+      <string>在下方预览效果，保存后应用到所有窗格。</string>
      </property>
      <property name="wordWrap">
       <bool>true</bool>
@@ -67,7 +67,7 @@
      <property name="minimumSize">
       <size>
        <width>0</width>
-       <height>276</height>
+       <height>92</height>
       </size>
      </property>
     </widget>
@@ -134,12 +134,6 @@
       </item>
       <item row="1" column="1">
        <widget class="QSpinBox" name="fontSizeSpin">
-        <property name="maximumSize">
-         <size>
-          <width>120</width>
-          <height>16777215</height>
-         </size>
-        </property>
         <property name="minimum">
          <number>8</number>
         </property>
@@ -166,12 +160,6 @@
       </item>
       <item row="1" column="3">
        <widget class="QDoubleSpinBox" name="lineHeightSpin">
-        <property name="maximumSize">
-         <size>
-          <width>120</width>
-          <height>16777215</height>
-         </size>
-        </property>
         <property name="minimum">
          <double>1.000000000000000</double>
         </property>
@@ -201,12 +189,6 @@
       </item>
       <item row="2" column="1">
        <widget class="QComboBox" name="cursorStyleCombo">
-        <property name="maximumSize">
-         <size>
-          <width>180</width>
-          <height>16777215</height>
-         </size>
-        </property>
        </widget>
       </item>
       <item row="2" column="2" colspan="2">
@@ -237,7 +219,7 @@
      <property name="sizeHint" stdset="0">
       <size>
        <width>20</width>
-       <height>40</height>
+       <height>4</height>
       </size>
      </property>
     </spacer>

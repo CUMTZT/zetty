@@ -13,11 +13,13 @@
 #include <QFileDialog>
 #include <QFileInfo>
 #include <QGridLayout>
+#include <QHeaderView>
 #include <QLabel>
 #include <QLineEdit>
 #include <QListWidget>
 #include <QPushButton>
 #include <QSpinBox>
+#include <QTreeView>
 
 namespace zerminal {
 
@@ -89,7 +91,7 @@ void styleDialogError(QLabel *label)
 {
     label->setProperty("role", "danger");
     label->setWordWrap(true);
-    label->setMinimumHeight(18);
+    label->hide();
     label->setText(QString());
 }
 
@@ -115,6 +117,14 @@ QString choosePrivateKeyFile(QWidget *parent, const QString &currentText)
     dialog.setAcceptMode(QFileDialog::AcceptOpen);
     dialog.setFileMode(QFileDialog::ExistingFile);
     dialog.setViewMode(QFileDialog::Detail);
+    dialog.resize(780, 500);
+    if (auto *files = dialog.findChild<QTreeView *>()) {
+        files->header()->setStretchLastSection(false);
+        files->header()->setSectionResizeMode(0, QHeaderView::Stretch);
+        files->setColumnWidth(1, 90);
+        files->setColumnWidth(2, 100);
+        files->setColumnWidth(3, 150);
+    }
     // Private keys normally live in ~/.ssh; keep hidden files/directories visible
     // so that the user can navigate to dot-directories without a separate toggle.
     dialog.setFilter(QDir::AllDirs | QDir::Files | QDir::Hidden | QDir::NoDotAndDotDot);
@@ -146,11 +156,14 @@ ProfileEditorDialog::ProfileEditorDialog(const SshProfile &profile,
     , result_(profile)
     , jumpHosts_(jumpHosts)
 {
-    setFixedSize(640, 752);
+    setFixedWidth(640);
 
     formWidget_ = new QWidget(this);
     ui_ = new Ui::ProfileEditorForm;
     ui_->setupUi(formWidget_);
+    ui_->errorLabel->hide();
+    ui_->formGrid->setColumnMinimumWidth(0, 68);
+    ui_->portSpin->setFixedWidth(100);
     bodyLayout()->addWidget(formWidget_);
 
     ui_->formGrid->setColumnStretch(1, 1);
@@ -208,13 +221,19 @@ ProfileEditorDialog::ProfileEditorDialog(const SshProfile &profile,
         item->setToolTip(text);
     }
     if (jumpHosts_.isEmpty()) {
-        ui_->jumpList->setEnabled(false);
-        ui_->jumpUpButton->setEnabled(false);
-        ui_->jumpDownButton->setEnabled(false);
+        ui_->jumpList->hide();
+        ui_->jumpUpButton->hide();
+        ui_->jumpDownButton->hide();
         ui_->jumpHintLabel->setText(QStringLiteral("尚未创建跳板机，可在设置中新建。"));
     } else {
-        ui_->jumpHintLabel->setText(QStringLiteral("按列表从上到下依次连接，可多选。"));
+        ui_->jumpUpButton->setVisible(jumpHosts_.size() > 1);
+        ui_->jumpDownButton->setVisible(jumpHosts_.size() > 1);
+        ui_->jumpHintLabel->setText(jumpHosts_.size() > 1
+            ? QStringLiteral("按列表顺序连接，可多选。") : QString());
     }
+    ui_->jumpList->setFixedHeight(qBound(48, int(jumpHosts_.size()) * 36 + 14, 122));
+    ui_->jumpHintLabel->setVisible(jumpHosts_.size() != 1);
+    ui_->jumpButtonsLayout->setStretch(2, 1);
     updateJumpButtons();
     updateBackendUi();
 
@@ -247,8 +266,8 @@ void ProfileEditorDialog::updateBackendUi()
     ui_->extraArgsEdit->setVisible(!builtin);
     ui_->backendHintLabel->setText(
         builtin
-            ? QStringLiteral("内置 libssh2：支持密码、公钥与 SSH Agent；公钥认证需要同名的 .pub 文件。多级跳板通过内置转发完成。")
-            : QStringLiteral("OpenSSH：调用系统 ssh，支持 ProxyJump、多级跳板与 ~/.ssh/config；认证过程在终端中交互完成。"));
+            ? QStringLiteral("支持密码、公钥与 SSH Agent。使用公钥认证时，请保留同名的 .pub 文件。")
+            : QStringLiteral("使用系统 SSH 和 ~/.ssh/config，连接时在终端中完成认证。"));
 }
 
 void ProfileEditorDialog::updateJumpButtons()
@@ -285,6 +304,7 @@ void ProfileEditorDialog::browseIdentity()
 void ProfileEditorDialog::setError(const QString &message)
 {
     ui_->errorLabel->setText(message);
+    ui_->errorLabel->setVisible(!message.isEmpty());
 }
 
 void ProfileEditorDialog::submit()
@@ -369,11 +389,14 @@ JumpHostEditorDialog::JumpHostEditorDialog(const JumpHost &jumpHost, QWidget *pa
               parent)
     , result_(jumpHost)
 {
-    setFixedSize(600, 520);
+    setFixedWidth(580);
 
     formWidget_ = new QWidget(this);
     ui_ = new Ui::JumpHostEditorForm;
     ui_->setupUi(formWidget_);
+    ui_->errorLabel->hide();
+    ui_->formGrid->setColumnMinimumWidth(0, 68);
+    ui_->portSpin->setFixedWidth(100);
     bodyLayout()->addWidget(formWidget_);
 
     ui_->formGrid->setColumnStretch(1, 1);
@@ -413,6 +436,7 @@ void JumpHostEditorDialog::browseIdentity()
 void JumpHostEditorDialog::setError(const QString &message)
 {
     ui_->errorLabel->setText(message);
+    ui_->errorLabel->setVisible(!message.isEmpty());
 }
 
 void JumpHostEditorDialog::submit()
@@ -527,19 +551,21 @@ SecretPromptDialog::SecretPromptDialog(const SshPromptRequest &request, QWidget 
     }
 
     bodyLayout()->addWidget(hintLabel(
-        QStringLiteral("凭据仅用于本次连接；只有勾选保存并通过主密码解锁后，才会加密写入本机保险库。"),
+        canRemember ? QStringLiteral("默认仅用于本次连接。勾选保存后，凭据会写入本机加密保险库。")
+                    : QStringLiteral("验证信息仅用于本次连接。"),
         this));
     bodyLayout()->addStretch(1);
 
     QPushButton *primary = addFooterButtons(this, QStringLiteral("继续"));
     connect(primary, &QPushButton::clicked, this, &SecretPromptDialog::submit);
     secret_->setFocus();
-    setFixedSize(540, 384);
+    setFixedWidth(520);
 }
 
 void SecretPromptDialog::setError(const QString &message)
 {
     error_->setText(message);
+    error_->setVisible(!message.isEmpty());
 }
 
 void SecretPromptDialog::submit()
@@ -624,7 +650,7 @@ HostKeyPromptDialog::HostKeyPromptDialog(const SshPromptRequest &request, QWidge
         response_.remember = remember->isChecked();
         QDialog::accept();
     });
-    setFixedSize(580, 456);
+    setFixedWidth(580);
 }
 
 VaultPasswordDialog::VaultPasswordDialog(Mode mode, CredentialVault *vault, QWidget *parent)
@@ -651,8 +677,8 @@ VaultPasswordDialog::VaultPasswordDialog(Mode mode, CredentialVault *vault, QWid
 
     auto *hint = hintLabel(
         mode_ == Mode::Create
-            ? QStringLiteral("主密码用于加密保存在本机的 SSH 密码与密钥口令。zerminal 不会保存主密码；"
-                             "忘记主密码后将无法恢复保险库内的凭据。至少需要 8 个字符。")
+            ? QStringLiteral("主密码用于加密本机 SSH 凭据。zerminal 不保存主密码，"
+                             "忘记后将无法恢复凭据。")
             : (mode_ == Mode::Unlock
                    ? QStringLiteral("输入主密码以解密本机的 SSH 凭据。")
                    : QStringLiteral("输入新的主密码。修改后，下次使用保险库时需要使用新主密码解锁。")),
@@ -688,13 +714,14 @@ VaultPasswordDialog::VaultPasswordDialog(Mode mode, CredentialVault *vault, QWid
                                     : (mode_ == Mode::Unlock ? QStringLiteral("解锁")
                                                              : QStringLiteral("修改并保存")));
     connect(primary, &QPushButton::clicked, this, &VaultPasswordDialog::submit);
-    setFixedSize(500, mode_ == Mode::Unlock ? 336 : 392);
+    setFixedWidth(500);
     password_->setFocus();
 }
 
 void VaultPasswordDialog::setError(const QString &message)
 {
     error_->setText(message);
+    error_->setVisible(!message.isEmpty());
 }
 
 void VaultPasswordDialog::submit()

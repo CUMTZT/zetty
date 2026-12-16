@@ -5,6 +5,8 @@
 #include <QPoint>
 #include <QWidget>
 
+class QPushButton;
+
 namespace zerminal {
 
 class IconButton;
@@ -39,7 +41,7 @@ protected:
 private:
     ZTabBar *tabBar_ = nullptr;
     IconButton *addTabButton_ = nullptr;
-    IconButton *profilesButton_ = nullptr;
+    QPushButton *profilesButton_ = nullptr;
     IconButton *settingsButton_ = nullptr;
     IconButton *minimizeButton_ = nullptr;
     IconButton *maximizeButton_ = nullptr;

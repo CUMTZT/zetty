@@ -16,6 +16,7 @@ private slots:
     void splitArgumentsErrors();
     void plainCommand();
     void plainCommandWithOptions();
+    void pathsWithSpaces();
     void jumpChainGeneratesConfig();
     void colonAndTildeIdentityAreQuoted();
     void includeInheritedConfig();
@@ -96,6 +97,31 @@ void TestSshCommandBuilder::plainCommandWithOptions()
     p.extraArgs.clear();
     const SshBuildResult r2 = SshCommandBuilder::build(p, {}, settings);
     QCOMPARE(r2.args.last(), QStringLiteral("10.0.0.8"));
+}
+
+void TestSshCommandBuilder::pathsWithSpaces()
+{
+    const QString ssh = QStandardPaths::findExecutable(QStringLiteral("ssh"));
+    if (ssh.isEmpty())
+        QSKIP("ssh is not installed");
+
+    SshProfile profile;
+    profile.host = QStringLiteral("localhost");
+    SshBuildOptions options;
+    options.controlPath = QStringLiteral("/tmp/Application Support/zerminal.sock");
+    options.knownHostsPath = QStringLiteral("/tmp/Application Support/known hosts");
+    const auto result = SshCommandBuilder::build(profile, {}, SshSettings(), ssh, options);
+    QVERIFY2(result.ok, qPrintable(result.error));
+
+    // -G parses the generated argv without making a connection.
+    QProcess proc;
+    proc.start(ssh, QStringList{QStringLiteral("-G"), QStringLiteral("-F"),
+                                QStringLiteral("/dev/null")} + result.args);
+    QVERIFY(proc.waitForFinished(5000));
+    QVERIFY2(proc.exitCode() == 0, proc.readAllStandardError().constData());
+    const QByteArray output = proc.readAllStandardOutput();
+    QVERIFY(output.contains("controlpath " + options.controlPath.toUtf8() + "\n"));
+    QVERIFY(output.contains("userknownhostsfile " + options.knownHostsPath.toUtf8() + "\n"));
 }
 
 void TestSshCommandBuilder::jumpChainGeneratesConfig()

@@ -41,15 +41,15 @@ private slots:
 
 private:
     void flushWrites();
-    bool drainAvailable();
+    void drainAvailable();
     void closeMaster();
     void finalize(int waitStatus);
 
     int masterFd_ = -1;
     qint64 pid_ = -1;
     bool running_ = false;
-    bool stopping_ = false;
-    bool readEof_ = false;
+    bool childExited_ = false;
+    int exitStatus_ = 0;
     QSocketNotifier *readNotifier_ = nullptr;
     QSocketNotifier *writeNotifier_ = nullptr;
     QTimer *childTimer_ = nullptr;

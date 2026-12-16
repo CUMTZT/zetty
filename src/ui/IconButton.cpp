@@ -116,16 +116,12 @@ void IconButton::paintEvent(QPaintEvent *)
         const QRectF r = QRectF(rect()).adjusted(1, 1, -1, -1);
         painter.setPen(Qt::NoPen);
         painter.setBrush(bg);
-        const qreal radius = qMin<qreal>(9.0, r.height() / 2.0);
+        const qreal radius = qMin<qreal>(6.0, r.height() / 2.0);
         painter.drawRoundedRect(r, radius, radius);
     }
 
-    const int edge = 6;
-    const QRectF iconRect(edge, (height() - qMin(width(), height()) + edge * 2) / 2.0 + 0,
-                          width() - edge * 2, qMin(width(), height()) - edge * 2);
-    const qreal side = qMin(iconRect.width(), iconRect.height());
-    const QRectF square(iconRect.center().x() - side / 2.0,
-                        iconRect.center().y() - side / 2.0, side, side);
+    const qreal side = qMin<qreal>(20, qMin(width(), height()) - 10);
+    const QRectF square((width() - side) / 2.0, (height() - side) / 2.0, side, side);
     paintIcon(painter, square, icon_, iconColor, 1.75);
 }
 

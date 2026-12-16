@@ -151,8 +151,6 @@ SftpEntryList parseListing(const QByteArray &output)
         const QString type = match.captured(1);
         const QString permissions = match.captured(1) + match.captured(2);
         QString name = match.captured(8);
-        if (name == QLatin1String(".") || name == QLatin1String(".."))
-            continue;
         SftpEntry entry;
         if (type == QLatin1String("l")) {
             const int arrow = name.indexOf(QStringLiteral(" -> "));
@@ -160,6 +158,11 @@ SftpEntryList parseListing(const QByteArray &output)
                 name = name.left(arrow);
             entry.isSymlink = true;
         }
+        // Some sftp versions prefix the requested directory in ls -l output.
+        // Strip the symlink target first, since it can contain slashes too.
+        name = name.section(QLatin1Char('/'), -1);
+        if (name.isEmpty() || name == QLatin1String(".") || name == QLatin1String(".."))
+            continue;
         entry.name = name;
         entry.size = match.captured(4).toULongLong();
         entry.permissions = modeFromPermissions(permissions);
@@ -283,6 +286,7 @@ public:
         options.sftp = true;
         options.controlPath = SshCommandBuilder::sharedControlPath(spec_.profile, spec_.jumpHosts);
         options.reuseControlMaster = true;
+        options.knownHostsPath = spec_.knownHostsPath;
 
         const SshBuildResult build = SshCommandBuilder::build(
             spec_.profile, spec_.jumpHosts, spec_.sshSettings, program, options);
@@ -298,10 +302,6 @@ public:
             return false;
         }
         const QString target = args.takeLast();
-        if (!spec_.knownHostsPath.isEmpty()) {
-            args.append(QStringList{QStringLiteral("-o"),
-                                    QStringLiteral("UserKnownHostsFile=%1").arg(spec_.knownHostsPath)});
-        }
         args.append(QStringList{QStringLiteral("-b"), QStringLiteral("-"),
                                 QStringLiteral("-o"), QStringLiteral("BatchMode=yes")});
         if (build.usesConfigFile) {

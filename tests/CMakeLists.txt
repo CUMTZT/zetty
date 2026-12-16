@@ -13,3 +13,12 @@ zerminal_add_test(test_ptyprocess)
 zerminal_add_test(test_credentialvault)
 zerminal_add_test(test_builtinssh_integration)
 zerminal_add_test(test_sessionlauncher)
+zerminal_add_test(test_sftpclient)
+
+# Qt Test exits successfully even if the whole suite was skipped in initTestCase.
+set_tests_properties(test_builtinssh_integration PROPERTIES
+    SKIP_REGULAR_EXPRESSION "SKIP +: TestBuiltinSshIntegration::initTestCase")
+
+zerminal_add_test(test_splitpane)
+target_link_libraries(test_splitpane PRIVATE zerminal_ui)
+set_tests_properties(test_splitpane test_ptyprocess PROPERTIES TIMEOUT 30)

@@ -406,7 +406,7 @@ void TestBuiltinSshIntegration::sftpOperations()
         QVERIFY(file.open(QIODevice::WriteOnly | QIODevice::Truncate));
         QCOMPARE(file.write(content), content.size());
     }
-    const QString remoteFile = QStringLiteral("/tmp/zerminal-sftp-test.txt");
+    const QString remoteFile = transferDir.filePath(QStringLiteral("zerminal-sftp-test.txt"));
     backend.uploadSftpFile(localFile, remoteFile);
     QTRY_VERIFY_WITH_TIMEOUT(transferSpy.count() == 1, 15000);
     QVERIFY2(transferSpy.at(0).at(0).toBool(),
@@ -415,8 +415,8 @@ void TestBuiltinSshIntegration::sftpOperations()
     listedPath.clear();
     listedEntries.clear();
     listedError.clear();
-    backend.listSftpDirectory(QStringLiteral("/tmp"));
-    QTRY_VERIFY_WITH_TIMEOUT(listedPath == QStringLiteral("/tmp"), 10000);
+    backend.listSftpDirectory(transferDir.path());
+    QTRY_VERIFY_WITH_TIMEOUT(listedPath == transferDir.path(), 10000);
     QVERIFY2(listedError.isEmpty(), qPrintable(listedError));
     bool found = false;
     for (const SftpEntry &entry : listedEntries) {
@@ -439,7 +439,7 @@ void TestBuiltinSshIntegration::sftpOperations()
         QCOMPARE(file.readAll(), content);
     }
 
-    const QString remoteDirectory = QStringLiteral("/tmp/zerminal-sftp-test-dir");
+    const QString remoteDirectory = transferDir.filePath(QStringLiteral("zerminal-sftp-test-dir"));
     backend.createSftpDirectory(remoteDirectory);
     QTRY_VERIFY_WITH_TIMEOUT(operationSpy.count() == 1, 10000);
     QVERIFY2(operationSpy.at(0).at(1).toBool(),
@@ -462,7 +462,7 @@ void TestBuiltinSshIntegration::systemSftpOperations()
     if (QStandardPaths::findExecutable(QStringLiteral("sftp")).isEmpty())
         QSKIP("未找到系统 sftp 客户端");
 
-    const QString knownHosts = dir_.filePath(QStringLiteral("known_hosts_system"));
+    const QString knownHosts = dir_.filePath(QStringLiteral("known hosts system"));
     {
         QFile file(knownHosts);
         QVERIFY(file.open(QIODevice::WriteOnly | QIODevice::Truncate));
@@ -526,14 +526,14 @@ void TestBuiltinSshIntegration::systemSftpOperations()
         QVERIFY(file.open(QIODevice::WriteOnly | QIODevice::Truncate));
         QCOMPARE(file.write(content), content.size());
     }
-    const QString remoteFile = QStringLiteral("/tmp/zerminal-system-sftp-test.txt");
+    const QString remoteFile = transferDir.filePath(QStringLiteral("zerminal-system-sftp-test.txt"));
     client->uploadFile(localFile, remoteFile);
     QTRY_VERIFY_WITH_TIMEOUT(transferSpy.count() == 1, 20000);
     QVERIFY2(transferSpy.at(0).at(0).toBool(),
              qPrintable(transferSpy.at(0).at(3).toString()));
 
-    client->listDirectory(QStringLiteral("/tmp"));
-    QTRY_VERIFY_WITH_TIMEOUT(listedPath == QStringLiteral("/tmp"), 20000);
+    client->listDirectory(transferDir.path());
+    QTRY_VERIFY_WITH_TIMEOUT(listedPath == transferDir.path(), 20000);
     QVERIFY2(listedError.isEmpty(), qPrintable(listedError));
     bool found = false;
     for (const SftpEntry &entry : listedEntries) {
@@ -556,7 +556,7 @@ void TestBuiltinSshIntegration::systemSftpOperations()
         QCOMPARE(file.readAll(), content);
     }
 
-    const QString remoteDirectory = QStringLiteral("/tmp/zerminal-system-sftp-dir");
+    const QString remoteDirectory = transferDir.filePath(QStringLiteral("zerminal-system-sftp-dir"));
     client->createDirectory(remoteDirectory);
     QTRY_VERIFY_WITH_TIMEOUT(operationSpy.count() == 1, 20000);
     QVERIFY2(operationSpy.at(0).at(1).toBool(),
@@ -654,8 +654,12 @@ void TestBuiltinSshIntegration::systemSftpReusesOpenSshConnection()
     timer.restart();
     while (timer.elapsed() < 30000 && readySpy.count() == 0 && closedMessage.isEmpty())
         QTest::qWait(50);
-    master.kill();
-    master.waitForFinished(1000);
+    master.terminate();
+    if (!master.waitForFinished(3000)) {
+        master.kill();
+        master.waitForFinished(1000);
+    }
+    QFile::remove(controlPath);
     QVERIFY2(readySpy.count() == 1, qPrintable(closedMessage.isEmpty()
                                                   ? QStringLiteral("shared sftp did not become ready")
                                                   : closedMessage));
@@ -740,7 +744,7 @@ void TestBuiltinSshIntegration::systemSftpReportsProgress()
         QVERIFY(file.open(QIODevice::WriteOnly | QIODevice::Truncate));
         QCOMPARE(file.write(content), content.size());
     }
-    const QString remoteUpload = QStringLiteral("/tmp/zerminal-system-sftp-upload.bin");
+    const QString remoteUpload = transferDir.filePath(QStringLiteral("zerminal-system-sftp-upload.bin"));
     client->uploadFile(localUpload, remoteUpload);
     QTRY_VERIFY_WITH_TIMEOUT(transferSpy.count() == 1, 20000);
     QVERIFY2(transferSpy.at(0).at(0).toBool(),
@@ -753,7 +757,6 @@ void TestBuiltinSshIntegration::systemSftpReportsProgress()
     QVERIFY2(transferSpy.at(1).at(0).toBool(),
              qPrintable(transferSpy.at(1).at(3).toString()));
 
-    client->removeFile(remoteUpload);
     client->stop();
 
     QVERIFY2(uploadPartial > 0, "upload progress was not reported");

@@ -52,6 +52,7 @@ configure_file(
 set(ZERMINAL_CORE_SOURCES
     src/core/Models.h
     src/core/QtCompat.h
+    src/core/UnixFd.h
     src/core/ConfigStore.h
     src/core/ConfigStore.cpp
     src/core/SshCommandBuilder.h
@@ -160,16 +161,12 @@ if(APPLE)
     )
 endif()
 
-add_executable(zerminal
-    src/main.cpp
-    ${ZERMINAL_UI_SOURCES}
-    resources/resources.qrc
-)
-target_include_directories(zerminal PRIVATE
-    "${CMAKE_CURRENT_SOURCE_DIR}/src"
-    "${CMAKE_CURRENT_BINARY_DIR}/generated"
-)
-target_link_libraries(zerminal PRIVATE zerminal_core ${ZERMINAL_QT}::Widgets ${ZERMINAL_QT}::Gui ${ZERMINAL_QT}::Core)
+# Share the actual pane/layout implementation and Qt resources with UI tests.
+add_library(zerminal_ui OBJECT ${ZERMINAL_UI_SOURCES} resources/resources.qrc)
+target_link_libraries(zerminal_ui PUBLIC zerminal_core ${ZERMINAL_QT}::Widgets)
+
+add_executable(zerminal src/main.cpp)
+target_link_libraries(zerminal PRIVATE zerminal_ui)
 target_compile_definitions(zerminal PRIVATE ZERMINAL_SOURCE_DIR="${CMAKE_CURRENT_SOURCE_DIR}")
 
 if(APPLE)

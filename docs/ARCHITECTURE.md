@@ -26,10 +26,10 @@ zerminal 分为核心层与界面层：
     macOS 构建额外安装系统菜单栏（文件/编辑/终端/视图/窗口/帮助），并把 About/Preferences/Quit 交给系统应用菜单。
   - `TerminalView` 管理 PTY/SSH 生命周期、键盘编码、选择、剪贴板、鼠标报告和绘制。
   - `Pane` 是终端 + 精简控制条 + 连接状态横幅；`TabPage` 使用 `QSplitter` 维护分屏树。
-    窗格标题文字已移除，顶部显示连接标签（SSH 为 `user@host:port`，本地终端为本机 `user@host`）、状态点，
-    以及每个窗格都有的“重新连接”按钮；点击后由 `MainWindow::onReconnectRequested()` 重建当前会话，运行中点击
-    会先释放旧会话再启动新会话。分屏时 `TabPage` 为各窗格启用细边框，当前焦点窗格以亮灰色边框标示；
-    窗格标题栏左侧显示六点拖动手柄。拖动时 `TabPage` 覆盖一层落点提示，把落点解析为“目标窗格的上/下/左/右”，
+    底部状态栏显示连接标签（SSH 为 `user@host:port`，本地终端为本机 `user@host`）、状态点，
+    可用空间足够时显示终端列数与行数。每个窗格都有重连按钮，点击后由 `MainWindow::onReconnectRequested()` 重建当前会话，运行中点击
+    会先释放旧会话再启动新会话。分屏时 `TabPage` 为各窗格启用细边框，当前焦点窗格以主题色细边框标示；
+    窗格底部状态栏左侧显示六点拖动手柄。拖动时 `TabPage` 覆盖一层落点提示，把落点解析为“目标窗格的上/下/左/右”，
     再在 splitter 树中移除并插入该窗格；`TerminalView::setLayoutFrozen()` 会在重排期间冻结终端网格，
     避免临时几何尺寸改写回滚内容。重排完成后布局会随 `stateChanged` 自动保存。
     SSH 窗格的控制条还提供 SFTP 入口；`SftpPanel` 作为可调整宽度的右侧栏放入窗格的 `QSplitter`，
@@ -40,7 +40,7 @@ zerminal 分为核心层与界面层：
     `SftpPanel` 是 SSH 窗格右侧的 SFTP 浏览器（面包屑、列表、上传/下载、新建目录、删除、筛选和进度条）；
     窄侧栏会按宽度自动隐藏修改时间/权限列。
   - `Theme` 提供主题定义、全局 QSS 和字体辅助；`IconPainter` 对 Tabby 自带的 SVG 图标使用预渲染位图着色，
-    其余图标使用嵌入的 Line Awesome 线条图标字体绘制，窗口控制形状取自 Tabby 的内联 SVG。
+    常用操作由 QPainter 绘制，文件和链接使用嵌入的 Line Awesome 字体。
 
 ## 终端渲染与输入
 
@@ -70,19 +70,19 @@ zerminal 分为核心层与界面层：
 的 splitter 树。
 
 `TabPage::layoutState()` 递归序列化分屏树（方向、相对尺寸、叶子请求）。配置保存时会裁剪已不存在的
-SSH 主机引用，并限制深度、窗格数量和标签数量。分屏后也可以在当前标签页内拖动窗格标题栏左侧的六点手柄，
+SSH 主机引用，并限制深度、窗格数量和标签数量。分屏后也可以在当前标签页内拖动窗格底部状态栏左侧的六点手柄，
 把窗格移到其他窗格的上/下/左/右边缘；`TabPage` 会更新 splitter 树并重新聚焦被拖动的窗格。
 
 ## 配置与连接选择器
 
 顶栏“配置与连接”按钮不再弹出传统 `QMenu`，而是打开 `ProfileSelectorDialog`。它覆盖在主窗口上，
-使用当前窗口快照作为暗化背景，顶部为搜索输入，下面按主机分组列出 SSH 主机（图标、名称、地址与
+使用窗口内容区快照作为暗化背景，顶部为搜索输入，下面按主机分组列出 SSH 主机（图标、名称、地址与
 内置/跳板标记），底部提供新建和管理入口。选择器支持输入过滤、上下键/PageUp/PageDown/Enter、
 Esc 和点击空白关闭；点击主机行会立即返回并打开对应标签。选择器不修改会话状态，只负责返回选择结果。
 
 ## SFTP
 
-SSH 窗格控制条中的 SFTP 入口通过 `Pane::openSftpPanel()` 创建 `SftpPanel`，作为右侧栏加入窗格内的
+SSH 窗格底部状态栏中的 SFTP 入口通过 `Pane::openSftpPanel()` 创建 `SftpPanel`，作为右侧栏加入窗格内的
 横向 `QSplitter`，与终端并排显示并可拖动调整宽度；打开侧栏不关闭终端、不抢走终端焦点，点击终端也不会关闭
 侧栏。`MainWindow` 根据主机后端构造 `SftpLaunchSpec`：OpenSSH 主机使用系统 `sftp`，
 内置 SSH 主机通过 `SessionLauncher::buildBuiltinPlan()` 生成 `BuiltinSshPlan`。`TerminalEmulator` 解析
@@ -154,7 +154,7 @@ OSC 7 与 OSC 1337;CurrentDir，`MainWindow` 把 `Pane::currentDirectory()` 传�
   Linux 自定义窗口控制按钮在 macOS 上不创建，`TitleBar` 继续承载标签栏、新建标签、配置与连接和设置。
 - `ZDialog` 子类使用系统标题栏；`ProfileSelectorDialog` 仍是专门设计的无边框搜索弹层。
 - `TitleBar` 负责标签栏、新建标签、配置与连接、设置和窗口控制；不再显示常驻侧栏或品牌区。
-  顶栏使用紧凑高度，`ZTabBar` 从左侧开始以扁平序号标签展示会话，关闭按钮仅在悬停时出现；
+  `ZTabBar` 使用图标区分本地和远程会话，当前及悬停标签的关闭按钮可见。
   保存的主机通过 Tabby 风格的“配置与连接”选择器按分组选择。
 - 主题在 `Theme.cpp` 中定义为一组颜色与终端调色板。`ThemeManager::setTheme()` 生成全局 QSS
   并发出信号，所有自绘控件在收到信号后更新标题栏/标签栏/终端颜色。
@@ -176,7 +176,7 @@ OSC 7 与 OSC 1337;CurrentDir，`MainWindow` 把 `Pane::currentDirectory()` 传�
 ## 测试边界
 
 无界面测试覆盖配置、SSH 命令构建、会话启动计划、VT 模拟器、PTY、保险库和 libssh2/SFTP 集成。
-Linux 上还使用 Qt 5 与 Qt 6 两套工具链运行完整测试；macOS 代码分支做过编译检查，运行时验证需在 Mac 上进行。
+系统 SFTP 列表解析使用固定样本独立测试。macOS arm64 的 Qt 6 构建、集成测试与打包验证结果见 [MACOS.md](MACOS.md)。
 `test_builtinssh_integration` 会在本地启动用户态 sshd，验证公钥认证、known_hosts 复用、
 两级跳板转发，libssh2 SFTP 与系统 sftp 的目录读取、文件上传/下载、创建目录和删除，以及系统 sftp
 复用已有 OpenSSH ControlMaster 连接，以及系统 SFTP 的上传/下载进度。由于构建沙盒的 `/dev/pts` 权限限制，

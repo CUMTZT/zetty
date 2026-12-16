@@ -112,14 +112,16 @@ ZDialog::ZDialog(const QString &title, QWidget *parent)
 
     auto *body = new QWidget(frame_);
     bodyLayout_ = new QVBoxLayout(body);
-    bodyLayout_->setContentsMargins(22, 6, 22, 14);
+    bodyLayout_->setContentsMargins(24, 20, 24, 20);
     bodyLayout_->setSpacing(12);
     frameLayout->addWidget(body, 1);
 
-    footerLayout_ = new QHBoxLayout;
-    footerLayout_->setContentsMargins(22, 2, 22, 18);
+    auto *footer = new QWidget(frame_);
+    footer->setObjectName(QStringLiteral("dialogFooter"));
+    footerLayout_ = new QHBoxLayout(footer);
+    footerLayout_->setContentsMargins(24, 14, 24, 14);
     footerLayout_->setSpacing(8);
-    frameLayout->addLayout(footerLayout_);
+    frameLayout->addWidget(footer);
     root->addWidget(frame_, 1);
 
     connect(header_->closeButton(), &QAbstractButton::clicked, this, &QDialog::reject);

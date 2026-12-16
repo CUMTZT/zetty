@@ -6,6 +6,7 @@
 #include "ui/Theme.h"
 
 #include <QFrame>
+#include <QGraphicsDropShadowEffect>
 #include <QHBoxLayout>
 #include <QKeyEvent>
 #include <QLabel>
@@ -64,8 +65,8 @@ public:
     QSize sizeHint(const QStyleOptionViewItem &, const QModelIndex &index) const override
     {
         switch (index.data(Role::KindRole).toInt()) {
-        case 0: return QSize(0, 36);
-        case 1: return QSize(0, 44);
+        case 0: return QSize(0, 32);
+        case 1: return QSize(0, 56);
         case 2:
         case 3: return QSize(0, 42);
         case 4: return QSize(0, 12);
@@ -98,11 +99,12 @@ public:
 
         if (kind == 0) {
             const QString text = index.data(Qt::DisplayRole).toString();
-            QFont font = uiFont(12, QFont::DemiBold);
+            QFont font = uiFont(11, QFont::DemiBold);
             painter->setFont(font);
             painter->setPen(t.textMuted);
             const QRectF textRect = option.rect.adjusted(14, 0, -14, 0);
-            painter->drawText(textRect, Qt::AlignLeft | Qt::AlignVCenter, text);
+            painter->drawText(textRect, Qt::AlignLeft | Qt::AlignVCenter,
+                              QFontMetrics(font).elidedText(text, Qt::ElideRight, int(textRect.width())));
             painter->restore();
             return;
         }
@@ -126,70 +128,36 @@ public:
             painter->drawRoundedRect(row, 7.0, 7.0);
         }
 
-        const QIcon icon = index.data(Qt::DecorationRole).value<QIcon>();
-        const QRectF iconRect(row.left() + 10.0, row.center().y() - 8.0, 16.0, 16.0);
-        if (!icon.isNull())
-            icon.paint(painter, iconRect.toRect(), Qt::AlignCenter);
-
         const QString title = index.data(Qt::DisplayRole).toString();
         const QString description = index.data(Role::DescriptionRole).toString();
-        const int textLeft = static_cast<int>(row.left()) + 36;
-        const int right = static_cast<int>(row.right()) - 10 - (selected ? 66 : 0);
-        const qreal baselineCenter = row.center().y();
-        const QFont titleFont = uiFont(kind == 1 ? 13 : 13, kind == 1 ? QFont::Normal : QFont::Medium);
-        const QFont descFont = uiFont(12);
-
-        QFontMetrics titleMetrics(titleFont);
-        QFontMetrics descMetrics(descFont);
-        const int available = qMax(80, right - textLeft);
-        const int titleNatural = titleMetrics.horizontalAdvance(title);
-        const int descNatural = description.isEmpty() ? 0 : descMetrics.horizontalAdvance(description);
-        const int gap = description.isEmpty() ? 0 : 12;
-        int titleWidth = available;
-        int descWidth = 0;
-        if (!description.isEmpty()) {
-            // Always reserve the complete title first; descriptions are
-            // secondary and can be elided when the row is tight.
-            const int titleRequired = qMax(80, titleNatural + 20);
-            if (titleRequired + gap + descNatural <= available) {
-                titleWidth = titleRequired;
-                descWidth = descNatural;
-            } else {
-                titleWidth = qMin(available, titleRequired);
-                descWidth = qMax(0, available - gap - titleWidth);
-                if (descWidth < 60) {
-                    descWidth = qMin(60, descNatural);
-                    titleWidth = qMax(40, available - gap - descWidth);
-                }
-            }
-        }
-        const QRectF descRect(right - descWidth, row.top(), descWidth, row.height());
-
+        const auto icon = kind == 1 ? IconType::Server
+            : (kind == 2 ? IconType::Plus : IconType::Settings);
+        paintIcon(*painter, QRectF(row.left() + 12, row.center().y() - 10, 20, 20),
+                  icon, selected ? t.accent : t.textSecondary);
+        const int left = int(row.left()) + 44;
+        const int available = qMax(0, int(row.right()) - left - (selected ? 56 : 14));
+        const qreal center = row.center().y();
+        const QFont titleFont = uiFont(13, QFont::Medium);
         painter->setFont(titleFont);
         painter->setPen(enabled ? t.textPrimary : t.textMuted);
-        const QString elidedTitle = titleMetrics.elidedText(title, Qt::ElideRight, titleWidth);
-        painter->drawText(QRectF(textLeft, row.top(), titleWidth, row.height()),
-                          Qt::AlignLeft | Qt::AlignVCenter, elidedTitle);
-
+        painter->drawText(QRectF(left, center - (description.isEmpty() ? 10 : 20), available, 20),
+                          Qt::AlignLeft | Qt::AlignVCenter,
+                          QFontMetrics(titleFont).elidedText(title, Qt::ElideRight, available));
         if (!description.isEmpty()) {
-            painter->setFont(descFont);
+            const QFont detailFont = uiFont(12);
+            painter->setFont(detailFont);
             painter->setPen(t.textSecondary);
-            const QString elidedDesc = descMetrics.elidedText(description, Qt::ElideRight, descWidth);
-            painter->drawText(descRect, Qt::AlignRight | Qt::AlignVCenter, elidedDesc);
+            painter->drawText(QRectF(left, center + 1, available, 18),
+                              Qt::AlignLeft | Qt::AlignVCenter,
+                              QFontMetrics(detailFont).elidedText(description, Qt::ElideMiddle, available));
         }
-
         if (selected) {
-            const QFont keyFont = uiFont(10, QFont::DemiBold);
-            const QString key = QStringLiteral("ENTER");
-            painter->setFont(keyFont);
-            const QRectF badge(row.right() - 58, row.center().y() - 10, 48, 20);
-            painter->setPen(QPen(t.borderStrong, 1.0));
-            painter->setBrush(t.panelBg);
-            painter->drawRoundedRect(badge, 5.0, 5.0);
-            painter->setPen(t.textSecondary);
-            painter->drawText(badge, Qt::AlignCenter, key);
+            painter->setPen(QPen(t.accent, 1.5, Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin));
+            const qreal x = row.right() - 32;
+            painter->drawPolyline(QPolygonF({QPointF(x + 13, center - 6), QPointF(x + 13, center + 2),
+                                             QPointF(x, center + 2), QPointF(x + 4, center - 2)}));
+            painter->drawLine(QPointF(x, center + 2), QPointF(x + 4, center + 6));
         }
-
         painter->restore();
     }
 };
@@ -221,11 +189,29 @@ ProfileSelectorDialog::ProfileSelectorDialog(const QVector<SshProfile> &profiles
     panelLayout->setContentsMargins(0, 0, 0, 8);
     panelLayout->setSpacing(0);
 
-    search_ = new QLineEdit(panel_);
+    auto *shadow = new QGraphicsDropShadowEffect(panel_);
+    shadow->setBlurRadius(40);
+    shadow->setOffset(0, 12);
+    shadow->setColor(QColor(0, 0, 0, 75));
+    panel_->setGraphicsEffect(shadow);
+    auto *bar = new QFrame(panel_);
+    bar->setObjectName(QStringLiteral("searchBar"));
+    bar->setFixedHeight(56);
+    auto *row = new QHBoxLayout(bar);
+    row->setContentsMargins(18, 0, 16, 0);
+    row->setSpacing(10);
+    auto *lens = new QLabel(bar);
+    lens->setPixmap(makeIcon(IconType::Search, theme().textSecondary, 22).pixmap(22));
+    row->addWidget(lens);
+    search_ = new QLineEdit(bar);
     search_->setObjectName(QStringLiteral("profileSelectorSearch"));
-    search_->setPlaceholderText(QStringLiteral("选择配置或搜索 SSH 主机…"));
+    search_->setPlaceholderText(QStringLiteral("搜索主机、分组或地址"));
     search_->setClearButtonEnabled(false);
-    panelLayout->addWidget(search_);
+    row->addWidget(search_, 1);
+    auto *escape = new QLabel(QStringLiteral("Esc"), bar);
+    escape->setProperty("role", "keycap");
+    row->addWidget(escape, 0, Qt::AlignVCenter);
+    panelLayout->addWidget(bar);
 
     list_ = new QListWidget(panel_);
     list_->setObjectName(QStringLiteral("profileSelectorList"));
@@ -245,14 +231,13 @@ ProfileSelectorDialog::ProfileSelectorDialog(const QVector<SshProfile> &profiles
     const Theme &t = theme();
     const QString style = QStringLiteral(
         "QDialog#profileSelectorDialog { background: transparent; }\n"
-        "QFrame#profileSelectorPanel { background: %1; border: 1px solid %2; border-radius: 10px; }\n"
-        "QLineEdit#profileSelectorSearch { background: transparent; border: none; border-bottom: 1px solid %3;"
-        " border-radius: 0; padding: 14px 16px; font-size: 16px; color: %4; }\n"
-        "QLineEdit#profileSelectorSearch:focus { border: none; border-bottom: 1px solid %5; }\n"
+        "QFrame#profileSelectorPanel { background: %1; border: 1px solid %2; border-radius: 14px; }\n"
+        "QFrame#searchBar { border: none; border-bottom: 1px solid %3; }\n"
+        "QLineEdit#profileSelectorSearch { background: transparent; border: none;"
+        " padding: 0; font-size: 15px; color: %4; }\n"
         "QListWidget#profileSelectorList { background: transparent; border: none; border-radius: 0; padding: 6px; }\n"
         "QListWidget#profileSelectorList::item { background: transparent; border: none; padding: 0; }\n")
-        .arg(t.panelBg.name(), t.border.name(), t.border.name(), t.textPrimary.name(),
-             t.accent.name());
+        .arg(t.panelBg.name(), t.borderStrong.name(), t.border.name(), t.textPrimary.name());
     setStyleSheet(style);
     QPalette pal = search_->palette();
     pal.setColor(QPalette::PlaceholderText, t.textMuted);
@@ -287,7 +272,7 @@ void ProfileSelectorDialog::showEvent(QShowEvent *event)
         sized_ = true;
         if (QWidget *p = parentWidget()) {
             backdrop_ = p->window()->grab();
-            QRect target = p->window()->frameGeometry();
+            QRect target = p->window()->geometry();
             setGeometry(target);
         }
         updatePanelSize();
@@ -376,9 +361,8 @@ void ProfileSelectorDialog::addGroup(const QString &title, const QVector<SshProf
         auto *header = new QListWidgetItem(title, list_);
         header->setData(Role::KindRole, GroupHeader);
         header->setFlags(Qt::ItemIsEnabled);
-        header->setSizeHint(QSize(0, 36));
+        header->setSizeHint(QSize(0, 32));
     }
-    const QColor iconColor = theme().textSecondary;
     for (const SshProfile &profile : profiles) {
         if (!profileMatches(profile, filter))
             continue;
@@ -389,8 +373,8 @@ void ProfileSelectorDialog::addGroup(const QString &title, const QVector<SshProf
         item->setData(Role::SearchTextRole,
                       profile.name + QLatin1Char(' ') + profile.group + QLatin1Char(' ')
                           + profileDescription(profile));
-        item->setIcon(makeIcon(IconType::Server, iconColor, 18));
-        item->setSizeHint(QSize(0, 44));
+        item->setToolTip(profileDescription(profile));
+        item->setSizeHint(QSize(0, 56));
     }
 }
 
@@ -400,8 +384,6 @@ void ProfileSelectorDialog::addAction(ItemKind kind, const QString &title,
     auto *item = new QListWidgetItem(title, list_);
     item->setData(Role::KindRole, kind);
     item->setData(Role::SearchTextRole, searchText);
-    item->setIcon(makeIcon(kind == CreateRow ? IconType::Plus : IconType::Settings,
-                           theme().textSecondary, 18));
     item->setSizeHint(QSize(0, 42));
 }
 
@@ -466,12 +448,12 @@ void ProfileSelectorDialog::rebuild(const QString &filter)
         addAction(kind, title, searchText);
     };
 
-    const QString createText = QStringLiteral("新建 SSH 主机…");
+    const QString createText = QStringLiteral("新建 SSH 主机");
     const QString createSearch = QStringLiteral("新建 SSH 主机 new profile ssh");
     if (needle.isEmpty() || createSearch.contains(needle, Qt::CaseInsensitive))
         appendAction(CreateRow, createText, createSearch);
 
-    const QString manageText = QStringLiteral("管理 SSH 主机…");
+    const QString manageText = QStringLiteral("管理 SSH 主机");
     const QString manageSearch = QStringLiteral("管理 SSH 主机 manage profiles settings");
     if (needle.isEmpty() || manageSearch.contains(needle, Qt::CaseInsensitive))
         appendAction(ManageRow, manageText, manageSearch);
@@ -501,7 +483,7 @@ void ProfileSelectorDialog::updatePanelSize()
     list_->setFixedHeight(listHeight);
     const int width = parentWidget() ? qBound(360, parentWidget()->width() - 60, 560) : 560;
     panel_->setFixedWidth(width);
-    panel_->setFixedHeight(listHeight + 54 + 8);
+    panel_->setFixedHeight(listHeight + 56 + 10);
 }
 
 void ProfileSelectorDialog::moveSelection(int delta)

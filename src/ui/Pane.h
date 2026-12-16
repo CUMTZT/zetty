@@ -10,12 +10,12 @@ class QSplitter;
 
 namespace zerminal {
 
-class PaneHeader;
+class PaneStatusBar;
 class PaneBanner;
 class SftpPanel;
 struct SftpLaunchSpec;
 
-/// One terminal pane consisting of a compact header and a TerminalView. The
+/// One terminal pane consisting of a status bar and a TerminalView. The
 /// pane owns the session request so splitting can duplicate the same host.
 class Pane : public QWidget {
     Q_OBJECT
@@ -70,7 +70,7 @@ private slots:
 
 private:
     void updateMetadata(const LaunchSpec &spec);
-    void updateHeaderState();
+    void updateStatusBar();
     void updateConnectionBanner();
     void layoutBanner();
     void closeSftpPanel();
@@ -78,7 +78,7 @@ private:
 
     TerminalView *view_ = nullptr;
     QSplitter *contentSplitter_ = nullptr;
-    PaneHeader *header_ = nullptr;
+    PaneStatusBar *statusBar_ = nullptr;
     PaneBanner *banner_ = nullptr;
     SftpPanel *sftpPanel_ = nullptr;
     TerminalView::PromptHandler promptHandler_;
