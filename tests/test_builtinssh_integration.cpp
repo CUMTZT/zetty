@@ -259,12 +259,13 @@ void TestBuiltinSshIntegration::directConnection()
     QSignalSpy finishedSpy(&backend, &BuiltinSshBackend::finished);
     QString error;
     QVERIFY2(backend.start(plan, 100, 30, &error), qPrintable(error));
-    backend.write(QByteArray("echo BUILTIN_DIRECT_OK; exit\n"));
+    backend.write(QByteArray("dd if=/dev/zero bs=1024 count=320 2>/dev/null; echo BUILTIN_DIRECT_OK; exit\n"));
     QTRY_VERIFY_WITH_TIMEOUT(finishedSpy.count() == 1, 30000);
 
     QByteArray output;
     for (const QList<QVariant> &args : dataSpy)
         output.append(args.at(0).toByteArray());
+    QCOMPARE(output.count('\0'), 320 * 1024);
     QVERIFY2(output.contains("BUILTIN_DIRECT_OK"), output.constData());
     QCOMPARE(finishedSpy.at(0).at(0).toInt(), 0);
     QCOMPARE(finishedSpy.at(0).at(1).toBool(), true);
@@ -453,6 +454,7 @@ void TestBuiltinSshIntegration::sftpOperations()
     QVERIFY2(operationSpy.at(2).at(1).toBool(),
              qPrintable(operationSpy.at(2).at(3).toString()));
     backend.stop();
+    QTRY_VERIFY_WITH_TIMEOUT(!backend.isRunning(), 5000);
 }
 
 void TestBuiltinSshIntegration::systemSftpOperations()

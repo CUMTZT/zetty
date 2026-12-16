@@ -208,6 +208,7 @@ private:
     void dispatchOsc();
 
     void printGlyph(const QString &glyph, uint cp);
+    int writeGlyph(const QString &glyph, int width, bool insert);
     void appendCombining(const QString &glyph);
     void wrapLine();
     void lineFeed();

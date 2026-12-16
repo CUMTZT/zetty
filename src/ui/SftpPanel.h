@@ -2,6 +2,7 @@
 
 #include "core/SftpClient.h"
 
+#include <QStringList>
 #include <QWidget>
 
 class QLabel;
@@ -35,22 +36,29 @@ protected:
     void resizeEvent(QResizeEvent *event) override;
 
 private:
+    struct EntrySelection {
+        QString name;
+        QString remotePath;
+        qint64 size;
+        bool directory;
+    };
+
     void buildUi(const QString &host);
     void applyTheme();
     void startConnection();
     void navigate(const QString &path);
-    void requestListing(const QString &path);
     void populate(const QString &path, const QVector<SftpEntry> &entries);
     void updateBreadcrumb();
     void applyFilter();
     void setBusy(bool busy);
     void setStatus(const QString &text, bool error = false);
     void showError(const QString &title, const QString &message);
-    void downloadItems(const QList<QTreeWidgetItem *> &items);
+    void downloadItems(QList<EntrySelection> entries);
     void uploadFiles();
-    void deleteItem(QTreeWidgetItem *item);
+    void deleteItem(EntrySelection entry);
     void createDirectory();
-    QString itemRemotePath(const QTreeWidgetItem *item) const;
+    EntrySelection entrySelection(const QTreeWidgetItem &item) const;
+    bool canOperate() const { return ready_ && !busy_ && !closedByUser_; }
 
     SftpClient *client_ = nullptr;
     QWidget *header_ = nullptr;
@@ -68,10 +76,9 @@ private:
     IconButton *closeButton_ = nullptr;
 
     QString initialDirectory_;
-    QString homePath_;
     QString currentPath_;
     QString requestedPath_;
-    QString previousPath_;
+    QStringList initialListingFallbacks_;
     bool ready_ = false;
     bool busy_ = false;
     bool closedByUser_ = false;
@@ -79,7 +86,6 @@ private:
     int transferSucceeded_ = 0;
     QString transferError_;
     bool transfersAreUploads_ = false;
-    QString pendingOperation_;
     QString filterText_;
 };
 

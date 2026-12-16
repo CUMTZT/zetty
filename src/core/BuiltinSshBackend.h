@@ -5,16 +5,14 @@
 #include "core/SshPrompt.h"
 
 #include <QObject>
-#include <QPointer>
 #include <QString>
 
 #include <functional>
-
-class QThread;
+#include <memory>
 
 namespace zerminal {
 
-class BuiltinSshWorker;
+struct BuiltinSshSession;
 
 /// Asynchronous libssh2-backed SSH terminal channel for the built-in backend.
 ///
@@ -45,7 +43,7 @@ public:
     void removeSftpFile(const QString &path);
     void removeSftpDirectory(const QString &path);
 
-    bool isRunning() const { return running_; }
+    bool isRunning() const { return session_ != nullptr; }
 
 signals:
     void connected();
@@ -65,17 +63,22 @@ signals:
 public slots:
     SshPromptResponse promptUser(const SshPromptRequest &request);
 
-private slots:
-    void onWorkerFinished(int exitCode, bool normalExit, const QString &message);
-
 private:
-    void cleanupThread();
+    bool startWorker(const BuiltinSshPlan &plan, int cols, int rows, bool sftp, QString *error);
+    bool acceptsRequests() const;
+
+    Q_SIGNAL void stopRequested();
+    Q_SIGNAL void writeRequested(const QByteArray &data);
+    Q_SIGNAL void resizeRequested(int cols, int rows);
+    Q_SIGNAL void listRequested(const QString &path);
+    Q_SIGNAL void uploadRequested(const QString &localPath, const QString &remotePath);
+    Q_SIGNAL void downloadRequested(const QString &remotePath, const QString &localPath);
+    Q_SIGNAL void mkdirRequested(const QString &path);
+    Q_SIGNAL void unlinkRequested(const QString &path);
+    Q_SIGNAL void rmdirRequested(const QString &path);
 
     PromptHandler promptHandler_;
-    QPointer<QThread> thread_;
-    QPointer<BuiltinSshWorker> worker_;
-    bool running_ = false;
-    bool stopping_ = false;
+    std::shared_ptr<BuiltinSshSession> session_;
 };
 
 } // namespace zerminal

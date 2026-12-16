@@ -376,6 +376,9 @@ void TestTerminalEmulator::repliesToQueries()
     emu.feed("\x1b[2;4r\x1b[?6h\x1b[1;1H\x1b[6n");
     QCOMPARE(replySpy.at(6).at(0).toByteArray(), QByteArray("\x1b[1;1R"));
     QCOMPARE(emu.cursorY(), 1);
+    emu.feed("\x1b[3G\x1b[99d");
+    QCOMPARE(emu.cursorX(), 2);
+    QCOMPARE(emu.cursorY(), 3); // origin-relative row is clipped to the scroll region
     emu.feed("\x1b[?6l");
 }
 
@@ -516,6 +519,12 @@ void TestTerminalEmulator::repeatCharacter()
     emu.feed("-X\x1b[3b");
     QCOMPARE(rowText(emu, 0), QStringLiteral("-XXXX"));
     QCOMPARE(emu.cursorX(), 5);
+
+    emu.feed(QStringLiteral("中").toUtf8());
+    emu.feed("\x1b[b");
+    QCOMPARE(emu.screenRow(0).cells.at(7).glyph, QStringLiteral("中"));
+    QCOMPARE(emu.screenRow(0).cells.at(7).width, 2);
+    QCOMPARE(emu.screenRow(0).cells.at(8).width, 0);
 }
 
 void TestTerminalEmulator::codepointWidths()

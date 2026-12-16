@@ -5,9 +5,8 @@
 
 namespace zerminal {
 
-/// A synchronous request from the built-in SSH worker to the UI. The worker
-/// blocks until the user answers; the UI may serve it from the encrypted vault
-/// or show a dialog.
+/// A request from the built-in SSH worker. The UI can use the encrypted vault
+/// or show a dialog. Cancellation wakes the worker without waiting for the UI.
 struct SshPromptRequest {
     enum Type {
         Password = 0,

@@ -7,7 +7,6 @@
 #include <QElapsedTimer>
 #include <QFile>
 #include <QFileInfo>
-#include <QMetaObject>
 #include <QThread>
 #include <QTimer>
 
@@ -18,6 +17,7 @@
 #include <arpa/inet.h>
 #include <cerrno>
 #include <csignal>
+#include <condition_variable>
 #include <cstring>
 #include <fcntl.h>
 #include <memory>
@@ -25,22 +25,76 @@
 #include <netdb.h>
 #include <netinet/in.h>
 #include <netinet/tcp.h>
+#include <optional>
 #include <poll.h>
+#include <set>
 #include <sys/socket.h>
 #include <sys/stat.h>
 #include <sys/types.h>
 #include <thread>
 #include <unistd.h>
+#include <utility>
 #include <vector>
 
 #include <atomic>
 
 namespace zerminal {
 
+// Shared by the GUI and worker, so cancelling never depends on either QObject
+// still being alive, nor on the worker servicing a queued event.
+struct BuiltinSshSession {
+    std::atomic<bool> cancelled{false};
+    std::atomic<int> queuedOutputBytes{0};
+    std::mutex mutex;
+    std::condition_variable promptReady;
+    std::optional<SshPromptResponse> response;
+    std::set<int> sockets;
+
+    bool cancel()
+    {
+        std::lock_guard<std::mutex> lock(mutex);
+        if (cancelled.exchange(true))
+            return false;
+        // Interrupt blocking libssh2 calls without closing a descriptor still
+        // owned by the worker or a relay. Only the worker closes descriptors.
+        for (const int fd : sockets)
+            ::shutdown(fd, SHUT_RDWR);
+        promptReady.notify_one();
+        return true;
+    }
+
+    bool watchSocket(int fd)
+    {
+        std::lock_guard<std::mutex> lock(mutex);
+        if (cancelled.load())
+            return false;
+        sockets.insert(fd);
+        return true;
+    }
+
+    void closeSocket(int fd)
+    {
+        std::lock_guard<std::mutex> lock(mutex);
+        sockets.erase(fd);
+        ::close(fd);
+    }
+
+    void answerPrompt(SshPromptResponse answer)
+    {
+        std::lock_guard<std::mutex> lock(mutex);
+        if (cancelled.load())
+            return;
+        response = std::move(answer);
+        promptReady.notify_one();
+    }
+};
+
 namespace {
 
 constexpr int kIoIntervalMs = 8;
 constexpr size_t kMaxRelayBuffer = 512 * 1024;
+constexpr int kMaxOutputPerPump = 64 * 1024;
+constexpr int kMaxQueuedOutput = 256 * 1024;
 constexpr int kKeepAliveIntervalSeconds = 30;
 #ifdef Q_OS_MACOS
 constexpr int kSendFlags = 0; // SO_NOSIGPIPE is set on the socket.
@@ -519,10 +573,8 @@ class BuiltinSshWorker : public QObject {
     Q_OBJECT
 
 public:
-    explicit BuiltinSshWorker(BuiltinSshBackend *backend);
+    explicit BuiltinSshWorker(std::shared_ptr<BuiltinSshSession> session);
     ~BuiltinSshWorker() override;
-
-    void cancel() { cancel_.store(true); }
 
 public slots:
     void startConnection(zerminal::BuiltinSshPlan plan, int cols, int rows);
@@ -538,6 +590,7 @@ public slots:
     void removeSftpDirectory(const QString &path);
 
 signals:
+    void promptRequested(const zerminal::SshPromptRequest &request);
     void connected();
     void dataReceived(const QByteArray &data);
     void finished(int exitCode, bool normalExit, const QString &message);
@@ -558,7 +611,7 @@ private:
     struct Node {
         LIBSSH2_SESSION *session = nullptr;
         int fd = -1;
-        int hopIndex = -1;
+        bool authenticated = false;
     };
 
     enum class AuthStatus {
@@ -594,7 +647,7 @@ private:
     void finish(int exitCode, bool normalExit, const QString &message);
     void cleanupChain();
 
-    BuiltinSshBackend *backend_ = nullptr;
+    std::shared_ptr<BuiltinSshSession> session_;
     BuiltinSshPlan plan_;
     std::vector<Node> nodes_;
     std::vector<std::unique_ptr<Relay>> relays_;
@@ -611,12 +664,11 @@ private:
     QTimer *ioTimer_ = nullptr;
     QElapsedTimer keepAliveTimer_;
     bool keepAlive_ = true;
-    std::atomic<bool> cancel_{false};
     bool finished_ = false;
 };
 
-BuiltinSshWorker::BuiltinSshWorker(BuiltinSshBackend *backend)
-    : backend_(backend)
+BuiltinSshWorker::BuiltinSshWorker(std::shared_ptr<BuiltinSshSession> session)
+    : session_(std::move(session))
 {
     ensureLibssh2();
 }
@@ -656,15 +708,16 @@ QString BuiltinSshWorker::hopVaultKey(int index, const QString &kind) const
 
 SshPromptResponse BuiltinSshWorker::ask(const SshPromptRequest &request)
 {
-    SshPromptResponse response;
-    if (!backend_ || cancel_.load())
-        return response;
-    const bool invoked = QMetaObject::invokeMethod(
-        backend_, "promptUser", Qt::BlockingQueuedConnection,
-        Q_RETURN_ARG(SshPromptResponse, response), Q_ARG(SshPromptRequest, request));
-    if (!invoked)
-        response.accepted = false;
-    return response;
+    if (session_->cancelled.load())
+        return {};
+    emit promptRequested(request);
+    std::unique_lock<std::mutex> lock(session_->mutex);
+    session_->promptReady.wait(lock, [this]() {
+        return session_->cancelled.load() || session_->response.has_value();
+    });
+    if (session_->cancelled.load())
+        return {};
+    return std::exchange(session_->response, std::nullopt).value();
 }
 
 BuiltinSshBackend::BuiltinSshBackend(QObject *parent)
@@ -679,78 +732,84 @@ BuiltinSshBackend::BuiltinSshBackend(QObject *parent)
 
 BuiltinSshBackend::~BuiltinSshBackend()
 {
-    stopping_ = true;
-    if (worker_) {
-        worker_->cancel();
-        QMetaObject::invokeMethod(worker_, "requestStop", Qt::QueuedConnection);
-    }
-    cleanupThread();
+    stop();
 }
 
 SshPromptResponse BuiltinSshBackend::promptUser(const SshPromptRequest &request)
 {
-    if (!promptHandler_)
-        return SshPromptResponse();
-    return promptHandler_(request);
+    // The handler may enter a modal event loop and the owning pane can close.
+    const PromptHandler handler = promptHandler_;
+    return handler ? handler(request) : SshPromptResponse();
 }
 
 bool BuiltinSshBackend::start(const BuiltinSshPlan &plan, int cols, int rows, QString *error)
 {
-    if (error)
-        error->clear();
-    if (thread_) {
-        if (running_) {
-            if (error)
-                *error = QStringLiteral("内置 SSH 连接仍在进行中");
-            return false;
-        }
-        cleanupThread();
-    }
-    ensureLibssh2();
-
-    auto *thread = new QThread;
-    auto *worker = new BuiltinSshWorker(this);
-    worker->moveToThread(thread);
-    thread->setObjectName(QStringLiteral("zerminal-ssh"));
-    worker_ = worker;
-    thread_ = thread;
-    running_ = true;
-    stopping_ = false;
-
-    connect(thread, &QThread::started, worker,
-            [worker, plan, cols, rows]() { worker->startConnection(plan, cols, rows); });
-    connect(worker, &BuiltinSshWorker::dataReceived, this, &BuiltinSshBackend::dataReceived);
-    connect(worker, &BuiltinSshWorker::connected, this, &BuiltinSshBackend::connected);
-    connect(worker, &BuiltinSshWorker::finished, this, &BuiltinSshBackend::onWorkerFinished);
-    thread->start();
-    return true;
+    return startWorker(plan, cols, rows, false, error);
 }
 
 bool BuiltinSshBackend::startSftp(const BuiltinSshPlan &plan, QString *error)
 {
+    return startWorker(plan, 0, 0, true, error);
+}
+
+bool BuiltinSshBackend::startWorker(const BuiltinSshPlan &plan, int cols, int rows, bool sftp,
+                                    QString *error)
+{
     if (error)
         error->clear();
-    if (thread_) {
-        if (running_) {
-            if (error)
-                *error = QStringLiteral("内置 SSH 连接仍在进行中");
-            return false;
-        }
-        cleanupThread();
+    if (isRunning()) {
+        if (error)
+            *error = QStringLiteral("内置 SSH 连接仍在进行中");
+        return false;
     }
-    ensureLibssh2();
 
+    const auto session = std::make_shared<BuiltinSshSession>();
     auto *thread = new QThread;
-    auto *worker = new BuiltinSshWorker(this);
+    auto *worker = new BuiltinSshWorker(session);
+    session_ = session;
     worker->moveToThread(thread);
-    thread->setObjectName(QStringLiteral("zerminal-sftp"));
-    worker_ = worker;
-    thread_ = thread;
-    running_ = true;
-    stopping_ = false;
-
+    thread->setObjectName(sftp ? QStringLiteral("zerminal-sftp") : QStringLiteral("zerminal-ssh"));
+    // These lifetimes are independent of the window/panel. The worker always
+    // cleans up libssh2 and its relays in its own thread before quitting.
+    connect(thread, &QThread::finished, worker, &QObject::deleteLater);
+    connect(thread, &QThread::finished, thread, &QObject::deleteLater);
     connect(thread, &QThread::started, worker,
-            [worker, plan]() { worker->startSftp(plan); });
+            [worker, plan, cols, rows, sftp]() {
+                if (sftp)
+                    worker->startSftp(plan);
+                else
+                    worker->startConnection(plan, cols, rows);
+            });
+    connect(this, &BuiltinSshBackend::stopRequested, worker, &BuiltinSshWorker::requestStop,
+            Qt::QueuedConnection);
+    connect(this, &BuiltinSshBackend::writeRequested, worker, &BuiltinSshWorker::writeData,
+            Qt::QueuedConnection);
+    connect(this, &BuiltinSshBackend::resizeRequested, worker, &BuiltinSshWorker::resizePty,
+            Qt::QueuedConnection);
+    connect(this, &BuiltinSshBackend::listRequested, worker, &BuiltinSshWorker::listSftpDirectory,
+            Qt::QueuedConnection);
+    connect(this, &BuiltinSshBackend::uploadRequested, worker, &BuiltinSshWorker::uploadSftpFile,
+            Qt::QueuedConnection);
+    connect(this, &BuiltinSshBackend::downloadRequested, worker, &BuiltinSshWorker::downloadSftpFile,
+            Qt::QueuedConnection);
+    connect(this, &BuiltinSshBackend::mkdirRequested, worker, &BuiltinSshWorker::createSftpDirectory,
+            Qt::QueuedConnection);
+    connect(this, &BuiltinSshBackend::unlinkRequested, worker, &BuiltinSshWorker::removeSftpFile,
+            Qt::QueuedConnection);
+    connect(this, &BuiltinSshBackend::rmdirRequested, worker, &BuiltinSshWorker::removeSftpDirectory,
+            Qt::QueuedConnection);
+    connect(worker, &BuiltinSshWorker::promptRequested, this,
+            [this, session](const SshPromptRequest &request) {
+                if (!session->cancelled.load())
+                    session->answerPrompt(promptUser(request));
+            }, Qt::QueuedConnection);
+    connect(worker, &BuiltinSshWorker::dataReceived, this,
+            [this, session](const QByteArray &data) {
+                if (!session->cancelled.load())
+                    emit dataReceived(data);
+                session->queuedOutputBytes.fetch_sub(static_cast<int>(data.size()));
+            }, Qt::QueuedConnection);
+    connect(worker, &BuiltinSshWorker::connected, this, &BuiltinSshBackend::connected);
     connect(worker, &BuiltinSshWorker::sftpReady, this, &BuiltinSshBackend::sftpReady);
     connect(worker, &BuiltinSshWorker::sftpDirectoryListed, this,
             &BuiltinSshBackend::sftpDirectoryListed);
@@ -760,120 +819,75 @@ bool BuiltinSshBackend::startSftp(const BuiltinSshPlan &plan, QString *error)
             &BuiltinSshBackend::sftpTransferFinished);
     connect(worker, &BuiltinSshWorker::sftpOperationFinished, this,
             &BuiltinSshBackend::sftpOperationFinished);
-    connect(worker, &BuiltinSshWorker::finished, this, &BuiltinSshBackend::onWorkerFinished);
+    connect(worker, &BuiltinSshWorker::finished, this,
+            [this, session](int exitCode, bool normalExit, const QString &message) {
+                if (session_ != session)
+                    return;
+                session_.reset();
+                if (!session->cancelled.load())
+                    emit finished(exitCode, normalExit, message);
+            });
     thread->start();
     return true;
 }
 
+bool BuiltinSshBackend::acceptsRequests() const
+{
+    return session_ && !session_->cancelled.load();
+}
+
 void BuiltinSshBackend::listSftpDirectory(const QString &path)
 {
-    if (!running_ || !worker_)
-        return;
-    QMetaObject::invokeMethod(worker_, "listSftpDirectory", Qt::QueuedConnection,
-                              Q_ARG(QString, path));
+    if (acceptsRequests())
+        emit listRequested(path);
 }
 
 void BuiltinSshBackend::uploadSftpFile(const QString &localPath, const QString &remotePath)
 {
-    if (!running_ || !worker_)
-        return;
-    QMetaObject::invokeMethod(worker_, "uploadSftpFile", Qt::QueuedConnection,
-                              Q_ARG(QString, localPath), Q_ARG(QString, remotePath));
+    if (acceptsRequests())
+        emit uploadRequested(localPath, remotePath);
 }
 
 void BuiltinSshBackend::downloadSftpFile(const QString &remotePath, const QString &localPath)
 {
-    if (!running_ || !worker_)
-        return;
-    QMetaObject::invokeMethod(worker_, "downloadSftpFile", Qt::QueuedConnection,
-                              Q_ARG(QString, remotePath), Q_ARG(QString, localPath));
+    if (acceptsRequests())
+        emit downloadRequested(remotePath, localPath);
 }
 
 void BuiltinSshBackend::createSftpDirectory(const QString &path)
 {
-    if (!running_ || !worker_)
-        return;
-    QMetaObject::invokeMethod(worker_, "createSftpDirectory", Qt::QueuedConnection,
-                              Q_ARG(QString, path));
+    if (acceptsRequests())
+        emit mkdirRequested(path);
 }
 
 void BuiltinSshBackend::removeSftpFile(const QString &path)
 {
-    if (!running_ || !worker_)
-        return;
-    QMetaObject::invokeMethod(worker_, "removeSftpFile", Qt::QueuedConnection,
-                              Q_ARG(QString, path));
+    if (acceptsRequests())
+        emit unlinkRequested(path);
 }
 
 void BuiltinSshBackend::removeSftpDirectory(const QString &path)
 {
-    if (!running_ || !worker_)
-        return;
-    QMetaObject::invokeMethod(worker_, "removeSftpDirectory", Qt::QueuedConnection,
-                              Q_ARG(QString, path));
+    if (acceptsRequests())
+        emit rmdirRequested(path);
 }
 
 void BuiltinSshBackend::write(const QByteArray &data)
 {
-    if (!running_ || !worker_ || data.isEmpty())
-        return;
-    QMetaObject::invokeMethod(worker_, "writeData", Qt::QueuedConnection,
-                              Q_ARG(QByteArray, data));
+    if (acceptsRequests() && !data.isEmpty())
+        emit writeRequested(data);
 }
 
 void BuiltinSshBackend::resize(int cols, int rows)
 {
-    if (!running_ || !worker_)
-        return;
-    QMetaObject::invokeMethod(worker_, "resizePty", Qt::QueuedConnection,
-                              Q_ARG(int, cols), Q_ARG(int, rows));
+    if (acceptsRequests())
+        emit resizeRequested(cols, rows);
 }
 
 void BuiltinSshBackend::stop()
 {
-    stopping_ = true;
-    if (!worker_)
-        return;
-    worker_->cancel();
-    QMetaObject::invokeMethod(worker_, "requestStop", Qt::QueuedConnection);
-}
-
-void BuiltinSshBackend::onWorkerFinished(int exitCode, bool normalExit, const QString &message)
-{
-    running_ = false;
-    if (thread_)
-        thread_->quit();
-    if (stopping_) {
-        stopping_ = false;
-        return;
-    }
-    emit finished(exitCode, normalExit, message);
-}
-
-void BuiltinSshBackend::cleanupThread()
-{
-    if (thread_) {
-        if (thread_->isRunning()) {
-            if (worker_) {
-                worker_->cancel();
-                QMetaObject::invokeMethod(worker_, "requestStop", Qt::QueuedConnection);
-            }
-            if (!thread_->wait(6000)) {
-                thread_->quit();
-                if (!thread_->wait(1500)) {
-                    thread_->terminate();
-                    thread_->wait(500);
-                }
-            }
-        }
-        if (worker_) {
-            delete worker_;
-            worker_ = nullptr;
-        }
-        delete thread_;
-        thread_ = nullptr;
-    }
-    running_ = false;
+    if (session_ && session_->cancel())
+        emit stopRequested();
 }
 
 bool BuiltinSshWorker::setupShell(int cols, int rows, QString *error)
@@ -1234,16 +1248,23 @@ bool BuiltinSshWorker::connectNode(int index, int localPort, QString *error)
     const QString connectHost = useRelay ? QStringLiteral("127.0.0.1") : hop.host;
     const int connectPort = useRelay ? localPort : hop.port;
     const int fd = connectTcp(connectHost, connectPort, plan_.connectTimeout * 1000,
-                              cancel_, &connectError);
+                              session_->cancelled, &connectError);
     if (fd < 0) {
         if (error)
             *error = QStringLiteral("%1：%2").arg(hopTitle(index), connectError);
         return false;
     }
 
-    LIBSSH2_SESSION *session = libssh2_session_init();
-    if (!session) {
+    if (!session_->watchSocket(fd)) {
         ::close(fd);
+        if (error)
+            *error = QStringLiteral("连接已取消");
+        return false;
+    }
+
+    LIBSSH2_SESSION *session = libssh2_session_init();
+    nodes_.push_back(Node{session, fd});
+    if (!session) {
         if (error)
             *error = QStringLiteral("%1：无法初始化 SSH 会话").arg(hopTitle(index));
         return false;
@@ -1254,32 +1275,18 @@ bool BuiltinSshWorker::connectNode(int index, int localPort, QString *error)
     if (libssh2_session_handshake(session, fd) != 0) {
         if (error)
             *error = sessionError(session, QStringLiteral("%1：SSH 握手失败").arg(hopTitle(index)));
-        libssh2_session_free(session);
-        ::close(fd);
         return false;
     }
-    if (!verifyHostKey(index, session, error)) {
-        libssh2_session_free(session);
-        ::close(fd);
+    if (!verifyHostKey(index, session, error))
         return false;
-    }
-    if (!authenticateNode(index, session, error)) {
-        libssh2_session_free(session);
-        ::close(fd);
+    if (!authenticateNode(index, session, error))
         return false;
-    }
-    if (cancel_.load()) {
-        libssh2_session_free(session);
-        ::close(fd);
+    if (session_->cancelled.load()) {
         if (error)
             *error = QStringLiteral("连接已取消");
         return false;
     }
-    Node node;
-    node.session = session;
-    node.fd = fd;
-    node.hopIndex = index;
-    nodes_.push_back(node);
+    nodes_.back().authenticated = true;
     return true;
 }
 
@@ -1287,7 +1294,7 @@ bool BuiltinSshWorker::connectAll(QString *error)
 {
     int localPort = 0;
     for (int index = 0; index < nodeCount(); ++index) {
-        if (cancel_.load()) {
+        if (session_->cancelled.load()) {
             if (error)
                 *error = QStringLiteral("连接已取消");
             return false;
@@ -1332,7 +1339,7 @@ void BuiltinSshWorker::startConnection(BuiltinSshPlan plan, int cols, int rows)
     pendingRows_ = rows_;
     keepAlive_ = plan.keepAlive;
 
-    if (cancel_.load()) {
+    if (session_->cancelled.load()) {
         finish(255, false, QStringLiteral("连接已取消"));
         return;
     }
@@ -1341,7 +1348,7 @@ void BuiltinSshWorker::startConnection(BuiltinSshPlan plan, int cols, int rows)
         finish(255, false, error);
         return;
     }
-    if (cancel_.load()) {
+    if (session_->cancelled.load()) {
         finish(255, false, QStringLiteral("连接已取消"));
         return;
     }
@@ -1360,7 +1367,7 @@ void BuiltinSshWorker::startConnection(BuiltinSshPlan plan, int cols, int rows)
 void BuiltinSshWorker::startSftp(BuiltinSshPlan plan)
 {
     plan_ = plan;
-    if (cancel_.load()) {
+    if (session_->cancelled.load()) {
         finish(255, false, QStringLiteral("连接已取消"));
         return;
     }
@@ -1369,7 +1376,7 @@ void BuiltinSshWorker::startSftp(BuiltinSshPlan plan)
         finish(255, false, error);
         return;
     }
-    if (cancel_.load()) {
+    if (session_->cancelled.load()) {
         finish(255, false, QStringLiteral("连接已取消"));
         return;
     }
@@ -1390,6 +1397,8 @@ void BuiltinSshWorker::startSftp(BuiltinSshPlan plan)
 
 void BuiltinSshWorker::listSftpDirectory(const QString &path)
 {
+    if (finished_ || session_->cancelled.load())
+        return;
     if (!sftp_) {
         emit sftpDirectoryListed(path, SftpEntryList(),
                                  QStringLiteral("SFTP 会话尚未连接"));
@@ -1408,7 +1417,7 @@ void BuiltinSshWorker::listSftpDirectory(const QString &path)
 
     SftpEntryList entries;
     QString error;
-    for (;;) {
+    while (!session_->cancelled.load()) {
         char nameBuffer[4096];
         LIBSSH2_SFTP_ATTRIBUTES attrs;
         std::memset(&attrs, 0, sizeof(attrs));
@@ -1439,11 +1448,14 @@ void BuiltinSshWorker::listSftpDirectory(const QString &path)
         break;
     }
     libssh2_sftp_close(handle);
-    emit sftpDirectoryListed(path, entries, error);
+    if (!session_->cancelled.load())
+        emit sftpDirectoryListed(path, entries, error);
 }
 
 void BuiltinSshWorker::uploadSftpFile(const QString &localPath, const QString &remotePath)
 {
+    if (finished_ || session_->cancelled.load())
+        return;
     auto fail = [this, &localPath, &remotePath](const QString &message) {
         emit sftpTransferFinished(false, localPath, remotePath, message);
     };
@@ -1476,7 +1488,7 @@ void BuiltinSshWorker::uploadSftpFile(const QString &localPath, const QString &r
     QString error;
     bool success = true;
     char buffer[64 * 1024];
-    while (!cancel_.load()) {
+    while (!session_->cancelled.load()) {
         const qint64 read = local.read(buffer, sizeof(buffer));
         if (read < 0) {
             error = QStringLiteral("读取本地文件失败：%1").arg(local.errorString());
@@ -1512,7 +1524,7 @@ void BuiltinSshWorker::uploadSftpFile(const QString &localPath, const QString &r
             throttle.restart();
         }
     }
-    if (cancel_.load()) {
+    if (session_->cancelled.load()) {
         success = false;
         error = QStringLiteral("传输已取消");
     }
@@ -1528,6 +1540,8 @@ void BuiltinSshWorker::uploadSftpFile(const QString &localPath, const QString &r
 
 void BuiltinSshWorker::downloadSftpFile(const QString &remotePath, const QString &localPath)
 {
+    if (finished_ || session_->cancelled.load())
+        return;
     auto fail = [this, &remotePath, &localPath](const QString &message) {
         emit sftpTransferFinished(false, localPath, remotePath, message);
     };
@@ -1565,7 +1579,7 @@ void BuiltinSshWorker::downloadSftpFile(const QString &remotePath, const QString
     QString error;
     bool success = true;
     char buffer[64 * 1024];
-    while (!cancel_.load()) {
+    while (!session_->cancelled.load()) {
         const ssize_t read = libssh2_sftp_read(handle, buffer, sizeof(buffer));
         if (read > 0) {
             const qint64 written = local.write(buffer, read);
@@ -1592,7 +1606,7 @@ void BuiltinSshWorker::downloadSftpFile(const QString &remotePath, const QString
         success = false;
         break;
     }
-    if (cancel_.load()) {
+    if (session_->cancelled.load()) {
         success = false;
         error = QStringLiteral("传输已取消");
     }
@@ -1610,6 +1624,8 @@ void BuiltinSshWorker::downloadSftpFile(const QString &remotePath, const QString
 
 void BuiltinSshWorker::createSftpDirectory(const QString &path)
 {
+    if (finished_ || session_->cancelled.load())
+        return;
     if (!sftp_) {
         emit sftpOperationFinished(QStringLiteral("mkdir"), false, path,
                                    QStringLiteral("SFTP 会话尚未连接"));
@@ -1628,6 +1644,8 @@ void BuiltinSshWorker::createSftpDirectory(const QString &path)
 
 void BuiltinSshWorker::removeSftpFile(const QString &path)
 {
+    if (finished_ || session_->cancelled.load())
+        return;
     if (!sftp_) {
         emit sftpOperationFinished(QStringLiteral("unlink"), false, path,
                                    QStringLiteral("SFTP 会话尚未连接"));
@@ -1646,6 +1664,8 @@ void BuiltinSshWorker::removeSftpFile(const QString &path)
 
 void BuiltinSshWorker::removeSftpDirectory(const QString &path)
 {
+    if (finished_ || session_->cancelled.load())
+        return;
     if (!sftp_) {
         emit sftpOperationFinished(QStringLiteral("rmdir"), false, path,
                                    QStringLiteral("SFTP 会话尚未连接"));
@@ -1683,7 +1703,6 @@ void BuiltinSshWorker::requestStop()
 {
     if (finished_)
         return;
-    cancel_.store(true);
     finish(0, false, QStringLiteral("会话已关闭"));
 }
 
@@ -1704,55 +1723,38 @@ void BuiltinSshWorker::pump()
         resizePending_ = false;
     }
 
+    // Both the work in this timer tick and the data waiting in the GUI queue
+    // are bounded. Resume reading as the GUI consumes queued data.
+    const int budget = qMin(kMaxOutputPerPump,
+                           kMaxQueuedOutput - session_->queuedOutputBytes.load());
     QByteArray incoming;
-    for (;;) {
-        char buffer[65536];
-        const ssize_t n = libssh2_channel_read(channel_, buffer, sizeof(buffer));
-        if (n > 0) {
-            incoming.append(buffer, static_cast<int>(n));
-            if (incoming.size() >= 256 * 1024) {
-                emit dataReceived(incoming);
-                incoming.clear();
-            }
-            continue;
-        }
-        if (n == 0) {
-            if (incoming.size() > 0)
-                emit dataReceived(incoming);
-            incoming.clear();
-            if (libssh2_channel_eof(channel_)) {
-                int status = libssh2_channel_get_exit_status(channel_);
-                if (status < 0)
-                    finish(255, false, QStringLiteral("SSH 会话已断开"));
-                else
-                    finish(status, true, QStringLiteral("SSH 会话已结束（退出码 %1）").arg(status));
-                return;
-            }
+    char buffer[kMaxOutputPerPump];
+    ssize_t readResult = LIBSSH2_ERROR_EAGAIN;
+    while (incoming.size() < budget) {
+        const auto remaining = static_cast<size_t>(budget - incoming.size());
+        readResult = libssh2_channel_read(channel_, buffer, remaining);
+        if (readResult <= 0)
             break;
-        }
-        if (n == LIBSSH2_ERROR_EAGAIN) {
-            if (incoming.size() > 0)
-                emit dataReceived(incoming);
-            incoming.clear();
-            break;
-        }
+        incoming.append(buffer, static_cast<int>(readResult));
+    }
+    if (!incoming.isEmpty()) {
+        session_->queuedOutputBytes.fetch_add(static_cast<int>(incoming.size()));
+        emit dataReceived(incoming);
+    }
+    if (readResult <= 0 && readResult != LIBSSH2_ERROR_EAGAIN) {
         if (libssh2_channel_eof(channel_)) {
-            if (incoming.size() > 0)
-                emit dataReceived(incoming);
-            int status = libssh2_channel_get_exit_status(channel_);
+            const int status = libssh2_channel_get_exit_status(channel_);
             if (status < 0)
                 finish(255, false, QStringLiteral("SSH 会话已断开"));
             else
                 finish(status, true, QStringLiteral("SSH 会话已结束（退出码 %1）").arg(status));
             return;
         }
-        if (incoming.size() > 0)
-            emit dataReceived(incoming);
-        finish(255, false, sessionError(finalSession_, QStringLiteral("读取 SSH 会话失败")));
-        return;
+        if (readResult < 0) {
+            finish(255, false, sessionError(finalSession_, QStringLiteral("读取 SSH 会话失败")));
+            return;
+        }
     }
-    if (!incoming.isEmpty())
-        emit dataReceived(incoming);
 
     while (!writeBuffer_.isEmpty()) {
         const ssize_t n = libssh2_channel_write(channel_, writeBuffer_.constData(),
@@ -1814,13 +1816,13 @@ void BuiltinSshWorker::cleanupChain()
     if (finalSession_) {
         LIBSSH2_SESSION *session = finalSession_;
         finalSession_ = nullptr;
-        libssh2_session_set_blocking(session, 1);
-        libssh2_session_disconnect_ex(session, SSH_DISCONNECT_BY_APPLICATION, "zerminal closing", "");
-        libssh2_session_free(session);
         for (Node &node : nodes_) {
             if (node.session == session)
                 node.session = nullptr;
         }
+        libssh2_session_set_blocking(session, 1);
+        libssh2_session_disconnect_ex(session, SSH_DISCONNECT_BY_APPLICATION, "zerminal closing", "");
+        libssh2_session_free(session);
     }
     for (auto it = relays_.rbegin(); it != relays_.rend(); ++it) {
         Relay *relay = it->get();
@@ -1834,13 +1836,15 @@ void BuiltinSshWorker::cleanupChain()
     for (auto it = nodes_.rbegin(); it != nodes_.rend(); ++it) {
         if (it->session) {
             libssh2_session_set_blocking(it->session, 1);
-            libssh2_session_disconnect_ex(it->session, SSH_DISCONNECT_BY_APPLICATION,
-                                          "zerminal closing", "");
+            if (it->authenticated) {
+                libssh2_session_disconnect_ex(it->session, SSH_DISCONNECT_BY_APPLICATION,
+                                              "zerminal closing", "");
+            }
             libssh2_session_free(it->session);
             it->session = nullptr;
         }
         if (it->fd >= 0) {
-            ::close(it->fd);
+            session_->closeSocket(it->fd);
             it->fd = -1;
         }
     }

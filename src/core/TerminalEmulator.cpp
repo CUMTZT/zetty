@@ -522,10 +522,15 @@ void TerminalEmulator::printGlyph(const QString &glyph, uint cp)
             width = 1;
         }
     }
-    width = qBound(1, width, 2);
-    if (cols_ < 2 && width == 2)
-        width = 1;
+    lastGlyph_ = drawGlyph;
+    lastWidth_ = writeGlyph(drawGlyph, width, insertMode_);
+}
 
+int TerminalEmulator::writeGlyph(const QString &glyph, int width, bool insert)
+{
+    width = qBound(1, width, qMin(2, cols_));
+    cx_ = qBound(0, cx_, cols_ - 1);
+    cy_ = qBound(0, cy_, rows_ - 1);
     if (wrapPending_) {
         if (autoWrap_)
             wrapLine();
@@ -544,7 +549,7 @@ void TerminalEmulator::printGlyph(const QString &glyph, uint cp)
     ensureLineSize(lines);
     Row &row = lines[cy_];
 
-    if (insertMode_) {
+    if (insert) {
         const int shift = width;
         for (int i = cols_ - 1; i >= cx_ + shift; --i)
             row.cells[i] = row.cells[i - shift];
@@ -558,7 +563,7 @@ void TerminalEmulator::printGlyph(const QString &glyph, uint cp)
         clearWideAt(row, cx_ + 1);
 
     Cell lead;
-    lead.glyph = drawGlyph;
+    lead.glyph = glyph;
     lead.fg = fg_;
     lead.bg = bg_;
     lead.attrs = attrs_;
@@ -566,9 +571,6 @@ void TerminalEmulator::printGlyph(const QString &glyph, uint cp)
     row.cells[cx_] = lead;
     if (width == 2)
         row.cells[cx_ + 1] = makeContinuation();
-
-    lastGlyph_ = drawGlyph;
-    lastWidth_ = width;
 
     const int next = cx_ + width;
     if (next >= cols_) {
@@ -578,6 +580,7 @@ void TerminalEmulator::printGlyph(const QString &glyph, uint cp)
         cx_ = next;
         wrapPending_ = false;
     }
+    return width;
 }
 
 void TerminalEmulator::appendCombining(const QString &glyph)
@@ -604,12 +607,11 @@ void TerminalEmulator::appendCombining(const QString &glyph)
         return;
     if (row.cells[x].width == 0 && x > 0)
         --x;
-    if (row.cells[x].width == 2)
-        row.cells[x].glyph += glyph;
-    else if (row.cells[x].width == 0)
-        return;
-    else
-        row.cells[x].glyph += glyph;
+    Cell &cell = row.cells[x];
+    // A row limit does not bound the number of marks attached to one cell.
+    constexpr int maxCellCodeUnits = 256;
+    if (cell.width != 0 && glyph.size() <= maxCellCodeUnits - cell.glyph.size())
+        cell.glyph += glyph;
 }
 
 void TerminalEmulator::executeControl(QChar ch)
@@ -1331,15 +1333,10 @@ void TerminalEmulator::setScrollRegion(int top, int bottom)
 
 void TerminalEmulator::setCursorPosition(int col, int row)
 {
-    int y = row;
-    if (originMode_) {
-        y += scrollTop_;
-        cx_ = qBound(0, col, cols_ - 1);
-        cy_ = qBound(scrollTop_, y, scrollBottom_);
-    } else {
-        cx_ = qBound(0, col, cols_ - 1);
-        cy_ = qBound(0, y, rows_ - 1);
-    }
+    const int top = originMode_ ? scrollTop_ : 0;
+    const int bottom = originMode_ ? scrollBottom_ : rows_ - 1;
+    cx_ = qBound(0, col, cols_ - 1);
+    cy_ = top + qBound(0, row, bottom - top);
     wrapPending_ = false;
 }
 
@@ -1349,7 +1346,7 @@ void TerminalEmulator::cursorUp(int n)
     int minY = 0;
     if (cy_ >= scrollTop_ && cy_ <= scrollBottom_)
         minY = scrollTop_;
-    cy_ = qMax(minY, cy_ - n);
+    cy_ -= qMin(n, cy_ - minY);
 }
 
 void TerminalEmulator::cursorDown(int n)
@@ -1358,19 +1355,19 @@ void TerminalEmulator::cursorDown(int n)
     int maxY = rows_ - 1;
     if (cy_ >= scrollTop_ && cy_ <= scrollBottom_)
         maxY = scrollBottom_;
-    cy_ = qMin(maxY, cy_ + n);
+    cy_ += qMin(n, maxY - cy_);
 }
 
 void TerminalEmulator::cursorForward(int n)
 {
     wrapPending_ = false;
-    cx_ = qMin(cols_ - 1, cx_ + n);
+    cx_ += qMin(n, cols_ - 1 - cx_);
 }
 
 void TerminalEmulator::cursorBackward(int n)
 {
     wrapPending_ = false;
-    cx_ = qMax(0, cx_ - n);
+    cx_ -= qMin(n, cx_);
 }
 
 void TerminalEmulator::setCursorX(int x)
@@ -1390,8 +1387,8 @@ void TerminalEmulator::eraseCells(int rowIndex, int from, int toInclusive)
     QVector<Row> &lines = activeLines();
     if (rowIndex < 0 || rowIndex >= lines.size())
         return;
-    Row &row = lines[rowIndex];
     ensureLineSize(lines);
+    Row &row = lines[rowIndex];
     from = qMax(0, from);
     toInclusive = qMin(cols_ - 1, toInclusive);
     if (from > toInclusive)
@@ -1503,7 +1500,7 @@ void TerminalEmulator::eraseChars(int count)
 {
     if (count <= 0)
         return;
-    eraseCells(cy_, cx_, qMin(cols_ - 1, cx_ + count - 1));
+    eraseCells(cy_, cx_, cx_ + qMin(count, cols_ - cx_) - 1);
 }
 
 void TerminalEmulator::setAnsiMode(int mode, bool enable)
@@ -1902,13 +1899,13 @@ void TerminalEmulator::dispatchCsi(uint cp)
         setCursorPosition(csiInt1(1) - 1, csiInt1(0) - 1);
         break;
     case 'I': {
-        const int n = csiInt1(0);
+        const int n = qMin(csiInt1(0), cols_);
         for (int i = 0; i < n; ++i)
             horizontalTab();
         break;
     }
     case 'Z': {
-        const int n = csiInt1(0);
+        const int n = qMin(csiInt1(0), cols_);
         wrapPending_ = false;
         for (int k = 0; k < n; ++k) {
             int prev = 0;
@@ -1957,57 +1954,16 @@ void TerminalEmulator::dispatchCsi(uint cp)
             const uint cpValue = glyph.at(0).unicode();
             for (int i = 0; i < n; ++i) {
                 if (width == 2 || glyph.size() > 1) {
-                    // Repeat by printing the stored glyph at the cell width it had.
-                    int dummyWidth = width;
-                    if (wrapPending_) {
-                        if (autoWrap_)
-                            wrapLine();
-                        else
-                            wrapPending_ = false;
-                    }
-                    if (dummyWidth == 2 && cx_ == cols_ - 1) {
-                        if (autoWrap_)
-                            wrapLine();
-                        else
-                            dummyWidth = 1;
-                    }
-                    QVector<Row> &lines = activeLines();
-                    ensureLineSize(lines);
-                    Row &row = lines[cy_];
-                    clearWideAt(row, cx_);
-                    if (dummyWidth == 2)
-                        clearWideAt(row, cx_ + 1);
-                    Cell lead;
-                    lead.glyph = glyph;
-                    lead.fg = fg_;
-                    lead.bg = bg_;
-                    lead.attrs = attrs_;
-                    lead.width = dummyWidth;
-                    row.cells[cx_] = lead;
-                    if (dummyWidth == 2)
-                        row.cells[cx_ + 1] = makeContinuation();
-                    const int next = cx_ + dummyWidth;
-                    if (next >= cols_) {
-                        cx_ = cols_ - 1;
-                        wrapPending_ = autoWrap_;
-                    } else {
-                        cx_ = next;
-                    }
+                    writeGlyph(glyph, width, false);
                 } else {
                     printGlyph(QString(glyph.at(0)), cpValue);
                 }
             }
         }
         break;
-    case 'd': {
-        const int row = csiInt1(0) - 1 + (originMode_ ? scrollTop_ : 0);
-        if (originMode_)
-            cy_ = qBound(scrollTop_, row, scrollBottom_);
-        else
-            cy_ = qBound(0, row, rows_ - 1);
-        wrapPending_ = false;
+    case 'd':
+        setCursorPosition(cx_, csiInt1(0) - 1);
         break;
-    }
     case 'e':
         cursorDown(csiInt1(0));
         break;

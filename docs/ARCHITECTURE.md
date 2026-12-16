@@ -133,8 +133,9 @@ OSC 7 与 OSC 1337;CurrentDir，`MainWindow` 把 `Pane::currentDirectory()` 传�
 
 ## 提示、保险库与线程
 
-`BuiltinSshBackend` 在后台线程运行 libssh2。需要用户输入时，它通过阻塞的排队调用把
-`SshPromptRequest` 交给主线程的 `MainWindow::handleSshPrompt()`：
+`BuiltinSshBackend` 在后台线程运行 libssh2，通过有上限的队列把终端输出交给界面。需要用户输入时，
+`SshPromptRequest` 异步送达主线程的 `MainWindow::handleSshPrompt()`。取消会话会唤醒等待输入的工作线程，
+由工作线程自行释放连接并退出，不阻塞窗口关闭：
 
 - `Password` / `Passphrase`：若保险库已解锁且存在条目则直接返回；否则显示 `SecretPromptDialog`。
   若保险库存在但锁定，会先提示解锁；用户也可以跳过并手动输入。
