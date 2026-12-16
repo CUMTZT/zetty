@@ -6,6 +6,7 @@ zerminal 分为核心层与界面层：
 
 - `src/core/` 不依赖任何自绘 UI，可由测试直接链接：
   - `Models.h`：配置、SSH 主机/跳板机（SSH 主机包含可选显示分组）、LaunchSpec、会话布局树等数据结构。
+    SSH 会话的 `LaunchSpec` 同时保存启动时解析出的主机、跳板链和 SSH 设置快照，供同一窗格的 SFTP 侧栏复用。
   - `ConfigStore`：JSON 序列化、规范化/校验、配置目录解析、原子写入与权限控制。Linux 默认配置目录为
     `~/.config/zerminal`，macOS 为 `~/Library/Application Support/zerminal`（可通过环境变量或命令行覆盖）。
   - `SessionLauncher`：将 `SessionRequest` 解析为本地 PTY 或 SSH 启动计划；`buildBuiltinPlan()` 可从任意
@@ -109,8 +110,9 @@ Esc 和点击空白关闭；点击主机行会立即返回并打开对应标签�
 
 SSH 窗格顶部状态栏中的 SFTP 入口通过 `Pane::openSftpPanel()` 创建 `SftpPanel`，作为右侧栏加入窗格内的
 横向 `QSplitter`，与终端并排显示并可拖动调整宽度；打开侧栏不关闭终端、不抢走终端焦点，点击终端也不会关闭
-侧栏。`MainWindow` 根据主机后端构造 `SftpLaunchSpec`：OpenSSH 主机使用系统 `sftp`，
-内置 SSH 主机通过 `SessionLauncher::buildBuiltinPlan()` 生成 `BuiltinSshPlan`。`TerminalEmulator` 解析
+侧栏。`MainWindow` 从当前 `TerminalView` 的 `LaunchSpec` 快照通过 `sftpLaunchSpecForSession()` 构造
+`SftpLaunchSpec`，不重新读取已编辑的配置：OpenSSH 主机使用系统 `sftp`，内置 SSH 主机复用启动时的
+`BuiltinSshPlan`；重连调用 `Pane::startSession()` 时会先关闭旧 SFTP 侧栏。`TerminalEmulator` 解析
 OSC 7 与 OSC 1337;CurrentDir，`MainWindow` 把 `Pane::currentDirectory()` 传入 `SftpLaunchSpec.initialDirectory`；
 `SftpPanel` 在 ready 后用该目录作为初始列表路径，并处理 `~` 展开；首次读取失败时回退到 SFTP 主目录。
 
@@ -118,15 +120,20 @@ OSC 7 与 OSC 1337;CurrentDir，`MainWindow` 把 `Pane::currentDirectory()` 传�
   使终端成为 OpenSSH 连接共享的 master。`SystemSftpClient` 使用系统 `sftp -b -` 执行 `pwd`、`ls -l`、`put/get`、
   `mkdir`、`rm`、`rmdir`，并通过 `ControlMaster=no` 加同一 `ControlPath` 复用终端的认证和现代 SSH 算法；
   没有 master 时退回直连并依赖密钥/Agent，批处理模式不会弹出密码提示。目录列表由 `ls -l` 输出解析而来，
-  文件传输采用一个命令一个进程、队列串行执行。
+  文件传输采用一个命令一个进程、队列串行执行；上传先写入同目录 `.zerminal-part-*` 临时名再 `rename` 为最终路径，
+  下载先写入本地同目录临时文件，完成后用原子替换提交。
 - **内置 SSH 主机**：`Libssh2SftpClient` 包装 `BuiltinSshBackend::startSftp()`。连接链、认证、主机密钥验证和
   保险库/密码提示全部复用内置终端机制；目录读取、上传、下载、新建目录和删除操作在 worker 线程中以阻塞
-  libssh2 调用执行，结果通过信号返回 GUI。
+  libssh2 调用执行，结果通过信号返回 GUI。上传通过临时远端文件与重命名提交，已有文件先移到隐藏备份；
+  目标不可覆盖或提交失败时恢复原文件。下载在本地临时文件完成后原子替换目标。
 
 两种客户端都实现 `SftpClient` 的异步接口；`SftpPanel` 只依赖该接口，负责面包屑路径、列表筛选、文件图标、
 元数据列、上传/下载/新建/删除操作、进度条和错误提示；窄侧栏会自动隐藏修改时间/权限列。系统 `sftp` 在批处理模式下不输出进度：上传时
 `SystemSftpClient` 用额外的 `sftp ls -l` 轮询远端目标文件大小，下载时轮询本地目标文件大小，再以
 `transferProgress` 信号更新百分比和已传字节；`Libssh2SftpClient` 直接使用 libssh2 的字节计数进度。
+批量下载提交前会检测批内同名、目标同名目录和已有本地文件；已有普通文件须确认覆盖。上传前会检查当前
+目录中已显示的同名远端文件/目录；下载失败或取消会清理本地临时文件，上传失败或取消不会删除原目标
+（连接仍可用时会清理远端临时文件）。
 默认筛选仍只按文件名做不区分大小写的子串匹配；高级搜索通过同一个 `listDirectory()` 接口逐目录异步遍历，
 支持正则表达式、通配符和递归子文件夹；`*.py` 这类无法作为正则解析但包含通配符的表达式会按通配符模式匹配。
 结果保留相对路径与完整远端路径，双击目录可直接进入，返回目录或刷新时结束搜索。

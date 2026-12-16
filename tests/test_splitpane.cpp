@@ -1,6 +1,8 @@
 #include "ui/MainWindow.h"
 #include "ui/HomePage.h"
 #include "ui/IconButton.h"
+#include "ui/SftpPanel.h"
+#include "core/SftpClient.h"
 
 #include <QPushButton>
 #include <QSplitter>
@@ -18,6 +20,7 @@ private slots:
     void statusBarAboveTerminal();
     void dragHandleUsesMoveCursor();
     void dropZoneUsesTwoFifths();
+    void reconnectClosesSftpPanel();
 };
 
 static IconButton *buttonFor(Pane *pane, IconType type)
@@ -144,6 +147,26 @@ void TestSplitPane::dropZoneUsesTwoFifths()
     const SessionNodeState tree = page.layoutState();
     QVERIFY(tree.isSplit);
     QCOMPARE(tree.orientation, Qt::Vertical);
+}
+
+void TestSplitPane::reconnectClosesSftpPanel()
+{
+    Pane pane(SessionRequest::ssh(QStringLiteral("unused")));
+    SftpLaunchSpec sftp;
+    sftp.useSystemSftp = true;
+    sftp.profile.host = QStringLiteral("localhost");
+    pane.openSftpPanel(sftp);
+    QPointer<SftpPanel> panel = pane.findChild<SftpPanel *>();
+    QVERIFY(panel);
+
+    LaunchSpec local;
+    local.program = QStringLiteral("/bin/sh");
+    local.args = QStringList{QStringLiteral("-c"), QStringLiteral("exit")};
+    local.displayName = QStringLiteral("local");
+    local.isLocal = true;
+    pane.startSession(local);
+    QCoreApplication::sendPostedEvents(nullptr, QEvent::DeferredDelete);
+    QVERIFY(panel.isNull());
 }
 
 QTEST_MAIN(TestSplitPane)

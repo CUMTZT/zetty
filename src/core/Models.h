@@ -193,6 +193,15 @@ struct LaunchSpec {
     SessionRequest request;
     BuiltinSshPlan builtinSsh;
 
+    // Snapshot of the SSH endpoint used to create this launch.  The SFTP
+    // sidebar must use the same snapshot as the running terminal so editing
+    // the configurable profile cannot make the two sides point at different
+    // hosts.
+    bool hasSshSnapshot = false;
+    SshProfile sshProfile;
+    QVector<JumpHost> sshJumpHosts;
+    SshSettings sshSettings;
+
     // Keeps ephemeral files (generated ssh_config) alive while the session runs.
     std::vector<std::shared_ptr<QFile>> keepAliveFiles;
 };

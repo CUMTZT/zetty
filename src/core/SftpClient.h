@@ -65,4 +65,11 @@ signals:
     void connectionClosed(const QString &message);
 };
 
+/// Builds an SFTP launch spec from the immutable SSH snapshot of a terminal
+/// session.  The result uses the profile, jump chain, backend, settings and
+/// built-in connection plan captured when the terminal was started, so a
+/// running pane's terminal and SFTP sidebar always target the same endpoint.
+SftpLaunchSpec sftpLaunchSpecForSession(const LaunchSpec &launch,
+                                        const QString &initialDirectory = QString());
+
 } // namespace zerminal

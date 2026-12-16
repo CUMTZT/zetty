@@ -1,5 +1,8 @@
 #include "core/SftpClient.h"
+#include "core/SftpTransfer.h"
 
+#include <QFile>
+#include <QFileInfo>
 #include <QTemporaryDir>
 #include <QtTest>
 
@@ -10,6 +13,7 @@ class TestSftpClient : public QObject {
 
 private slots:
     void systemDirectoryListing();
+    void localTransferCommit();
 };
 
 void TestSftpClient::systemDirectoryListing()
@@ -57,6 +61,43 @@ esac
     QVERIFY(entries.at(1).isDirectory);
     QCOMPARE(entries.at(2).name, QStringLiteral("link"));
     QVERIFY(entries.at(2).isSymlink);
+}
+
+void TestSftpClient::localTransferCommit()
+{
+    QTemporaryDir dir;
+    QVERIFY(dir.isValid());
+    const QString target = dir.filePath(QStringLiteral("target.txt"));
+    const QString temp = dir.filePath(QStringLiteral("staged.txt"));
+    {
+        QFile file(target);
+        QVERIFY(file.open(QIODevice::WriteOnly | QIODevice::Truncate));
+        file.write("original");
+    }
+    {
+        QFile file(temp);
+        QVERIFY(file.open(QIODevice::WriteOnly | QIODevice::Truncate));
+        file.write("replacement");
+    }
+    const QString nextTemp = transferTempPath(target);
+    QCOMPARE(QFileInfo(nextTemp).absolutePath(), QFileInfo(target).absolutePath());
+    QVERIFY(nextTemp != target);
+
+    QString error;
+    QVERIFY2(commitLocalTransferFile(temp, target, &error), qPrintable(error));
+    {
+        QFile file(target);
+        QVERIFY(file.open(QIODevice::ReadOnly));
+        QCOMPARE(file.readAll(), QByteArray("replacement"));
+    }
+    QVERIFY(!QFileInfo::exists(temp));
+
+    QVERIFY(!commitLocalTransferFile(dir.filePath(QStringLiteral("missing")), target, &error));
+    {
+        QFile file(target);
+        QVERIFY(file.open(QIODevice::ReadOnly));
+        QCOMPARE(file.readAll(), QByteArray("replacement"));
+    }
 }
 
 QTEST_GUILESS_MAIN(TestSftpClient)

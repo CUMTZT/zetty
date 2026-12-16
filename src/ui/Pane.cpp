@@ -684,6 +684,10 @@ void Pane::layoutBanner()
 
 bool Pane::startSession(const LaunchSpec &spec)
 {
+    // Reconnecting can change the SSH endpoint.  Never leave an SFTP sidebar
+    // attached to the previous target while the terminal moves to the new one.
+    if (sftpPanel_)
+        closeSftpPanel();
     updateMetadata(spec);
     const bool started = view_->startSession(spec);
     updateStatusBar();

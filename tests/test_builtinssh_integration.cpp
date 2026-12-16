@@ -63,6 +63,17 @@ bool portAcceptsConnections(int port)
     return ok;
 }
 
+bool hasTransferTempFiles(const QString &path)
+{
+    const QStringList entries = QDir(path).entryList(
+        QDir::Files | QDir::Hidden | QDir::NoDotAndDotDot);
+    for (const QString &entry : entries) {
+        if (entry.startsWith(QStringLiteral(".zerminal-part-")))
+            return true;
+    }
+    return false;
+}
+
 } // namespace
 
 /// Optional integration test for the built-in libssh2 backend and jump relay.
@@ -440,6 +451,32 @@ void TestBuiltinSshIntegration::sftpOperations()
         QCOMPARE(file.readAll(), content);
     }
 
+    const QByteArray updatedContent = QByteArrayLiteral("zerminal sftp updated content\n");
+    {
+        QFile file(localFile);
+        QVERIFY(file.open(QIODevice::WriteOnly | QIODevice::Truncate));
+        QCOMPARE(file.write(updatedContent), updatedContent.size());
+    }
+    backend.uploadSftpFile(localFile, remoteFile);
+    QTRY_VERIFY_WITH_TIMEOUT(transferSpy.count() == 3, 15000);
+    QVERIFY2(transferSpy.at(2).at(0).toBool(),
+             qPrintable(transferSpy.at(2).at(3).toString()));
+    {
+        QFile file(downloadPath);
+        QVERIFY(file.open(QIODevice::WriteOnly | QIODevice::Truncate));
+        QCOMPARE(file.write("previous download"), qint64(17));
+    }
+    backend.downloadSftpFile(remoteFile, downloadPath);
+    QTRY_VERIFY_WITH_TIMEOUT(transferSpy.count() == 4, 15000);
+    QVERIFY2(transferSpy.at(3).at(0).toBool(),
+             qPrintable(transferSpy.at(3).at(3).toString()));
+    {
+        QFile file(downloadPath);
+        QVERIFY(file.open(QIODevice::ReadOnly));
+        QCOMPARE(file.readAll(), updatedContent);
+    }
+    QVERIFY(!hasTransferTempFiles(transferDir.path()));
+
     const QString remoteDirectory = transferDir.filePath(QStringLiteral("zerminal-sftp-test-dir"));
     backend.createSftpDirectory(remoteDirectory);
     QTRY_VERIFY_WITH_TIMEOUT(operationSpy.count() == 1, 10000);
@@ -557,6 +594,32 @@ void TestBuiltinSshIntegration::systemSftpOperations()
         QVERIFY(file.open(QIODevice::ReadOnly));
         QCOMPARE(file.readAll(), content);
     }
+
+    const QByteArray updatedContent = QByteArrayLiteral("zerminal system sftp updated content\n");
+    {
+        QFile file(localFile);
+        QVERIFY(file.open(QIODevice::WriteOnly | QIODevice::Truncate));
+        QCOMPARE(file.write(updatedContent), updatedContent.size());
+    }
+    client->uploadFile(localFile, remoteFile);
+    QTRY_VERIFY_WITH_TIMEOUT(transferSpy.count() == 3, 20000);
+    QVERIFY2(transferSpy.at(2).at(0).toBool(),
+             qPrintable(transferSpy.at(2).at(3).toString()));
+    {
+        QFile file(downloadPath);
+        QVERIFY(file.open(QIODevice::WriteOnly | QIODevice::Truncate));
+        QCOMPARE(file.write("previous download"), qint64(17));
+    }
+    client->downloadFile(remoteFile, downloadPath);
+    QTRY_VERIFY_WITH_TIMEOUT(transferSpy.count() == 4, 20000);
+    QVERIFY2(transferSpy.at(3).at(0).toBool(),
+             qPrintable(transferSpy.at(3).at(3).toString()));
+    {
+        QFile file(downloadPath);
+        QVERIFY(file.open(QIODevice::ReadOnly));
+        QCOMPARE(file.readAll(), updatedContent);
+    }
+    QVERIFY(!hasTransferTempFiles(transferDir.path()));
 
     const QString remoteDirectory = transferDir.filePath(QStringLiteral("zerminal-system-sftp-dir"));
     client->createDirectory(remoteDirectory);

@@ -829,51 +829,14 @@ void MainWindow::openSftpPanel(Pane *pane)
 {
     if (!pane || pane->request().isLocal)
         return;
-    const SshProfile *profile = nullptr;
-    for (const SshProfile &candidate : data_.profiles) {
-        if (candidate.id == pane->request().profileId) {
-            profile = &candidate;
-            break;
-        }
-    }
-    if (!profile) {
-        showError(QStringLiteral("无法打开 SFTP"), QStringLiteral("找不到对应的 SSH 主机配置"));
+    const LaunchSpec launch = pane->view()->launchSpec();
+    if (!launch.hasSshSnapshot) {
+        showError(QStringLiteral("无法打开 SFTP"),
+                  QStringLiteral("当前会话没有可用的 SSH 连接信息，请先重新连接后再打开 SFTP。"));
         return;
     }
-
-    SftpLaunchSpec spec;
-    spec.profile = *profile;
-    spec.sshSettings = data_.ssh;
-    spec.initialDirectory = pane->currentDirectory();
-    for (const QString &jumpId : profile->jumpHostIds) {
-        const JumpHost *found = nullptr;
-        for (const JumpHost &jump : data_.jumpHosts) {
-            if (jump.id == jumpId) {
-                found = &jump;
-                break;
-            }
-        }
-        if (!found) {
-            showError(QStringLiteral("无法打开 SFTP"),
-                      QStringLiteral("SSH 主机“%1”引用的跳板机已不存在").arg(profile->name));
-            return;
-        }
-        spec.jumpHosts.append(*found);
-    }
-    const QByteArray knownHostsOverride = qgetenv("ZERMINAL_KNOWN_HOSTS");
-    if (!knownHostsOverride.isEmpty())
-        spec.knownHostsPath = QString::fromLocal8Bit(knownHostsOverride);
-
-    if (ConfigStore::normalizedSshBackend(profile->backend) == QLatin1String("builtin")) {
-        QString error;
-        if (!SessionLauncher::buildBuiltinPlan(*profile, data_, &spec.builtinPlan, &error)) {
-            showError(QStringLiteral("无法打开 SFTP"), error);
-            return;
-        }
-        spec.useSystemSftp = false;
-    } else {
-        spec.useSystemSftp = true;
-    }
+    const SftpLaunchSpec spec =
+        sftpLaunchSpecForSession(launch, pane->currentDirectory());
     pane->openSftpPanel(spec);
 }
 

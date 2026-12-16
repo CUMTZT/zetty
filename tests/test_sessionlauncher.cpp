@@ -1,5 +1,6 @@
 #include "core/ConfigStore.h"
 #include "core/SessionLauncher.h"
+#include "core/SftpClient.h"
 
 #include <QDir>
 #include <QtTest>
@@ -14,6 +15,7 @@ private slots:
     void missingProfileIsRejected();
     void builtinRequiresUsername();
     void builtinPlanCarriesJumpHosts();
+    void sftpSpecUsesLaunchSnapshot();
 };
 
 void TestSessionLauncher::localSessionUsesConfiguredShell()
@@ -103,6 +105,57 @@ void TestSessionLauncher::builtinPlanCarriesJumpHosts()
     QCOMPARE(result.spec.builtinSsh.jumps.first().port, 2200);
     QCOMPARE(result.spec.jumpHostNames, QStringList{QStringLiteral("Bastion")});
     QVERIFY(result.spec.builtinSsh.requestPty);
+    QVERIFY(result.spec.hasSshSnapshot);
+    QCOMPARE(result.spec.sshProfile.host, QStringLiteral("target.example.com"));
+    QCOMPARE(result.spec.sshJumpHosts.size(), 1);
+    QCOMPARE(result.spec.sshJumpHosts.first().host, QStringLiteral("bastion.example.com"));
+}
+
+void TestSessionLauncher::sftpSpecUsesLaunchSnapshot()
+{
+    AppConfigData config;
+    JumpHost jump;
+    jump.id = QStringLiteral("jump");
+    jump.name = QStringLiteral("Bastion");
+    jump.host = QStringLiteral("bastion.example.com");
+    jump.user = QStringLiteral("ops");
+    config.jumpHosts.append(jump);
+    SshProfile profile;
+    profile.id = QStringLiteral("target");
+    profile.name = QStringLiteral("Target");
+    profile.host = QStringLiteral("target.example.com");
+    profile.user = QStringLiteral("alice");
+    profile.backend = QStringLiteral("builtin");
+    profile.authMethod = QStringLiteral("auto");
+    profile.jumpHostIds = QStringList{jump.id};
+    config.profiles.append(profile);
+    ConfigStore::normalize(&config);
+
+    const LaunchResult result = SessionLauncher::create(
+        SessionRequest::ssh(profile.id), config, QStringLiteral("0.1.0"));
+    QVERIFY2(result.ok, qPrintable(result.error));
+
+    config.profiles[0].host = QStringLiteral("changed.example.com");
+    config.jumpHosts[0].host = QStringLiteral("changed-jump.example.com");
+
+    const SftpLaunchSpec sftp = sftpLaunchSpecForSession(result.spec, QStringLiteral("/tmp"));
+    QCOMPARE(sftp.profile.host, QStringLiteral("target.example.com"));
+    QCOMPARE(sftp.jumpHosts.size(), 1);
+    QCOMPARE(sftp.jumpHosts.first().host, QStringLiteral("bastion.example.com"));
+    QCOMPARE(sftp.initialDirectory, QStringLiteral("/tmp"));
+    QVERIFY(!sftp.useSystemSftp);
+    QCOMPARE(sftp.builtinPlan.target.host, QStringLiteral("target.example.com"));
+
+    LaunchSpec openssh;
+    openssh.hasSshSnapshot = true;
+    openssh.backend = LaunchBackend::Process;
+    openssh.sshProfile = profile;
+    openssh.sshJumpHosts = QVector<JumpHost>{jump};
+    const SftpLaunchSpec fromSnapshot =
+        sftpLaunchSpecForSession(openssh, QStringLiteral("/srv"));
+    QVERIFY(fromSnapshot.useSystemSftp);
+    QCOMPARE(fromSnapshot.profile.host, QStringLiteral("target.example.com"));
+    QCOMPARE(fromSnapshot.jumpHosts.first().host, QStringLiteral("bastion.example.com"));
 }
 
 QTEST_GUILESS_MAIN(TestSessionLauncher)

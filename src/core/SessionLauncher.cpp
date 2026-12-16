@@ -317,6 +317,11 @@ LaunchResult SessionLauncher::create(const SessionRequest &request,
         jumpNames.append(found->name);
     }
 
+    spec.hasSshSnapshot = true;
+    spec.sshProfile = *profile;
+    spec.sshJumpHosts = jumps;
+    spec.sshSettings = config.ssh;
+
     if (ConfigStore::normalizedSshBackend(profile->backend) == QLatin1String("builtin")) {
         BuiltinSshPlan plan;
         plan.connectTimeout = qMax(1, config.ssh.connectTimeout);

@@ -1,6 +1,7 @@
 #include "core/BuiltinSshBackend.h"
 
 #include "core/ConfigStore.h"
+#include "core/SftpTransfer.h"
 #include "core/UnixFd.h"
 
 #include <QDir>
@@ -1468,9 +1469,11 @@ void BuiltinSshWorker::uploadSftpFile(const QString &localPath, const QString &r
         fail(QStringLiteral("无法打开本地文件：%1").arg(local.errorString()));
         return;
     }
-    const QByteArray encodedRemote = remotePath.toUtf8();
+    const QString tempRemote = transferTempPath(remotePath);
+    const QByteArray encodedTempRemote = tempRemote.toUtf8();
     LIBSSH2_SFTP_HANDLE *handle = libssh2_sftp_open_ex(
-        sftp_, encodedRemote.constData(), static_cast<unsigned int>(encodedRemote.size()),
+        sftp_, encodedTempRemote.constData(),
+        static_cast<unsigned int>(encodedTempRemote.size()),
         LIBSSH2_FXF_WRITE | LIBSSH2_FXF_CREAT | LIBSSH2_FXF_TRUNC, 0644,
         LIBSSH2_SFTP_OPENFILE);
     if (!handle) {
@@ -1528,14 +1531,65 @@ void BuiltinSshWorker::uploadSftpFile(const QString &localPath, const QString &r
         success = false;
         error = QStringLiteral("传输已取消");
     }
-    if (success)
-        emit sftpTransferProgress(localPath, remotePath, total, total);
     libssh2_sftp_close(handle);
     local.close();
-    if (success)
-        emit sftpTransferFinished(true, localPath, remotePath, QString());
-    else
+    if (success) {
+        const QByteArray encodedTarget = remotePath.toUtf8();
+        auto renameRemote = [this](const QByteArray &from, const QByteArray &to) {
+            return libssh2_sftp_rename_ex(
+                sftp_, from.constData(), static_cast<unsigned int>(from.size()),
+                to.constData(), static_cast<unsigned int>(to.size()), 0);
+        };
+        LIBSSH2_SFTP_ATTRIBUTES targetAttrs;
+        std::memset(&targetAttrs, 0, sizeof(targetAttrs));
+        const bool targetExists =
+            libssh2_sftp_stat_ex(sftp_, encodedTarget.constData(),
+                                 static_cast<unsigned int>(encodedTarget.size()),
+                                 LIBSSH2_SFTP_LSTAT, &targetAttrs) == 0;
+        QByteArray encodedBackup;
+        if (targetExists) {
+            if (!(targetAttrs.flags & LIBSSH2_SFTP_ATTR_PERMISSIONS)) {
+                success = false;
+                error = QStringLiteral("无法确认远端目标类型：%1").arg(remotePath);
+            } else if (S_ISDIR(targetAttrs.permissions)) {
+                success = false;
+                error = QStringLiteral("远端目标是目录，无法用文件覆盖：%1").arg(remotePath);
+            } else {
+                const QString backupRemote = transferTempPath(remotePath);
+                encodedBackup = backupRemote.toUtf8();
+                if (renameRemote(encodedTarget, encodedBackup) != 0) {
+                    success = false;
+                    error = sftpError(finalSession_, sftp_,
+                                      QStringLiteral("无法备份原有文件 %1").arg(remotePath));
+                }
+            }
+        }
+        if (success && renameRemote(encodedTempRemote, encodedTarget) != 0) {
+            const QString detail = sftpError(finalSession_, sftp_,
+                                             QStringLiteral("无法提交上传文件 %1").arg(remotePath));
+            if (targetExists) {
+                const bool restored = renameRemote(encodedBackup, encodedTarget) == 0;
+                error = restored
+                    ? detail
+                    : QStringLiteral("%1；原文件备份保留在 %2")
+                          .arg(detail, QString::fromUtf8(encodedBackup));
+            } else {
+                error = detail;
+            }
+            success = false;
+        } else if (success && targetExists) {
+            libssh2_sftp_unlink_ex(sftp_, encodedBackup.constData(),
+                                   static_cast<unsigned int>(encodedBackup.size()));
+        }
+    }
+    if (!success) {
+        libssh2_sftp_unlink_ex(sftp_, encodedTempRemote.constData(),
+                               static_cast<unsigned int>(encodedTempRemote.size()));
         emit sftpTransferFinished(false, localPath, remotePath, error);
+        return;
+    }
+    emit sftpTransferProgress(localPath, remotePath, total, total);
+    emit sftpTransferFinished(true, localPath, remotePath, QString());
 }
 
 void BuiltinSshWorker::downloadSftpFile(const QString &remotePath, const QString &localPath)
@@ -1558,9 +1612,11 @@ void BuiltinSshWorker::downloadSftpFile(const QString &remotePath, const QString
                        QStringLiteral("无法打开远程文件 %1").arg(remotePath)));
         return;
     }
-    QFile local(localPath);
+    const QString tempLocal = transferTempPath(localPath);
+    QFile local(tempLocal);
     if (!local.open(QIODevice::WriteOnly | QIODevice::Truncate)) {
         libssh2_sftp_close(handle);
+        QFile::remove(tempLocal);
         fail(QStringLiteral("无法写入本地文件：%1").arg(local.errorString()));
         return;
     }
@@ -1610,16 +1666,23 @@ void BuiltinSshWorker::downloadSftpFile(const QString &remotePath, const QString
         success = false;
         error = QStringLiteral("传输已取消");
     }
-    if (success)
-        emit sftpTransferProgress(localPath, remotePath, total, total);
     libssh2_sftp_close(handle);
     local.close();
     if (!success) {
-        QFile::remove(localPath);
+        QFile::remove(tempLocal);
         emit sftpTransferFinished(false, localPath, remotePath, error);
-    } else {
-        emit sftpTransferFinished(true, localPath, remotePath, QString());
+        return;
     }
+    QString replaceError;
+    if (!commitLocalTransferFile(tempLocal, localPath, &replaceError)) {
+        emit sftpTransferFinished(
+            false, localPath, remotePath,
+            QStringLiteral("无法保存下载文件 %1：%2（临时文件：%3）")
+                .arg(localPath, replaceError, tempLocal));
+        return;
+    }
+    emit sftpTransferProgress(localPath, remotePath, total, total);
+    emit sftpTransferFinished(true, localPath, remotePath, QString());
 }
 
 void BuiltinSshWorker::createSftpDirectory(const QString &path)

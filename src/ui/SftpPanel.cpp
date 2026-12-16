@@ -25,6 +25,7 @@
 #include <QPushButton>
 #include <QRegularExpression>
 #include <QResizeEvent>
+#include <QSet>
 #include <QTimer>
 #include <QTreeWidget>
 #include <QTreeWidgetItem>
@@ -165,6 +166,14 @@ QIcon iconForEntry(bool isDirectory, bool isSymlink)
     if (isDirectory)
         return makeIcon(IconType::Folder, t.accent, 16);
     return makeIcon(IconType::File, t.textSecondary, 16);
+}
+
+QString limitedNameList(const QStringList &names, int limit = 6)
+{
+    QStringList shown = names.mid(0, limit);
+    if (names.size() > shown.size())
+        shown.append(QStringLiteral("…"));
+    return shown.join(QLatin1Char('\n'));
 }
 
 } // namespace
@@ -1097,6 +1106,12 @@ void SftpPanel::uploadFiles()
 {
     if (!canOperate())
         return;
+    if (searchActive_) {
+        ZDialog::information(
+            this, QStringLiteral("上传"),
+            QStringLiteral("当前显示为搜索结果，请先点击“返回目录”后再上传，以便检查同名文件。"));
+        return;
+    }
     const QString directory = currentPath_;
     QPointer<SftpPanel> guard(this);
     const QStringList files = QFileDialog::getOpenFileNames(
@@ -1104,6 +1119,71 @@ void SftpPanel::uploadFiles()
         QStringLiteral("所有文件 (*)"));
     if (!guard || !canOperate() || files.isEmpty())
         return;
+
+    QStringList localNames;
+    QSet<QString> seenLocalNames;
+    QStringList duplicateNames;
+    for (const QString &file : files) {
+        const QString name = QFileInfo(file).fileName();
+        if (seenLocalNames.contains(name)) {
+            if (!duplicateNames.contains(name))
+                duplicateNames.append(name);
+        } else {
+            seenLocalNames.insert(name);
+            localNames.append(name);
+        }
+    }
+    if (!duplicateNames.isEmpty()) {
+        ZDialog::information(
+            this, QStringLiteral("上传"),
+            QStringLiteral("所选文件包含同名文件，无法上传到同一目录：\n%1")
+                .arg(limitedNameList(duplicateNames)));
+        return;
+    }
+
+    QSet<QString> existingRemoteNames;
+    QSet<QString> existingRemoteDirectories;
+    if (tree_) {
+        for (int i = 0; i < tree_->topLevelItemCount(); ++i) {
+            const QTreeWidgetItem *item = tree_->topLevelItem(i);
+            if (item->data(0, IsParentRole).toBool())
+                continue;
+            const QString remotePath = item->data(0, RemotePathRole).toString();
+            if (remotePath.isEmpty() || parentRemotePath(remotePath) != currentPath_)
+                continue;
+            const QString name = QFileInfo(remotePath).fileName();
+            if (item->data(0, IsDirectoryRole).toBool())
+                existingRemoteDirectories.insert(name);
+            else
+                existingRemoteNames.insert(name);
+        }
+    }
+    QStringList directoryConflicts;
+    for (const QString &name : localNames) {
+        if (existingRemoteDirectories.contains(name))
+            directoryConflicts.append(name);
+    }
+    if (!directoryConflicts.isEmpty()) {
+        ZDialog::information(
+            this, QStringLiteral("上传"),
+            QStringLiteral("远端目录中存在同名目录，无法用文件覆盖：\n%1")
+                .arg(limitedNameList(directoryConflicts)));
+        return;
+    }
+    QStringList conflicts;
+    for (const QString &name : localNames) {
+        if (existingRemoteNames.contains(name))
+            conflicts.append(name);
+    }
+    if (!conflicts.isEmpty()
+        && !ZDialog::confirm(
+            this, QStringLiteral("上传"),
+            QStringLiteral("远端目录中已存在以下文件：\n%1\n\n继续将覆盖这些文件，上传完成前原文件不会被修改。")
+                .arg(limitedNameList(conflicts)),
+            QStringLiteral("覆盖"))) {
+        return;
+    }
+
     transferRemaining_ = files.size();
     transferSucceeded_ = 0;
     transferError_.clear();
@@ -1143,6 +1223,57 @@ void SftpPanel::downloadItems(QList<EntrySelection> entries)
         : QFileDialog::getExistingDirectory(this, QStringLiteral("选择下载目录"), QDir::homePath());
     if (!guard || !canOperate() || destination.isEmpty())
         return;
+
+    if (singleFile) {
+        if (QFileInfo(destination).isDir()) {
+            ZDialog::information(this, QStringLiteral("下载"),
+                                 QStringLiteral("目标位置是一个目录，请选择文件名。"));
+            return;
+        }
+    } else {
+        QStringList seenNames;
+        QStringList duplicateNames;
+        QStringList existingNames;
+        QStringList directoryNames;
+        for (const EntrySelection &entry : entries) {
+            if (seenNames.contains(entry.name)) {
+                if (!duplicateNames.contains(entry.name))
+                    duplicateNames.append(entry.name);
+                continue;
+            }
+            seenNames.append(entry.name);
+            const QString target = QDir(destination).filePath(entry.name);
+            const QFileInfo info(target);
+            if (info.isDir())
+                directoryNames.append(entry.name);
+            else if (info.exists())
+                existingNames.append(entry.name);
+        }
+        if (!duplicateNames.isEmpty()) {
+            ZDialog::information(
+                this, QStringLiteral("下载"),
+                QStringLiteral("所选文件包含同名文件，无法批量下载到同一目录：\n%1\n\n"
+                               "请分批下载，或分别选择保存位置。")
+                    .arg(limitedNameList(duplicateNames)));
+            return;
+        }
+        if (!directoryNames.isEmpty()) {
+            ZDialog::information(
+                this, QStringLiteral("下载"),
+                QStringLiteral("目标目录中存在同名目录，无法写入文件：\n%1")
+                    .arg(limitedNameList(directoryNames)));
+            return;
+        }
+        if (!existingNames.isEmpty()
+            && !ZDialog::confirm(
+                this, QStringLiteral("下载"),
+                QStringLiteral("目标目录中已存在以下文件：\n%1\n\n继续将覆盖这些文件，下载完成前原文件不会被修改。")
+                    .arg(limitedNameList(existingNames)),
+                QStringLiteral("覆盖"))) {
+            return;
+        }
+    }
+
     transferRemaining_ = entries.size();
     transferSucceeded_ = 0;
     transferError_.clear();
