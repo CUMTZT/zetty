@@ -664,8 +664,11 @@ void SftpPanel::setStatus(const QString &text, bool error)
     statusLabel_->setText(text);
     statusLabel_->setToolTip(text);
     const Theme &t = theme();
+    // Keep the error color scoped to the label; an unscoped widget stylesheet
+    // would also color the QToolTip child created for this label.
     statusLabel_->setStyleSheet(error
-                                    ? QStringLiteral("color: %1;").arg(t.danger.name())
+                                    ? QStringLiteral("QLabel#sftpStatus { color: %1; }")
+                                          .arg(t.danger.name())
                                     : QString());
 }
 

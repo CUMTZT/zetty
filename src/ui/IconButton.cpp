@@ -22,7 +22,11 @@ IconButton::IconButton(IconType icon, Variant variant, const QSize &buttonSize, 
     setCursor(Qt::PointingHandCursor);
     setFocusPolicy(Qt::NoFocus);
     setAttribute(Qt::WA_Hover, true);
-    setStyleSheet(QStringLiteral("background: transparent; border: none;"));
+    // Keep the reset scoped to the button.  A declaration-only widget
+    // stylesheet is inherited by the tooltip label (Qt creates the tooltip
+    // as a child of the hovered widget) and would bypass the application
+    // QToolTip style, producing the native black tooltip box.
+    setStyleSheet(QStringLiteral("QAbstractButton { background: transparent; border: none; }"));
     connect(&ThemeManager::instance(), &ThemeManager::themeChanged, this,
             [this]() { update(); });
 }
