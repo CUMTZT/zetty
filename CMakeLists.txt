@@ -193,6 +193,8 @@ else()
 endif()
 install(FILES README.md docs/ARCHITECTURE.md docs/MACOS.md DESTINATION share/doc/zerminal)
 install(FILES assets/fonts/OFL.txt DESTINATION share/doc/zerminal RENAME JetBrainsMono-OFL.txt)
+install(FILES assets/fonts/LineAwesome-LICENSE.md DESTINATION share/doc/zerminal)
+install(FILES assets/icons/tabby/LICENSE DESTINATION share/doc/zerminal RENAME Tabby-Icons-LICENSE.txt)
 
 if(ZERMINAL_BUILD_TESTS)
     enable_testing()

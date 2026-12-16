@@ -157,6 +157,8 @@ macOS 14.4+，因此不要仅通过修改 Info.plist 来假定旧系统可以运
 
 脚本从开发构建 `build/zerminal.app` 复制出独立的应用包，成功后放在 `build/dist/zerminal.app`。
 如设置了 `ZERMINAL_BUILD_DIR`，则使用对应构建目录下的 `dist`。可以重复打包，开发构建仍可直接运行。
+打包时会把 JetBrains Mono 字体的 OFL 许可、Line Awesome 图标许可和 Tabby 图标许可复制到应用包的
+`Contents/Resources/Licenses/` 目录。
 
 - 脚本通过 Qt 的 `qmake` 查询插件和翻译目录，显式部署 Cocoa 平台插件及可用的 Qt 简体中文翻译。
   当前应用使用内嵌 PNG 与字体。若引入依赖额外 Qt 插件的新功能，需同步调整部署列表。

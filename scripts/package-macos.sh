@@ -60,6 +60,11 @@ cocoa="$APP/Contents/PlugIns/platforms/libqcocoa.dylib"
 mkdir -p "$(dirname "$cocoa")"
 cp "$plugins/platforms/libqcocoa.dylib" "$cocoa"
 resources="$APP/Contents/Resources"
+licenses="$resources/Licenses"
+mkdir -p "$licenses"
+cp "$ROOT/assets/fonts/OFL.txt" "$licenses/JetBrainsMono-OFL.txt"
+cp "$ROOT/assets/fonts/LineAwesome-LICENSE.md" "$licenses/LineAwesome-LICENSE.md"
+cp "$ROOT/assets/icons/tabby/LICENSE" "$licenses/Tabby-Icons-LICENSE.txt"
 cat > "$resources/qt.conf" <<'CONF'
 [Paths]
 Plugins = PlugIns

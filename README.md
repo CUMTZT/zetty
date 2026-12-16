@@ -324,7 +324,9 @@ docs/          架构说明、macOS 说明与截图
 ## 字体许可
 
 项目内置 JetBrains Mono 字体，依据 SIL Open Font License 1.1 分发；许可证文件见
-`assets/fonts/OFL.txt`。
+`assets/fonts/OFL.txt`。Linux 的 `cmake --install` 安装结果会附带 `JetBrainsMono-OFL.txt`；
+由 `scripts/package-macos.sh` 生成的 `zerminal.app` 会将其放在
+`Contents/Resources/Licenses/JetBrainsMono-OFL.txt`。
 
 ## 图标许可
 
@@ -332,3 +334,4 @@ docs/          架构说明、macOS 说明与截图
 `assets/icons/tabby/LICENSE`），包括新增标签、配置与连接、设置齿轮、关闭/勾选、上传/下载图标以及窗口控制形状。
 当前主要操作图标由 QPainter 绘制，文件与链接图标采用 [Line Awesome](https://icons8.com/line-awesome)（基于 Font Awesome 5 的线条版本，
 MIT / Good Boy License）；许可证见 `assets/fonts/LineAwesome-LICENSE.md`。
+Linux 安装结果和 macOS 应用包会同时附带 `LineAwesome-LICENSE.md` 与 `Tabby-Icons-LICENSE.txt`。
