@@ -161,6 +161,8 @@ OSC 7 与 OSC 1337;CurrentDir，`MainWindow` 把 `Pane::currentDirectory()` 传�
 - `ZDialog` 子类使用系统标题栏；`ProfileSelectorDialog` 仍是专门设计的无边框搜索弹层。
 - `TitleBar` 负责标签栏、新建标签、配置与连接、设置和窗口控制；不再显示常驻侧栏或品牌区。
   `ZTabBar` 使用图标区分本地和远程会话，当前及悬停标签的关闭按钮可见。
+  右键标签会打开上下文菜单，可关闭当前标签页、关闭其他标签页或关闭左侧/右侧标签页；
+  批量关闭由 `MainWindow` 处理并复用 `closeTab()`，右侧/左侧没有标签时对应菜单项禁用。
   保存的主机通过 Tabby 风格的“配置与连接”选择器按分组选择。
 - 主题在 `Theme.cpp` 中定义为一组颜色与终端调色板。`ThemeManager::setTheme()` 生成全局 QSS
   并发出信号，所有自绘控件在收到信号后更新标题栏/标签栏/终端颜色。

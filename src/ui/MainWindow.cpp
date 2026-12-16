@@ -120,6 +120,8 @@ void MainWindow::buildUi()
     connect(titleBar_, &TitleBar::closeRequested, this, &QWidget::close);
     connect(titleBar_->tabBar(), &ZTabBar::tabSelected, this, &MainWindow::setCurrentTab);
     connect(titleBar_->tabBar(), &ZTabBar::tabCloseRequested, this, &MainWindow::closeTab);
+    connect(titleBar_->tabBar(), &ZTabBar::tabContextMenuRequested, this,
+            &MainWindow::showTabContextMenu);
 
     connect(homePage_, &HomePage::newTerminalRequested, this, &MainWindow::newLocalTab);
     connect(homePage_, &HomePage::profilesRequested, this, &MainWindow::showProfilesMenu);
@@ -538,6 +540,59 @@ void MainWindow::closeCurrentTab()
         if (index >= 0)
             closeTab(index);
     }
+}
+
+void MainWindow::showTabContextMenu(int index, const QPoint &globalPos)
+{
+    if (index < 0 || index >= tabs_.size())
+        return;
+    QPointer<TabPage> target = tabs_.at(index);
+    if (!target)
+        return;
+    const auto targetIndex = [this, target]() {
+        return target ? indexOfTab(target) : -1;
+    };
+
+    QMenu menu(this);
+    QAction *close = menu.addAction(QStringLiteral("关闭标签页"));
+    menu.addSeparator();
+    QAction *closeOthers = menu.addAction(QStringLiteral("关闭其他标签页"));
+    QAction *closeRight = menu.addAction(QStringLiteral("关闭右侧标签页"));
+    QAction *closeLeft = menu.addAction(QStringLiteral("关闭左侧标签页"));
+    closeOthers->setEnabled(tabs_.size() > 1);
+    closeRight->setEnabled(index + 1 < tabs_.size());
+    closeLeft->setEnabled(index > 0);
+
+    connect(close, &QAction::triggered, this, [this, targetIndex]() {
+        const int at = targetIndex();
+        if (at >= 0)
+            closeTab(at);
+    });
+    connect(closeOthers, &QAction::triggered, this, [this, targetIndex]() {
+        const int at = targetIndex();
+        if (at < 0)
+            return;
+        for (int i = tabs_.size() - 1; i >= 0; --i) {
+            if (i != at)
+                closeTab(i);
+        }
+    });
+    connect(closeRight, &QAction::triggered, this, [this, targetIndex]() {
+        const int at = targetIndex();
+        if (at < 0)
+            return;
+        for (int i = tabs_.size() - 1; i > at; --i)
+            closeTab(i);
+    });
+    connect(closeLeft, &QAction::triggered, this, [this, targetIndex]() {
+        const int at = targetIndex();
+        if (at < 0)
+            return;
+        for (int i = at - 1; i >= 0; --i)
+            closeTab(i);
+    });
+
+    menu.exec(globalPos);
 }
 
 Pane *MainWindow::createBlankPane(const SessionRequest &request)

@@ -3,6 +3,8 @@
 #include <QVector>
 #include <QWidget>
 
+class QContextMenuEvent;
+
 namespace zerminal {
 
 struct TabInfo {
@@ -46,6 +48,7 @@ public:
 signals:
     void tabSelected(int index);
     void tabCloseRequested(int index);
+    void tabContextMenuRequested(int index, const QPoint &globalPos);
 
 protected:
     void paintEvent(QPaintEvent *event) override;
@@ -53,6 +56,7 @@ protected:
     void mouseMoveEvent(QMouseEvent *event) override;
     void mouseReleaseEvent(QMouseEvent *event) override;
     void mouseDoubleClickEvent(QMouseEvent *event) override;
+    void contextMenuEvent(QContextMenuEvent *event) override;
     void leaveEvent(QEvent *event) override;
     void wheelEvent(QWheelEvent *event) override;
     void resizeEvent(QResizeEvent *event) override;

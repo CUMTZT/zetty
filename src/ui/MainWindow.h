@@ -8,6 +8,7 @@
 
 #include <QPair>
 #include <QPointer>
+#include <QPoint>
 #include <QVector>
 #include <QWidget>
 #include <QtGlobal>
@@ -56,6 +57,7 @@ private:
     void setCurrentTab(int index);
     void closeTab(int index);
     void closeCurrentTab();
+    void showTabContextMenu(int index, const QPoint &globalPos);
     void showHomePage();
     int indexOfTab(TabPage *page) const;
     void refreshTabBar();

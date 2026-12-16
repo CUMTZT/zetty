@@ -4,6 +4,7 @@
 #include "ui/IconPainter.h"
 #include "ui/Theme.h"
 
+#include <QContextMenuEvent>
 #include <QMouseEvent>
 #include <QPainter>
 #include <QPainterPath>
@@ -277,6 +278,17 @@ void ZTabBar::mouseReleaseEvent(QMouseEvent *event)
         return;
     }
     updateHover(mouseLocalPosition(event));
+    event->accept();
+}
+
+void ZTabBar::contextMenuEvent(QContextMenuEvent *event)
+{
+    const int index = indexAt(event->pos());
+    if (index < 0) {
+        event->ignore();
+        return;
+    }
+    emit tabContextMenuRequested(index, event->globalPos());
     event->accept();
 }
 
