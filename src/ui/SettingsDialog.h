@@ -43,6 +43,7 @@ private:
     QWidget *buildJumpsPage();
     QWidget *buildVaultPage();
     QWidget *buildShortcutsPage();
+    QWidget *buildAboutPage();
     void rebuildHosts();
     void rebuildJumps();
     void rebuildVault();

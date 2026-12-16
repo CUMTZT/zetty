@@ -299,6 +299,7 @@ SettingsDialog::SettingsDialog(const AppConfigData &config, CredentialVault *vau
     QWidget *jumpsContent = buildJumpsPage();
     QWidget *vaultContent = buildVaultPage();
     QWidget *shortcutsContent = buildShortcutsPage();
+    QWidget *aboutContent = buildAboutPage();
 
     const QVector<QPair<QString, QScrollArea *>> builtPages = {
         {QStringLiteral("appearance"), wrapPage(appearanceContent)},
@@ -307,6 +308,7 @@ SettingsDialog::SettingsDialog(const AppConfigData &config, CredentialVault *vau
         {QStringLiteral("jumps"), wrapPage(jumpsContent)},
         {QStringLiteral("vault"), wrapPage(vaultContent)},
         {QStringLiteral("shortcuts"), wrapPage(shortcutsContent)},
+        {QStringLiteral("about"), wrapPage(aboutContent)},
     };
     for (const auto &entry : builtPages) {
         pageIds_.append(entry.first);
@@ -319,7 +321,8 @@ SettingsDialog::SettingsDialog(const AppConfigData &config, CredentialVault *vau
         {QStringLiteral("SSH 主机"), IconType::Server},
         {QStringLiteral("跳板机"), IconType::Shield},
         {QStringLiteral("密码保险库"), IconType::Vault},
-        {QStringLiteral("快捷键与关于"), IconType::Keyboard},
+        {QStringLiteral("快捷键"), IconType::Keyboard},
+        {QStringLiteral("关于"), IconType::Info},
     };
     for (int i = 0; i < navItems.size(); ++i) {
         QPushButton *button = makeNavButton(navItems.at(i).first, navItems.at(i).second, i);
@@ -699,7 +702,7 @@ void SettingsDialog::resetShortcut(const QString &actionId)
 QWidget *SettingsDialog::buildShortcutsPage()
 {
     QVBoxLayout *layout = nullptr;
-    QWidget *page = makePage(QStringLiteral("快捷键与关于"),
+    QWidget *page = makePage(QStringLiteral("快捷键"),
                              QStringLiteral("点击快捷键输入框后按下新组合键；清空可恢复默认。Esc 取消当前输入。"),
                              &layout);
     shortcutsContainer_ = new QWidget(page);
@@ -707,7 +710,16 @@ QWidget *SettingsDialog::buildShortcutsPage()
     shortcutsLayout_->setContentsMargins(0, 0, 0, 0);
     shortcutsLayout_->setSpacing(6);
     layout->addWidget(shortcutsContainer_);
-    layout->addWidget(sectionLabel(QStringLiteral("关于 Zerminal"), page));
+    layout->addStretch(1);
+    return page;
+}
+
+QWidget *SettingsDialog::buildAboutPage()
+{
+    QVBoxLayout *layout = nullptr;
+    QWidget *page = makePage(QStringLiteral("关于"),
+                             QStringLiteral("Zerminal 版本、配置文件与许可证信息。"),
+                             &layout);
     QFrame *aboutCard = makeCard(page);
     auto *aboutLayout = new QVBoxLayout(aboutCard);
     aboutLayout->setContentsMargins(16, 14, 16, 14);

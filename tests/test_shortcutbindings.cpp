@@ -6,6 +6,7 @@
 #include "ui/ZTabBar.h"
 
 #include <QKeySequenceEdit>
+#include <QPushButton>
 #include <QTemporaryDir>
 #include <QtTest>
 
@@ -20,6 +21,7 @@ private slots:
     void settingsEditorUpdatesConfig();
     void resetRestoresDefault();
     void everyConfigurableActionHasEditor();
+    void shortcutsAndAboutAreSeparatePages();
 };
 
 void TestShortcutBindings::customBindingOpensTab()
@@ -119,6 +121,35 @@ void TestShortcutBindings::everyConfigurableActionHasEditor()
         QVERIFY2(edit->isVisible(), qPrintable(spec.id));
         QVERIFY2(!edit->keySequence().isEmpty(), qPrintable(spec.id));
     }
+    dialog.close();
+}
+
+void TestShortcutBindings::shortcutsAndAboutAreSeparatePages()
+{
+    QTemporaryDir dir;
+    QVERIFY(dir.isValid());
+    AppConfigData config;
+    CredentialVault vault(CredentialVault::vaultFilePath(dir.path()));
+    SettingsDialog dialog(config, &vault, dir.path(), nullptr, QStringLiteral("about"));
+
+    QPushButton *shortcutsNav = nullptr;
+    QPushButton *aboutNav = nullptr;
+    bool combined = false;
+    for (QPushButton *button : dialog.findChildren<QPushButton *>()) {
+        if (button->property("role").toString() != QLatin1String("nav"))
+            continue;
+        const QString name = button->accessibleName();
+        if (name == QStringLiteral("快捷键"))
+            shortcutsNav = button;
+        else if (name == QStringLiteral("关于"))
+            aboutNav = button;
+        else if (name == QStringLiteral("快捷键与关于"))
+            combined = true;
+    }
+    QVERIFY(shortcutsNav);
+    QVERIFY(aboutNav);
+    QVERIFY(!combined);
+    QVERIFY(aboutNav->isChecked());
     dialog.close();
 }
 

@@ -27,10 +27,37 @@ void drawRoundedRect(QPainter &p, qreal x, qreal y, qreal w, qreal h, qreal r)
     p.drawPath(path);
 }
 
+QPainterPath gearOutline(qreal outerRadius, qreal rootRadius, int teeth = 8)
+{
+    const qreal step = 360.0 / teeth;
+    const qreal toothHalf = step * 0.24;
+    const qreal rootHalf = step * 0.44;
+    QPainterPath path;
+    bool started = false;
+    for (int i = 0; i < teeth; ++i) {
+        const qreal base = i * step;
+        const QPointF points[] = {
+            polar(12.0, 12.0, rootRadius, base - rootHalf),
+            polar(12.0, 12.0, outerRadius, base - toothHalf),
+            polar(12.0, 12.0, outerRadius, base + toothHalf),
+            polar(12.0, 12.0, rootRadius, base + rootHalf),
+        };
+        for (const QPointF &point : points) {
+            if (!started) {
+                path.moveTo(point);
+                started = true;
+            } else {
+                path.lineTo(point);
+            }
+        }
+    }
+    path.closeSubpath();
+    return path;
+}
+
 QString tabbyBitmapPath(IconType type)
 {
     switch (type) {
-    case IconType::Settings: return QStringLiteral(":/icons/tabby/cog.png");
     case IconType::Minimize: return QStringLiteral(":/icons/tabby/window-minimize.png");
     case IconType::Maximize: return QStringLiteral(":/icons/tabby/window-maximize.png");
     case IconType::Restore: return QStringLiteral(":/icons/tabby/window-restore.png");
@@ -199,11 +226,8 @@ static void paintVectorIcon(QPainter &painter, const QRectF &rect, IconType type
         painter.drawLine(QPointF(17.5, 6.5), QPointF(6.5, 17.5));
         break;
     case IconType::Settings:
-        painter.drawEllipse(QPointF(12.0, 12.0), 3.1, 3.1);
-        for (int i = 0; i < 8; ++i) {
-            const qreal angle = 22.5 + i * 45.0;
-            painter.drawLine(polar(12.0, 12.0, 5.6, angle), polar(12.0, 12.0, 8.4, angle));
-        }
+        painter.drawPath(gearOutline(9.2, 7.0));
+        painter.drawEllipse(QPointF(12.0, 12.0), 3.0, 3.0);
         break;
     case IconType::Connections:
         drawRoundedRect(painter, 3.0, 4.0, 18.0, 16.0, 3.0);
