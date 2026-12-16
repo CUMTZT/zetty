@@ -14,6 +14,7 @@
 #include "ui/Theme.h"
 #include "core/ShortcutModel.h"
 #include "ui/TitleBar.h"
+#include "ui/ZDialog.h"
 #include "ui/ZTabBar.h"
 
 #include <QApplication>
@@ -28,14 +29,16 @@
 #include <QLineEdit>
 #include <QMenu>
 #include <QMenuBar>
-#include <QMessageBox>
 #include <QPlainTextEdit>
+#include <QPushButton>
 #include <QScreen>
 #include <QShortcut>
 #include <QStackedWidget>
 #include <QTextEdit>
 #include <QTimer>
 #include <QVBoxLayout>
+
+#include <algorithm>
 
 namespace zerminal {
 
@@ -122,7 +125,8 @@ void MainWindow::buildUi()
     connect(titleBar_, &TitleBar::maximizeToggleRequested, this, &MainWindow::toggleMaximize);
     connect(titleBar_, &TitleBar::closeRequested, this, &QWidget::close);
     connect(titleBar_->tabBar(), &ZTabBar::tabSelected, this, &MainWindow::setCurrentTab);
-    connect(titleBar_->tabBar(), &ZTabBar::tabCloseRequested, this, &MainWindow::closeTab);
+    connect(titleBar_->tabBar(), &ZTabBar::tabCloseRequested, this,
+            [this](int index) { closeTab(index); });
     connect(titleBar_->tabBar(), &ZTabBar::tabContextMenuRequested, this,
             &MainWindow::showTabContextMenu);
 
@@ -421,6 +425,15 @@ void MainWindow::showWindow()
 void MainWindow::closeEvent(QCloseEvent *event)
 {
     if (!closing_) {
+        QVector<int> allTabs;
+        for (int i = 0; i < tabs_.size(); ++i)
+            allTabs.append(i);
+        const QVector<Pane *> busy = busyPanesInTabs(allTabs);
+        if (!busy.isEmpty()
+            && !confirmCloseSessions(busy, QStringLiteral("关闭 Zerminal"))) {
+            event->ignore();
+            return;
+        }
         closing_ = true;
         if (saveTimer_)
             saveTimer_->stop();
@@ -493,7 +506,12 @@ void MainWindow::connectTab(TabPage *page)
     connect(page, &TabPage::closeRequested, this, [this](TabPage *tab) {
         const int index = indexOfTab(tab);
         if (index >= 0)
-            closeTab(index);
+            closeTab(index, true);
+    });
+    page->setCloseConfirmationHandler([this](Pane *pane) {
+        if (!pane || !pane->hasRunningProcess())
+            return true;
+        return confirmCloseSessions(QVector<Pane *>{pane}, QStringLiteral("关闭窗格"));
     });
     connect(page, &TabPage::titleChanged, this, [this](TabPage *tab) { refreshTab(tab); });
     connect(page, &TabPage::stateChanged, this, [this](TabPage *tab) {
@@ -531,10 +549,17 @@ void MainWindow::setCurrentTab(int index)
     });
 }
 
-void MainWindow::closeTab(int index)
+void MainWindow::closeTab(int index, bool skipConfirmation)
 {
     if (index < 0 || index >= tabs_.size())
         return;
+    if (!skipConfirmation) {
+        const QVector<Pane *> busy = busyPanesInTabs(QVector<int>{index});
+        if (!busy.isEmpty()
+            && !confirmCloseSessions(busy, QStringLiteral("关闭标签页"))) {
+            return;
+        }
+    }
     TabPage *page = tabs_.takeAt(index);
     disconnect(page, nullptr, this, nullptr);
     stack_->removeWidget(page);
@@ -552,6 +577,55 @@ void MainWindow::closeTab(int index)
     refreshTabBar();
     setCurrentTab(newCurrent);
     scheduleSave();
+}
+
+QVector<Pane *> MainWindow::busyPanesInTabs(const QVector<int> &indices) const
+{
+    QVector<Pane *> result;
+    for (int index : indices) {
+        if (index < 0 || index >= tabs_.size())
+            continue;
+        for (Pane *pane : tabs_.at(index)->panes()) {
+            if (pane && pane->hasRunningProcess() && !result.contains(pane))
+                result.append(pane);
+        }
+    }
+    return result;
+}
+
+bool MainWindow::confirmCloseSessions(const QVector<Pane *> &panes, const QString &title)
+{
+    if (panes.isEmpty())
+        return true;
+    QString message;
+    if (panes.size() == 1) {
+        message = QStringLiteral("当前会话中仍有正在运行的进程，关闭后将终止该进程。");
+    } else {
+        message = QStringLiteral("有 %1 个会话仍在运行进程，关闭后将终止它们。")
+                      .arg(panes.size());
+    }
+    message += QStringLiteral("\n\n确定要关闭吗？");
+
+    return ZDialog::confirm(this, title, message, QStringLiteral("关闭"));
+}
+
+void MainWindow::closeTabs(const QVector<int> &indices, const QString &title)
+{
+    QVector<int> sorted;
+    for (int index : indices) {
+        if (index >= 0 && index < tabs_.size() && !sorted.contains(index))
+            sorted.append(index);
+    }
+    if (sorted.isEmpty())
+        return;
+    std::sort(sorted.begin(), sorted.end(), std::greater<int>());
+    const QVector<Pane *> busy = busyPanesInTabs(sorted);
+    if (!busy.isEmpty() && !confirmCloseSessions(busy, title))
+        return;
+    for (int index : sorted) {
+        if (index >= 0 && index < tabs_.size())
+            closeTab(index, true);
+    }
 }
 
 void MainWindow::showHomePage()
@@ -606,24 +680,30 @@ void MainWindow::showTabContextMenu(int index, const QPoint &globalPos)
         const int at = targetIndex();
         if (at < 0)
             return;
-        for (int i = tabs_.size() - 1; i >= 0; --i) {
+        QVector<int> indices;
+        for (int i = 0; i < tabs_.size(); ++i) {
             if (i != at)
-                closeTab(i);
+                indices.append(i);
         }
+        closeTabs(indices, QStringLiteral("关闭其他标签页"));
     });
     connect(closeRight, &QAction::triggered, this, [this, targetIndex]() {
         const int at = targetIndex();
         if (at < 0)
             return;
-        for (int i = tabs_.size() - 1; i > at; --i)
-            closeTab(i);
+        QVector<int> indices;
+        for (int i = at + 1; i < tabs_.size(); ++i)
+            indices.append(i);
+        closeTabs(indices, QStringLiteral("关闭右侧标签页"));
     });
     connect(closeLeft, &QAction::triggered, this, [this, targetIndex]() {
         const int at = targetIndex();
         if (at < 0)
             return;
-        for (int i = at - 1; i >= 0; --i)
-            closeTab(i);
+        QVector<int> indices;
+        for (int i = 0; i < at; ++i)
+            indices.append(i);
+        closeTabs(indices, QStringLiteral("关闭左侧标签页"));
     });
 
     menu.exec(globalPos);
@@ -850,12 +930,12 @@ void MainWindow::toggleFullScreen()
 
 void MainWindow::showError(const QString &title, const QString &message)
 {
-    QMessageBox::warning(this, title, message);
+    ZDialog::warning(this, title, message);
 }
 
 void MainWindow::showAbout()
 {
-    QMessageBox::about(
+    ZDialog::about(
         this, QStringLiteral("关于 Zerminal"),
         QStringLiteral("Zerminal %1\n\nQt 5 / Qt 6 现代终端：自定义 VT 终端渲染、"
                        "嵌套分屏、双 SSH 后端、SFTP 与加密密码保险库。")

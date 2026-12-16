@@ -20,6 +20,7 @@ private slots:
     void stopTerminatesChild();
     void stopAndRestartWhileOldChildIgnoresHangup();
     void largeOutputBeforeExit();
+    void foregroundJobDetection();
 };
 
 void TestPtyProcess::runsCommandAndReportsExit()
@@ -162,6 +163,24 @@ void TestPtyProcess::largeOutputBeforeExit()
     QTRY_COMPARE_WITH_TIMEOUT(finished.count(), 1, 5000);
     QCOMPARE(output, QByteArray(128 * 1024, '\0') + "tail");
     QVERIFY(largest <= 16384);
+}
+
+void TestPtyProcess::foregroundJobDetection()
+{
+    LaunchSpec spec;
+    spec.program = QStringLiteral("/bin/sh");
+    PtyProcess pty;
+    QSignalSpy dataSpy(&pty, &PtyProcess::dataReceived);
+    QVERIFY(pty.start(spec, 80, 24));
+    QTRY_VERIFY_WITH_TIMEOUT(!dataSpy.isEmpty(), 3000);
+    QVERIFY(!pty.hasForegroundJob());
+
+    pty.write(QByteArrayLiteral("sleep 30\n"));
+    QTRY_VERIFY_WITH_TIMEOUT(pty.hasForegroundJob(), 3000);
+
+    pty.write(QByteArrayLiteral("\x03"));
+    QTRY_VERIFY_WITH_TIMEOUT(!pty.hasForegroundJob(), 3000);
+    pty.stop();
 }
 
 QTEST_GUILESS_MAIN(TestPtyProcess)

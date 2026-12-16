@@ -347,6 +347,13 @@ void TerminalView::stopSession()
     }
 }
 
+bool TerminalView::hasRunningProcess() const
+{
+    if (!isSessionActive() || !currentSpec_.isLocal)
+        return false;
+    return pty_ && pty_->hasForegroundJob();
+}
+
 void TerminalView::onBackendData(const QByteArray &data)
 {
     if (data.isEmpty())

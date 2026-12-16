@@ -21,6 +21,14 @@ public:
     QHBoxLayout *footerLayout() const { return footerLayout_; }
     void setDialogTitle(const QString &title);
 
+    /// App-styled replacements for QMessageBox so dialogs share the same
+    /// header, close button and button styling on every platform.
+    static bool confirm(QWidget *parent, const QString &title, const QString &message,
+                        const QString &acceptText = QStringLiteral("确定"));
+    static void information(QWidget *parent, const QString &title, const QString &message);
+    static void warning(QWidget *parent, const QString &title, const QString &message);
+    static void about(QWidget *parent, const QString &title, const QString &message);
+
 protected:
     void showEvent(QShowEvent *event) override;
 
@@ -33,4 +41,3 @@ private:
 };
 
 } // namespace zerminal
-

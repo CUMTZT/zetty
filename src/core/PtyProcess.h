@@ -29,6 +29,9 @@ public:
 
     bool isRunning() const { return running_; }
     qint64 processId() const { return pid_; }
+    /// True when a foreground job (for example vim, top or a suspended shell
+    /// command) owns the PTY rather than the shell itself.
+    bool hasForegroundJob() const;
 
 signals:
     void dataReceived(const QByteArray &data);
@@ -57,4 +60,3 @@ private:
 };
 
 } // namespace zerminal
-

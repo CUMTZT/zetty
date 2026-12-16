@@ -39,3 +39,7 @@ set_tests_properties(test_shortcutbindings PROPERTIES TIMEOUT 30)
 zerminal_add_test(test_profileeditor)
 target_link_libraries(test_profileeditor PRIVATE zerminal_ui)
 set_tests_properties(test_profileeditor PROPERTIES TIMEOUT 30)
+
+zerminal_add_test(test_closeconfirm)
+target_link_libraries(test_closeconfirm PRIVATE zerminal_ui)
+set_tests_properties(test_closeconfirm PROPERTIES TIMEOUT 30)

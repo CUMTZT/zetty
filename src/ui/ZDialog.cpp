@@ -9,6 +9,7 @@
 #include <QHBoxLayout>
 #include <QLabel>
 #include <QMouseEvent>
+#include <QPushButton>
 #include <QScreen>
 #include <QShowEvent>
 #include <QVBoxLayout>
@@ -74,6 +75,40 @@ private:
     bool dragging_ = false;
     QPoint offset_;
 };
+
+namespace {
+
+class MessageDialog : public ZDialog {
+public:
+    MessageDialog(const QString &title, const QString &message, bool confirmation,
+                  const QString &acceptText, QWidget *parent)
+        : ZDialog(title, parent)
+    {
+        setFixedWidth(440);
+        auto *label = new QLabel(message, this);
+        label->setTextFormat(Qt::PlainText);
+        label->setWordWrap(true);
+        bodyLayout()->addWidget(label);
+
+        auto *accept = new QPushButton(acceptText, this);
+        accept->setProperty("role", "primarySmall");
+        accept->setAutoDefault(false);
+        accept->setDefault(!confirmation);
+        footerLayout()->addStretch(1);
+        if (confirmation) {
+            auto *cancel = new QPushButton(QStringLiteral("取消"), this);
+            cancel->setProperty("role", "small");
+            cancel->setAutoDefault(false);
+            cancel->setDefault(true);
+            footerLayout()->addWidget(cancel);
+            connect(cancel, &QPushButton::clicked, this, &QDialog::reject);
+        }
+        footerLayout()->addWidget(accept);
+        connect(accept, &QPushButton::clicked, this, &QDialog::accept);
+    }
+};
+
+} // namespace
 
 ZDialog::ZDialog(const QString &title, QWidget *parent)
     : QDialog(parent)
@@ -155,6 +190,31 @@ void ZDialog::showEvent(QShowEvent *event)
             move(target.topLeft());
         }
     }
+}
+
+bool ZDialog::confirm(QWidget *parent, const QString &title, const QString &message,
+                      const QString &acceptText)
+{
+    MessageDialog dialog(title, message, true, acceptText, parent);
+    return dialog.exec() == QDialog::Accepted;
+}
+
+void ZDialog::information(QWidget *parent, const QString &title, const QString &message)
+{
+    MessageDialog dialog(title, message, false, QStringLiteral("关闭"), parent);
+    dialog.exec();
+}
+
+void ZDialog::warning(QWidget *parent, const QString &title, const QString &message)
+{
+    MessageDialog dialog(title, message, false, QStringLiteral("关闭"), parent);
+    dialog.exec();
+}
+
+void ZDialog::about(QWidget *parent, const QString &title, const QString &message)
+{
+    MessageDialog dialog(title, message, false, QStringLiteral("关闭"), parent);
+    dialog.exec();
 }
 
 } // namespace zerminal

@@ -41,6 +41,7 @@ public:
     void setFramed(bool framed);
     void setDragHandleVisible(bool visible);
     bool isActive() const { return active_; }
+    bool hasRunningProcess() const { return view_ && view_->hasRunningProcess(); }
     void focusTerminal();
 
     QString tabTitle() const;

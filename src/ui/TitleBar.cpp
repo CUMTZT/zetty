@@ -44,6 +44,7 @@ TitleBar::TitleBar(QWidget *parent)
     profilesButton_->setToolTip(QStringLiteral("配置与连接"));
     profilesButton_->setAccessibleName(QStringLiteral("配置与连接"));
     connect(profilesButton_, &QAbstractButton::clicked, this, &TitleBar::profilesRequested);
+    layout->addWidget(profilesButton_);
 
 
     // A dedicated (but invisible) drag region guarantees the frameless window
@@ -54,7 +55,6 @@ TitleBar::TitleBar(QWidget *parent)
     dragArea->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Preferred);
     layout->addWidget(dragArea, 1);
 
-    layout->addWidget(profilesButton_);
     settingsButton_ = new IconButton(IconType::Settings, IconButton::Variant::TitleBar,
                                      QSize(30, 30), this);
     settingsButton_->setToolTip(QStringLiteral("设置 (%1)")

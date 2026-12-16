@@ -29,7 +29,6 @@
 #include <QLabel>
 #include <QLineEdit>
 #include <QKeySequenceEdit>
-#include <QMessageBox>
 #include <QPainter>
 #include <QPainterPath>
 #include <QPushButton>
@@ -1049,7 +1048,7 @@ void SettingsDialog::rebuildVault()
                     }
                     QString error;
                     if (!vault_->removeSecret(key, &error) && !error.isEmpty()) {
-                        QMessageBox::warning(this, QStringLiteral("删除失败"), error);
+                        ZDialog::warning(this, QStringLiteral("删除失败"), error);
                     }
                     rebuildVault();
                 });
@@ -1066,16 +1065,7 @@ void SettingsDialog::rebuildVault()
 bool SettingsDialog::confirm(QWidget *parent, const QString &title, const QString &text,
                              const QString &acceptText)
 {
-    QMessageBox box(QMessageBox::Question, title, text, QMessageBox::NoButton, parent);
-    box.setWindowTitle(title);
-    box.setText(text);
-    QPushButton *accept = box.addButton(acceptText, QMessageBox::AcceptRole);
-    accept->setProperty("role", "primarySmall");
-    QPushButton *cancel = box.addButton(QStringLiteral("取消"), QMessageBox::RejectRole);
-    cancel->setProperty("role", "small");
-    box.setDefaultButton(accept);
-    box.exec();
-    return box.clickedButton() == accept;
+    return ZDialog::confirm(parent, title, text, acceptText);
 }
 
 void SettingsDialog::addProfile()

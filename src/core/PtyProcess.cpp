@@ -22,6 +22,7 @@
 #endif
 #include <sys/ioctl.h>
 #include <sys/wait.h>
+#include <termios.h>
 #include <unistd.h>
 
 #include <mutex>
@@ -416,6 +417,14 @@ void PtyProcess::stop()
     closeMaster();
     if (child > 0)
         new ChildReaper(child);
+}
+
+bool PtyProcess::hasForegroundJob() const
+{
+    if (!running_ || masterFd_ < 0 || pid_ <= 0)
+        return false;
+    const pid_t foreground = ::tcgetpgrp(masterFd_);
+    return foreground > 0 && static_cast<qint64>(foreground) != pid_;
 }
 
 } // namespace zerminal

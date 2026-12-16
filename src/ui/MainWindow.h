@@ -59,7 +59,10 @@ private:
     void addTabPage(TabPage *page, bool select);
     void connectTab(TabPage *page);
     void setCurrentTab(int index);
-    void closeTab(int index);
+    void closeTab(int index, bool skipConfirmation = false);
+    void closeTabs(const QVector<int> &indices, const QString &title);
+    QVector<Pane *> busyPanesInTabs(const QVector<int> &indices) const;
+    bool confirmCloseSessions(const QVector<Pane *> &panes, const QString &title);
     void closeCurrentTab();
     void showTabContextMenu(int index, const QPoint &globalPos);
     void showHomePage();

@@ -13,7 +13,8 @@ zerminal 分为核心层与界面层：
   - `SshCommandBuilder`：为 OpenSSH 生成命令、参数校验和临时 ssh config（跳板链）。ControlMaster socket 优先使用
     Qt 的运行目录，路径过长时回退到 `/tmp` 下的用户私有目录，以适配 macOS 较短的 Unix socket 路径限制。
   - `PtyProcess`：基于 `forkpty` 的本地进程。macOS 使用 `<util.h>`，其他 Unix 使用 `<pty.h>`；程序名在父进程中
-    按 `PATH` 解析后通过 `execve()` 启动，不依赖 GNU `execvpe()`。
+    按 `PATH` 解析后通过 `execve()` 启动，不依赖 GNU `execvpe()`。通过 `tcgetpgrp()` 判断 PTY 是否有前台作业，
+    供关闭会话前确认。
   - `TerminalEmulator`：自研 VT 引擎（包括 OSC 7 / OSC 1337 工作目录上报）；Qt 5 使用 `QTextCodec`，Qt 6 使用
     可保持跨块状态的 `QStringDecoder` 做 UTF-8 增量解码。
   - `QtCompat.h`：集中封装 Qt 5/Qt 6 差异（split 空段枚举、`QFontDatabase` 静态/实例 API、鼠标事件坐标 API 等）。
@@ -24,6 +25,9 @@ zerminal 分为核心层与界面层：
 - `src/ui/` 只处理呈现与用户交互：
   - `MainWindow` 负责窗口/标签/分屏编排、顶栏“配置与连接”选择器、配置应用、会话恢复、钥匙串提示、命令分发。
     macOS 构建额外安装系统菜单栏（文件/编辑/终端/视图/窗口/帮助），并把 About/Preferences/Quit 交给系统应用菜单。
+    关闭窗格、标签页、窗口或批量标签页前，会检查 `Pane::hasRunningProcess()`（本地前台作业），
+    有运行中进程时弹出确认；取消后保持原状，确认后才执行关闭。SSH 会话不默认确认，
+    因为本地进程无法可靠判断远端 shell 的前台作业。
   - `HomePage` 是 Tabby 风格主界面：居中应用图标、品牌标题、快捷命令卡片（新建本地终端/配置与连接/设置）
     和底部快捷键/关于/版本栏。没有标签时 `MainWindow` 切换到该页面；打开标签后切回终端，关闭最后一个标签时
     停留在主界面而不关闭窗口。空标签栏会收缩，不再为标签栏保留最小宽度。
@@ -39,6 +43,8 @@ zerminal 分为核心层与界面层：
     与 `TerminalView` 并排，点击终端不会关闭侧栏。打开侧栏不会夺走终端焦点，关闭侧栏后焦点回到终端。
   - `ZDialog` 是所有现代对话框的基类：Linux 使用无边框自定义标题栏；macOS 使用原生标题栏并隐藏自定义标题栏。
     静态表单由 `.ui` 文件生成。
+    `ZDialog::confirm/information/warning/about` 统一提供确认、提示和关于对话框，
+    替换系统 `QMessageBox`，确保标题栏关闭按钮和底部按钮样式与应用一致。
   - `ShortcutModel` 定义可配置动作清单（id、名称、说明、平台默认值）与生效规则：用户在配置中保存的组合
     优先，缺失或无法解析时回退到默认值。`MainWindow` 依据清单重建 `QShortcut`，同时刷新标题栏、窗格
     按钮提示和 macOS 原生菜单；`TerminalView` 在终端获得焦点时直接匹配复制/粘贴组合，
@@ -166,6 +172,7 @@ OSC 7 与 OSC 1337;CurrentDir，`MainWindow` 把 `Pane::currentDirectory()` 传�
 - `ZDialog` 子类使用系统标题栏；`ProfileSelectorDialog` 仍是专门设计的无边框搜索弹层。
 - `TitleBar` 负责标签栏、新建标签、配置与连接、设置和窗口控制；不再显示常驻侧栏或品牌区。
   `ZTabBar` 使用图标区分本地和远程会话，当前及悬停标签的关闭按钮可见。
+  “连接”按钮紧随标签栏和新建按钮之后，随标签数量向右移动；标签占满宽度后固定在标签区右侧。
   右键标签会打开上下文菜单，可关闭当前标签页、关闭其他标签页或关闭左侧/右侧标签页；
   批量关闭由 `MainWindow` 处理并复用 `closeTab()`，右侧/左侧没有标签时对应菜单项禁用。
   保存的主机通过 Tabby 风格的“配置与连接”选择器按分组选择。

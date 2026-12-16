@@ -54,6 +54,9 @@ public:
 
     State state() const { return state_; }
     bool isSessionActive() const { return state_ == State::Starting || state_ == State::Running; }
+    /// True while closing this view would terminate a foreground process or
+    /// disconnect an active SSH session.
+    bool hasRunningProcess() const;
     const LaunchSpec &launchSpec() const { return currentSpec_; }
     QString terminalTitle() const { return terminalTitle_; }
     QString currentDirectory() const

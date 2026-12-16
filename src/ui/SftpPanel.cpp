@@ -4,6 +4,7 @@
 #include "ui/IconButton.h"
 #include "ui/IconPainter.h"
 #include "ui/Theme.h"
+#include "ui/ZDialog.h"
 
 #include <QComboBox>
 #include <QDateTime>
@@ -17,7 +18,6 @@
 #include <QLabel>
 #include <QLineEdit>
 #include <QMenu>
-#include <QMessageBox>
 #include <QPainter>
 #include <QPointer>
 #include <QProgressBar>
@@ -683,7 +683,7 @@ void SftpPanel::showError(const QString &title, const QString &message)
 {
     if (message.isEmpty())
         return;
-    QMessageBox::warning(this, title, message);
+    ZDialog::warning(this, title, message);
 }
 
 SftpPanel::EntrySelection SftpPanel::entrySelection(const QTreeWidgetItem &item) const
@@ -730,8 +730,8 @@ void SftpPanel::downloadItems(QList<EntrySelection> entries)
                                                });
     if (firstDirectory != entries.end()) {
         entries.erase(firstDirectory, entries.end());
-        QMessageBox::information(this, QStringLiteral("下载"),
-                                 QStringLiteral("暂不支持下载目录，仅支持文件。"));
+        ZDialog::information(this, QStringLiteral("下载"),
+                             QStringLiteral("暂不支持下载目录，仅支持文件。"));
     }
     if (!guard || !canOperate() || entries.isEmpty())
         return;
@@ -766,7 +766,7 @@ void SftpPanel::deleteItem(EntrySelection entry)
         ? QStringLiteral("删除目录 %1？（目录为空时才能删除）").arg(entry.remotePath)
         : QStringLiteral("删除文件 %1？").arg(entry.remotePath);
     QPointer<SftpPanel> guard(this);
-    if (QMessageBox::question(this, QStringLiteral("删除"), question) != QMessageBox::Yes
+    if (!ZDialog::confirm(this, QStringLiteral("删除"), question, QStringLiteral("删除"))
         || !guard || !canOperate())
         return;
     setBusy(true);

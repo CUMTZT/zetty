@@ -6,6 +6,8 @@
 #include <QVector>
 #include <QWidget>
 
+#include <functional>
+
 class QSplitter;
 class QVBoxLayout;
 
@@ -35,6 +37,12 @@ public:
 
     void insertPane(Pane *target, Pane *newPane, Qt::Orientation orientation);
     void closePane(Pane *pane);
+    /// Sets a callback invoked before a pane is closed. Returning false
+    /// cancels the close (used to confirm running foreground processes).
+    void setCloseConfirmationHandler(std::function<bool(Pane *)> handler)
+    {
+        closeConfirmationHandler_ = std::move(handler);
+    }
     void setActivePane(Pane *pane);
     void focusActivePane();
     void focusPaneInDirection(Qt::ArrowType direction);
@@ -86,6 +94,7 @@ private:
     Pane *activePane_ = nullptr;
     PaneDropOverlay *dropOverlay_ = nullptr;
     Pane *dragSource_ = nullptr;
+    std::function<bool(Pane *)> closeConfirmationHandler_;
     QVector<DropZone> dropZones_;
     int activeDropZone_ = -1;
 };

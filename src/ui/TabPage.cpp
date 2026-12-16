@@ -593,6 +593,8 @@ void TabPage::closePane(Pane *pane)
 {
     if (!pane || !panes_.contains(pane))
         return;
+    if (closeConfirmationHandler_ && !closeConfirmationHandler_(pane))
+        return;
     if (panes_.size() == 1) {
         emit closeRequested(this);
         return;
