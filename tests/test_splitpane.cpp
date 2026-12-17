@@ -2,6 +2,7 @@
 #include "ui/HomePage.h"
 #include "ui/IconButton.h"
 #include "ui/SftpPanel.h"
+#include "ui/TerminalView.h"
 #include "core/SftpClient.h"
 
 #include <QDir>
@@ -33,6 +34,7 @@ private slots:
     void closeWaitsForPendingSftpCleanup();
     void closeCleanupWaitUsesSharedDeadline();
     void closeWaitsForMultipleActiveTransfers();
+    void opensshStaysStartingUntilControlSocket();
 };
 
 static IconButton *buttonFor(Pane *pane, IconType type)
@@ -531,6 +533,58 @@ done
         QVERIFY(fileContents(markers.at(i)).contains("cleanup-ran"));
         QVERIFY(!QFileInfo::exists(remoteTemps.at(i)));
     }
+}
+
+void TestSplitPane::opensshStaysStartingUntilControlSocket()
+{
+    QTemporaryDir dir;
+    QVERIFY(dir.isValid());
+    const QString programPath = dir.filePath(QStringLiteral("fake-ssh"));
+    QFile program(programPath);
+    QVERIFY(program.open(QIODevice::WriteOnly | QIODevice::Truncate));
+    program.write(R"SCRIPT(#!/bin/sh
+echo preauth-output
+: > "$ZERMINAL_TEST_READY"
+while [ ! -f "$ZERMINAL_TEST_RELEASE" ]; do
+    sleep 0.05
+done
+: > "$ZERMINAL_TEST_SOCKET"
+sleep 30
+)SCRIPT");
+    program.close();
+    QVERIFY(program.setPermissions(QFileDevice::ReadOwner | QFileDevice::WriteOwner
+                                   | QFileDevice::ExeOwner));
+
+    const QString readyPath = dir.filePath(QStringLiteral("ready"));
+    const QString releasePath = dir.filePath(QStringLiteral("release"));
+    const QString socketPath = dir.filePath(QStringLiteral("control.sock"));
+    LaunchSpec spec;
+    spec.backend = LaunchBackend::Process;
+    spec.program = programPath;
+    spec.isLocal = false;
+    spec.hasSshSnapshot = true;
+    spec.sshControlPath = socketPath;
+    spec.displayName = QStringLiteral("SSH 会话");
+    spec.environment.insert(QStringLiteral("ZERMINAL_TEST_READY"), readyPath);
+    spec.environment.insert(QStringLiteral("ZERMINAL_TEST_RELEASE"), releasePath);
+    spec.environment.insert(QStringLiteral("ZERMINAL_TEST_SOCKET"), socketPath);
+
+    TerminalView view;
+    view.resize(640, 400);
+    view.show();
+    QVERIFY(view.startSession(spec));
+    QCOMPARE(view.state(), TerminalView::State::Starting);
+    QVERIFY(view.connectionStatusText().contains(QStringLiteral("正在连接")));
+    QTRY_VERIFY_WITH_TIMEOUT(QFileInfo::exists(readyPath), 5000);
+    QTest::qWait(150);
+    QCOMPARE(view.state(), TerminalView::State::Starting);
+    {
+        QFile release(releasePath);
+        QVERIFY(release.open(QIODevice::WriteOnly | QIODevice::Truncate));
+    }
+    QTRY_COMPARE_WITH_TIMEOUT(view.state(), TerminalView::State::Running, 5000);
+    QVERIFY(view.connectionStatusText().isEmpty());
+    view.stopSession();
 }
 
 QTEST_MAIN(TestSplitPane)

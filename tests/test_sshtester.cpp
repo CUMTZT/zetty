@@ -19,6 +19,9 @@ private slots:
     void openSshFailure();
     void openSshNeedsInteraction();
     void openSshJumpChainUsesBatchMode();
+    void openSshMissingIdentityClassified();
+    void openSshHostKeyClassified();
+    void openSshMultiHopDiagnostics();
     void builtinConnectionFailureFinishes();
     void unreferencedJumpHostUsesOpenSsh();
 };
@@ -85,6 +88,18 @@ if [ -n "$ZERMINAL_TEST_SSH_CONFIG_COPY" ]; then
         previous="$arg"
     done
 fi
+if [ -n "$ZERMINAL_TEST_SSH_COUNTER" ]; then
+    count=0
+    if [ -f "$ZERMINAL_TEST_SSH_COUNTER" ]; then
+        count=$(cat "$ZERMINAL_TEST_SSH_COUNTER")
+    fi
+    count=$((count + 1))
+    printf '%s\n' "$count" > "$ZERMINAL_TEST_SSH_COUNTER"
+    if [ -n "$ZERMINAL_TEST_SSH_FAIL_AT" ] && [ "$count" = "$ZERMINAL_TEST_SSH_FAIL_AT" ]; then
+        echo 'user@jump2.example: Permission denied (publickey).' >&2
+        exit 255
+    fi
+fi
 case "$ZERMINAL_TEST_SSH_MODE" in
     success) exit 0 ;;
     refused)
@@ -93,6 +108,15 @@ case "$ZERMINAL_TEST_SSH_MODE" in
         ;;
     auth)
         echo 'user@host.example: Permission denied (publickey,password).' >&2
+        exit 255
+        ;;
+    hostkey)
+        echo 'Host key verification failed.' >&2
+        exit 255
+        ;;
+    missingkey)
+        echo 'Warning: Identity file /tmp/zerminal-missing-key not accessible: No such file or directory.' >&2
+        echo 'user@host.example: Permission denied (publickey).' >&2
         exit 255
         ;;
     *)
@@ -170,6 +194,10 @@ void TestSshTester::openSshSuccess()
     QVERIFY(result.at(2).toString().contains(QStringLiteral("连接成功")));
     QVERIFY(result.at(2).toString().contains(QStringLiteral("OpenSSH")));
     QVERIFY(result.at(2).toString().contains(QStringLiteral("测试主机")));
+    QCOMPARE(tester.diagnostics().size(), 1);
+    QVERIFY(tester.diagnostics().at(0).isTarget);
+    QCOMPARE(tester.diagnostics().at(0).state, SshConnectionState::Succeeded);
+    QCOMPARE(tester.diagnostics().at(0).stage, SshConnectionStage::Ready);
 
     QFile log(dir.filePath(QStringLiteral("args.log")));
     QVERIFY(log.open(QIODevice::ReadOnly));
@@ -196,6 +224,8 @@ void TestSshTester::openSshFailure()
     QVERIFY(!result.at(1).toBool());
     QVERIFY2(result.at(2).toString().contains(QStringLiteral("Connection refused")),
              qPrintable(result.at(2).toString()));
+    QCOMPARE(tester.diagnostics().size(), 1);
+    QCOMPARE(tester.diagnostics().at(0).stage, SshConnectionStage::Tcp);
 }
 
 void TestSshTester::openSshNeedsInteraction()
@@ -213,6 +243,8 @@ void TestSshTester::openSshNeedsInteraction()
     QVERIFY(!result.at(0).toBool());
     QVERIFY2(result.at(1).toBool(), qPrintable(result.at(2).toString()));
     QVERIFY(result.at(2).toString().contains(QStringLiteral("非交互模式")));
+    QCOMPARE(tester.diagnostics().size(), 1);
+    QCOMPARE(tester.diagnostics().at(0).stage, SshConnectionStage::Authentication);
 }
 
 void TestSshTester::openSshJumpChainUsesBatchMode()
@@ -248,6 +280,97 @@ void TestSshTester::openSshJumpChainUsesBatchMode()
     const QString text = QString::fromUtf8(sshConfig.readAll());
     QVERIFY(text.contains(QStringLiteral("Host zerminal-jump-1")));
     QVERIFY(text.contains(QStringLiteral("BatchMode yes")));
+    QCOMPARE(tester.diagnostics().size(), 2);
+    QCOMPARE(tester.diagnostics().at(0).state, SshConnectionState::Succeeded);
+    QCOMPARE(tester.diagnostics().at(1).state, SshConnectionState::Succeeded);
+    QVERIFY(!tester.diagnostics().at(0).isTarget);
+    QVERIFY(tester.diagnostics().at(1).isTarget);
+}
+
+void TestSshTester::openSshMissingIdentityClassified()
+{
+    QTemporaryDir dir;
+    QVERIFY(dir.isValid());
+    EnvironmentGuard env;
+    prepareFakeSsh(&env, dir);
+    env.set("ZERMINAL_TEST_SSH_MODE", "missingkey");
+    SshProfile profile = testProfile();
+    profile.identityFile = QStringLiteral("/tmp/zerminal-missing-key");
+    AppConfigData config;
+    SshConnectionTester tester;
+    QSignalSpy spy(&tester, &SshConnectionTester::finished);
+    const QList<QVariant> result = runTester(tester, spy, profile, config);
+    QVERIFY(!result.isEmpty());
+    QVERIFY(!result.at(0).toBool());
+    QVERIFY(!result.at(1).toBool());
+    QCOMPARE(tester.diagnostics().size(), 1);
+    QCOMPARE(tester.diagnostics().at(0).stage, SshConnectionStage::LocalConfig);
+    QVERIFY(result.at(2).toString().contains(QStringLiteral("本地配置/密钥")));
+}
+
+void TestSshTester::openSshHostKeyClassified()
+{
+    QTemporaryDir dir;
+    QVERIFY(dir.isValid());
+    EnvironmentGuard env;
+    prepareFakeSsh(&env, dir);
+    env.set("ZERMINAL_TEST_SSH_MODE", "hostkey");
+    AppConfigData config;
+    SshConnectionTester tester;
+    QSignalSpy spy(&tester, &SshConnectionTester::finished);
+    const QList<QVariant> result = runTester(tester, spy, testProfile(), config);
+    QVERIFY(!result.isEmpty());
+    QVERIFY(!result.at(0).toBool());
+    QVERIFY(result.at(1).toBool());
+    QCOMPARE(tester.diagnostics().size(), 1);
+    QCOMPARE(tester.diagnostics().at(0).stage, SshConnectionStage::HostKey);
+    QVERIFY(result.at(2).toString().contains(QStringLiteral("主机密钥校验")));
+}
+
+void TestSshTester::openSshMultiHopDiagnostics()
+{
+    QTemporaryDir dir;
+    QVERIFY(dir.isValid());
+    EnvironmentGuard env;
+    prepareFakeSsh(&env, dir);
+    env.set("ZERMINAL_TEST_SSH_COUNTER", QFile::encodeName(dir.filePath("count.log")));
+    env.set("ZERMINAL_TEST_SSH_FAIL_AT", "2");
+
+    JumpHost first;
+    first.id = QStringLiteral("jump-1");
+    first.name = QStringLiteral("第一跳");
+    first.host = QStringLiteral("jump1.example");
+    first.user = QStringLiteral("ops");
+    first.port = 2200;
+    JumpHost second;
+    second.id = QStringLiteral("jump-2");
+    second.name = QStringLiteral("第二跳");
+    second.host = QStringLiteral("jump2.example");
+    second.user = QStringLiteral("ops");
+    second.port = 2201;
+    AppConfigData config;
+    config.jumpHosts = {first, second};
+    SshProfile profile = testProfile();
+    profile.jumpHostIds = QStringList{first.id, second.id};
+
+    SshConnectionTester tester;
+    QSignalSpy spy(&tester, &SshConnectionTester::finished);
+    const QList<QVariant> result = runTester(tester, spy, profile, config);
+    QVERIFY(!result.isEmpty());
+    QVERIFY(!result.at(0).toBool());
+    QVERIFY(result.at(1).toBool());
+    QCOMPARE(tester.diagnostics().size(), 3);
+    QCOMPARE(tester.diagnostics().at(0).state, SshConnectionState::Succeeded);
+    QCOMPARE(tester.diagnostics().at(1).state, SshConnectionState::Failed);
+    QCOMPARE(tester.diagnostics().at(1).stage, SshConnectionStage::Authentication);
+    QCOMPARE(tester.diagnostics().at(2).state, SshConnectionState::Skipped);
+    QVERIFY(result.at(2).toString().contains(QStringLiteral("跳板机 2")));
+    QVERIFY(result.at(2).toString().contains(QStringLiteral("身份认证")));
+    QVERIFY(result.at(2).toString().contains(QStringLiteral("Permission denied")));
+
+    QFile countFile(dir.filePath("count.log"));
+    QVERIFY(countFile.open(QIODevice::ReadOnly));
+    QCOMPARE(countFile.readAll().trimmed(), QByteArray("2"));
 }
 
 void TestSshTester::builtinConnectionFailureFinishes()
@@ -266,6 +389,11 @@ void TestSshTester::builtinConnectionFailureFinishes()
     QVERIFY(!result.isEmpty());
     QVERIFY2(!result.at(0).toBool(), qPrintable(result.at(2).toString()));
     QVERIFY(result.at(2).toString().contains(QStringLiteral("内置连接")));
+    QCOMPARE(tester.diagnostics().size(), 1);
+    QVERIFY(tester.diagnostics().at(0).isTarget);
+    QCOMPARE(tester.diagnostics().at(0).state, SshConnectionState::Failed);
+    QCOMPARE(tester.diagnostics().at(0).stage, SshConnectionStage::Tcp);
+    QVERIFY(result.at(2).toString().contains(QStringLiteral("建立 TCP 连接")));
 }
 
 void TestSshTester::unreferencedJumpHostUsesOpenSsh()

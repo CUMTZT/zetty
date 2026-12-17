@@ -2,6 +2,7 @@
 
 #include "core/Models.h"
 #include "core/SftpTypes.h"
+#include "core/SshDiagnostics.h"
 #include "core/SshPrompt.h"
 
 #include <QObject>
@@ -49,6 +50,7 @@ public:
 
 signals:
     void connected();
+    void connectionProgress(const zerminal::SshConnectionDiagnostic &progress);
     void dataReceived(const QByteArray &data);
     void finished(int exitCode, bool normalExit, const QString &message);
 

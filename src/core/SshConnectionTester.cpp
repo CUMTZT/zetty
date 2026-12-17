@@ -43,6 +43,113 @@ bool isInteractiveOpenSshFailure(const QString &text)
         || lower.contains(QStringLiteral("enter passphrase"));
 }
 
+struct OpenSshFailureInfo {
+    SshConnectionStage stage = SshConnectionStage::None;
+    bool needsInteraction = false;
+    QString detail;
+};
+
+OpenSshFailureInfo classifyOpenSshFailure(const QString &text)
+{
+    OpenSshFailureInfo result;
+    result.detail = text;
+    const QString lower = text.toLower();
+    const auto has = [&lower](const QString &value) { return lower.contains(value); };
+
+    if (has(QStringLiteral("host key verification failed"))
+        || has(QStringLiteral("remote host identification has changed"))
+        || has(QStringLiteral("no matching host key type found"))
+        || has(QStringLiteral("host key is known"))) {
+        result.stage = SshConnectionStage::HostKey;
+        result.needsInteraction = true;
+        return result;
+    }
+    if ((has(QStringLiteral("identity file")) && has(QStringLiteral("not accessible")))
+        || has(QStringLiteral("no such identity"))
+        || (has(QStringLiteral("load key")) && has(QStringLiteral("invalid format")))
+        || has(QStringLiteral("unprotected private key file"))
+        || (has(QStringLiteral("permissions")) && has(QStringLiteral("are too open")))) {
+        result.stage = SshConnectionStage::LocalConfig;
+        result.needsInteraction = false;
+        return result;
+    }
+    if (has(QStringLiteral("permission denied"))
+        || has(QStringLiteral("authentication failed"))
+        || has(QStringLiteral("no supported authentication methods"))
+        || has(QStringLiteral("too many authentication failures"))
+        || has(QStringLiteral("enter passphrase"))
+        || has(QStringLiteral("sign_and_send_pubkey"))
+        || has(QStringLiteral("agent refused operation"))
+        || has(QStringLiteral("unable to authenticate"))
+        || has(QStringLiteral("authenticating"))) {
+        result.stage = SshConnectionStage::Authentication;
+        result.needsInteraction = true;
+        return result;
+    }
+    if (has(QStringLiteral("pty allocation request failed"))
+        || has(QStringLiteral("shell request failed"))
+        || has(QStringLiteral("exec request failed"))
+        || has(QStringLiteral("channel request failed"))) {
+        result.stage = SshConnectionStage::Shell;
+        return result;
+    }
+    if (has(QStringLiteral("channel 0: open failed"))
+        || has(QStringLiteral("open failed: connect failed"))
+        || has(QStringLiteral("administratively prohibited"))
+        || has(QStringLiteral("cannot connect to proxy"))) {
+        result.stage = SshConnectionStage::Tunnel;
+        return result;
+    }
+    if (has(QStringLiteral("could not resolve hostname"))
+        || has(QStringLiteral("name or service not known"))
+        || has(QStringLiteral("temporary failure in name resolution"))
+        || has(QStringLiteral("nodename nor servname"))) {
+        result.stage = SshConnectionStage::Resolve;
+        return result;
+    }
+    if (has(QStringLiteral("kex_exchange_identification"))
+        || has(QStringLiteral("ssh_exchange_identification"))
+        || has(QStringLiteral("no matching key exchange"))
+        || has(QStringLiteral("no matching cipher"))
+        || has(QStringLiteral("no matching mac"))
+        || has(QStringLiteral("handshake failed"))) {
+        result.stage = SshConnectionStage::Handshake;
+        return result;
+    }
+    if (has(QStringLiteral("connection refused"))
+        || has(QStringLiteral("connection timed out"))
+        || has(QStringLiteral("operation timed out"))
+        || has(QStringLiteral("no route to host"))
+        || has(QStringLiteral("network is unreachable"))
+        || has(QStringLiteral("connection reset"))
+        || has(QStringLiteral("broken pipe"))
+        || has(QStringLiteral("connection closed"))
+        || has(QStringLiteral("connection aborted"))
+        || has(QStringLiteral("timed out"))) {
+        result.stage = SshConnectionStage::Tcp;
+        return result;
+    }
+    if (isInteractiveOpenSshFailure(text)) {
+        result.stage = SshConnectionStage::Authentication;
+        result.needsInteraction = true;
+    }
+    return result;
+}
+
+QString openSshFailureGuidance(const SshConnectionStage stage)
+{
+    if (stage == SshConnectionStage::Authentication
+        || stage == SshConnectionStage::HostKey) {
+        return QStringLiteral(
+            "SSH 服务可达，但在非交互模式下无法完成认证或主机密钥确认。\n"
+            "请在终端中连接该主机并完成提示。");
+    }
+    if (stage == SshConnectionStage::LocalConfig) {
+        return QStringLiteral("请检查本地私钥路径、权限和文件格式。");
+    }
+    return QString();
+}
+
 QString addBatchModeToJumpBlocks(QString text)
 {
     QStringList lines = text.split(QLatin1Char('\n'));
@@ -98,17 +205,23 @@ void SshConnectionTester::cancel()
 
 void SshConnectionTester::cleanup()
 {
-    if (timer_) {
-        timer_->disconnect(this);
-        timer_->stop();
-        timer_->deleteLater();
-        timer_ = nullptr;
-    }
+    cleanupProbe();
     if (builtin_) {
         builtin_->disconnect(this);
         builtin_->stop();
         builtin_->deleteLater();
         builtin_ = nullptr;
+    }
+    targetLabel_.clear();
+}
+
+void SshConnectionTester::cleanupProbe()
+{
+    if (timer_) {
+        timer_->disconnect(this);
+        timer_->stop();
+        timer_->deleteLater();
+        timer_ = nullptr;
     }
     if (process_) {
         process_->disconnect(this);
@@ -120,7 +233,6 @@ void SshConnectionTester::cleanup()
         process_ = nullptr;
     }
     configFile_.reset();
-    targetLabel_.clear();
 }
 
 void SshConnectionTester::finish(bool success, bool needsInteraction, const QString &message)
@@ -136,6 +248,83 @@ void SshConnectionTester::finish(bool success, bool needsInteraction, const QStr
     emit finished(success, needsInteraction, fullMessage);
 }
 
+void SshConnectionTester::initializeDiagnostics(const SshProfile &profile,
+                                                const AppConfigData &config, bool jumpOnly)
+{
+    diagnostics_.clear();
+    if (jumpOnly) {
+        SshConnectionDiagnostic diagnostic;
+        diagnostic.isTarget = false;
+        diagnostic.hopIndex = 0;
+        diagnostic.name = profile.name;
+        diagnostic.host = profile.host;
+        diagnostic.user = profile.user;
+        diagnostic.port = profile.port;
+        diagnostics_.append(diagnostic);
+        return;
+    }
+    for (const QString &jumpId : profile.jumpHostIds) {
+        const JumpHost *jump = nullptr;
+        for (const JumpHost &candidate : config.jumpHosts) {
+            if (candidate.id == jumpId) {
+                jump = &candidate;
+                break;
+            }
+        }
+        SshConnectionDiagnostic diagnostic;
+        diagnostic.hopIndex = diagnostics_.size();
+        diagnostic.isTarget = false;
+        if (jump) {
+            diagnostic.name = jump->name;
+            diagnostic.host = jump->host;
+            diagnostic.user = jump->user;
+            diagnostic.port = jump->port;
+        } else {
+            diagnostic.name = jumpId;
+        }
+        diagnostics_.append(diagnostic);
+    }
+    SshConnectionDiagnostic target;
+    target.isTarget = true;
+    target.hopIndex = diagnostics_.size();
+    target.name = profile.name;
+    target.host = profile.host;
+    target.user = profile.user;
+    target.port = profile.port;
+    diagnostics_.append(target);
+}
+
+QString SshConnectionTester::diagnosticsReport() const
+{
+    QStringList lines;
+    lines.reserve(diagnostics_.size());
+    for (const SshConnectionDiagnostic &diagnostic : diagnostics_)
+        lines.append(sshConnectionDiagnosticLine(diagnostic));
+    return lines.join(QLatin1Char('\n'));
+}
+
+void SshConnectionTester::updateDiagnostic(const SshConnectionDiagnostic &progress)
+{
+    for (SshConnectionDiagnostic &diagnostic : diagnostics_) {
+        if (diagnostic.hopIndex != progress.hopIndex)
+            continue;
+        diagnostic.stage = progress.stage;
+        diagnostic.state = progress.state;
+        diagnostic.detail = progress.detail;
+        return;
+    }
+}
+
+void SshConnectionTester::markLaterDiagnosticsSkipped(int failedIndex)
+{
+    for (SshConnectionDiagnostic &diagnostic : diagnostics_) {
+        if (diagnostic.hopIndex <= failedIndex)
+            continue;
+        diagnostic.state = SshConnectionState::Skipped;
+        diagnostic.detail = QStringLiteral("上一跳失败，未继续");
+    }
+}
+
 void SshConnectionTester::testProfile(const SshProfile &profile, const AppConfigData &config,
                                       SshPromptHandler promptHandler)
 {
@@ -144,6 +333,7 @@ void SshConnectionTester::testProfile(const SshProfile &profile, const AppConfig
     running_ = true;
     targetLabel_ = QStringLiteral("%1（%2）")
                        .arg(profile.name, endpointText(profile.user, profile.host, profile.port));
+    initializeDiagnostics(profile, config, false);
 
     if (ConfigStore::normalizedSshBackend(profile.backend) == QLatin1String("builtin")) {
         BuiltinSshPlan plan;
@@ -158,7 +348,7 @@ void SshConnectionTester::testProfile(const SshProfile &profile, const AppConfig
         return;
     }
 
-    testOpenSsh(profile, config);
+    testOpenSsh(profile, config, false);
 }
 
 void SshConnectionTester::testJumpHost(const JumpHost &jump, const AppConfigData &config,
@@ -178,6 +368,7 @@ void SshConnectionTester::testJumpHost(const JumpHost &jump, const AppConfigData
     profile.port = jump.port;
     profile.identityFile = jump.identityFile;
     profile.authMethod = jump.authMethod;
+    initializeDiagnostics(profile, config, true);
 
     // Jump hosts have no backend of their own.  Follow the backend of the
     // hosts that use them; an unreferenced jump host defaults to OpenSSH
@@ -197,13 +388,13 @@ void SshConnectionTester::testJumpHost(const JumpHost &jump, const AppConfigData
     }
     if (referenced && !referencedOnlyByBuiltin) {
         profile.backend = QStringLiteral("openssh");
-        testOpenSsh(profile, config);
+        testOpenSsh(profile, config, true);
         return;
     }
     if (!referenced
         && ConfigStore::normalizedAuthMethod(jump.authMethod) != QLatin1String("password")) {
         profile.backend = QStringLiteral("openssh");
-        testOpenSsh(profile, config);
+        testOpenSsh(profile, config, true);
         return;
     }
     profile.backend = QStringLiteral("builtin");
@@ -252,15 +443,62 @@ void SshConnectionTester::testBuiltin(const BuiltinSshPlan &plan, const QString 
     }
     builtin_->setPromptHandler(wrapped);
 
+    connect(builtin_, &BuiltinSshBackend::connectionProgress, this,
+            [this](const SshConnectionDiagnostic &progress) {
+                updateDiagnostic(progress);
+            });
     connect(timer_, &QTimer::timeout, this, [this, timeoutMs]() {
-        finish(false, false, QStringLiteral("连接超时（%1 秒）").arg(qMax(1, timeoutMs / 1000)));
+        const QString detail = QStringLiteral("连接超时（%1 秒）").arg(qMax(1, timeoutMs / 1000));
+        for (SshConnectionDiagnostic &diagnostic : diagnostics_) {
+            if (diagnostic.state != SshConnectionState::Pending
+                && diagnostic.state != SshConnectionState::Running) {
+                continue;
+            }
+            diagnostic.stage = SshConnectionStage::Tcp;
+            diagnostic.state = SshConnectionState::Failed;
+            diagnostic.detail = detail;
+            markLaterDiagnosticsSkipped(diagnostic.hopIndex);
+            break;
+        }
+        const QString report = diagnosticsReport();
+        finish(false, false,
+               report.isEmpty() ? detail : detail + QStringLiteral("\n\n") + report);
     });
     connect(builtin_, &BuiltinSshBackend::connected, this, [this, successMessage]() {
-        finish(true, false, successMessage);
+        const QString report = diagnosticsReport();
+        finish(true, false,
+               report.isEmpty() ? successMessage
+                                : successMessage + QStringLiteral("\n\n") + report);
     });
     connect(builtin_, &BuiltinSshBackend::finished, this,
             [this](int, bool, const QString &message) {
-                finish(false, false, message.isEmpty() ? QStringLiteral("SSH 连接失败") : message);
+                int failedIndex = -1;
+                for (const SshConnectionDiagnostic &diagnostic : diagnostics_) {
+                    if (diagnostic.state == SshConnectionState::Failed) {
+                        failedIndex = diagnostic.hopIndex;
+                        break;
+                    }
+                }
+                if (failedIndex < 0) {
+                    for (SshConnectionDiagnostic &diagnostic : diagnostics_) {
+                        if (diagnostic.state != SshConnectionState::Pending
+                            && diagnostic.state != SshConnectionState::Running) {
+                            continue;
+                        }
+                        diagnostic.stage = SshConnectionStage::Shell;
+                        diagnostic.state = SshConnectionState::Failed;
+                        diagnostic.detail = message;
+                        failedIndex = diagnostic.hopIndex;
+                        break;
+                    }
+                }
+                if (failedIndex >= 0)
+                    markLaterDiagnosticsSkipped(failedIndex);
+                const QString report = diagnosticsReport();
+                QString text = message.isEmpty() ? QStringLiteral("SSH 连接失败") : message;
+                if (!report.isEmpty())
+                    text += QStringLiteral("\n\n") + report;
+                finish(false, false, text);
             });
 
     timer_->start(timeoutMs);
@@ -270,29 +508,64 @@ void SshConnectionTester::testBuiltin(const BuiltinSshPlan &plan, const QString 
     }
 }
 
-void SshConnectionTester::testOpenSsh(const SshProfile &profile, const AppConfigData &config)
+void SshConnectionTester::testOpenSsh(const SshProfile &profile, const AppConfigData &config,
+                                      bool jumpOnly)
 {
-    QVector<JumpHost> jumps;
-    for (const QString &jumpId : profile.jumpHostIds) {
-        const JumpHost *found = nullptr;
-        for (const JumpHost &jump : config.jumpHosts) {
-            if (jump.id == jumpId) {
-                found = &jump;
-                break;
+    openSshProfile_ = profile;
+    openSshTargetIsJump_ = jumpOnly;
+    openSshJumps_.clear();
+    openSshProbeIndex_ = 0;
+    if (!jumpOnly) {
+        for (int jumpIndex = 0; jumpIndex < profile.jumpHostIds.size(); ++jumpIndex) {
+            const QString &jumpId = profile.jumpHostIds.at(jumpIndex);
+            const JumpHost *found = nullptr;
+            for (const JumpHost &jump : config.jumpHosts) {
+                if (jump.id == jumpId) {
+                    found = &jump;
+                    break;
+                }
             }
+            if (!found) {
+                openSshProbeIndex_ = jumpIndex;
+                failOpenSshProbe(
+                    SshConnectionStage::LocalConfig, false,
+                    QStringLiteral("SSH 主机“%1”引用的跳板机已不存在").arg(profile.name));
+                return;
+            }
+            openSshJumps_.append(*found);
         }
-        if (!found) {
-            finish(false, false,
-                   QStringLiteral("SSH 主机“%1”引用的跳板机已不存在").arg(profile.name));
-            return;
-        }
-        jumps.append(*found);
     }
-
-    const QString ssh = SessionLauncher::findSshProgram();
-    if (ssh.isEmpty()) {
-        finish(false, false, QStringLiteral("未找到 ssh 命令，请先安装 OpenSSH 客户端"));
+    openSshSettings_ = config.ssh;
+    openSshProgram_ = SessionLauncher::findSshProgram();
+    if (openSshProgram_.isEmpty()) {
+        failOpenSshProbe(SshConnectionStage::LocalConfig, false,
+                         QStringLiteral("未找到 ssh 命令，请先安装 OpenSSH 客户端"));
         return;
+    }
+    startOpenSshProbe();
+}
+
+void SshConnectionTester::startOpenSshProbe()
+{
+    SshProfile probeProfile = openSshProfile_;
+    QVector<JumpHost> probeJumps;
+    if (!openSshTargetIsJump_ && openSshProbeIndex_ < openSshJumps_.size()) {
+        const JumpHost &hop = openSshJumps_.at(openSshProbeIndex_);
+        SshProfile hopProfile;
+        hopProfile.id = hop.id;
+        hopProfile.name = hop.name;
+        hopProfile.host = hop.host;
+        hopProfile.user = hop.user;
+        hopProfile.port = hop.port;
+        hopProfile.identityFile = hop.identityFile;
+        hopProfile.authMethod = hop.authMethod;
+        hopProfile.backend = openSshProfile_.backend;
+        for (int i = 0; i < openSshProbeIndex_; ++i)
+            hopProfile.jumpHostIds.append(openSshJumps_.at(i).id);
+        probeProfile = hopProfile;
+        probeJumps = openSshJumps_.mid(0, openSshProbeIndex_);
+    } else if (!openSshTargetIsJump_) {
+        probeJumps = openSshJumps_;
     }
 
     SshBuildOptions options;
@@ -302,15 +575,16 @@ void SshConnectionTester::testOpenSsh(const SshProfile &profile, const AppConfig
     if (QFileInfo::exists(userConfig) && QFileInfo(userConfig).isFile())
         options.userConfigPath = userConfig;
 
-    const SshBuildResult build =
-        SshCommandBuilder::build(profile, jumps, config.ssh, ssh, options);
+    const SshBuildResult build = SshCommandBuilder::build(
+        probeProfile, probeJumps, openSshSettings_, openSshProgram_, options);
     if (!build.ok) {
-        finish(false, false, build.error);
+        failOpenSshProbe(SshConnectionStage::LocalConfig, false, build.error);
         return;
     }
     QStringList args = build.args;
     if (args.isEmpty()) {
-        finish(false, false, QStringLiteral("生成 SSH 命令失败"));
+        failOpenSshProbe(SshConnectionStage::LocalConfig, false,
+                         QStringLiteral("生成 SSH 命令失败"));
         return;
     }
     const QString target = args.takeLast();
@@ -321,7 +595,7 @@ void SshConnectionTester::testOpenSsh(const SshProfile &profile, const AppConfig
         configFile_ = materializeSshConfig(addBatchModeToJumpBlocks(build.configText),
                                            &configError);
         if (!configFile_) {
-            finish(false, false, configError);
+            failOpenSshProbe(SshConnectionStage::LocalConfig, false, configError);
             return;
         }
         command << QStringLiteral("-F") << configFile_->fileName();
@@ -329,52 +603,99 @@ void SshConnectionTester::testOpenSsh(const SshProfile &profile, const AppConfig
     command << QStringLiteral("-o") << QStringLiteral("BatchMode=yes");
     command << args << target << QStringLiteral("true");
 
-    const QString successMessage = QStringLiteral("连接成功 · OpenSSH");
-    const int timeoutMs = qBound(15000, qMax(1, config.ssh.connectTimeout) * 2000 + 5000,
+    const int timeoutMs = qBound(15000, qMax(1, openSshSettings_.connectTimeout) * 2000 + 5000,
                                  120000);
-
     process_ = new QProcess(this);
     process_->setProcessChannelMode(QProcess::SeparateChannels);
     process_->setStandardInputFile(QProcess::nullDevice());
     timer_ = new QTimer(this);
     timer_->setSingleShot(true);
     connect(timer_, &QTimer::timeout, this, [this, timeoutMs]() {
-        finish(false, false, QStringLiteral("连接超时（%1 秒）").arg(timeoutMs / 1000));
+        failOpenSshProbe(SshConnectionStage::Tcp, false,
+                         QStringLiteral("连接超时（%1 秒）").arg(timeoutMs / 1000));
     });
     connect(process_, QOverload<int, QProcess::ExitStatus>::of(&QProcess::finished), this,
-            [this, successMessage](int exitCode, QProcess::ExitStatus status) {
-                if (!running_ || !process_)
-                    return;
-                const QString output =
-                    QString::fromLocal8Bit(process_->readAllStandardOutput()).trimmed();
-                const QString error =
-                    QString::fromLocal8Bit(process_->readAllStandardError()).trimmed();
-                const QString detail = error.isEmpty() ? output : error;
-                if (status == QProcess::NormalExit && exitCode == 0) {
-                    finish(true, false, successMessage);
-                    return;
-                }
-                if (isInteractiveOpenSshFailure(detail)) {
-                    finish(false, true,
-                           QStringLiteral(
-                               "SSH 服务可达，但在非交互模式下无法完成认证或主机密钥确认。\n\n"
-                               "请在终端中连接该主机并完成提示。\n\n%1")
-                               .arg(limitedDiagnostic(detail)));
-                    return;
-                }
-                finish(false, false,
-                       detail.isEmpty()
-                           ? QStringLiteral("SSH 连接失败（退出码 %1）").arg(exitCode)
-                           : detail);
+            [this](int exitCode, QProcess::ExitStatus status) {
+                finishOpenSshProbe(exitCode, status);
             });
     connect(process_, &QProcess::errorOccurred, this, [this](QProcess::ProcessError error) {
         if (!running_ || !process_ || error != QProcess::FailedToStart)
             return;
-        finish(false, false, process_->errorString());
+        failOpenSshProbe(SshConnectionStage::LocalConfig, false,
+                         process_->errorString());
     });
 
     timer_->start(timeoutMs);
-    process_->start(ssh, command);
+    process_->start(openSshProgram_, command);
+}
+
+void SshConnectionTester::finishOpenSshProbe(int exitCode, QProcess::ExitStatus status)
+{
+    if (!running_ || !process_)
+        return;
+    const QString output =
+        QString::fromLocal8Bit(process_->readAllStandardOutput()).trimmed();
+    const QString error =
+        QString::fromLocal8Bit(process_->readAllStandardError()).trimmed();
+    const QString detail = error.isEmpty() ? output : error;
+    const bool ok = (status == QProcess::NormalExit && exitCode == 0);
+    if (ok) {
+        if (openSshProbeIndex_ >= 0 && openSshProbeIndex_ < diagnostics_.size()) {
+            SshConnectionDiagnostic &diagnostic = diagnostics_[openSshProbeIndex_];
+            diagnostic.stage = SshConnectionStage::Ready;
+            diagnostic.state = SshConnectionState::Succeeded;
+            diagnostic.detail = QStringLiteral("认证并执行命令成功");
+        }
+        cleanupProbe();
+        const int probeCount = openSshTargetIsJump_ ? 1 : openSshJumps_.size() + 1;
+        if (openSshProbeIndex_ + 1 < probeCount) {
+            ++openSshProbeIndex_;
+            startOpenSshProbe();
+            return;
+        }
+        const QString report = diagnosticsReport();
+        finish(true, false,
+               report.isEmpty() ? QStringLiteral("连接成功 · OpenSSH")
+                                : QStringLiteral("连接成功 · OpenSSH\n\n") + report);
+        return;
+    }
+
+    OpenSshFailureInfo failure = classifyOpenSshFailure(detail);
+    if (failure.stage == SshConnectionStage::None && detail.isEmpty())
+        failure.detail = QStringLiteral("SSH 连接失败（退出码 %1）").arg(exitCode);
+    failOpenSshProbe(failure.stage, failure.needsInteraction, failure.detail);
+}
+
+void SshConnectionTester::failOpenSshProbe(SshConnectionStage stage, bool needsInteraction,
+                                           const QString &detail)
+{
+    if (!running_)
+        return;
+    const int failedIndex = openSshProbeIndex_;
+    SshConnectionDiagnostic failed;
+    if (failedIndex >= 0 && failedIndex < diagnostics_.size()) {
+        SshConnectionDiagnostic &diagnostic = diagnostics_[failedIndex];
+        diagnostic.stage = stage;
+        diagnostic.state = SshConnectionState::Failed;
+        diagnostic.detail = limitedDiagnostic(detail);
+        failed = diagnostic;
+    }
+    markLaterDiagnosticsSkipped(failedIndex);
+    const QString report = diagnosticsReport();
+    QString message;
+    if (!failed.host.isEmpty() || !failed.name.isEmpty()) {
+        message = QStringLiteral("连接失败 · %1 · %2")
+                      .arg(sshConnectionDiagnosticTitle(failed),
+                           sshConnectionStageText(stage));
+    } else {
+        message = QStringLiteral("连接失败 · %1").arg(sshConnectionStageText(stage));
+    }
+    if (!report.isEmpty())
+        message += QStringLiteral("\n\n") + report;
+    const QString guidance = openSshFailureGuidance(stage);
+    if (!guidance.isEmpty())
+        message += QStringLiteral("\n\n") + guidance;
+    finish(false, needsInteraction, message);
 }
 
 } // namespace zerminal

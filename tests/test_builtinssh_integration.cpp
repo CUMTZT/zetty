@@ -285,6 +285,7 @@ void TestBuiltinSshIntegration::directConnection()
         return response;
     });
     QSignalSpy dataSpy(&backend, &BuiltinSshBackend::dataReceived);
+    QSignalSpy progressSpy(&backend, &BuiltinSshBackend::connectionProgress);
     QSignalSpy finishedSpy(&backend, &BuiltinSshBackend::finished);
     QString error;
     QVERIFY2(backend.start(plan, 100, 30, &error), qPrintable(error));
@@ -312,6 +313,25 @@ void TestBuiltinSshIntegration::directConnection()
     QVERIFY(knownHostsData.contains(
         QStringLiteral("[127.0.0.1]:%1").arg(targetPort_).toUtf8()));
     QVERIFY(knownHostsData.contains("ssh-ed25519") || knownHostsData.contains("ssh-rsa"));
+
+    bool sawAuthentication = false;
+    bool sawShell = false;
+    bool sawReady = false;
+    for (int i = 0; i < progressSpy.count(); ++i) {
+        const auto progress = qvariant_cast<SshConnectionDiagnostic>(progressSpy.at(i).at(0));
+        QVERIFY(progress.isTarget);
+        if (progress.state != SshConnectionState::Succeeded)
+            continue;
+        if (progress.stage == SshConnectionStage::Authentication)
+            sawAuthentication = true;
+        if (progress.stage == SshConnectionStage::Shell)
+            sawShell = true;
+        if (progress.stage == SshConnectionStage::Ready)
+            sawReady = true;
+    }
+    QVERIFY(sawAuthentication);
+    QVERIFY(sawShell);
+    QVERIFY(sawReady);
 }
 
 void TestBuiltinSshIntegration::knownHostsIsReused()

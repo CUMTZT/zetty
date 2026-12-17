@@ -7,16 +7,19 @@ zerminal 分为核心层与界面层：
 - `src/core/` 不依赖任何自绘 UI，可由测试直接链接：
   - `Models.h`：配置、SSH 主机/跳板机（SSH 主机包含可选显示分组）、LaunchSpec、会话布局树等数据结构。
     SSH 会话的 `LaunchSpec` 同时保存启动时解析出的主机、跳板链和 SSH 设置快照，供同一窗格的 SFTP 侧栏复用。
+  - `SshDiagnostics.h`：连接诊断共用的跳板/阶段/状态数据模型和显示文本，供连接测试与内置 SSH 进度信号使用。
   - `ConfigStore`：JSON 序列化、规范化/校验、配置目录解析、原子写入与权限控制。Linux 默认配置目录为
     `~/.config/zerminal`，macOS 为 `~/Library/Application Support/zerminal`（可通过环境变量或命令行覆盖）。
   - `SessionLauncher`：将 `SessionRequest` 解析为本地 PTY 或 SSH 启动计划；`buildBuiltinPlan()` 可从任意
     SSH 主机/跳板机配置生成内置 libssh2 连接计划，供内置终端与内置 SFTP 共用。
   - `SshCommandBuilder`：为 OpenSSH 生成命令、参数校验和临时 ssh config（跳板链）。ControlMaster socket 优先使用
     Qt 的运行目录，路径过长时回退到 `/tmp` 下的用户私有目录，以适配 macOS 较短的 Unix socket 路径限制。
-  - `SshConnectionTester`：为设置页的连接测试运行一次独立 SSH 连接。OpenSSH 主机生成带 `BatchMode=yes` 的
-    `ssh ... true` 命令，跳板链使用临时 config 并在跳板块中加入 `BatchMode yes`；能区分连接失败与需要
-    交互认证/主机密钥确认的情况。内置 SSH 主机通过 `BuiltinSshBackend` 建立连接。跳板机测试寻找引用该
-    跳板机的主机后端；被 OpenSSH 主机引用时用 OpenSSH，被仅内置主机引用时用内置 SSH。未引用时默认 OpenSSH，
+  - `SshConnectionTester`：为设置页的连接测试运行诊断连接。OpenSSH 主机按跳依次生成带 `BatchMode=yes` 的
+    `ssh ... true` 探测：先逐级验证每个跳板，最后验证完整跳板链上的目标，因此能指出首个失败的跳板和阶段；
+    跳板链使用临时 config 并在跳板块中加入 `BatchMode yes`。测试结果区分本地配置/密钥、主机解析、TCP、
+    SSH 握手、主机密钥、身份认证、跳板转发和终端/命令阶段，并单独标记需要交互认证/主机密钥确认的情况。
+    内置 SSH 主机通过 `BuiltinSshBackend` 建立连接，并使用 worker 上报的逐跳阶段进度填充同一份报告。
+    跳板机测试寻找引用该跳板机的主机后端；被 OpenSSH 主机引用时用 OpenSSH，被仅内置主机引用时用内置 SSH。未引用时默认 OpenSSH，
     只有显式配置密码认证时才使用内置 SSH。内置 SSH 跳板机测试会把 libssh2 目标主机的
     `profile:<id>:*` 保险库键映射为 `jump:<id>:*`，并支持密码、口令和主机密钥提示。
   - `PtyProcess`：基于 `forkpty` 的本地进程。macOS 使用 `<util.h>`，其他 Unix 使用 `<pty.h>`；程序名在父进程中
@@ -40,7 +43,10 @@ zerminal 分为核心层与界面层：
     停留在主界面而不关闭窗口。空标签栏会收缩，不再为标签栏保留最小宽度。
   - `TerminalView` 管理 PTY/SSH 生命周期、键盘编码、选择、剪贴板、鼠标报告和绘制；
     它禁用 Qt 的 Tab 焦点遍历，确保 Tab/Shift+Tab 作为终端输入交给 shell 完成补全。
+    远端 SSH 会话在认证完成前保持 `Starting` 状态：OpenSSH 等待终端 ControlMaster 控制套接字出现，
+    内置 SSH 等待后端 `connected()`，期间把内置后端的逐跳进度写入 `connectionStatusText()`。
   - `Pane` 是终端 + 精简控制条 + 连接状态横幅；`TabPage` 使用 `QSplitter` 维护分屏树。
+    连接建立期间横幅显示连接状态文本（不显示重连/关闭按钮），退出或断线后才切换为可操作横幅。
     顶部状态栏显示连接标签（SSH 为 `user@host:port`，本地终端为本机 `user@host`）、状态点，
     可用空间足够时显示终端列数与行数。每个窗格都有重连按钮，点击后由 `MainWindow::onReconnectRequested()` 重建当前会话，运行中点击
     会先释放旧会话再启动新会话。分屏时 `TabPage` 为各窗格启用细边框，当前焦点窗格以主题色细边框标示；
@@ -220,8 +226,21 @@ SFTP 侧栏直接上传到当前显示目录；多个本地文件按队列串行
 设置页的 SSH 主机与跳板机条目右侧有“测试”按钮；测试进行期间禁用所有测试按钮，完成后使用 `ZDialog`
 显示结果。SSH 主机按其配置的后端测试，并可验证完整的跳板链；跳板机按照引用它的主机后端选择测试后端，
 因此不会因为强制使用 libssh2 1.8（不支持现代服务器仅提供的 curve25519/ECDH 密钥交换）而误报连接失败。
+
+OpenSSH 的跳板链诊断按跳依次执行独立的 `BatchMode=yes` 探测：先验证第一跳，再通过已通过的跳板验证下一跳，
+最后验证完整跳板链上的目标。这样可以把首个失败归到具体跳板和阶段，而不必从单条 `ProxyJump` 的合并输出中推测。
+每跳的失败输出会分类为本地配置/密钥（私钥缺失、权限或格式问题）、主机解析、TCP、SSH 握手、主机密钥、
+身份认证、跳板转发或终端/命令阶段；需要交互认证或主机密钥确认时会保留原有提示。已经通过的跳板保留成功结果，
+首个失败之后的跳板和目标标记为“未测试”。内置 SSH 测试通过 `BuiltinSshBackend::connectionProgress()` 报告
+真实的逐跳阶段（包括主机密钥和认证），连接测试和终端连接横幅使用同一套 `SshConnectionDiagnostic` 数据。
+
+终端连接状态：OpenSSH 终端在本地 `ssh` 进程启动后先保持 `Starting`，等终端自己的 ControlMaster 控制套接字出现
+（表示目标认证已经完成）再切换为 `Running`；认证提示或主机密钥确认期间显示连接横幅。内置 SSH 终端按 worker
+上报的跳板/阶段进度更新横幅，直到后端发出 `connected()`。连接横幅在建立期间隐藏重连/关闭按钮，避免把连接中
+误认为会话结束；退出或断线后才恢复可操作按钮。
+
 每条测试在 `SshConnectionTester` 中拥有独立超时，OpenSSH 启动的进程和内置 libssh2 会话在结果返回、
-取消或设置窗口关闭时都会停止并释放。
+取消或设置窗口关闭时都会停止并释放。OpenSSH 的多跳探测顺序为串行，任何一跳失败后不再启动后续探测。
 
 ## 窗口与主题
 

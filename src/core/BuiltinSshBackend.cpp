@@ -607,6 +607,7 @@ public slots:
 signals:
     void promptRequested(const zerminal::SshPromptRequest &request);
     void connected();
+    void connectionProgress(const zerminal::SshConnectionDiagnostic &progress);
     void dataReceived(const QByteArray &data);
     void finished(int exitCode, bool normalExit, const QString &message);
     void sftpReady(const QString &homePath);
@@ -650,6 +651,9 @@ private:
     bool connectAll(QString *error);
     bool authenticateNode(int index, LIBSSH2_SESSION *session, QString *error);
     bool verifyHostKey(int index, LIBSSH2_SESSION *session, QString *error);
+    void emitConnectionProgress(int index, SshConnectionStage stage,
+                                SshConnectionState state,
+                                const QString &detail = QString());
     bool appendKnownHost(const BuiltinSshHop &hop, const QString &keyType,
                          const QByteArray &keyBlob, QString *error);
     bool setupShell(int cols, int rows, QString *error);
@@ -721,6 +725,24 @@ QString BuiltinSshWorker::hopVaultKey(int index, const QString &kind) const
     return hopVaultPrefix(index) + QLatin1Char(':') + kind;
 }
 
+void BuiltinSshWorker::emitConnectionProgress(int index, SshConnectionStage stage,
+                                              SshConnectionState state,
+                                              const QString &detail)
+{
+    const BuiltinSshHop &hop = hopAt(index);
+    SshConnectionDiagnostic progress;
+    progress.hopIndex = index;
+    progress.isTarget = index >= plan_.jumps.size();
+    progress.name = hop.name;
+    progress.host = hop.host;
+    progress.user = hop.user;
+    progress.port = hop.port;
+    progress.stage = stage;
+    progress.state = state;
+    progress.detail = detail;
+    emit connectionProgress(progress);
+}
+
 SshPromptResponse BuiltinSshWorker::ask(const SshPromptRequest &request)
 {
     if (session_->cancelled.load())
@@ -742,6 +764,7 @@ BuiltinSshBackend::BuiltinSshBackend(QObject *parent)
     qRegisterMetaType<SshPromptResponse>("zerminal::SshPromptResponse");
     qRegisterMetaType<SftpEntryList>("SftpEntryList");
     qRegisterMetaType<SftpEntryList>("zerminal::SftpEntryList");
+    qRegisterMetaType<SshConnectionDiagnostic>("zerminal::SshConnectionDiagnostic");
     ensureLibssh2();
 }
 
@@ -825,6 +848,8 @@ bool BuiltinSshBackend::startWorker(const BuiltinSshPlan &plan, int cols, int ro
                 session->queuedOutputBytes.fetch_sub(static_cast<int>(data.size()));
             }, Qt::QueuedConnection);
     connect(worker, &BuiltinSshWorker::connected, this, &BuiltinSshBackend::connected);
+    connect(worker, &BuiltinSshWorker::connectionProgress, this,
+            &BuiltinSshBackend::connectionProgress);
     connect(worker, &BuiltinSshWorker::sftpReady, this, &BuiltinSshBackend::sftpReady);
     connect(worker, &BuiltinSshWorker::sftpDirectoryListed, this,
             &BuiltinSshBackend::sftpDirectoryListed);
@@ -1260,6 +1285,7 @@ bool BuiltinSshWorker::authenticateNode(int index, LIBSSH2_SESSION *session, QSt
 bool BuiltinSshWorker::connectNode(int index, int localPort, QString *error)
 {
     const BuiltinSshHop &hop = hopAt(index);
+    emitConnectionProgress(index, SshConnectionStage::Tcp, SshConnectionState::Running);
     QString connectError;
     const bool useRelay = index > 0;
     const QString connectHost = useRelay ? QStringLiteral("127.0.0.1") : hop.host;
@@ -1267,12 +1293,18 @@ bool BuiltinSshWorker::connectNode(int index, int localPort, QString *error)
     const int fd = connectTcp(connectHost, connectPort, plan_.connectTimeout * 1000,
                               session_->cancelled, &connectError);
     if (fd < 0) {
+        const SshConnectionStage stage = connectError.contains(QStringLiteral("无法解析"))
+            ? SshConnectionStage::Resolve : SshConnectionStage::Tcp;
+        emitConnectionProgress(index, stage, SshConnectionState::Failed, connectError);
         if (error)
             *error = QStringLiteral("%1：%2").arg(hopTitle(index), connectError);
         return false;
     }
+    emitConnectionProgress(index, SshConnectionStage::Tcp, SshConnectionState::Succeeded);
 
     if (!session_->watchSocket(fd)) {
+        emitConnectionProgress(index, SshConnectionStage::Tcp, SshConnectionState::Failed,
+                               QStringLiteral("连接已取消"));
         ::close(fd);
         if (error)
             *error = QStringLiteral("连接已取消");
@@ -1282,6 +1314,8 @@ bool BuiltinSshWorker::connectNode(int index, int localPort, QString *error)
     LIBSSH2_SESSION *session = libssh2_session_init();
     nodes_.push_back(Node{session, fd});
     if (!session) {
+        emitConnectionProgress(index, SshConnectionStage::Handshake, SshConnectionState::Failed,
+                               QStringLiteral("无法初始化 SSH 会话"));
         if (error)
             *error = QStringLiteral("%1：无法初始化 SSH 会话").arg(hopTitle(index));
         return false;
@@ -1289,16 +1323,39 @@ bool BuiltinSshWorker::connectNode(int index, int localPort, QString *error)
     libssh2_session_set_blocking(session, 1);
     libssh2_session_set_timeout(session, plan_.connectTimeout * 1000);
     libssh2_session_banner_set(session, "SSH-2.0-zerminal_0.1.0");
+    emitConnectionProgress(index, SshConnectionStage::Handshake, SshConnectionState::Running);
     if (libssh2_session_handshake(session, fd) != 0) {
+        const QString message = sessionError(session, QStringLiteral("SSH 握手失败"));
+        emitConnectionProgress(index, SshConnectionStage::Handshake,
+                               SshConnectionState::Failed, message);
         if (error)
-            *error = sessionError(session, QStringLiteral("%1：SSH 握手失败").arg(hopTitle(index)));
+            *error = QStringLiteral("%1：%2").arg(hopTitle(index), message);
         return false;
     }
-    if (!verifyHostKey(index, session, error))
+    emitConnectionProgress(index, SshConnectionStage::Handshake, SshConnectionState::Succeeded);
+    emitConnectionProgress(index, SshConnectionStage::HostKey, SshConnectionState::Running);
+    if (!verifyHostKey(index, session, error)) {
+        emitConnectionProgress(index, SshConnectionStage::HostKey, SshConnectionState::Failed,
+                               error ? *error : QString());
         return false;
-    if (!authenticateNode(index, session, error))
+    }
+    emitConnectionProgress(index, SshConnectionStage::HostKey, SshConnectionState::Succeeded);
+    emitConnectionProgress(index, SshConnectionStage::Authentication, SshConnectionState::Running);
+    if (!authenticateNode(index, session, error)) {
+        const QString authError = error ? *error : QString();
+        const SshConnectionStage stage =
+            (authError.contains(QStringLiteral("私钥文件"))
+             || authError.contains(QStringLiteral("公钥文件"))
+             || authError.contains(QStringLiteral("未配置私钥")))
+            ? SshConnectionStage::LocalConfig : SshConnectionStage::Authentication;
+        emitConnectionProgress(index, stage, SshConnectionState::Failed, authError);
         return false;
+    }
+    emitConnectionProgress(index, SshConnectionStage::Authentication,
+                           SshConnectionState::Succeeded);
     if (session_->cancelled.load()) {
+        emitConnectionProgress(index, SshConnectionStage::Authentication,
+                               SshConnectionState::Failed, QStringLiteral("连接已取消"));
         if (error)
             *error = QStringLiteral("连接已取消");
         return false;
@@ -1323,20 +1380,31 @@ bool BuiltinSshWorker::connectAll(QString *error)
             const BuiltinSshHop &nextHop = hopAt(index + 1);
             LIBSSH2_SESSION *session = nodes_.back().session;
             const QByteArray nextHost = nextHop.host.toUtf8();
+            emitConnectionProgress(index, SshConnectionStage::Tunnel,
+                                   SshConnectionState::Running);
             LIBSSH2_CHANNEL *channel = libssh2_channel_direct_tcpip_ex(
                 session, nextHost.constData(), nextHop.port, "127.0.0.1", 0);
             if (!channel) {
+                const QString message = sessionError(
+                    session, QStringLiteral("%1：无法为 %2 建立跳板转发通道")
+                                 .arg(hopTitle(index), hopTitle(index + 1)));
+                emitConnectionProgress(index, SshConnectionStage::Tunnel,
+                                       SshConnectionState::Failed, message);
                 if (error) {
-                    *error = sessionError(session, QStringLiteral("%1：无法为 %2 建立跳板转发通道")
-                                                       .arg(hopTitle(index), hopTitle(index + 1)));
+                    *error = message;
                 }
                 return false;
             }
             auto relay = std::make_unique<Relay>(session, channel, nodes_.back().fd);
             if (!relay->start(error)) {
+                const QString message = error ? *error : QStringLiteral("无法启动跳板转发");
+                emitConnectionProgress(index, SshConnectionStage::Tunnel,
+                                       SshConnectionState::Failed, message);
                 libssh2_channel_free(channel);
                 return false;
             }
+            emitConnectionProgress(index, SshConnectionStage::Tunnel,
+                                   SshConnectionState::Succeeded);
             localPort = relay->port();
             relays_.push_back(std::move(relay));
         } else {
@@ -1369,10 +1437,18 @@ void BuiltinSshWorker::startConnection(BuiltinSshPlan plan, int cols, int rows)
         finish(255, false, QStringLiteral("连接已取消"));
         return;
     }
+    emitConnectionProgress(nodeCount() - 1, SshConnectionStage::Shell,
+                           SshConnectionState::Running);
     if (!setupShell(cols_, rows_, &error)) {
+        emitConnectionProgress(nodeCount() - 1, SshConnectionStage::Shell,
+                               SshConnectionState::Failed, error);
         finish(255, false, error);
         return;
     }
+    emitConnectionProgress(nodeCount() - 1, SshConnectionStage::Shell,
+                           SshConnectionState::Succeeded);
+    emitConnectionProgress(nodeCount() - 1, SshConnectionStage::Ready,
+                           SshConnectionState::Succeeded);
     ioTimer_ = new QTimer(this);
     ioTimer_->setInterval(kIoIntervalMs);
     connect(ioTimer_, &QTimer::timeout, this, &BuiltinSshWorker::pump);
@@ -1397,18 +1473,28 @@ void BuiltinSshWorker::startSftp(BuiltinSshPlan plan)
         finish(255, false, QStringLiteral("连接已取消"));
         return;
     }
+    emitConnectionProgress(nodeCount() - 1, SshConnectionStage::Shell,
+                           SshConnectionState::Running, QStringLiteral("启动 SFTP"));
     libssh2_session_set_blocking(finalSession_, 1);
     sftp_ = libssh2_sftp_init(finalSession_);
     if (!sftp_) {
-        finish(255, false, sftpError(finalSession_, sftp_, QStringLiteral("无法启动 SFTP 子系统")));
+        const QString message = sftpError(finalSession_, sftp_,
+                                          QStringLiteral("无法启动 SFTP 子系统"));
+        emitConnectionProgress(nodeCount() - 1, SshConnectionStage::Shell,
+                               SshConnectionState::Failed, message);
+        finish(255, false, message);
         return;
     }
+    emitConnectionProgress(nodeCount() - 1, SshConnectionStage::Shell,
+                           SshConnectionState::Succeeded);
     QByteArray home;
     char buffer[4096];
     const int length = libssh2_sftp_realpath(sftp_, ".", buffer, sizeof(buffer) - 1);
     if (length > 0)
         home = QByteArray(buffer, length);
     const QString homePath = home.isEmpty() ? QStringLiteral("/") : QString::fromUtf8(home);
+    emitConnectionProgress(nodeCount() - 1, SshConnectionStage::Ready,
+                           SshConnectionState::Succeeded);
     emit sftpReady(homePath);
 }
 

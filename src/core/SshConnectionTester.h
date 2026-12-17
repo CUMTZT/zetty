@@ -1,14 +1,15 @@
 #pragma once
 
 #include "core/Models.h"
+#include "core/SshDiagnostics.h"
 #include "core/SshPrompt.h"
 
 #include <QFile>
 #include <QObject>
+#include <QProcess>
 
 #include <memory>
 
-class QProcess;
 class QTimer;
 
 namespace zerminal {
@@ -26,6 +27,7 @@ public:
     ~SshConnectionTester() override;
 
     bool isRunning() const { return running_; }
+    const SshConnectionDiagnosticList &diagnostics() const { return diagnostics_; }
 
     void testProfile(const SshProfile &profile, const AppConfigData &config,
                      SshPromptHandler promptHandler = {});
@@ -41,7 +43,17 @@ signals:
 private:
     void testBuiltin(const BuiltinSshPlan &plan, const QString &successMessage,
                      SshPromptHandler promptHandler, int timeoutMs);
-    void testOpenSsh(const SshProfile &profile, const AppConfigData &config);
+    void testOpenSsh(const SshProfile &profile, const AppConfigData &config, bool jumpOnly = false);
+    void initializeDiagnostics(const SshProfile &profile, const AppConfigData &config,
+                               bool jumpOnly);
+    void cleanupProbe();
+    void startOpenSshProbe();
+    void finishOpenSshProbe(int exitCode, QProcess::ExitStatus status);
+    void failOpenSshProbe(SshConnectionStage stage, bool needsInteraction,
+                          const QString &detail);
+    void markLaterDiagnosticsSkipped(int failedIndex);
+    void updateDiagnostic(const SshConnectionDiagnostic &progress);
+    QString diagnosticsReport() const;
     void finish(bool success, bool needsInteraction, const QString &message);
     void cleanup();
 
@@ -51,6 +63,13 @@ private:
     QTimer *timer_ = nullptr;
     std::shared_ptr<QFile> configFile_;
     QString targetLabel_;
+    SshConnectionDiagnosticList diagnostics_;
+    SshProfile openSshProfile_;
+    QVector<JumpHost> openSshJumps_;
+    SshSettings openSshSettings_;
+    QString openSshProgram_;
+    int openSshProbeIndex_ = 0;
+    bool openSshTargetIsJump_ = false;
 };
 
 } // namespace zerminal

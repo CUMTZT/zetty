@@ -70,6 +70,7 @@ set(ZERMINAL_CORE_SOURCES
     src/core/CredentialVault.h
     src/core/CredentialVault.cpp
     src/core/SshPrompt.h
+    src/core/SshDiagnostics.h
     src/core/LocalStage.h
     src/core/SftpTypes.h
     src/core/SftpClient.h

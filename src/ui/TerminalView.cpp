@@ -17,6 +17,7 @@
 #include <QDragEnterEvent>
 #include <QDragMoveEvent>
 #include <QDropEvent>
+#include <QFileInfo>
 #include <QFocusEvent>
 #include <QFontMetricsF>
 #include <QInputMethodEvent>
@@ -142,6 +143,11 @@ TerminalView::TerminalView(QWidget *parent)
     blinkTimer_->setInterval(530);
     connect(blinkTimer_, &QTimer::timeout, this, &TerminalView::onBlinkTimeout);
 
+    sshReadyTimer_ = new QTimer(this);
+    sshReadyTimer_->setInterval(80);
+    connect(sshReadyTimer_, &QTimer::timeout,
+            this, &TerminalView::checkOpenSshConnectionReady);
+
     connect(emulator_, &TerminalEmulator::contentChanged, this,
             &TerminalView::onEmulatorContentChanged);
     connect(emulator_, &TerminalEmulator::titleChanged, this,
@@ -221,6 +227,9 @@ void TerminalView::applyTerminalSettings(const TerminalSettings &settings)
 
 void TerminalView::releaseChannel()
 {
+    if (sshReadyTimer_)
+        sshReadyTimer_->stop();
+    connectionStatusText_.clear();
     if (pty_) {
         PtyProcess *process = pty_;
         pty_ = nullptr;
@@ -295,16 +304,51 @@ bool TerminalView::startSession(const LaunchSpec &spec)
                 &TerminalView::onBackendConnected);
         connect(builtin_, &BuiltinSshBackend::dataReceived, this, &TerminalView::onBackendData);
         connect(builtin_, &BuiltinSshBackend::finished, this, &TerminalView::onBackendFinished);
+        connect(builtin_, &BuiltinSshBackend::connectionProgress, this,
+                [this](const SshConnectionDiagnostic &progress) {
+                    QString text;
+                    const QString title = sshConnectionDiagnosticTitle(progress);
+                    if (progress.state == SshConnectionState::Running) {
+                        text = QStringLiteral("正在连接 · %1 · %2…")
+                                   .arg(title, sshConnectionStageText(progress.stage));
+                    } else if (progress.state == SshConnectionState::Succeeded) {
+                        text = QStringLiteral("正在连接 · %1 · %2完成")
+                                   .arg(title, sshConnectionStageText(progress.stage));
+                    } else if (progress.state == SshConnectionState::Failed) {
+                        text = QStringLiteral("%1 · %2失败")
+                                   .arg(title, sshConnectionStageText(progress.stage));
+                    }
+                    if (!text.isEmpty()) {
+                        connectionStatusText_ = text;
+                        emit connectionStatusChanged();
+                    }
+                });
         started = builtin_->start(spec.builtinSsh, cols_, rows_, &error);
-        if (started)
+        if (started) {
             state_ = State::Starting;
+            connectionStatusText_ = spec.jumpHostNames.isEmpty()
+                ? QStringLiteral("正在连接 SSH…")
+                : QStringLiteral("正在连接 SSH（%1 级跳板）…").arg(spec.jumpHostNames.size());
+        }
     } else {
         pty_ = new PtyProcess(this);
         connect(pty_, &PtyProcess::dataReceived, this, &TerminalView::onBackendData);
         connect(pty_, &PtyProcess::finished, this, &TerminalView::onBackendFinished);
         started = pty_->start(spec, cols_, rows_, &error);
-        if (started)
-            state_ = State::Running;
+        const bool remoteOpenSsh = !spec.isLocal && spec.hasSshSnapshot
+            && !spec.sshControlPath.isEmpty();
+        if (started) {
+            if (remoteOpenSsh) {
+                state_ = State::Starting;
+                connectionStatusText_ = spec.jumpHostNames.isEmpty()
+                    ? QStringLiteral("正在连接 SSH…")
+                    : QStringLiteral("正在连接 SSH（%1 级跳板）…")
+                          .arg(spec.jumpHostNames.size());
+                sshReadyTimer_->start();
+            } else {
+                state_ = State::Running;
+            }
+        }
     }
 
     if (!started)
@@ -363,12 +407,6 @@ void TerminalView::onBackendData(const QByteArray &data)
 {
     if (data.isEmpty())
         return;
-    if (state_ == State::Starting) {
-        state_ = State::Running;
-        updateBlinkState();
-        updateScrollBar();
-        emit stateChanged();
-    }
     emulator_->feed(data);
 }
 
@@ -376,6 +414,9 @@ void TerminalView::onBackendConnected()
 {
     if (state_ != State::Starting)
         return;
+    if (sshReadyTimer_)
+        sshReadyTimer_->stop();
+    connectionStatusText_.clear();
     state_ = State::Running;
     updateBlinkState();
     updateScrollBar();
@@ -387,6 +428,9 @@ void TerminalView::onBackendFinished(int exitCode, bool normalExit, const QStrin
 {
     if (state_ == State::Idle)
         return;
+    if (sshReadyTimer_)
+        sshReadyTimer_->stop();
+    connectionStatusText_.clear();
     state_ = State::Exited;
     lastExitMessage_ = message;
     if (!normalExit || exitCode != 0)
@@ -395,6 +439,27 @@ void TerminalView::onBackendFinished(int exitCode, bool normalExit, const QStrin
     updateBlinkState();
     updateScrollBar();
     update();
+    emit connectionStatusChanged();
+    emit stateChanged();
+}
+
+void TerminalView::checkOpenSshConnectionReady()
+{
+    if (state_ != State::Starting || currentSpec_.isLocal
+        || currentSpec_.sshControlPath.isEmpty() || !pty_) {
+        if (sshReadyTimer_)
+            sshReadyTimer_->stop();
+        return;
+    }
+    if (!QFileInfo::exists(currentSpec_.sshControlPath))
+        return;
+    sshReadyTimer_->stop();
+    connectionStatusText_.clear();
+    state_ = State::Running;
+    updateBlinkState();
+    updateScrollBar();
+    update();
+    emit connectionStatusChanged();
     emit stateChanged();
 }
 

@@ -421,6 +421,13 @@ public:
         update();
     }
 
+    void setActionable(bool actionable)
+    {
+        reconnect_->setVisible(actionable);
+        close_->setVisible(actionable);
+        update();
+    }
+
 protected:
     void paintEvent(QPaintEvent *) override
     {
@@ -434,7 +441,7 @@ protected:
         painter.setPen(QPen(t.borderStrong, 1.0));
         painter.drawPath(path);
 
-        const qreal right = reconnect_ && reconnect_->x() > 20
+        const qreal right = reconnect_ && reconnect_->isVisible() && reconnect_->x() > 20
             ? reconnect_->x() - 10.0
             : width() - 10.0;
         const qreal width = qMax<qreal>(0.0, right - 14.0);
@@ -504,6 +511,8 @@ Pane::Pane(const SessionRequest &request, QWidget *parent)
     connect(statusBar_, &PaneStatusBar::closeRequested, this,
             [this]() { emit closeRequested(this); });
     connect(view_, &TerminalView::stateChanged, this, &Pane::onViewStateChanged);
+    connect(view_, &TerminalView::connectionStatusChanged, this,
+            [this]() { updateConnectionBanner(); });
     connect(view_, &TerminalView::titleChanged, this, &Pane::onViewTitleChanged);
     connect(view_, &TerminalView::splitRequested, this,
             [this](Qt::Orientation orientation) {
@@ -673,8 +682,18 @@ void Pane::updateStatusBar()
 void Pane::updateConnectionBanner()
 {
     const TerminalView::State state = view_->state();
-    if (state == TerminalView::State::Exited) {
+    if (state == TerminalView::State::Starting) {
+        QString message = view_->connectionStatusText();
+        if (message.isEmpty())
+            message = QStringLiteral("正在连接…");
+        banner_->setActionable(false);
+        banner_->setMessage(message);
+        banner_->show();
+        layoutBanner();
+        banner_->raise();
+    } else if (state == TerminalView::State::Exited) {
         const QString message = view_->lastExitMessage();
+        banner_->setActionable(true);
         banner_->setMessage(message.isEmpty() ? QStringLiteral("会话已结束")
                                               : QStringLiteral("会话已结束 · ") + message);
         banner_->show();
@@ -682,6 +701,7 @@ void Pane::updateConnectionBanner()
         banner_->raise();
     } else if (state == TerminalView::State::Disconnected) {
         const QString message = view_->lastExitMessage();
+        banner_->setActionable(true);
         banner_->setMessage(message.isEmpty() ? QStringLiteral("会话未自动重连")
                                               : message);
         banner_->show();

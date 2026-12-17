@@ -67,6 +67,7 @@ public:
         return emulator_ ? emulator_->currentDirectory() : QString();
     }
     QString lastExitMessage() const { return lastExitMessage_; }
+    QString connectionStatusText() const { return connectionStatusText_; }
 
 public slots:
     void copySelection();
@@ -78,6 +79,7 @@ public slots:
 signals:
     void titleChanged(const QString &title);
     void stateChanged();
+    void connectionStatusChanged();
     void gridResized(int columns, int rows);
     void focusGainedTerminal();
     void splitRequested(Qt::Orientation orientation);
@@ -118,6 +120,7 @@ private:
     void releaseChannel();
     void markFailure(const QString &message);
     void appendNotice(const QString &message, bool error);
+    void checkOpenSshConnectionReady();
 
     void updateFontMetrics();
     void recalcGrid();
@@ -166,6 +169,7 @@ private:
     LaunchSpec currentSpec_;
     QString terminalTitle_;
     QString lastExitMessage_;
+    QString connectionStatusText_;
     bool layoutFrozen_ = false;
     AppearanceSettings appearance_;
     TerminalSettings terminalSettings_;
@@ -186,6 +190,7 @@ private:
 
     QScrollBar *scrollBar_ = nullptr;
     QTimer *blinkTimer_ = nullptr;
+    QTimer *sshReadyTimer_ = nullptr;
     bool blinkOn_ = true;
     bool updatingScrollBar_ = false;
     int scrollOffset_ = 0;
