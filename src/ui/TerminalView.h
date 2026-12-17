@@ -31,6 +31,7 @@ public:
     enum class State {
         Idle,
         Starting,
+        Unknown,
         Running,
         Exited,
         Disconnected,
@@ -56,7 +57,11 @@ public:
     void setLayoutFrozen(bool frozen);
 
     State state() const { return state_; }
-    bool isSessionActive() const { return state_ == State::Starting || state_ == State::Running; }
+    bool isSessionActive() const
+    {
+        return state_ == State::Starting || state_ == State::Unknown
+            || state_ == State::Running;
+    }
     /// True while closing this view would terminate a foreground process or
     /// disconnect an active SSH session.
     bool hasRunningProcess() const;
@@ -170,6 +175,7 @@ private:
     QString terminalTitle_;
     QString lastExitMessage_;
     QString connectionStatusText_;
+    QString monitoredControlPath_;
     bool layoutFrozen_ = false;
     AppearanceSettings appearance_;
     TerminalSettings terminalSettings_;

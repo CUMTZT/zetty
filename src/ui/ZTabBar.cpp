@@ -171,6 +171,8 @@ void ZTabBar::paintEvent(QPaintEvent *)
         QColor iconColor = active ? t.accent : t.textMuted;
         if (entry.info.status == TabInfo::Starting)
             iconColor = t.warning;
+        else if (entry.info.status == TabInfo::Unknown)
+            iconColor = t.textMuted;
         else if (entry.info.status == TabInfo::Exited)
             iconColor = t.danger;
         const auto icon = entry.info.kind == TabInfo::Local ? IconType::Terminal : IconType::Server;

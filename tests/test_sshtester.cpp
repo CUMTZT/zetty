@@ -21,6 +21,7 @@ private slots:
     void openSshJumpChainUsesBatchMode();
     void openSshMissingIdentityClassified();
     void openSshHostKeyClassified();
+    void openSshHardFailuresAreNotInteractive();
     void openSshMultiHopDiagnostics();
     void builtinConnectionFailureFinishes();
     void unreferencedJumpHostUsesOpenSsh();
@@ -112,6 +113,19 @@ case "$ZERMINAL_TEST_SSH_MODE" in
         ;;
     hostkey)
         echo 'Host key verification failed.' >&2
+        exit 255
+        ;;
+    hostkeychanged)
+        echo 'WARNING: REMOTE HOST IDENTIFICATION HAS CHANGED!' >&2
+        echo 'Host key verification failed.' >&2
+        exit 255
+        ;;
+    publickeyonly)
+        echo 'user@host.example: Permission denied (publickey).' >&2
+        exit 255
+        ;;
+    algo)
+        echo 'Unable to negotiate with host.example: no matching key exchange method found.' >&2
         exit 255
         ;;
     missingkey)
@@ -282,6 +296,7 @@ void TestSshTester::openSshJumpChainUsesBatchMode()
     QVERIFY(text.contains(QStringLiteral("BatchMode yes")));
     QCOMPARE(tester.diagnostics().size(), 2);
     QCOMPARE(tester.diagnostics().at(0).state, SshConnectionState::Succeeded);
+    QCOMPARE(tester.diagnostics().at(0).stage, SshConnectionStage::Tunnel);
     QCOMPARE(tester.diagnostics().at(1).state, SshConnectionState::Succeeded);
     QVERIFY(!tester.diagnostics().at(0).isTarget);
     QVERIFY(tester.diagnostics().at(1).isTarget);
@@ -327,6 +342,40 @@ void TestSshTester::openSshHostKeyClassified()
     QVERIFY(result.at(2).toString().contains(QStringLiteral("主机密钥校验")));
 }
 
+void TestSshTester::openSshHardFailuresAreNotInteractive()
+{
+    QTemporaryDir dir;
+    QVERIFY(dir.isValid());
+    EnvironmentGuard env;
+    prepareFakeSsh(&env, dir);
+
+    const struct {
+        const char *mode;
+        SshConnectionStage stage;
+        const char *stageText;
+    } cases[] = {
+        {"hostkeychanged", SshConnectionStage::HostKey, "主机密钥校验"},
+        {"publickeyonly", SshConnectionStage::Authentication, "身份认证"},
+        {"algo", SshConnectionStage::Handshake, "SSH 握手"},
+    };
+    for (const auto &testCase : cases) {
+        env.set("ZERMINAL_TEST_SSH_MODE", testCase.mode);
+        AppConfigData config;
+        SshConnectionTester tester;
+        QSignalSpy spy(&tester, &SshConnectionTester::finished);
+        const QList<QVariant> result = runTester(tester, spy, testProfile(), config);
+        QVERIFY(!result.isEmpty());
+        QVERIFY2(!result.at(0).toBool(), qPrintable(result.at(2).toString()));
+        QVERIFY2(!result.at(1).toBool(), qPrintable(result.at(2).toString()));
+        QCOMPARE(tester.diagnostics().size(), 1);
+        QCOMPARE(tester.diagnostics().at(0).stage, testCase.stage);
+        QVERIFY2(!result.at(2).toString().contains(QStringLiteral("非交互模式")),
+                 qPrintable(result.at(2).toString()));
+        QVERIFY2(result.at(2).toString().contains(QString::fromUtf8(testCase.stageText)),
+                 qPrintable(result.at(2).toString()));
+    }
+}
+
 void TestSshTester::openSshMultiHopDiagnostics()
 {
     QTemporaryDir dir;
@@ -358,15 +407,17 @@ void TestSshTester::openSshMultiHopDiagnostics()
     const QList<QVariant> result = runTester(tester, spy, profile, config);
     QVERIFY(!result.isEmpty());
     QVERIFY(!result.at(0).toBool());
-    QVERIFY(result.at(1).toBool());
+    QVERIFY(!result.at(1).toBool());
     QCOMPARE(tester.diagnostics().size(), 3);
     QCOMPARE(tester.diagnostics().at(0).state, SshConnectionState::Succeeded);
     QCOMPARE(tester.diagnostics().at(1).state, SshConnectionState::Failed);
     QCOMPARE(tester.diagnostics().at(1).stage, SshConnectionStage::Authentication);
     QCOMPARE(tester.diagnostics().at(2).state, SshConnectionState::Skipped);
-    QVERIFY(result.at(2).toString().contains(QStringLiteral("跳板机 2")));
+    QVERIFY(result.at(2).toString().contains(QStringLiteral("到跳板机 2")));
     QVERIFY(result.at(2).toString().contains(QStringLiteral("身份认证")));
     QVERIFY(result.at(2).toString().contains(QStringLiteral("Permission denied")));
+    QVERIFY(tester.diagnostics().at(1).detail.startsWith(
+        QStringLiteral("到该跳的链路失败")));
 
     QFile countFile(dir.filePath("count.log"));
     QVERIFY(countFile.open(QIODevice::ReadOnly));
@@ -420,11 +471,15 @@ void TestSshTester::unreferencedJumpHostUsesOpenSsh()
     QVERIFY2(result.at(0).toBool(), qPrintable(result.at(2).toString()));
     QVERIFY(result.at(2).toString().contains(QStringLiteral("OpenSSH")));
     QVERIFY(result.at(2).toString().contains(QStringLiteral("堡垒机")));
+    QVERIFY(result.at(2).toString().contains(QStringLiteral("未执行远端命令")));
+    QCOMPARE(tester.diagnostics().size(), 1);
+    QCOMPARE(tester.diagnostics().at(0).stage, SshConnectionStage::Ready);
 
     QFile log(dir.filePath(QStringLiteral("args.log")));
     QVERIFY(log.open(QIODevice::ReadOnly));
     const QByteArray args = log.readAll();
     QVERIFY(args.contains("-p\n2200"));
+    QVERIFY(args.contains("-N"));
     QVERIFY(args.contains("ops@jump.example"));
 }
 

@@ -49,6 +49,7 @@ private:
     void cleanupProbe();
     void startOpenSshProbe();
     void finishOpenSshProbe(int exitCode, QProcess::ExitStatus status);
+    void completeOpenSshProbeSuccess();
     void failOpenSshProbe(SshConnectionStage stage, bool needsInteraction,
                           const QString &detail);
     void markLaterDiagnosticsSkipped(int failedIndex);
@@ -70,6 +71,10 @@ private:
     QString openSshProgram_;
     int openSshProbeIndex_ = 0;
     bool openSshTargetIsJump_ = false;
+    bool openSshProbeForward_ = false;
+    bool openSshProbeAuthOnly_ = false;
+    QString openSshAuthControlPath_;
+    QTimer *authPollTimer_ = nullptr;
 };
 
 } // namespace zerminal

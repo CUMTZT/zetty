@@ -333,6 +333,8 @@ protected:
             dotColor = t.success;
         else if (status_ == TabInfo::Starting)
             dotColor = t.warning;
+        else if (status_ == TabInfo::Unknown)
+            dotColor = t.textMuted;
         else if (status_ == TabInfo::Exited)
             dotColor = t.danger;
         painter.setPen(Qt::NoPen);
@@ -421,13 +423,6 @@ public:
         update();
     }
 
-    void setActionable(bool actionable)
-    {
-        reconnect_->setVisible(actionable);
-        close_->setVisible(actionable);
-        update();
-    }
-
 protected:
     void paintEvent(QPaintEvent *) override
     {
@@ -441,7 +436,7 @@ protected:
         painter.setPen(QPen(t.borderStrong, 1.0));
         painter.drawPath(path);
 
-        const qreal right = reconnect_ && reconnect_->isVisible() && reconnect_->x() > 20
+        const qreal right = reconnect_ && reconnect_->x() > 20
             ? reconnect_->x() - 10.0
             : width() - 10.0;
         const qreal width = qMax<qreal>(0.0, right - 14.0);
@@ -512,7 +507,7 @@ Pane::Pane(const SessionRequest &request, QWidget *parent)
             [this]() { emit closeRequested(this); });
     connect(view_, &TerminalView::stateChanged, this, &Pane::onViewStateChanged);
     connect(view_, &TerminalView::connectionStatusChanged, this,
-            [this]() { updateConnectionBanner(); });
+            [this]() { updateStatusBar(); });
     connect(view_, &TerminalView::titleChanged, this, &Pane::onViewTitleChanged);
     connect(view_, &TerminalView::splitRequested, this,
             [this](Qt::Orientation orientation) {
@@ -669,31 +664,31 @@ void Pane::updateStatusBar()
     statusBar_->setStatus(tabStatus());
     statusBar_->setActive(active_);
     statusBar_->setBadge(connectionBadge());
-    statusBar_->setConnectionLabel(connectionLabel_);
+    const TerminalView::State terminalState = view_->state();
+    const QString connectionProgress =
+        (terminalState == TerminalView::State::Starting
+         || terminalState == TerminalView::State::Unknown)
+        ? view_->connectionStatusText()
+        : QString();
+    statusBar_->setConnectionLabel(connectionProgress.isEmpty()
+                                       ? connectionLabel_
+                                       : connectionProgress);
     QString tip = displayName_;
     if (!detail_.isEmpty())
         tip += QLatin1Char('\n') + detail_;
     const QString terminalTitle = view_->terminalTitle().trimmed();
     if (!terminalTitle.isEmpty() && terminalTitle != displayName_)
         tip += QStringLiteral("\n终端标题：") + terminalTitle;
+    if (!connectionProgress.isEmpty())
+        tip += QStringLiteral("\n连接状态：") + connectionProgress;
     statusBar_->setToolTip(tip);
 }
 
 void Pane::updateConnectionBanner()
 {
     const TerminalView::State state = view_->state();
-    if (state == TerminalView::State::Starting) {
-        QString message = view_->connectionStatusText();
-        if (message.isEmpty())
-            message = QStringLiteral("正在连接…");
-        banner_->setActionable(false);
-        banner_->setMessage(message);
-        banner_->show();
-        layoutBanner();
-        banner_->raise();
-    } else if (state == TerminalView::State::Exited) {
+    if (state == TerminalView::State::Exited) {
         const QString message = view_->lastExitMessage();
-        banner_->setActionable(true);
         banner_->setMessage(message.isEmpty() ? QStringLiteral("会话已结束")
                                               : QStringLiteral("会话已结束 · ") + message);
         banner_->show();
@@ -701,7 +696,6 @@ void Pane::updateConnectionBanner()
         banner_->raise();
     } else if (state == TerminalView::State::Disconnected) {
         const QString message = view_->lastExitMessage();
-        banner_->setActionable(true);
         banner_->setMessage(message.isEmpty() ? QStringLiteral("会话未自动重连")
                                               : message);
         banner_->show();
@@ -817,6 +811,8 @@ TabInfo::Status Pane::tabStatus() const
     switch (view_->state()) {
     case TerminalView::State::Starting:
         return TabInfo::Starting;
+    case TerminalView::State::Unknown:
+        return TabInfo::Unknown;
     case TerminalView::State::Running:
         return TabInfo::Running;
     default:

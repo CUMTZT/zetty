@@ -3,6 +3,7 @@
 
 #include "core/BuiltinSshBackend.h"
 #include "core/PtyProcess.h"
+#include "core/SshCommandBuilder.h"
 #include "core/TerminalEmulator.h"
 #include "ui/IconPainter.h"
 #include "ui/LocalFileDrop.h"
@@ -230,6 +231,7 @@ void TerminalView::releaseChannel()
     if (sshReadyTimer_)
         sshReadyTimer_->stop();
     connectionStatusText_.clear();
+    monitoredControlPath_.clear();
     if (pty_) {
         PtyProcess *process = pty_;
         pty_ = nullptr;
@@ -335,16 +337,27 @@ bool TerminalView::startSession(const LaunchSpec &spec)
         connect(pty_, &PtyProcess::dataReceived, this, &TerminalView::onBackendData);
         connect(pty_, &PtyProcess::finished, this, &TerminalView::onBackendFinished);
         started = pty_->start(spec, cols_, rows_, &error);
-        const bool remoteOpenSsh = !spec.isLocal && spec.hasSshSnapshot
-            && !spec.sshControlPath.isEmpty();
+        const bool remoteOpenSsh = !spec.isLocal && spec.hasSshSnapshot;
         if (started) {
             if (remoteOpenSsh) {
-                state_ = State::Starting;
-                connectionStatusText_ = spec.jumpHostNames.isEmpty()
-                    ? QStringLiteral("正在连接 SSH…")
-                    : QStringLiteral("正在连接 SSH（%1 级跳板）…")
-                          .arg(spec.jumpHostNames.size());
-                sshReadyTimer_->start();
+                const SshControlSharingInfo sharing =
+                    SshCommandBuilder::effectiveControlSharing(spec.args);
+                if (sharing.state == SshControlSharing::Expected) {
+                    state_ = State::Starting;
+                    monitoredControlPath_ = sharing.controlPath;
+                    connectionStatusText_ = spec.jumpHostNames.isEmpty()
+                        ? QStringLiteral("正在连接 SSH…")
+                        : QStringLiteral("正在连接 SSH（%1 级跳板）…")
+                              .arg(spec.jumpHostNames.size());
+                    sshReadyTimer_->start();
+                } else {
+                    state_ = State::Unknown;
+                    monitoredControlPath_.clear();
+                    connectionStatusText_ =
+                        sharing.state == SshControlSharing::Disabled
+                        ? QStringLiteral("连接状态未知（未启用连接共享）")
+                        : QStringLiteral("连接状态未知（无法确认连接共享）");
+                }
             } else {
                 state_ = State::Running;
             }
@@ -417,6 +430,7 @@ void TerminalView::onBackendConnected()
     if (sshReadyTimer_)
         sshReadyTimer_->stop();
     connectionStatusText_.clear();
+    monitoredControlPath_.clear();
     state_ = State::Running;
     updateBlinkState();
     updateScrollBar();
@@ -431,6 +445,7 @@ void TerminalView::onBackendFinished(int exitCode, bool normalExit, const QStrin
     if (sshReadyTimer_)
         sshReadyTimer_->stop();
     connectionStatusText_.clear();
+    monitoredControlPath_.clear();
     state_ = State::Exited;
     lastExitMessage_ = message;
     if (!normalExit || exitCode != 0)
@@ -446,12 +461,12 @@ void TerminalView::onBackendFinished(int exitCode, bool normalExit, const QStrin
 void TerminalView::checkOpenSshConnectionReady()
 {
     if (state_ != State::Starting || currentSpec_.isLocal
-        || currentSpec_.sshControlPath.isEmpty() || !pty_) {
+        || monitoredControlPath_.isEmpty() || !pty_) {
         if (sshReadyTimer_)
             sshReadyTimer_->stop();
         return;
     }
-    if (!QFileInfo::exists(currentSpec_.sshControlPath))
+    if (!QFileInfo::exists(monitoredControlPath_))
         return;
     sshReadyTimer_->stop();
     connectionStatusText_.clear();
@@ -567,7 +582,8 @@ void TerminalView::updateBlinkState()
     bool blink = appearance_.cursorBlink;
     if (emulator_->cursorBlinkSetByApp())
         blink = emulator_->applicationCursorBlink();
-    const bool shouldBlink = (state_ == State::Running) && blink && hasFocus()
+    const bool shouldBlink = (state_ == State::Running || state_ == State::Unknown)
+        && blink && hasFocus()
         && emulator_->cursorVisible();
     blinkOn_ = true;
     if (shouldBlink) {
@@ -1729,7 +1745,8 @@ void TerminalView::paintEvent(QPaintEvent *)
     }
 
     // 4. Cursor.
-    const bool showCursor = (state_ == State::Running) && emulator_->cursorVisible()
+    const bool showCursor = (state_ == State::Running || state_ == State::Unknown)
+        && emulator_->cursorVisible()
         && scrollOffset_ == 0 && imePreedit_.isEmpty()
         && emulator_->cursorX() >= 0 && emulator_->cursorX() < cols_
         && emulator_->cursorY() >= 0 && emulator_->cursorY() < rows_;

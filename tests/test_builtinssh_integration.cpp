@@ -2,6 +2,7 @@
 #include "core/BuiltinSshBackend.h"
 #include "core/SftpClient.h"
 #include "core/SshCommandBuilder.h"
+#include "core/SshConnectionTester.h"
 
 #include <QDir>
 #include <QElapsedTimer>
@@ -91,6 +92,30 @@ unsigned fileMode(const QString &path)
     return static_cast<unsigned>(st.st_mode & 07777);
 }
 
+class ScopedEnvironmentValue {
+public:
+    ScopedEnvironmentValue(const QByteArray &name, const QByteArray &value)
+        : name_(name)
+        , hadValue_(qEnvironmentVariableIsSet(name.constData()))
+        , previous_(qgetenv(name.constData()))
+    {
+        qputenv(name.constData(), value);
+    }
+
+    ~ScopedEnvironmentValue()
+    {
+        if (hadValue_)
+            qputenv(name_.constData(), previous_);
+        else
+            qunsetenv(name_.constData());
+    }
+
+private:
+    QByteArray name_;
+    bool hadValue_ = false;
+    QByteArray previous_;
+};
+
 } // namespace
 
 /// Optional integration test for the built-in libssh2 backend and jump relay.
@@ -104,6 +129,7 @@ private slots:
     void directConnection();
     void knownHostsIsReused();
     void twoJumpHosts();
+    void forwardOnlyJumpConnectionTest();
     void sftpOperations();
     void systemSftpOperations();
     void systemSftpReusesOpenSshConnection();
@@ -111,7 +137,8 @@ private slots:
     void systemSftpReportsProgress();
 
 private:
-    QProcess *startSshd(const QString &configName, int port);
+    QProcess *startSshd(const QString &configName, int port,
+                        const QString &extraConfig = QString());
     BuiltinSshPlan makePlan(const QString &knownHosts, const QVector<BuiltinSshHop> &jumps,
                             const BuiltinSshHop &target) const;
 
@@ -124,6 +151,7 @@ private:
     QVector<QProcess *> servers_;
     int jump1Port_ = 0;
     int jump2Port_ = 0;
+    int forwardOnlyPort_ = 0;
     int targetPort_ = 0;
     QString user_;
     bool ready_ = false;
@@ -145,7 +173,8 @@ BuiltinSshPlan TestBuiltinSshIntegration::makePlan(const QString &knownHosts,
     return plan;
 }
 
-QProcess *TestBuiltinSshIntegration::startSshd(const QString &configName, int port)
+QProcess *TestBuiltinSshIntegration::startSshd(const QString &configName, int port,
+                                               const QString &extraConfig)
 {
     const QString configPath = dir_.filePath(configName);
     QFile config(configPath);
@@ -172,6 +201,8 @@ QProcess *TestBuiltinSshIntegration::startSshd(const QString &configName, int po
                      .arg(dir_.filePath(QStringLiteral("authorized_keys")))
                      .arg(dir_.filePath(QStringLiteral("host_rsa")))
                      .toUtf8());
+    if (!extraConfig.isEmpty())
+        config.write(extraConfig.toUtf8());
     config.close();
 
     auto *process = new QProcess(this);
@@ -234,14 +265,19 @@ void TestBuiltinSshIntegration::initTestCase()
 
     jump1Port_ = reservePort();
     jump2Port_ = reservePort();
+    forwardOnlyPort_ = reservePort();
     targetPort_ = reservePort();
-    QVERIFY(jump1Port_ > 0 && jump2Port_ > 0 && targetPort_ > 0);
-    QVERIFY(jump1Port_ != jump2Port_ && jump1Port_ != targetPort_ && jump2Port_ != targetPort_);
+    QVERIFY(jump1Port_ > 0 && jump2Port_ > 0 && forwardOnlyPort_ > 0 && targetPort_ > 0);
+    QVERIFY(jump1Port_ != jump2Port_ && jump1Port_ != forwardOnlyPort_
+            && jump1Port_ != targetPort_ && jump2Port_ != forwardOnlyPort_
+            && jump2Port_ != targetPort_ && forwardOnlyPort_ != targetPort_);
     QProcess *jump1 = startSshd(QStringLiteral("jump1"), jump1Port_);
     QProcess *jump2 = startSshd(QStringLiteral("jump2"), jump2Port_);
+    QProcess *forwardOnly = startSshd(
+        QStringLiteral("forwardOnly"), forwardOnlyPort_, QStringLiteral("MaxSessions 0\n"));
     QProcess *target = startSshd(QStringLiteral("target"), targetPort_);
-    if (!jump1 || !jump2 || !target) {
-        for (QProcess *p : {jump1, jump2, target}) {
+    if (!jump1 || !jump2 || !forwardOnly || !target) {
+        for (QProcess *p : {jump1, jump2, forwardOnly, target}) {
             if (p) {
                 p->kill();
                 p->waitForFinished(1000);
@@ -250,7 +286,7 @@ void TestBuiltinSshIntegration::initTestCase()
         }
         QFAIL("无法启动测试用 sshd 实例");
     }
-    servers_ = {jump1, jump2, target};
+    servers_ = {jump1, jump2, forwardOnly, target};
     ready_ = true;
 }
 
@@ -404,6 +440,85 @@ void TestBuiltinSshIntegration::twoJumpHosts()
     QVERIFY(data.contains(QStringLiteral("[127.0.0.1]:%1").arg(jump1Port_).toUtf8()));
     QVERIFY(data.contains(QStringLiteral("[127.0.0.1]:%1").arg(jump2Port_).toUtf8()));
     QVERIFY(data.contains(QStringLiteral("[127.0.0.1]:%1").arg(targetPort_).toUtf8()));
+}
+
+void TestBuiltinSshIntegration::forwardOnlyJumpConnectionTest()
+{
+    if (!ready_)
+        QSKIP("sshd 未就绪");
+    if (QStandardPaths::findExecutable(QStringLiteral("ssh")).isEmpty())
+        QSKIP("未找到系统 ssh 客户端");
+
+    const QString knownHosts = dir_.filePath(QStringLiteral("known_hosts_forward_only"));
+    {
+        QFile file(knownHosts);
+        QVERIFY(file.open(QIODevice::WriteOnly | QIODevice::Truncate));
+        for (const int port : {forwardOnlyPort_, targetPort_}) {
+            for (const QString &name : {QStringLiteral("host_ed25519.pub"),
+                                        QStringLiteral("host_rsa.pub")}) {
+                QFile pub(dir_.filePath(name));
+                QVERIFY(pub.open(QIODevice::ReadOnly));
+                const QStringList parts = QString::fromLatin1(pub.readAll()).split(
+                    QRegularExpression(QStringLiteral("\\s+")), ZERMINAL_SKIP_EMPTY_PARTS);
+                if (parts.size() < 2)
+                    continue;
+                file.write(QStringLiteral("[127.0.0.1]:%1 %2 %3\n")
+                               .arg(port)
+                               .arg(parts.at(0), parts.at(1))
+                               .toUtf8());
+            }
+        }
+    }
+    ScopedEnvironmentValue knownHostsEnv("ZERMINAL_KNOWN_HOSTS",
+                                         QFile::encodeName(knownHosts));
+
+    JumpHost jump;
+    jump.id = QStringLiteral("forward-only-jump");
+    jump.name = QStringLiteral("仅转发跳板");
+    jump.host = QStringLiteral("127.0.0.1");
+    jump.user = user_;
+    jump.port = forwardOnlyPort_;
+    jump.identityFile = identityFile_;
+    jump.authMethod = QStringLiteral("publickey");
+
+    SshProfile profile;
+    profile.id = QStringLiteral("forward-only-target");
+    profile.name = QStringLiteral("目标");
+    profile.host = QStringLiteral("127.0.0.1");
+    profile.user = user_;
+    profile.port = targetPort_;
+    profile.identityFile = identityFile_;
+    profile.authMethod = QStringLiteral("publickey");
+    profile.backend = QStringLiteral("openssh");
+    profile.jumpHostIds = QStringList{jump.id};
+
+    AppConfigData config;
+    config.jumpHosts = {jump};
+    config.profiles = {profile};
+    config.ssh.connectTimeout = 8;
+
+    SshConnectionTester tester;
+    QSignalSpy spy(&tester, &SshConnectionTester::finished);
+    tester.testProfile(profile, config);
+    QTRY_COMPARE_WITH_TIMEOUT(spy.count(), 1, 30000);
+    QVERIFY2(spy.at(0).at(0).toBool(), qPrintable(spy.at(0).at(2).toString()));
+    QVERIFY(!spy.at(0).at(1).toBool());
+    const SshConnectionDiagnosticList diagnostics = tester.diagnostics();
+    QCOMPARE(diagnostics.size(), 2);
+    QCOMPARE(diagnostics.at(0).state, SshConnectionState::Succeeded);
+    QCOMPARE(diagnostics.at(0).stage, SshConnectionStage::Tunnel);
+    QCOMPARE(diagnostics.at(1).state, SshConnectionState::Succeeded);
+    QCOMPARE(diagnostics.at(1).stage, SshConnectionStage::Ready);
+
+    SshConnectionTester jumpTester;
+    QSignalSpy jumpSpy(&jumpTester, &SshConnectionTester::finished);
+    jumpTester.testJumpHost(jump, config);
+    QTRY_COMPARE_WITH_TIMEOUT(jumpSpy.count(), 1, 30000);
+    QVERIFY2(jumpSpy.at(0).at(0).toBool(), qPrintable(jumpSpy.at(0).at(2).toString()));
+    QCOMPARE(jumpTester.diagnostics().size(), 1);
+    QCOMPARE(jumpTester.diagnostics().at(0).state, SshConnectionState::Succeeded);
+    QCOMPARE(jumpTester.diagnostics().at(0).stage, SshConnectionStage::Ready);
+    QVERIFY(jumpSpy.at(0).at(2).toString().contains(QStringLiteral("未执行远端命令")));
 }
 
 void TestBuiltinSshIntegration::sftpOperations()

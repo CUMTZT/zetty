@@ -4,19 +4,29 @@
 #include "ui/SftpPanel.h"
 #include "ui/TerminalView.h"
 #include "core/SftpClient.h"
+#include "core/SshCommandBuilder.h"
 
 #include <QDir>
 #include <QElapsedTimer>
 #include <QFile>
 #include <QFileInfo>
+#include <QProcess>
 #include <QPushButton>
+#include <QRegularExpression>
+#include <QScopeGuard>
 #include <QSplitter>
+#include <QStandardPaths>
 #include <QTemporaryDir>
 #include <QTimer>
 #include <QtTest>
 
 #include <signal.h>
 #include <unistd.h>
+#include <arpa/inet.h>
+#include <netinet/in.h>
+#include <sys/socket.h>
+
+#include <cstring>
 
 using namespace zerminal;
 
@@ -35,6 +45,7 @@ private slots:
     void closeCleanupWaitUsesSharedDeadline();
     void closeWaitsForMultipleActiveTransfers();
     void opensshStaysStartingUntilControlSocket();
+    void opensshWithoutControlMasterReportsUnknown();
 };
 
 static IconButton *buttonFor(Pane *pane, IconType type)
@@ -52,6 +63,43 @@ static QByteArray fileContents(const QString &path)
     if (!file.open(QIODevice::ReadOnly))
         return QByteArray();
     return file.readAll();
+}
+
+static int reserveLocalPort()
+{
+    const int fd = ::socket(AF_INET, SOCK_STREAM, 0);
+    if (fd < 0)
+        return 0;
+    int one = 1;
+    ::setsockopt(fd, SOL_SOCKET, SO_REUSEADDR, &one, sizeof(one));
+    struct sockaddr_in addr;
+    std::memset(&addr, 0, sizeof(addr));
+    addr.sin_family = AF_INET;
+    addr.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+    addr.sin_port = 0;
+    int port = 0;
+    if (::bind(fd, reinterpret_cast<struct sockaddr *>(&addr), sizeof(addr)) == 0) {
+        socklen_t len = sizeof(addr);
+        if (::getsockname(fd, reinterpret_cast<struct sockaddr *>(&addr), &len) == 0)
+            port = ntohs(addr.sin_port);
+    }
+    ::close(fd);
+    return port;
+}
+
+static bool portAcceptsConnections(int port)
+{
+    const int fd = ::socket(AF_INET, SOCK_STREAM, 0);
+    if (fd < 0)
+        return false;
+    struct sockaddr_in addr;
+    std::memset(&addr, 0, sizeof(addr));
+    addr.sin_family = AF_INET;
+    addr.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+    addr.sin_port = htons(static_cast<quint16>(port));
+    const bool ok = ::connect(fd, reinterpret_cast<struct sockaddr *>(&addr), sizeof(addr)) == 0;
+    ::close(fd);
+    return ok;
 }
 
 void TestSplitPane::alternatingSplitAndClose()
@@ -565,6 +613,8 @@ sleep 30
     spec.hasSshSnapshot = true;
     spec.sshControlPath = socketPath;
     spec.displayName = QStringLiteral("SSH 会话");
+    spec.args << QStringLiteral("-o") << QStringLiteral("ControlMaster=auto")
+              << QStringLiteral("-o") << (QStringLiteral("ControlPath=") + socketPath);
     spec.environment.insert(QStringLiteral("ZERMINAL_TEST_READY"), readyPath);
     spec.environment.insert(QStringLiteral("ZERMINAL_TEST_RELEASE"), releasePath);
     spec.environment.insert(QStringLiteral("ZERMINAL_TEST_SOCKET"), socketPath);
@@ -585,6 +635,226 @@ sleep 30
     QTRY_COMPARE_WITH_TIMEOUT(view.state(), TerminalView::State::Running, 5000);
     QVERIFY(view.connectionStatusText().isEmpty());
     view.stopSession();
+}
+
+void TestSplitPane::opensshWithoutControlMasterReportsUnknown()
+{
+    const QString sshdPath = QString::fromLocal8Bit(qgetenv("ZERMINAL_TEST_SSHD"));
+    if (sshdPath.isEmpty())
+        QSKIP("设置 ZERMINAL_TEST_SSHD 后运行真实 OpenSSH 终端测试");
+    const QString ssh = QStandardPaths::findExecutable(QStringLiteral("ssh"));
+    if (ssh.isEmpty())
+        QSKIP("未找到 ssh 客户端");
+    if (QStandardPaths::findExecutable(QStringLiteral("ssh-keygen")).isEmpty())
+        QSKIP("未找到 ssh-keygen");
+
+    QTemporaryDir dir;
+    QVERIFY(dir.isValid());
+    auto runKeygen = [&](const QStringList &args) {
+        QProcess keygen;
+        keygen.start(QStringLiteral("ssh-keygen"), args);
+        return keygen.waitForFinished(15000) && keygen.exitStatus() == QProcess::NormalExit
+            && keygen.exitCode() == 0;
+    };
+    QVERIFY(runKeygen({QStringLiteral("-q"), QStringLiteral("-t"), QStringLiteral("ed25519"),
+                       QStringLiteral("-N"), QString(), QStringLiteral("-f"),
+                       dir.filePath(QStringLiteral("host_ed25519"))}));
+    QVERIFY(runKeygen({QStringLiteral("-q"), QStringLiteral("-t"), QStringLiteral("rsa"),
+                       QStringLiteral("-b"), QStringLiteral("2048"), QStringLiteral("-m"),
+                       QStringLiteral("PEM"), QStringLiteral("-N"), QString(),
+                       QStringLiteral("-f"), dir.filePath(QStringLiteral("id_rsa"))}));
+    QVERIFY(QFile::copy(dir.filePath(QStringLiteral("id_rsa.pub")),
+                        dir.filePath(QStringLiteral("authorized_keys"))));
+    QVERIFY(QFile::setPermissions(dir.filePath(QStringLiteral("authorized_keys")),
+                                  QFileDevice::ReadOwner | QFileDevice::WriteOwner));
+
+    const int port = reserveLocalPort();
+    QVERIFY(port > 0);
+    const QString sshdConfig = dir.filePath(QStringLiteral("sshd_config"));
+    {
+        QFile config(sshdConfig);
+        QVERIFY(config.open(QIODevice::WriteOnly | QIODevice::Truncate));
+        config.write(QStringLiteral(
+                         "Port %1\n"
+                         "ListenAddress 127.0.0.1\n"
+                         "HostKey %2\n"
+                         "PidFile %3\n"
+                         "AuthorizedKeysFile %4\n"
+                         "StrictModes no\n"
+                         "UsePAM no\n"
+                         "PasswordAuthentication no\n"
+                         "KbdInteractiveAuthentication no\n"
+                         "PubkeyAuthentication yes\n"
+                         "AllowTcpForwarding yes\n"
+                         "Subsystem sftp internal-sftp\n"
+                         "LogLevel ERROR\n")
+                         .arg(port)
+                         .arg(dir.filePath(QStringLiteral("host_ed25519")))
+                         .arg(dir.filePath(QStringLiteral("sshd.pid")))
+                         .arg(dir.filePath(QStringLiteral("authorized_keys")))
+                         .toUtf8());
+    }
+
+    QProcess sshd;
+    sshd.setProcessChannelMode(QProcess::MergedChannels);
+    sshd.start(sshdPath, QStringList{QStringLiteral("-D"), QStringLiteral("-e"),
+                                     QStringLiteral("-f"), sshdConfig});
+    QVERIFY(sshd.waitForStarted(3000));
+    const auto stopSshd = qScopeGuard([&]() {
+        if (sshd.state() != QProcess::NotRunning) {
+            sshd.kill();
+            sshd.waitForFinished(1000);
+        }
+    });
+    QElapsedTimer startup;
+    startup.start();
+    bool accepting = false;
+    while (startup.elapsed() < 5000 && sshd.state() != QProcess::NotRunning) {
+        if (portAcceptsConnections(port)) {
+            accepting = true;
+            break;
+        }
+        QTest::qWait(50);
+    }
+    QVERIFY2(accepting, "测试用 sshd 未开始监听");
+
+    const QString knownHosts = dir.filePath(QStringLiteral("known_hosts"));
+    {
+        QFile pub(dir.filePath(QStringLiteral("host_ed25519.pub")));
+        QVERIFY(pub.open(QIODevice::ReadOnly));
+        const QStringList raw = QString::fromLatin1(pub.readAll()).split(
+            QRegularExpression(QStringLiteral("\\s+")));
+        QStringList parts;
+        for (const QString &part : raw) {
+            if (!part.isEmpty())
+                parts.append(part);
+        }
+        QVERIFY(parts.size() >= 2);
+        QFile known(knownHosts);
+        QVERIFY(known.open(QIODevice::WriteOnly | QIODevice::Truncate));
+        known.write(QStringLiteral("[127.0.0.1]:%1 %2 %3\n")
+                        .arg(port)
+                        .arg(parts.at(0), parts.at(1))
+                        .toUtf8());
+    }
+
+    SshProfile profile;
+    profile.id = QStringLiteral("local-openssh-no-master");
+    profile.name = QStringLiteral("本地 OpenSSH");
+    profile.host = QStringLiteral("127.0.0.1");
+    QString userName = QString::fromLocal8Bit(qgetenv("USER"));
+    if (userName.isEmpty())
+        userName = QString::fromLocal8Bit(qgetenv("LOGNAME"));
+    profile.user = userName;
+    profile.port = port;
+    profile.identityFile = dir.filePath(QStringLiteral("id_rsa"));
+    profile.backend = QStringLiteral("openssh");
+    profile.authMethod = QStringLiteral("publickey");
+    profile.extraArgs = QStringLiteral(
+        "-T -o BatchMode=yes -o StrictHostKeyChecking=yes "
+        "-o GlobalKnownHostsFile=/dev/null -o ControlMaster=no");
+
+    SshSettings settings;
+    settings.connectTimeout = 8;
+    settings.keepAlive = false;
+    SshBuildOptions options;
+    options.inheritOpenSshConfig = false;
+    options.controlPath = dir.filePath(QStringLiteral("control.sock"));
+    options.knownHostsPath = knownHosts;
+    const SshBuildResult build = SshCommandBuilder::build(
+        profile, {}, settings, ssh, options);
+    QVERIFY2(build.ok, qPrintable(build.error));
+    QVERIFY(!build.usesConfigFile);
+    QCOMPARE(SshCommandBuilder::effectiveControlSharing(build.args).state,
+             SshControlSharing::Disabled);
+
+    LaunchSpec spec;
+    spec.backend = LaunchBackend::Process;
+    spec.program = ssh;
+    spec.args = build.args;
+    spec.isLocal = false;
+    spec.hasSshSnapshot = true;
+    spec.sshProfile = profile;
+    spec.sshControlPath = options.controlPath;
+    spec.displayName = QStringLiteral("无连接共享");
+    spec.environment.insert(QStringLiteral("TERM"), QStringLiteral("xterm-256color"));
+
+    TerminalView view;
+    view.resize(640, 400);
+    view.show();
+    QVERIFY(view.startSession(spec));
+    QCOMPARE(view.state(), TerminalView::State::Unknown);
+    QVERIFY(view.connectionStatusText().contains(QStringLiteral("未启用连接共享")));
+    QVERIFY(!QFileInfo::exists(options.controlPath));
+    QTest::qWait(800);
+    QCOMPARE(view.state(), TerminalView::State::Unknown);
+    QVERIFY(!QFileInfo::exists(options.controlPath));
+    view.stopSession();
+
+    SshProfile pathNoneProfile = profile;
+    pathNoneProfile.extraArgs = QStringLiteral(
+        "-T -o BatchMode=yes -o StrictHostKeyChecking=yes "
+        "-o GlobalKnownHostsFile=/dev/null -o ControlPath=none");
+    const SshBuildResult pathNoneBuild = SshCommandBuilder::build(
+        pathNoneProfile, {}, settings, ssh, options);
+    QVERIFY2(pathNoneBuild.ok, qPrintable(pathNoneBuild.error));
+    QCOMPARE(SshCommandBuilder::effectiveControlSharing(pathNoneBuild.args).state,
+             SshControlSharing::Unknown);
+
+    LaunchSpec pathNoneSpec;
+    pathNoneSpec.backend = LaunchBackend::Process;
+    pathNoneSpec.program = ssh;
+    pathNoneSpec.args = pathNoneBuild.args;
+    pathNoneSpec.isLocal = false;
+    pathNoneSpec.hasSshSnapshot = true;
+    pathNoneSpec.sshProfile = pathNoneProfile;
+    pathNoneSpec.sshControlPath = options.controlPath;
+    pathNoneSpec.displayName = QStringLiteral("无控制路径");
+    pathNoneSpec.environment.insert(QStringLiteral("TERM"), QStringLiteral("xterm-256color"));
+
+    TerminalView pathNoneView;
+    pathNoneView.resize(640, 400);
+    pathNoneView.show();
+    QVERIFY(pathNoneView.startSession(pathNoneSpec));
+    QCOMPARE(pathNoneView.state(), TerminalView::State::Unknown);
+    QVERIFY(pathNoneView.connectionStatusText().contains(QStringLiteral("无法确认连接共享")));
+    QTest::qWait(800);
+    QCOMPARE(pathNoneView.state(), TerminalView::State::Unknown);
+    QVERIFY(!QFileInfo::exists(options.controlPath));
+    pathNoneView.stopSession();
+
+    SshProfile sharedProfile = profile;
+    sharedProfile.extraArgs = QStringLiteral(
+        "-T -o BatchMode=yes -o StrictHostKeyChecking=yes "
+        "-o GlobalKnownHostsFile=/dev/null -o ControlPersist=no");
+    const SshBuildResult sharedBuild = SshCommandBuilder::build(
+        sharedProfile, {}, settings, ssh, options);
+    QVERIFY2(sharedBuild.ok, qPrintable(sharedBuild.error));
+    const SshControlSharingInfo sharedInfo =
+        SshCommandBuilder::effectiveControlSharing(sharedBuild.args);
+    QCOMPARE(sharedInfo.state, SshControlSharing::Expected);
+    QCOMPARE(sharedInfo.controlPath, options.controlPath);
+
+    LaunchSpec sharedSpec;
+    sharedSpec.backend = LaunchBackend::Process;
+    sharedSpec.program = ssh;
+    sharedSpec.args = sharedBuild.args;
+    sharedSpec.isLocal = false;
+    sharedSpec.hasSshSnapshot = true;
+    sharedSpec.sshProfile = sharedProfile;
+    sharedSpec.sshControlPath = options.controlPath;
+    sharedSpec.displayName = QStringLiteral("共享连接");
+    sharedSpec.environment.insert(QStringLiteral("TERM"), QStringLiteral("xterm-256color"));
+
+    TerminalView sharedView;
+    sharedView.resize(640, 400);
+    sharedView.show();
+    QVERIFY(sharedView.startSession(sharedSpec));
+    QCOMPARE(sharedView.state(), TerminalView::State::Starting);
+    QTRY_COMPARE_WITH_TIMEOUT(sharedView.state(), TerminalView::State::Running, 5000);
+    QVERIFY(QFileInfo::exists(options.controlPath));
+    sharedView.stopSession();
+    QTRY_VERIFY_WITH_TIMEOUT(!QFileInfo::exists(options.controlPath), 5000);
 }
 
 QTEST_MAIN(TestSplitPane)

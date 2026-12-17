@@ -40,6 +40,17 @@ struct SshBuildResult {
     bool hasJumpHosts = false;
 };
 
+enum class SshControlSharing {
+    Expected,
+    Disabled,
+    Unknown,
+};
+
+struct SshControlSharingInfo {
+    SshControlSharing state = SshControlSharing::Unknown;
+    QString controlPath;
+};
+
 /// Builds the OpenSSH invocation for an SSH profile.
 ///
 /// Without jump hosts this is a regular `ssh` command which fully respects the
@@ -54,6 +65,24 @@ public:
                                 const SshSettings &sshSettings,
                                 const QString &sshProgram = QStringLiteral("ssh"),
                                 const SshBuildOptions &options = SshBuildOptions());
+
+    /// Builds a probe for one jump in a generated chain.  The config contains
+    /// every jump block exactly as it would for the target connection, but the
+    /// destination is the generated alias for jumpIndex and only the preceding
+    /// jumps are placed in -J.  Target-specific port/user/identity options are
+    /// intentionally not applied; the selected jump block supplies them.
+    static SshBuildResult buildJumpAliasProbe(const SshProfile &profile,
+                                              const QVector<JumpHost> &jumpHosts,
+                                              int jumpIndex,
+                                              const SshSettings &sshSettings,
+                                              const QString &sshProgram = QStringLiteral("ssh"),
+                                              const SshBuildOptions &options = SshBuildOptions());
+
+    /// Inspects final ssh arguments (without the program) for the effective
+    /// command-line ControlMaster/ControlPath values.  Returns Expected with a
+    /// concrete path only when a master socket can be monitored; Disabled when
+    /// sharing is explicitly off; otherwise Unknown.
+    static SshControlSharingInfo effectiveControlSharing(const QStringList &sshArgs);
 
     /// Splits an extra-arguments string using POSIX-like single/double quote
     /// and backslash rules. Returns an empty list and sets *ok=false on error.

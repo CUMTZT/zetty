@@ -17,6 +17,7 @@ struct TabInfo {
         Starting = 0,
         Running = 1,
         Exited = 2,
+        Unknown = 3,
     };
 
     QString title;

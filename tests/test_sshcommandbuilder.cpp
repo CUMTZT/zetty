@@ -22,6 +22,8 @@ private slots:
     void includeInheritedConfig();
     void rejectsInvalidValues();
     void sshCanParseGeneratedConfig();
+    void jumpAliasProbeUsesGeneratedConfig();
+    void effectiveControlSharingPrecedence();
 };
 
 void TestSshCommandBuilder::splitArguments()
@@ -313,6 +315,102 @@ void TestSshCommandBuilder::sshCanParseGeneratedConfig()
     QVERIFY(targetOutput.contains("proxyjump zerminal-jump-1,zerminal-jump-2"));
     QVERIFY(targetOutput.contains("user "));
     QVERIFY(targetOutput.contains("\nport "));
+}
+
+void TestSshCommandBuilder::jumpAliasProbeUsesGeneratedConfig()
+{
+    JumpHost j1;
+    j1.id = QStringLiteral("j1");
+    j1.name = QStringLiteral("edge");
+    j1.host = QStringLiteral("edge.example.com");
+    j1.user = QStringLiteral("ops");
+    j1.port = 2200;
+    JumpHost j2;
+    j2.id = QStringLiteral("j2");
+    j2.name = QStringLiteral("core");
+    j2.host = QStringLiteral("10.1.0.5");
+    j2.user = QStringLiteral("jump2");
+    j2.port = 2201;
+
+    SshProfile p;
+    p.host = QStringLiteral("db.internal");
+    p.user = QStringLiteral("postgres");
+    p.port = 5432;
+    p.jumpHostIds = QStringList{j1.id, j2.id};
+    SshBuildOptions options;
+    options.inheritOpenSshConfig = false;
+
+    const SshBuildResult first = SshCommandBuilder::buildJumpAliasProbe(
+        p, {j1, j2}, 0, SshSettings(), QStringLiteral("ssh"), options);
+    QVERIFY2(first.ok, qPrintable(first.error));
+    QVERIFY(!first.args.contains(QStringLiteral("-J")));
+    QCOMPARE(first.args.last(), QStringLiteral("zerminal-jump-1"));
+    QVERIFY(first.configText.contains(QStringLiteral("Host zerminal-jump-1")));
+    QVERIFY(first.configText.contains(QStringLiteral("Host zerminal-jump-2")));
+    QVERIFY(!first.args.contains(QStringLiteral("-p")));
+    QVERIFY(!first.args.contains(QStringLiteral("-i")));
+
+    const SshBuildResult second = SshCommandBuilder::buildJumpAliasProbe(
+        p, {j1, j2}, 1, SshSettings(), QStringLiteral("ssh"), options);
+    QVERIFY2(second.ok, qPrintable(second.error));
+    const int jumpOption = second.args.indexOf(QStringLiteral("-J"));
+    QVERIFY(jumpOption >= 0);
+    QVERIFY(jumpOption + 1 < second.args.size());
+    QCOMPARE(second.args.at(jumpOption + 1), QStringLiteral("zerminal-jump-1"));
+    QCOMPARE(second.args.last(), QStringLiteral("zerminal-jump-2"));
+    QVERIFY(second.configText.contains(QStringLiteral("HostName \"10.1.0.5\"")));
+    QVERIFY(second.configText.contains(QStringLiteral("Port 2201")));
+    QVERIFY(second.configText.contains(QStringLiteral("User \"jump2\"")));
+
+    QVERIFY(!SshCommandBuilder::buildJumpAliasProbe(
+                p, {j1, j2}, 2, SshSettings(), QStringLiteral("ssh"), options).ok);
+    QVERIFY(!SshCommandBuilder::buildJumpAliasProbe(
+                p, {}, 0, SshSettings(), QStringLiteral("ssh"), options).ok);
+}
+
+void TestSshCommandBuilder::effectiveControlSharingPrecedence()
+{
+    SshProfile p;
+    p.host = QStringLiteral("target.example.com");
+    SshBuildOptions options;
+    options.inheritOpenSshConfig = false;
+    options.controlPath = QStringLiteral("/tmp/zerminal-test-control.sock");
+
+    const SshBuildResult normal = SshCommandBuilder::build(
+        p, {}, SshSettings(), QStringLiteral("ssh"), options);
+    QVERIFY2(normal.ok, qPrintable(normal.error));
+    const SshControlSharingInfo normalInfo =
+        SshCommandBuilder::effectiveControlSharing(normal.args);
+    QCOMPARE(normalInfo.state, SshControlSharing::Expected);
+    QCOMPARE(normalInfo.controlPath, options.controlPath);
+
+    p.extraArgs = QStringLiteral("-o ControlMaster=no");
+    const SshBuildResult masterOff = SshCommandBuilder::build(
+        p, {}, SshSettings(), QStringLiteral("ssh"), options);
+    QVERIFY2(masterOff.ok, qPrintable(masterOff.error));
+    QCOMPARE(SshCommandBuilder::effectiveControlSharing(masterOff.args).state,
+             SshControlSharing::Disabled);
+
+    p.extraArgs = QStringLiteral("-o ControlPath=none");
+    const SshBuildResult pathOff = SshCommandBuilder::build(
+        p, {}, SshSettings(), QStringLiteral("ssh"), options);
+    QVERIFY2(pathOff.ok, qPrintable(pathOff.error));
+    QCOMPARE(SshCommandBuilder::effectiveControlSharing(pathOff.args).state,
+             SshControlSharing::Unknown);
+
+    p.extraArgs = QStringLiteral("-S none");
+    const SshBuildResult shortPathOff = SshCommandBuilder::build(
+        p, {}, SshSettings(), QStringLiteral("ssh"), options);
+    QVERIFY2(shortPathOff.ok, qPrintable(shortPathOff.error));
+    QCOMPARE(SshCommandBuilder::effectiveControlSharing(shortPathOff.args).state,
+             SshControlSharing::Unknown);
+
+    p.extraArgs = QStringLiteral("-o ControlPath=~/.zerminal-control-%r");
+    const SshBuildResult templated = SshCommandBuilder::build(
+        p, {}, SshSettings(), QStringLiteral("ssh"), options);
+    QVERIFY2(templated.ok, qPrintable(templated.error));
+    QCOMPARE(SshCommandBuilder::effectiveControlSharing(templated.args).state,
+             SshControlSharing::Unknown);
 }
 
 QTEST_GUILESS_MAIN(TestSshCommandBuilder)
