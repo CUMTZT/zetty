@@ -570,7 +570,7 @@ public:
         };
         QByteArray batch;
         for (const QString &path : paths)
-            batch += QStringLiteral("-rm %1\n").arg(quoteSftpArgument(path));
+            batch += QStringLiteral("-rm %1\n").arg(quoteSftpArgument(path)).toUtf8();
         cleanup->setProcessChannelMode(QProcess::MergedChannels);
         cleanup->setProcessEnvironment(sftpProcessEnvironment());
         connect(cleanup, &QProcess::started, cleanup, [cleanup, batch]() {

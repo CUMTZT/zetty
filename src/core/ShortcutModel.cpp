@@ -86,7 +86,7 @@ QVector<ShortcutSpec> shortcutSpecs()
          QStringLiteral("下一个标签页"),
          QString(),
 #ifdef Q_OS_MACOS
-         {QStringLiteral("Meta+Tab"), QStringLiteral("Ctrl+Shift+]"),
+         {QStringLiteral("Meta+Tab"), QStringLiteral("Ctrl+Shift+]")},
 #else
          {QStringLiteral("Ctrl+Tab"), QStringLiteral("Ctrl+PgDown")},
 #endif
