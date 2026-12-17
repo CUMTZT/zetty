@@ -110,6 +110,17 @@ void ensureLibssh2()
     std::call_once(once, []() { libssh2_init(0); });
 }
 
+QString joinRemoteChild(const QString &parent, const QString &name)
+{
+    if (name.startsWith(QLatin1Char('/')))
+        return name;
+    if (parent.isEmpty() || parent == QLatin1String("/"))
+        return QLatin1Char('/') + name;
+    if (parent.endsWith(QLatin1Char('/')))
+        return parent + name;
+    return parent + QLatin1Char('/') + name;
+}
+
 QString sessionError(LIBSSH2_SESSION *session, const QString &fallback)
 {
     if (!session)
@@ -1455,6 +1466,26 @@ void BuiltinSshWorker::listSftpDirectory(const QString &path)
         break;
     }
     libssh2_sftp_close(handle);
+    if (!session_->cancelled.load()) {
+        for (SftpEntry &entry : entries) {
+            if (!entry.isSymlink)
+                continue;
+            const QByteArray encodedChild = joinRemoteChild(path, entry.name).toUtf8();
+            LIBSSH2_SFTP_ATTRIBUTES targetAttrs;
+            std::memset(&targetAttrs, 0, sizeof(targetAttrs));
+            if (libssh2_sftp_stat_ex(
+                    sftp_, encodedChild.constData(),
+                    static_cast<unsigned int>(encodedChild.size()),
+                    LIBSSH2_SFTP_STAT, &targetAttrs) == 0
+                && (targetAttrs.flags & LIBSSH2_SFTP_ATTR_PERMISSIONS)
+                && S_ISDIR(targetAttrs.permissions)) {
+                entry.isDirectory = true;
+                entry.isRegularFile = false;
+            }
+            if (session_->cancelled.load())
+                break;
+        }
+    }
     if (!session_->cancelled.load())
         emit sftpDirectoryListed(path, entries, error);
 }

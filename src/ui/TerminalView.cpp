@@ -5,6 +5,7 @@
 #include "core/PtyProcess.h"
 #include "core/TerminalEmulator.h"
 #include "ui/IconPainter.h"
+#include "ui/LocalFileDrop.h"
 #include "ui/ShortcutUtils.h"
 #include "ui/Theme.h"
 
@@ -13,6 +14,9 @@
 #include <QClipboard>
 #include <QContextMenuEvent>
 #include <QDateTime>
+#include <QDragEnterEvent>
+#include <QDragMoveEvent>
+#include <QDropEvent>
 #include <QFocusEvent>
 #include <QFontMetricsF>
 #include <QInputMethodEvent>
@@ -113,6 +117,7 @@ TerminalView::TerminalView(QWidget *parent)
     : QWidget(parent)
 {
     setFocusPolicy(Qt::StrongFocus);
+    setAcceptDrops(true);
     setMouseTracking(true);
     setAttribute(Qt::WA_InputMethodEnabled, true);
     setCursor(Qt::IBeamCursor);
@@ -1421,6 +1426,35 @@ void TerminalView::contextMenuEvent(QContextMenuEvent *event)
         emit reconnectRequested();
     else if (chosen == close)
         emit closePaneRequested();
+}
+
+void TerminalView::dragEnterEvent(QDragEnterEvent *event)
+{
+    const QStringList files = localFilesFromDrop(event->mimeData());
+    if (!currentSpec_.isLocal && currentSpec_.hasSshSnapshot && !files.isEmpty())
+        event->acceptProposedAction();
+    else
+        event->ignore();
+}
+
+void TerminalView::dragMoveEvent(QDragMoveEvent *event)
+{
+    const QStringList files = localFilesFromDrop(event->mimeData());
+    if (!currentSpec_.isLocal && currentSpec_.hasSshSnapshot && !files.isEmpty())
+        event->acceptProposedAction();
+    else
+        event->ignore();
+}
+
+void TerminalView::dropEvent(QDropEvent *event)
+{
+    const QStringList files = localFilesFromDrop(event->mimeData());
+    if (currentSpec_.isLocal || !currentSpec_.hasSshSnapshot || files.isEmpty()) {
+        event->ignore();
+        return;
+    }
+    event->acceptProposedAction();
+    emit localFilesDropped(files);
 }
 
 void TerminalView::inputMethodEvent(QInputMethodEvent *event)

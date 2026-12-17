@@ -115,6 +115,8 @@ SSH 窗格顶部状态栏中的 SFTP 入口通过 `Pane::openSftpPanel()` 创建
 `BuiltinSshPlan`；重连调用 `Pane::startSession()` 时会先关闭旧 SFTP 侧栏。`TerminalEmulator` 解析
 OSC 7 与 OSC 1337;CurrentDir，`MainWindow` 把 `Pane::currentDirectory()` 传入 `SftpLaunchSpec.initialDirectory`；
 `SftpPanel` 在 ready 后用该目录作为初始列表路径，并处理 `~` 展开；首次读取失败时回退到 SFTP 主目录。
+终端窗格和 SFTP 侧栏都接受本地文件拖拽：终端窗格按当前 OSC 7/OSC 1337 目录打开或复用 SFTP 侧栏并排队上传，
+SFTP 侧栏直接上传到当前显示目录；多个本地文件按队列串行处理，目录或混合拖拽会被拒绝。
 
 - **OpenSSH 主机**：`SessionLauncher` 为每个终端会话生成唯一的 `ControlPath`
   （`SshCommandBuilder::sharedControlPath()` 带会话令牌），使终端成为该会话的 OpenSSH 连接共享 master；
@@ -122,6 +124,8 @@ OSC 7 与 OSC 1337;CurrentDir，`MainWindow` 把 `Pane::currentDirectory()` 传�
   `SystemSftpClient` 使用系统 `sftp -b -` 执行 `pwd`、`ls -la`、`put/get`、
   `mkdir`、`rm`、`rmdir`，并通过 `ControlMaster=no` 加同一 `ControlPath` 复用终端的认证和现代 SSH 算法；
   没有 master 时退回直连并依赖密钥/Agent，批处理模式不会弹出密码提示。目录列表由 `ls -la` 输出解析而来，默认包含隐藏文件/目录；
+  对列出的符号链接会继续跟随目标类型：指向目录的链接按目录显示和导航（系统 SFTP 用一次 `ls -la` 目标探测，
+  内置后端用跟随目标的 `stat`）。
   文件传输采用一个命令一个进程、队列串行执行；上传先写入同目录 `.zerminal-part-*` 临时名。每次上传都会先验证
   源文件是普通文件：上传在后台线程直接打开源文件（`O_NONBLOCK`、`O_NOFOLLOW`）并对实际文件描述符执行 `fstat`，
   只读取通过校验的普通文件描述符，再生成 0600 的暂存副本并用 `put -p` 上传，避免源文件在排队期间变化或阻塞，
@@ -131,7 +135,8 @@ OSC 7 与 OSC 1337;CurrentDir，`MainWindow` 把 `Pane::currentDirectory()` 传�
   权限，再 `rename` 为最终路径。未授权的成功提交使用服务端硬链接（`ln` 后删除临时名）保证不覆盖已有目标；
   服务器不支持时保留原路径并报错。下载先写入本地同目录临时文件，完成后按覆盖授权用原子替换提交。
   取消下载时会先摘下当前任务、断开正常完成路径并确认进程退出，再由一次性回收回调删除本地暂存文件，
-  迟到的成功结果不会触发提交。
+  迟到的成功结果不会触发提交。任务收尾期间新增请求只进入队列，当前任务提交或清理完成后再启动下一项；
+  正常完成或取消都会一次性取走并清空下载暂存路径和发送标记，避免之后关闭面板误删已复用的路径。
   取消或关闭连接时会先终止当前任务并收集当前及队列中的暂存路径，再交给后台 `sftp` 清理进程处理，不阻塞 GUI；
   终端 ssh 通过 `ControlPersist=15` 短暂保留已认证的 master，后台清理进程即使遇到终端替换仍能复用旧连接。
   本地暂存使用 `O_EXCL` 创建，后台复制在失败或取消时由 worker 单方面删除暂存文件；只有完整复制成功后才以

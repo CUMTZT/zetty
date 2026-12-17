@@ -3,6 +3,7 @@
 
 #include "ui/IconButton.h"
 #include "ui/IconPainter.h"
+#include "ui/LocalFileDrop.h"
 #include "ui/Theme.h"
 #include "ui/ZDialog.h"
 
@@ -10,6 +11,9 @@
 #include <QComboBox>
 #include <QDateTime>
 #include <QDir>
+#include <QDragEnterEvent>
+#include <QDragMoveEvent>
+#include <QDropEvent>
 #include <QFileDialog>
 #include <QFileInfo>
 #include <QHBoxLayout>
@@ -25,6 +29,7 @@
 #include <QPushButton>
 #include <QRegularExpression>
 #include <QResizeEvent>
+#include <QScopeGuard>
 #include <QSet>
 #include <QTimer>
 #include <QTreeWidget>
@@ -162,10 +167,10 @@ QString modeString(quint32 mode)
 QIcon iconForEntry(bool isDirectory, bool isSymlink)
 {
     const Theme &t = theme();
-    if (isSymlink)
-        return makeIcon(IconType::Link, t.warning, 16);
     if (isDirectory)
         return makeIcon(IconType::Folder, t.accent, 16);
+    if (isSymlink)
+        return makeIcon(IconType::Link, t.warning, 16);
     return makeIcon(IconType::File, t.textSecondary, 16);
 }
 
@@ -208,6 +213,7 @@ SftpPanel::SftpPanel(const SftpLaunchSpec &spec, SftpPromptHandler promptHandler
 {
     setObjectName(QStringLiteral("sftpPanel"));
     setAttribute(Qt::WA_StyledBackground, true);
+    setAcceptDrops(true);
     setFocusPolicy(Qt::StrongFocus);
     initialDirectory_ = spec.initialDirectory;
     buildUi(spec.profile.host);
@@ -216,8 +222,9 @@ SftpPanel::SftpPanel(const SftpLaunchSpec &spec, SftpPromptHandler promptHandler
     client_ = SftpClient::create(spec, std::move(promptHandler), this);
     connect(client_, &SftpClient::ready, this, [this](const QString &home) {
         ready_ = true;
+        homePath_ = normalizedRemotePath(home);
         const QString path = normalizedRemotePath(resolveSftpStartPath(initialDirectory_, home));
-        initialListingFallbacks_ = QStringList{normalizedRemotePath(home), QStringLiteral("/")};
+        initialListingFallbacks_ = QStringList{homePath_, QStringLiteral("/")};
         initialListingFallbacks_.removeDuplicates();
         initialListingFallbacks_.removeAll(path);
         setBusy(false);
@@ -233,6 +240,15 @@ SftpPanel::SftpPanel(const SftpLaunchSpec &spec, SftpPromptHandler promptHandler
                     return;
                 requestedPath_.clear();
                 if (!error.isEmpty()) {
+                    if (!pendingUploads_.isEmpty()) {
+                        const PendingUpload &pending = pendingUploads_.first();
+                        const QString target = pending.directory.isEmpty()
+                            ? homePath_
+                            : normalizedRemotePath(resolveSftpStartPath(pending.directory,
+                                                                         homePath_));
+                        if (!target.isEmpty() && normalizedRemotePath(path) == target)
+                            pendingUploads_.removeFirst();
+                    }
                     // Retry each initial fallback at most once.
                     setBusy(false);
                     if (!initialListingFallbacks_.isEmpty()) {
@@ -313,6 +329,7 @@ SftpPanel::SftpPanel(const SftpLaunchSpec &spec, SftpPromptHandler promptHandler
     connect(client_, &SftpClient::connectionClosed, this, [this](const QString &message) {
         if (closedByUser_)
             return;
+        pendingUploads_.clear();
         if (searchActive_)
             resetSearchState();
         if (!ready_) {
@@ -345,6 +362,7 @@ void SftpPanel::shutdown()
         return;
     shutdownRequested_ = true;
     closedByUser_ = true;
+    pendingUploads_.clear();
     if (client_) {
         client_->disconnect(this);
         client_->stop();
@@ -459,6 +477,9 @@ void SftpPanel::buildUi(const QString &host)
     tree_->setSelectionMode(QAbstractItemView::ExtendedSelection);
     tree_->setContextMenuPolicy(Qt::CustomContextMenu);
     tree_->setFocusPolicy(Qt::StrongFocus);
+    tree_->setAcceptDrops(false);
+    tree_->viewport()->setAcceptDrops(true);
+    tree_->viewport()->installEventFilter(this);
     tree_->header()->setStretchLastSection(false);
     tree_->header()->setSectionResizeMode(0, QHeaderView::Stretch);
     tree_->header()->setSectionResizeMode(1, QHeaderView::Fixed);
@@ -1102,6 +1123,9 @@ void SftpPanel::setBusy(bool busy)
     if (tree_)
         tree_->setEnabled(!busy);
     crumbBar_->setEnabled(!busy);
+    if (!busy_ && !pendingUploads_.isEmpty()) {
+        QTimer::singleShot(0, this, [this]() { maybeStartPendingUpload(); });
+    }
 }
 
 void SftpPanel::setStatus(const QString &text, bool error)
@@ -1146,13 +1170,33 @@ void SftpPanel::uploadFiles()
             QStringLiteral("当前显示为搜索结果，请先点击“返回目录”后再上传，以便检查同名文件。"));
         return;
     }
-    const QString directory = currentPath_;
     QPointer<SftpPanel> guard(this);
+    setBusy(true);
+    setStatus(QStringLiteral("选择要上传的文件…"));
     const QStringList files = QFileDialog::getOpenFileNames(
         this, QStringLiteral("选择要上传的文件"), QString(),
         QStringLiteral("所有文件 (*)"));
-    if (!guard || !canOperate() || files.isEmpty())
+    if (!guard)
         return;
+    setBusy(false);
+    if (!canOperate() || files.isEmpty())
+        return;
+    startLocalUploads(files);
+}
+
+void SftpPanel::startLocalUploads(const QStringList &files)
+{
+    if (!canOperate() || searchActive_ || files.isEmpty())
+        return;
+    QPointer<SftpPanel> guard(this);
+    const QString directory = currentPath_;
+    setBusy(true);
+    setStatus(QStringLiteral("准备上传…"));
+    bool keepBusy = false;
+    const auto resetBusy = qScopeGuard([guard, &keepBusy]() {
+        if (!keepBusy && guard && guard->ready_)
+            guard->setBusy(false);
+    });
 
     QStringList localNames;
     QSet<QString> seenLocalNames;
@@ -1217,6 +1261,8 @@ void SftpPanel::uploadFiles()
             QStringLiteral("覆盖"))) {
         return;
     }
+    if (!guard || !ready_ || closedByUser_ || shutdownRequested_)
+        return;
     QSet<QString> overwriteNames;
     for (const QString &name : conflicts)
         overwriteNames.insert(name);
@@ -1235,6 +1281,105 @@ void SftpPanel::uploadFiles()
         if (!guard || closedByUser_)
             return;
     }
+    keepBusy = true;
+}
+
+void SftpPanel::uploadLocalFilesToDirectory(const QStringList &files, const QString &directory)
+{
+    if (files.isEmpty() || shutdownRequested_ || closedByUser_)
+        return;
+    const QString requestedDirectory = directory.trimmed();
+    for (const QString &file : files) {
+        if (!QFileInfo(file).isFile())
+            return;
+    }
+    if (!pendingUploads_.isEmpty()
+        && pendingUploads_.last().directory == requestedDirectory) {
+        pendingUploads_.last().files.append(files);
+    } else {
+        PendingUpload pending;
+        pending.files = files;
+        pending.directory = requestedDirectory;
+        pendingUploads_.append(pending);
+    }
+    maybeStartPendingUpload();
+}
+
+void SftpPanel::maybeStartPendingUpload()
+{
+    if (pendingUploads_.isEmpty() || !ready_ || busy_ || closedByUser_
+        || shutdownRequested_ || searchRunning_) {
+        return;
+    }
+    const bool hadSearch = searchActive_;
+    if (hadSearch)
+        resetSearchState();
+    const PendingUpload &pending = pendingUploads_.first();
+    const QString target = pending.directory.isEmpty()
+        ? homePath_
+        : normalizedRemotePath(resolveSftpStartPath(pending.directory, homePath_));
+    if (target.isEmpty())
+        return;
+    if (hadSearch || currentPath_ != target) {
+        navigate(target);
+        return;
+    }
+    const PendingUpload request = pendingUploads_.takeFirst();
+    startLocalUploads(request.files);
+}
+
+bool SftpPanel::canAcceptLocalFileDrop() const
+{
+    return canOperate() && !searchActive_ && !searchRunning_;
+}
+
+void SftpPanel::dragEnterEvent(QDragEnterEvent *event)
+{
+    const QStringList files = localFilesFromDrop(event->mimeData());
+    if (canAcceptLocalFileDrop() && !files.isEmpty())
+        event->acceptProposedAction();
+    else
+        event->ignore();
+}
+
+void SftpPanel::dragMoveEvent(QDragMoveEvent *event)
+{
+    const QStringList files = localFilesFromDrop(event->mimeData());
+    if (canAcceptLocalFileDrop() && !files.isEmpty())
+        event->acceptProposedAction();
+    else
+        event->ignore();
+}
+
+void SftpPanel::dropEvent(QDropEvent *event)
+{
+    const QStringList files = localFilesFromDrop(event->mimeData());
+    if (!canAcceptLocalFileDrop() || files.isEmpty()) {
+        event->ignore();
+        return;
+    }
+    event->acceptProposedAction();
+    uploadLocalFilesToDirectory(files, currentPath_);
+}
+
+bool SftpPanel::eventFilter(QObject *watched, QEvent *event)
+{
+    if (tree_ && watched == tree_->viewport()) {
+        switch (event->type()) {
+        case QEvent::DragEnter:
+            dragEnterEvent(static_cast<QDragEnterEvent *>(event));
+            return true;
+        case QEvent::DragMove:
+            dragMoveEvent(static_cast<QDragMoveEvent *>(event));
+            return true;
+        case QEvent::Drop:
+            dropEvent(static_cast<QDropEvent *>(event));
+            return true;
+        default:
+            break;
+        }
+    }
+    return QWidget::eventFilter(watched, event);
 }
 
 void SftpPanel::downloadItems(QList<EntrySelection> entries)

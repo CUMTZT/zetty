@@ -12,6 +12,9 @@
 
 class QScrollBar;
 class QTimer;
+class QDragEnterEvent;
+class QDragMoveEvent;
+class QDropEvent;
 
 namespace zerminal {
 
@@ -81,6 +84,7 @@ signals:
     void closePaneRequested();
     void reconnectRequested();
     void bell();
+    void localFilesDropped(const QStringList &files);
 
 protected:
     void paintEvent(QPaintEvent *event) override;
@@ -95,6 +99,9 @@ protected:
     void mouseReleaseEvent(QMouseEvent *event) override;
     void wheelEvent(QWheelEvent *event) override;
     void contextMenuEvent(QContextMenuEvent *event) override;
+    void dragEnterEvent(QDragEnterEvent *event) override;
+    void dragMoveEvent(QDragMoveEvent *event) override;
+    void dropEvent(QDropEvent *event) override;
     void inputMethodEvent(QInputMethodEvent *event) override;
     QVariant inputMethodQuery(Qt::InputMethodQuery query) const override;
 

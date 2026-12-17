@@ -513,6 +513,7 @@ Pane::Pane(const SessionRequest &request, QWidget *parent)
             [this]() { emit closeRequested(this); });
     connect(view_, &TerminalView::reconnectRequested, this,
             [this]() { emit reconnectRequested(this); });
+    connect(view_, &TerminalView::localFilesDropped, this, &Pane::uploadLocalFiles);
     connect(view_, &TerminalView::focusGainedTerminal, this,
             [this]() { emit activated(this); });
     connect(banner_->reconnectButton(), &QPushButton::clicked, this,
@@ -596,6 +597,20 @@ void Pane::shutdownSftpPanel()
 {
     if (sftpPanel_)
         closeSftpPanel();
+}
+
+void Pane::uploadLocalFiles(const QStringList &files)
+{
+    if (local_ || files.isEmpty())
+        return;
+    const LaunchSpec launch = view_->launchSpec();
+    if (!launch.hasSshSnapshot)
+        return;
+    const QString targetDirectory = view_->currentDirectory();
+    const SftpLaunchSpec spec = sftpLaunchSpecForSession(launch, targetDirectory);
+    openSftpPanel(spec);
+    if (sftpPanel_)
+        sftpPanel_->uploadLocalFilesToDirectory(files, targetDirectory);
 }
 
 void Pane::updateMetadata(const LaunchSpec &spec)

@@ -14,6 +14,9 @@ class QTreeWidgetItem;
 class QVBoxLayout;
 class QHBoxLayout;
 class QResizeEvent;
+class QDragEnterEvent;
+class QDragMoveEvent;
+class QDropEvent;
 
 namespace zerminal {
 
@@ -33,6 +36,9 @@ public:
     /// for the destructor.
     void shutdown();
     bool isShuttingDown() const { return shutdownRequested_; }
+    /// Queues local file uploads to a remote directory.  An empty directory
+    /// resolves to the SFTP home once the connection is ready.
+    void uploadLocalFilesToDirectory(const QStringList &files, const QString &directory);
 
 signals:
     void closed();
@@ -40,6 +46,10 @@ signals:
 protected:
     void keyPressEvent(QKeyEvent *event) override;
     void resizeEvent(QResizeEvent *event) override;
+    void dragEnterEvent(QDragEnterEvent *event) override;
+    void dragMoveEvent(QDragMoveEvent *event) override;
+    void dropEvent(QDropEvent *event) override;
+    bool eventFilter(QObject *watched, QEvent *event) override;
 
 private:
     struct EntrySelection {
@@ -53,6 +63,11 @@ private:
         SftpEntry entry;
         QString relativePath;
         QString remotePath;
+    };
+
+    struct PendingUpload {
+        QStringList files;
+        QString directory;
     };
 
     enum class SearchMode {
@@ -86,6 +101,9 @@ private:
     void showError(const QString &title, const QString &message);
     void downloadItems(QList<EntrySelection> entries);
     void uploadFiles();
+    void startLocalUploads(const QStringList &files);
+    void maybeStartPendingUpload();
+    bool canAcceptLocalFileDrop() const;
     void deleteItem(EntrySelection entry);
     void createDirectory();
     EntrySelection entrySelection(const QTreeWidgetItem &item) const;
@@ -113,7 +131,9 @@ private:
     QString initialDirectory_;
     QString currentPath_;
     QString requestedPath_;
+    QString homePath_;
     QStringList initialListingFallbacks_;
+    QList<PendingUpload> pendingUploads_;
     bool ready_ = false;
     bool busy_ = false;
     bool closedByUser_ = false;

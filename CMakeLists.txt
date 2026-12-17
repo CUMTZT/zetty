@@ -116,6 +116,7 @@ set(ZERMINAL_UI_SOURCES
     src/ui/HomePage.cpp
     src/ui/ZDialog.h
     src/ui/ZDialog.cpp
+    src/ui/LocalFileDrop.h
     src/ui/ZTabBar.h
     src/ui/ZTabBar.cpp
     src/ui/TitleBar.h

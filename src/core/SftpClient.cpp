@@ -195,6 +195,25 @@ QString remoteBaseName(const QString &path)
     return slash < 0 ? path : path.mid(slash + 1);
 }
 
+QString remoteChildPath(const QString &directory, const QString &name)
+{
+    if (name.startsWith(QLatin1Char('/')))
+        return name;
+    if (directory.isEmpty() || directory == QLatin1String("/"))
+        return QLatin1Char('/') + name;
+    if (directory.endsWith(QLatin1Char('/')))
+        return directory + name;
+    return directory + QLatin1Char('/') + name;
+}
+
+bool listingFollowsToDirectory(const QByteArray &output)
+{
+    const QRegularExpression re(QStringLiteral(
+        R"((?:^|\n)\s*([\-dlcbps])[rwxstST\-]{9})"));
+    const QRegularExpressionMatch match = re.match(QString::fromUtf8(output));
+    return match.hasMatch() && match.captured(1) == QLatin1String("d");
+}
+
 QString octalPermissions(quint32 permissions)
 {
     return QString::number(static_cast<qulonglong>(permissions & 07777), 8)
@@ -459,9 +478,11 @@ public:
         if (stopping_)
             return;
         QString canceledDownloadTemp;
-        if (currentJob_.type == JobType::Download && currentJob_.downloadCommandSent
-            && !currentJob_.tempLocalPath.isEmpty()) {
-            canceledDownloadTemp = currentJob_.tempLocalPath;
+        if (currentJob_.type == JobType::Download && jobActive_) {
+            if (currentJob_.downloadCommandSent && !currentJob_.tempLocalPath.isEmpty())
+                canceledDownloadTemp = currentJob_.tempLocalPath;
+            currentJob_.tempLocalPath.clear();
+            currentJob_.downloadCommandSent = false;
         }
 
         const bool canCleanRemote = started_ && !program_.isEmpty();
@@ -618,6 +639,7 @@ private:
     enum class JobType {
         Pwd,
         List,
+        ResolveSymlinks,
         UploadStage,
         UploadPut,
         UploadCheck,
@@ -641,6 +663,10 @@ private:
         QString sourceMode;
         QString stagedLocalPath;
         QString targetMode;
+        SftpEntryList listEntries;
+        QStringList symlinkPaths;
+        QVector<int> symlinkEntryIndexes;
+        int symlinkIndex = 0;
     };
 
     void enqueue(const Job &job)
@@ -694,6 +720,9 @@ private:
             return QStringLiteral("pwd\n");
         case JobType::List:
             return QStringLiteral("ls -la %1\n").arg(quoteSftpArgument(job.path));
+        case JobType::ResolveSymlinks:
+            return QStringLiteral("ls -la %1\n")
+                .arg(quoteSftpArgument(job.symlinkPaths.at(job.symlinkIndex)));
         case JobType::UploadStage:
             return QString();
         case JobType::UploadPut:
@@ -745,7 +774,7 @@ private:
 
     void runNext()
     {
-        if (stopping_ || process_ || stageInProgress_ || queue_.isEmpty())
+        if (stopping_ || process_ || jobActive_ || stageInProgress_ || queue_.isEmpty())
             return;
         currentJob_ = queue_.dequeue();
         jobActive_ = true;
@@ -956,21 +985,25 @@ private:
 
     void finishJob(bool success, const QByteArray &out, const QByteArray &err, int exitCode)
     {
-        jobActive_ = false;
         QString error = success ? QString() : sftpFailureText(out, err, exitCode);
-        if (currentJob_.type == JobType::Download && !currentJob_.tempLocalPath.isEmpty()) {
-            if (success) {
-                QString replaceError;
-                if (!commitLocalTransferFile(currentJob_.tempLocalPath,
-                                             currentJob_.localPath,
-                                             currentJob_.allowOverwrite, &replaceError)) {
-                    success = false;
-                    error = QStringLiteral("无法保存下载文件 %1：%2")
-                                .arg(currentJob_.localPath, replaceError);
-                    QFile::remove(currentJob_.tempLocalPath);
+        if (currentJob_.type == JobType::Download) {
+            const QString downloadTemp = currentJob_.tempLocalPath;
+            currentJob_.tempLocalPath.clear();
+            currentJob_.downloadCommandSent = false;
+            if (!downloadTemp.isEmpty()) {
+                if (success) {
+                    QString replaceError;
+                    if (!commitLocalTransferFile(downloadTemp,
+                                                 currentJob_.localPath,
+                                                 currentJob_.allowOverwrite, &replaceError)) {
+                        success = false;
+                        error = QStringLiteral("无法保存下载文件 %1：%2")
+                                    .arg(currentJob_.localPath, replaceError);
+                        QFile::remove(downloadTemp);
+                    }
+                } else {
+                    QFile::remove(downloadTemp);
                 }
-            } else {
-                QFile::remove(currentJob_.tempLocalPath);
             }
         }
         if (currentJob_.type == JobType::UploadPut
@@ -1002,16 +1035,59 @@ private:
                 emit connectionClosed(message);
                 queue_.clear();
                 started_ = false;
+                jobActive_ = false;
                 return;
             }
             const QString home = parsePwd(out);
             emit ready(home.isEmpty() ? QStringLiteral("/") : home);
+            jobActive_ = false;
             return;
         }
-        case JobType::List:
-            emit directoryListed(currentJob_.path,
-                                 success ? parseListing(out) : SftpEntryList(), error);
+        case JobType::List: {
+            if (!success) {
+                emit directoryListed(currentJob_.path, SftpEntryList(), error);
+                break;
+            }
+            Job resolve;
+            resolve.type = JobType::ResolveSymlinks;
+            resolve.path = currentJob_.path;
+            resolve.listEntries = parseListing(out);
+            for (int i = 0; i < resolve.listEntries.size(); ++i) {
+                const SftpEntry &entry = resolve.listEntries.at(i);
+                if (!entry.isSymlink)
+                    continue;
+                resolve.symlinkPaths.append(remoteChildPath(resolve.path, entry.name));
+                resolve.symlinkEntryIndexes.append(i);
+            }
+            if (resolve.symlinkPaths.isEmpty()) {
+                emit directoryListed(currentJob_.path, resolve.listEntries, QString());
+                break;
+            }
+            queue_.enqueue(resolve);
             break;
+        }
+        case JobType::ResolveSymlinks: {
+            if (success
+                && currentJob_.symlinkIndex >= 0
+                && currentJob_.symlinkIndex < currentJob_.symlinkEntryIndexes.size()) {
+                const int entryIndex = currentJob_.symlinkEntryIndexes.at(currentJob_.symlinkIndex);
+                if (entryIndex >= 0 && entryIndex < currentJob_.listEntries.size()
+                    && listingFollowsToDirectory(out)) {
+                    SftpEntry &entry = currentJob_.listEntries[entryIndex];
+                    entry.isDirectory = true;
+                    entry.isRegularFile = false;
+                }
+            }
+            const int next = currentJob_.symlinkIndex + 1;
+            if (next < currentJob_.symlinkPaths.size()) {
+                Job nextJob = currentJob_;
+                nextJob.symlinkIndex = next;
+                queue_.enqueue(nextJob);
+                break;
+            }
+            emit directoryListed(currentJob_.path, currentJob_.listEntries, QString());
+            break;
+        }
         case JobType::UploadStage: {
             if (!success) {
                 localUploadStages_.remove(currentJob_.stagedLocalPath);
@@ -1108,6 +1184,7 @@ private:
         case JobType::CleanupTemp:
             break;
         }
+        jobActive_ = false;
     }
 
     SftpLaunchSpec spec_;
