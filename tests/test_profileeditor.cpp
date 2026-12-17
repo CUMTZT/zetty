@@ -37,11 +37,16 @@ private slots:
     void profileSelectorOffersTunnels();
     void importsSshConfigAliases();
     void tunnelEditorBuildsLocalAndDynamicTunnels();
+    void tunnelEditorAcceptsBuiltinProfiles();
+    void tunnelEditorConfiguresSocksAuth();
+    void socksAuthRequiresBuiltinProfile();
     void tunnelManagerDialogAddsTunnel();
     void settingsExposeRuntimeReconnectOptions();
     void builtinAuthMethodsIncludeKeyboardInteractive();
     void keyboardInteractivePromptAllowsEmptyResponse();
     void profileEditorResolvesSshConfigPreview();
+    void socksPasswordPromptValidatesLength();
+    void vaultLabelsTunnelSocksCredentials();
 };
 
 void TestProfileEditor::groupComboShowsExistingGroups()
@@ -441,6 +446,150 @@ void TestProfileEditor::tunnelEditorBuildsLocalAndDynamicTunnels()
     QVERIFY(dynamicDialog.tunnel().name.startsWith(QStringLiteral("SOCKS ")));
 }
 
+void TestProfileEditor::tunnelEditorAcceptsBuiltinProfiles()
+{
+    SshProfile openssh;
+    openssh.id = QStringLiteral("ssh-host");
+    openssh.name = QStringLiteral("OpenSSH 主机");
+    openssh.host = QStringLiteral("ssh.example.com");
+    openssh.backend = QStringLiteral("openssh");
+    SshProfile builtin = openssh;
+    builtin.id = QStringLiteral("builtin-host");
+    builtin.name = QStringLiteral("内置主机");
+    builtin.host = QStringLiteral("builtin.example.com");
+    builtin.backend = QStringLiteral("builtin");
+
+    SshTunnel fresh;
+    fresh.profileId = builtin.id;
+    TunnelEditorDialog dialog(fresh, {openssh, builtin});
+    auto *profiles =
+        dialog.findChild<QComboBox *>(QStringLiteral("tunnelProfileCombo"));
+    QVERIFY(profiles);
+    const int builtinIndex = profiles->findData(builtin.id);
+    QVERIFY(builtinIndex >= 0);
+    QCOMPARE(profiles->currentData().toString(), builtin.id);
+    QVERIFY(profiles->itemText(builtinIndex).contains(QStringLiteral("内置 SSH")));
+
+    QPushButton *save = nullptr;
+    for (QPushButton *button : dialog.findChildren<QPushButton *>()) {
+        if (button->text() == QStringLiteral("保存")) {
+            save = button;
+            break;
+        }
+    }
+    QVERIFY(save);
+    save->click();
+    QCOMPARE(dialog.result(), int(QDialog::Accepted));
+    QCOMPARE(dialog.tunnel().profileId, builtin.id);
+}
+
+void TestProfileEditor::tunnelEditorConfiguresSocksAuth()
+{
+    SshProfile openssh;
+    openssh.id = QStringLiteral("ssh-host");
+    openssh.name = QStringLiteral("OpenSSH 主机");
+    openssh.host = QStringLiteral("ssh.example.com");
+    openssh.backend = QStringLiteral("openssh");
+    SshProfile builtin = openssh;
+    builtin.id = QStringLiteral("builtin-host");
+    builtin.name = QStringLiteral("内置主机");
+    builtin.host = QStringLiteral("builtin.example.com");
+    builtin.backend = QStringLiteral("builtin");
+
+    SshTunnel fresh;
+    fresh.profileId = builtin.id;
+    fresh.type = QStringLiteral("dynamic");
+    fresh.listenPort = 1080;
+    TunnelEditorDialog dialog(fresh, {openssh, builtin});
+    auto *type = dialog.findChild<QComboBox *>(QStringLiteral("tunnelTypeCombo"));
+    auto *auth = dialog.findChild<QCheckBox *>(QStringLiteral("tunnelSocksAuthCheck"));
+    auto *username =
+        dialog.findChild<QLineEdit *>(QStringLiteral("tunnelSocksUsernameEdit"));
+    QVERIFY(type && auth && username);
+    QVERIFY(!auth->isHidden());
+    QVERIFY(username->isHidden());
+
+    type->setCurrentIndex(type->findData(QStringLiteral("local")));
+    QVERIFY(auth->isHidden());
+    type->setCurrentIndex(type->findData(QStringLiteral("dynamic")));
+    QVERIFY(!auth->isHidden());
+    auth->setChecked(true);
+    QVERIFY(!username->isHidden());
+    username->setText(QStringLiteral("proxy-user"));
+
+    QPushButton *save = nullptr;
+    for (QPushButton *button : dialog.findChildren<QPushButton *>()) {
+        if (button->text() == QStringLiteral("保存")) {
+            save = button;
+            break;
+        }
+    }
+    QVERIFY(save);
+    save->click();
+    QCOMPARE(dialog.result(), int(QDialog::Accepted));
+    QCOMPARE(dialog.tunnel().socksUsername, QStringLiteral("proxy-user"));
+
+    TunnelEditorDialog reloaded(dialog.tunnel(), {openssh, builtin});
+    auto *reloadedAuth =
+        reloaded.findChild<QCheckBox *>(QStringLiteral("tunnelSocksAuthCheck"));
+    auto *reloadedUsername =
+        reloaded.findChild<QLineEdit *>(QStringLiteral("tunnelSocksUsernameEdit"));
+    QVERIFY(reloadedAuth && reloadedUsername);
+    QVERIFY(reloadedAuth->isChecked());
+    QVERIFY(!reloadedUsername->isHidden());
+    QCOMPARE(reloadedUsername->text(), QStringLiteral("proxy-user"));
+
+    SshTunnel opensshTunnel = fresh;
+    opensshTunnel.profileId = openssh.id;
+    TunnelEditorDialog invalidDialog(opensshTunnel, {openssh, builtin});
+    auto *invalidType =
+        invalidDialog.findChild<QComboBox *>(QStringLiteral("tunnelTypeCombo"));
+    auto *invalidAuth =
+        invalidDialog.findChild<QCheckBox *>(QStringLiteral("tunnelSocksAuthCheck"));
+    auto *invalidUsername =
+        invalidDialog.findChild<QLineEdit *>(QStringLiteral("tunnelSocksUsernameEdit"));
+    auto *invalidError =
+        invalidDialog.findChild<QLabel *>(QStringLiteral("tunnelEditorError"));
+    QVERIFY(invalidType && invalidAuth && invalidUsername && invalidError);
+    invalidAuth->setChecked(true);
+    invalidUsername->setText(QStringLiteral("proxy-user"));
+    QPushButton *invalidSave = nullptr;
+    for (QPushButton *button : invalidDialog.findChildren<QPushButton *>()) {
+        if (button->text() == QStringLiteral("保存")) {
+            invalidSave = button;
+            break;
+        }
+    }
+    QVERIFY(invalidSave);
+    invalidSave->click();
+    QVERIFY(invalidDialog.result() != int(QDialog::Accepted));
+    QVERIFY(invalidError->text().contains(QStringLiteral("仅支持内置 SSH")));
+}
+
+void TestProfileEditor::socksAuthRequiresBuiltinProfile()
+{
+    SshProfile profile;
+    profile.id = QStringLiteral("ssh-host");
+    profile.name = QStringLiteral("OpenSSH 主机");
+    profile.host = QStringLiteral("ssh.example.com");
+    profile.backend = QStringLiteral("openssh");
+    SshSettings settings;
+    SshTunnel tunnel;
+    tunnel.id = QStringLiteral("dynamic-auth");
+    tunnel.name = QStringLiteral("SOCKS 认证");
+    tunnel.profileId = profile.id;
+    tunnel.type = QStringLiteral("dynamic");
+    tunnel.listenAddress = QStringLiteral("127.0.0.1");
+    tunnel.listenPort = 1080;
+    tunnel.socksUsername = QStringLiteral("proxy-user");
+
+    SshTunnelManager manager;
+    QString error;
+    QVERIFY(!manager.startTunnel(tunnel, profile, {}, settings, &error));
+    QVERIFY2(error.contains(QStringLiteral("SOCKS5")), qPrintable(error));
+    QCOMPARE(manager.state(tunnel.id), SshTunnelManager::State::Failed);
+}
+
 void TestProfileEditor::tunnelManagerDialogAddsTunnel()
 {
     AppConfigData data;
@@ -704,6 +853,77 @@ OUT
     backend->setCurrentIndex(backend->findData(QStringLiteral("builtin")));
     QVERIFY(resolve->isHidden());
     QVERIFY(preview->isHidden());
+}
+
+void TestProfileEditor::socksPasswordPromptValidatesLength()
+{
+    SshPromptRequest request;
+    request.type = SshPromptRequest::SocksPassword;
+    request.vaultKey = QStringLiteral("tunnel:tunnel-1:socks-password");
+    request.hopTitle = QStringLiteral("SOCKS5 动态隧道 · 浏览器");
+    request.host = QStringLiteral("127.0.0.1");
+    request.port = 1080;
+    request.user = QStringLiteral("proxy-user");
+
+    SecretPromptDialog dialog(request);
+    QVERIFY(dialog.windowTitle().contains(QStringLiteral("SOCKS5")));
+    QString details;
+    for (QLabel *label : dialog.findChildren<QLabel *>())
+        details += label->text() + QLatin1Char('\n');
+    QVERIFY(details.contains(QStringLiteral("需要 SOCKS5 密码")));
+    QVERIFY(details.contains(QStringLiteral("proxy-user")));
+    QVERIFY(details.contains(QStringLiteral("127.0.0.1:1080")));
+    auto *secret = dialog.findChild<QLineEdit *>();
+    auto *remember = dialog.findChild<QCheckBox *>();
+    QVERIFY(secret && remember);
+    QVERIFY(remember->text().contains(QStringLiteral("保险库")));
+
+    QPushButton *submit = nullptr;
+    for (QPushButton *button : dialog.findChildren<QPushButton *>()) {
+        if (button->text() == QStringLiteral("继续")) {
+            submit = button;
+            break;
+        }
+    }
+    QVERIFY(submit);
+    secret->setText(QString(256, QLatin1Char('x')));
+    submit->click();
+    QVERIFY(dialog.result() != int(QDialog::Accepted));
+
+    secret->setText(QStringLiteral("socks-password"));
+    remember->setChecked(true);
+    submit->click();
+    QCOMPARE(dialog.result(), int(QDialog::Accepted));
+    QVERIFY(dialog.response().accepted);
+    QCOMPARE(dialog.response().secret, QStringLiteral("socks-password"));
+    QVERIFY(dialog.response().remember);
+}
+
+void TestProfileEditor::vaultLabelsTunnelSocksCredentials()
+{
+    QTemporaryDir dir;
+    QVERIFY(dir.isValid());
+    CredentialVault vault(CredentialVault::vaultFilePath(dir.path()));
+    QString error;
+    QVERIFY2(vault.create(QStringLiteral("master-password"), &error), qPrintable(error));
+    QVERIFY2(vault.setSecret(QStringLiteral("tunnel:tunnel-1:socks-password"),
+                             QStringLiteral("socks-secret"), &error),
+             qPrintable(error));
+
+    AppConfigData config;
+    SshTunnel tunnel;
+    tunnel.id = QStringLiteral("tunnel-1");
+    tunnel.name = QStringLiteral("浏览器代理");
+    tunnel.type = QStringLiteral("dynamic");
+    tunnel.listenPort = 1080;
+    tunnel.socksUsername = QStringLiteral("proxy-user");
+    config.tunnels.append(tunnel);
+    SettingsDialog dialog(config, &vault, dir.path(), nullptr, QStringLiteral("vault"));
+    QString labels;
+    for (QLabel *label : dialog.findChildren<QLabel *>())
+        labels += label->text() + QLatin1Char('\n');
+    QVERIFY2(labels.contains(QStringLiteral("隧道 · 浏览器代理 · SOCKS5 密码")),
+             qPrintable(labels));
 }
 
 QTEST_MAIN(TestProfileEditor)

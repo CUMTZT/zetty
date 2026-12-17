@@ -24,10 +24,12 @@ zerminal 分为核心层与界面层：
     或实际连接命令。
   - `SshQuickConnect`：把 `ssh [选项] [user@]host` 或 `ssh://[user@]host[:port]` 解析成临时 OpenSSH 主机配置；
     保留交互相关选项，拒绝不启动终端或附加远端命令的输入。
-  - `SshTunnelManager`：为配置的 `-L`/`-R`/`-D` 隧道维护后台 `ssh -N` 进程、状态和错误文本。启动时优先
-    通过回调查找与主机/跳板快照匹配的已运行终端 ControlPath 并复用，否则使用 `BatchMode=yes` 独立连接。
-    进程使用 `ExitOnForwardFailure=yes`，并将本地端口占用、远端转发失败和认证失败映射为列表可读的错误；
-    内置 SSH 主机会被拒绝，停止/关闭窗口时终止进程并清理临时配置。
+  - `SshTunnelManager`：为配置的 `-L`/`-R`/`-D` 隧道维护后台传输、状态和错误文本。OpenSSH 主机使用
+    `ssh -N` 进程，启动时优先通过回调查找与主机/跳板快照匹配的已运行终端 ControlPath 并复用，否则使用
+    `BatchMode=yes` 独立连接；进程使用 `ExitOnForwardFailure=yes`。内置 SSH 主机通过
+    `BuiltinSshBackend::startTunnel()` 建立 libssh2 会话，交互认证沿用主窗口的提示/保险库流程。
+    OpenSSH 认证类错误会标记需要交互认证，供主窗口自动打开终端并重试。停止/关闭窗口时终止进程或取消
+    libssh2 会话，并清理 OpenSSH 临时配置。
   - `SshConnectionTester`：为设置页的连接测试运行诊断连接。OpenSSH 主机按跳依次生成带 `BatchMode=yes` 的
     探测：中间跳通过生成的跳板别名连接，并用 `ssh -W <下一跳>:<端口>` 验证认证与转发，不要求在跳板上执行
     命令；最后验证完整跳板链上的目标。因此能指出首个失败的跳板和阶段；
@@ -44,7 +46,8 @@ zerminal 分为核心层与界面层：
     可保持跨块状态的 `QStringDecoder` 做 UTF-8 增量解码。
   - `QtCompat.h`：集中封装 Qt 5/Qt 6 差异（split 空段枚举、`QFontDatabase` 静态/实例 API、鼠标事件坐标 API 等）。
   - `CredentialVault`：PBKDF2 + AES-256-GCM 保险库。
-  - `BuiltinSshBackend` / `SshPrompt`：libssh2 后台线程、认证、多级通道转发、SFTP 操作与交互式提示；
+  - `BuiltinSshBackend` / `SshPrompt`：libssh2 后台线程、认证、多级通道转发、用户隧道（本地/远程/SOCKS）、
+    SFTP 操作与交互式提示；
     `SftpTypes.h` 定义目录项和 SFTP 结果数据类型；`SftpClient` 抽象终端面板使用的 SFTP 后端，
     并包含 libssh2 与系统 `sftp` 两种实现。
   - `SshKeyboardInteractive`：把 libssh2 单轮 keyboard-interactive 提示转换为按 `promptIndex`/`promptCount`
@@ -155,16 +158,27 @@ Esc 和点击空白关闭；点击主机行会立即返回并打开对应标签�
 
 ## SSH 隧道
 
-“SSH 隧道”选择器入口打开 `TunnelManagerDialog`。隧道定义包含绑定的 OpenSSH 主机、类型（`local`/`remote`/
-`dynamic`）、监听地址/端口、目标主机/端口和 `autoStart`；配置保存在 `config.json` 的 `tunnels` 字段，规范化时会丢弃
-缺少主机或无效端口/目标类型的条目，并为缺失 ID/名称补齐值。
+“SSH 隧道”选择器入口打开 `TunnelManagerDialog`。隧道定义包含绑定的 SSH 主机（OpenSSH 或内置 SSH）、
+类型（`local`/`remote`/`dynamic`）、监听地址/端口、目标主机/端口、动态转发的 SOCKS5 用户名和 `autoStart`；配置保存在
+`config.json` 的 `tunnels` 字段，规范化时会丢弃缺少主机或无效端口/目标类型的条目，并为缺失 ID/名称补齐值。
 
-启动后由 `SshTunnelManager` 启动 `ssh -N -o ExitOnForwardFailure=yes -o BatchMode=yes` 进程。若主窗口
-能找到与当前主机及跳板链连接字段匹配、状态为运行中且 ControlPath 存在的终端，则通过 `ControlMaster=no`
-复用该已认证连接；否则独立连接。隧道列表会显示启动中、运行中、已停止或失败状态，端口冲突和认证错误
-会显示在状态列中。管理窗口为无模态窗口，关闭后隧道继续运行；`MainWindow` 在启动完成后会尝试启动
-`autoStart` 隧道，需要交互认证的隧道若没有可用终端会失败并可在终端认证后手动重试。窗口关闭时由
-`MainWindow` 停止本程序启动的全部隧道。
+`SshTunnelManager` 按主机后端选择传输。OpenSSH 主机启动
+`ssh -N -o ExitOnForwardFailure=yes -o BatchMode=yes` 进程；若主窗口能找到与当前主机及跳板链连接字段匹配、
+状态为运行中且 ControlPath 存在的终端，则通过 `ControlMaster=no` 复用该已认证连接，否则独立连接。
+内置 SSH 主机由 `BuiltinSshBackend::startTunnel()` 在 worker 线程中建立 libssh2 连接链（密码、私钥口令、
+主机密钥和 OTP 提示沿用主窗口的提示/保险库流程），再建立本地/远端监听并复用最终的 libssh2 会话转发多个
+客户端连接；SOCKS5 动态转发支持无认证握手或用户名/密码子协商（RFC 1929）及 CONNECT（IPv4、IPv6、域名）。
+用户名保存在配置中，密码不写入配置：worker 通过 `SshPromptRequest::SocksPassword` 向主窗口请求密码，
+主窗口优先从保险库读取（键为 `tunnel:<id>:socks-password`），否则弹出提示并允许保存到保险库；OpenSSH 的
+`-D` 不提供本地 SOCKS5 认证，因此用户名/密码认证仅支持内置 SSH 动态隧道。隧道列表会显示启动中、运行中、
+已停止或失败状态，端口占用、远端拒绝转发和认证失败会显示在状态列中。
+
+管理窗口为无模态窗口，关闭后隧道继续运行；`MainWindow` 在启动完成后会尝试启动 `autoStart` 隧道。
+OpenSSH 隧道进程因认证失败退出时，`SshTunnelManager` 会标记该失败是否需要交互认证；`MainWindow` 若发现
+同主机没有正在启动或运行的终端，会自动打开该主机终端，并在其 `sessionEstablished` 信号到来后重试失败的
+隧道。已有启动中或运行中的同主机终端时只等待或不再自动打开，避免重复标签；一次自动打开后若重试仍失败，
+不会继续循环打开，需要用户重新启动隧道时再进入新的尝试。自动启动的隧道同样适用。内置 SSH 隧道在启动时
+按需进入认证提示。窗口关闭时由 `MainWindow` 停止本程序启动的全部隧道，并清理待重试状态。
 
 ## SFTP
 
@@ -266,7 +280,8 @@ SFTP 侧栏直接上传到当前显示目录；多个本地文件按队列串行
 `SshPromptRequest` 异步送达主线程的 `MainWindow::handleSshPrompt()`。取消会话会唤醒等待输入的工作线程，
 由工作线程自行释放连接并退出，不阻塞窗口关闭：
 
-- `Password` / `Passphrase`：若保险库已解锁且存在条目则直接返回；否则显示 `SecretPromptDialog`。
+- `Password` / `Passphrase` / `SocksPassword`：若保险库已解锁且存在条目则直接返回；否则显示
+  `SecretPromptDialog`。SOCKS5 密码使用 `tunnel:<id>:socks-password` 键。
   若保险库存在但锁定，会先提示解锁；用户也可以跳过并手动输入。
 - `KeyboardInteractive`：每个 prompt 单独显示 `SecretPromptDialog`，支持 `echo`、`instruction`、
   `promptIndex`/`promptCount`、空响应和多轮提示；取消会中止本轮并停止后续 prompt。
@@ -275,7 +290,7 @@ SFTP 侧栏直接上传到当前显示目录；多个本地文件按队列串行
 - 用户勾选保存后，主线程通过 `CredentialVault` 保存密钥；内置 SSH 不会收到明文调度参数。
 - 密码学操作（PBKDF2、AES-GCM）在主线程只发生于创建/解锁保险库时；会话建立和传输均在后台线程。
 
-保险库只保存内置 SSH 需要的密码/口令；OpenSSH 后端的认证完全由系统 ssh 负责。
+保险库保存内置 SSH 需要的密码/口令和内置 SOCKS5 隧道的密码；OpenSSH 后端的认证完全由系统 ssh 负责。
 
 内置 SSH 的 `auto` 认证会先尝试可用的 ssh-agent 与私钥，然后用 `libssh2_userauth_list()` 查询服务器
 声明的认证方式，按需尝试 `password` 和 `keyboard-interactive`；服务器只声明 keyboard-interactive 时
@@ -367,11 +382,13 @@ OpenSSH 的跳板链诊断按跳依次执行独立的 `BatchMode=yes` 探测：�
 系统 SFTP 列表解析使用固定样本独立测试。macOS arm64 的 Qt 6 构建、集成测试与打包验证结果见 [MACOS.md](MACOS.md)。
 `test_builtinssh_integration` 会在本地启动用户态 sshd，验证公钥认证、known_hosts 复用、
 两级跳板转发，libssh2 SFTP 与系统 sftp 的目录读取、文件上传/下载、创建目录和删除，以及系统 sftp
-复用已有 OpenSSH ControlMaster 连接，以及系统 SFTP 的上传/下载进度。由于构建沙盒的 `/dev/pts` 权限限制，
+复用已有 OpenSSH ControlMaster 连接，以及系统 SFTP 的上传/下载进度；还验证 OpenSSH 与内置 SSH 的
+本地/远程/动态隧道、内置隧道的并发客户端、端口冲突反馈和 SOCKS5 用户名/密码认证。由于构建沙盒的 `/dev/pts` 权限限制，
 该测试以不请求远端 PTY 的模式运行；真实远端的 PTY shell 需在目标机器验证。
 界面测试还使用受控的 ssh 进程验证运行中断线自动重连的重试链、指数退避、状态文本和次数上限；
 真实 OpenSSH 会话测试验证控制套接字就绪后的 `sessionEstablished` 信号；`test_homepage` 验证隧道自动启动
-只启动标记为自动启动的隧道，并验证隧道管理窗口以无模态方式打开。
+只启动标记为自动启动的隧道、验证隧道管理窗口以无模态方式打开，并使用受控 `ssh` 脚本验证 OpenSSH
+隧道认证失败后自动打开终端并在 ControlPath 就绪后重试。
 `test_sshkeyboardinteractive` 验证多 prompt、取消、空响应及数量/长度限制；
 `test_profileeditor` 验证内置认证方式入口与键盘交互提示对话框。构建沙盒的 sshd 没有可用的 PAM/OTP
 设备；开发时使用自定义 PAM 模块在真实 sshd 上验证了 libssh2 多轮提示与自动认证流程，生产 PAM/OTP

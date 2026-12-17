@@ -140,9 +140,52 @@ SshTunnelManager::~SshTunnelManager()
     stopAll();
 }
 
+bool SshTunnelManager::startTunnel(const SshTunnel &tunnel, const AppConfigData &config,
+                                   QString *error)
+{
+    const SshProfile *profile = nullptr;
+    for (const SshProfile &candidate : config.profiles) {
+        if (candidate.id == tunnel.profileId) {
+            profile = &candidate;
+            break;
+        }
+    }
+    if (!profile) {
+        if (error)
+            *error = QStringLiteral("该隧道引用的 SSH 主机已不存在");
+        return false;
+    }
+    QVector<JumpHost> jumps;
+    for (const QString &jumpId : profile->jumpHostIds) {
+        const JumpHost *found = nullptr;
+        for (const JumpHost &jump : config.jumpHosts) {
+            if (jump.id == jumpId) {
+                found = &jump;
+                break;
+            }
+        }
+        if (!found) {
+            if (error)
+                *error = QStringLiteral("该主机引用的跳板机配置不完整");
+            return false;
+        }
+        jumps.append(*found);
+    }
+    return startTunnelInternal(tunnel, *profile, jumps, config.ssh, &config, error);
+}
+
 bool SshTunnelManager::startTunnel(const SshTunnel &tunnel, const SshProfile &profile,
                                    const QVector<JumpHost> &jumps,
                                    const SshSettings &sshSettings, QString *error)
+{
+    return startTunnelInternal(tunnel, profile, jumps, sshSettings, nullptr, error);
+}
+
+bool SshTunnelManager::startTunnelInternal(const SshTunnel &tunnel,
+                                           const SshProfile &profile,
+                                           const QVector<JumpHost> &jumps,
+                                           const SshSettings &sshSettings,
+                                           const AppConfigData *config, QString *error)
 {
     const QString id = tunnel.id.trimmed();
     if (id.isEmpty()) {
@@ -166,17 +209,29 @@ bool SshTunnelManager::startTunnel(const SshTunnel &tunnel, const SshProfile &pr
         runtime.process->deleteLater();
         runtime.process = nullptr;
     }
+    if (runtime.builtinBackend) {
+        BuiltinSshBackend *backend = runtime.builtinBackend;
+        runtime.builtinBackend = nullptr;
+        backend->disconnect(this);
+        backend->stop();
+        backend->deleteLater();
+    }
     runtime.tunnel = tunnel;
     runtime.tunnel.type = runtime.tunnel.type.trimmed().toLower();
+    runtime.tunnel.socksUsername = runtime.tunnel.socksUsername.trimmed();
+    if (runtime.tunnel.type != QLatin1String("dynamic"))
+        runtime.tunnel.socksUsername.clear();
     runtime.configFile.reset();
     runtime.output.clear();
     runtime.error.clear();
     runtime.state = State::Stopped;
     runtime.reusedControlMaster = false;
+    runtime.needsInteractiveAuth = false;
 
     auto fail = [&](const QString &message) {
         runtime.state = State::Failed;
         runtime.error = message;
+        runtime.needsInteractiveAuth = false;
         runtime.configFile.reset();
         emit tunnelStateChanged(id);
         if (error)
@@ -184,14 +239,66 @@ bool SshTunnelManager::startTunnel(const SshTunnel &tunnel, const SshProfile &pr
         return false;
     };
 
-    if (ConfigStore::normalizedSshBackend(profile.backend) != QLatin1String("openssh"))
-        return fail(QStringLiteral("SSH 隧道目前只支持 OpenSSH 后端主机"));
-
     QString forwardFlag;
     QString forwardArgument;
     QString validationError;
     if (!forwardOption(tunnel, &forwardFlag, &forwardArgument, &validationError))
         return fail(validationError);
+
+    const QString backend = ConfigStore::normalizedSshBackend(profile.backend);
+    if (!runtime.tunnel.socksUsername.isEmpty()) {
+        if (backend != QLatin1String("builtin")) {
+            return fail(QStringLiteral("SOCKS5 用户名/密码认证仅支持内置 SSH 隧道"));
+        }
+        if (runtime.tunnel.socksUsername.toUtf8().size() > 255)
+            return fail(QStringLiteral("SOCKS5 用户名不能超过 255 字节"));
+    }
+    if (backend == QLatin1String("builtin")) {
+        if (!config)
+            return fail(QStringLiteral("内置 SSH 隧道需要完整的主机配置"));
+        BuiltinSshPlan plan;
+        QString planError;
+        if (!SessionLauncher::buildBuiltinPlan(profile, *config, &plan, &planError))
+            return fail(planError.isEmpty() ? QStringLiteral("无法构建内置 SSH 连接")
+                                            : planError);
+
+        BuiltinSshBackend *builtin = new BuiltinSshBackend(this);
+        builtin->setPromptHandler(promptHandler_);
+        runtime.builtinBackend = builtin;
+        runtime.state = State::Starting;
+        const QString tunnelId = id;
+        connect(builtin, &BuiltinSshBackend::connected, this,
+                [this, tunnelId, builtin]() {
+                    auto it = runtimes_.find(tunnelId);
+                    if (it == runtimes_.end() || it->builtinBackend != builtin
+                        || it->state == State::Stopped) {
+                        return;
+                    }
+                    it->state = State::Running;
+                    it->error.clear();
+                    it->needsInteractiveAuth = false;
+                    emit tunnelStateChanged(tunnelId);
+                });
+        connect(builtin, &BuiltinSshBackend::finished, this,
+                [this, tunnelId, builtin](int, bool, const QString &message) {
+                    finishBuiltinTunnel(tunnelId, builtin, message);
+                });
+        QString startError;
+        if (!builtin->startTunnel(plan, runtime.tunnel, &startError)) {
+            builtin->disconnect(this);
+            builtin->stop();
+            builtin->deleteLater();
+            runtime.builtinBackend = nullptr;
+            return fail(startError.isEmpty() ? QStringLiteral("无法启动内置 SSH 隧道")
+                                             : startError);
+        }
+        emit tunnelStateChanged(id);
+        if (error)
+            error->clear();
+        return true;
+    }
+    if (backend != QLatin1String("openssh"))
+        return fail(QStringLiteral("SSH 隧道只支持 OpenSSH 或内置 SSH 后端主机"));
 
     const QString ssh = SessionLauncher::findSshProgram();
     if (ssh.isEmpty())
@@ -299,9 +406,17 @@ void SshTunnelManager::stopTunnel(const QString &tunnelId)
         runtime.process->deleteLater();
         runtime.process = nullptr;
     }
+    if (runtime.builtinBackend) {
+        BuiltinSshBackend *backend = runtime.builtinBackend;
+        runtime.builtinBackend = nullptr;
+        backend->disconnect(this);
+        backend->stop();
+        backend->deleteLater();
+    }
     runtime.configFile.reset();
     runtime.state = State::Stopped;
     runtime.error.clear();
+    runtime.needsInteractiveAuth = false;
     emit tunnelStateChanged(tunnelId);
 }
 
@@ -341,6 +456,12 @@ QString SshTunnelManager::lastError(const QString &tunnelId) const
     return it == runtimes_.constEnd() ? QString() : it->error;
 }
 
+bool SshTunnelManager::needsInteractiveAuthentication(const QString &tunnelId) const
+{
+    const auto it = runtimes_.constFind(tunnelId);
+    return it != runtimes_.constEnd() && it->needsInteractiveAuth;
+}
+
 void SshTunnelManager::finishTunnel(const QString &tunnelId, QProcess *process, int exitCode,
                                     QProcess::ExitStatus status)
 {
@@ -355,7 +476,52 @@ void SshTunnelManager::finishTunnel(const QString &tunnelId, QProcess *process, 
     runtime.configFile.reset();
     runtime.state = State::Failed;
     runtime.error = friendlyError(runtime, exitCode, status);
+    runtime.needsInteractiveAuth = requiresInteractiveTerminal(runtime);
     emit tunnelStateChanged(tunnelId);
+}
+
+void SshTunnelManager::finishBuiltinTunnel(const QString &tunnelId,
+                                           BuiltinSshBackend *backend,
+                                           const QString &message)
+{
+    auto it = runtimes_.find(tunnelId);
+    if (it == runtimes_.end() || it->builtinBackend != backend)
+        return;
+    Runtime &runtime = *it;
+    runtime.builtinBackend = nullptr;
+    backend->disconnect(this);
+    backend->deleteLater();
+    if (runtime.state == State::Stopped)
+        return;
+    runtime.state = State::Failed;
+    runtime.error = message.trimmed().isEmpty()
+        ? QStringLiteral("内置 SSH 隧道连接已断开") : limitedText(message);
+    runtime.needsInteractiveAuth = false;
+    emit tunnelStateChanged(tunnelId);
+}
+
+bool SshTunnelManager::requiresInteractiveTerminal(const Runtime &runtime) const
+{
+    const QString lower = QString::fromLocal8Bit(runtime.output).trimmed().toLower();
+    if (lower.contains(QStringLiteral("remote port forwarding failed"))
+        || lower.contains(QStringLiteral("administratively prohibited"))
+        || lower.contains(QStringLiteral("address already in use"))
+        || lower.contains(QStringLiteral("cannot listen to port"))
+        || lower.contains(QStringLiteral("could not request local forwarding"))) {
+        return false;
+    }
+    if (lower.contains(QStringLiteral("permission denied"))
+        && (lower.contains(QStringLiteral("bind")) || lower.contains(QStringLiteral("listen"))
+            || lower.contains(QStringLiteral("forwarding")))) {
+        return false;
+    }
+    return lower.contains(QStringLiteral("permission denied"))
+        || lower.contains(QStringLiteral("authentication failed"))
+        || lower.contains(QStringLiteral("no supported authentication methods"))
+        || lower.contains(QStringLiteral("host key verification failed"))
+        || lower.contains(QStringLiteral("enter passphrase"))
+        || lower.contains(QStringLiteral("keyboard-interactive"))
+        || lower.contains(QStringLiteral("too many authentication failures"));
 }
 
 QString SshTunnelManager::friendlyError(const Runtime &runtime, int exitCode,
@@ -388,7 +554,7 @@ QString SshTunnelManager::friendlyError(const Runtime &runtime, int exitCode,
         || lower.contains(QStringLiteral("enter passphrase"))) {
         QString message = QStringLiteral("SSH 认证失败，请检查密钥、用户名、known_hosts 或认证方式");
         if (!runtime.reusedControlMaster)
-            message += QStringLiteral("；交互认证时可先打开该主机的终端，再启动隧道");
+            message += QStringLiteral("；交互认证时请在主机终端中完成认证后重试");
         return message;
     }
     if (lower.contains(QStringLiteral("control socket")) && runtime.reusedControlMaster)

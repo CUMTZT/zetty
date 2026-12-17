@@ -10,6 +10,7 @@
 #include <QPointer>
 #include <QPoint>
 #include <QHash>
+#include <QSet>
 #include <QVector>
 #include <QWidget>
 #include <QtGlobal>
@@ -102,6 +103,11 @@ private:
     AppConfigData launchConfig() const;
     void showTunnelManager();
     void startAutoStartTunnels();
+    void onTunnelStateChanged(const QString &tunnelId);
+    void retryPendingTunnelsForProfile(const QString &profileId);
+    bool profileHasStartingTerminal(const QString &profileId) const;
+    bool profileHasActiveTerminal(const QString &profileId) const;
+    void clearTunnelAuthTracking();
     QString activeTerminalControlPath(const SshProfile &profile,
                                       const QVector<JumpHost> &jumps) const;
 
@@ -156,6 +162,9 @@ private:
     QHash<QString, SshProfile> ephemeralProfiles_;
     SshTunnelManager *tunnelManager_ = nullptr;
     QPointer<QWidget> tunnelManagerWindow_;
+    QSet<QString> pendingTunnelAuthRetries_;
+    QSet<QString> autoOpenedTunnelAuth_;
+    QSet<QString> autoRetryingTunnelIds_;
     bool startingBuiltin_ = false;
 };
 

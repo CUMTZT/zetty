@@ -1010,6 +1010,8 @@ QString SettingsDialog::vaultEntryLabel(const QString &key) const
         prefix = QStringLiteral("profile:");
     } else if (key.startsWith(QLatin1String("jump:"))) {
         prefix = QStringLiteral("jump:");
+    } else if (key.startsWith(QLatin1String("tunnel:"))) {
+        prefix = QStringLiteral("tunnel:");
     }
     if (!prefix.isEmpty()) {
         QString rest = key.mid(prefix.size());
@@ -1019,6 +1021,9 @@ QString SettingsDialog::vaultEntryLabel(const QString &key) const
         } else if (rest.endsWith(QLatin1String(":passphrase"))) {
             id = rest.left(rest.size() - 11);
             kind = QStringLiteral("密钥口令");
+        } else if (rest.endsWith(QLatin1String(":socks-password"))) {
+            id = rest.left(rest.size() - 15);
+            kind = QStringLiteral("SOCKS5 密码");
         }
     }
     if (prefix == QLatin1String("profile:")) {
@@ -1035,6 +1040,15 @@ QString SettingsDialog::vaultEntryLabel(const QString &key) const
                 return QStringLiteral("跳板机 · %1 · %2").arg(jump.name, kind);
         }
         return QStringLiteral("跳板机 · （已删除的跳板机）· %1").arg(kind);
+    }
+    if (prefix == QLatin1String("tunnel:")) {
+        for (const SshTunnel &tunnel : data_.tunnels) {
+            if (tunnel.id == id) {
+                return QStringLiteral("隧道 · %1 · %2")
+                    .arg(tunnel.name.isEmpty() ? tunnel.type : tunnel.name, kind);
+            }
+        }
+        return QStringLiteral("隧道 · （已删除的隧道）· %1").arg(kind);
     }
     return key;
 }
@@ -1128,7 +1142,8 @@ void SettingsDialog::rebuildVault()
         keys.sort(Qt::CaseInsensitive);
         if (keys.isEmpty()) {
             vaultLayout_->addWidget(hintLabel(
-                QStringLiteral("保险库为空。连接内置 SSH 主机或跳板机时，在凭据提示中勾选“保存到密码保险库”即可添加。"),
+                QStringLiteral("保险库为空。连接内置 SSH 主机或跳板机、或启动需要认证的 SOCKS5 隧道时，"
+                               "在凭据提示中勾选“保存到密码保险库”即可添加。"),
                 vaultContainer_));
         } else {
             vaultLayout_->addWidget(hintLabel(

@@ -462,6 +462,7 @@ void normalize(AppConfigData *data)
         t.type = t.type.trimmed().toLower();
         t.listenAddress = t.listenAddress.trimmed();
         t.targetHost = t.targetHost.trimmed();
+        t.socksUsername = t.socksUsername.trimmed();
         if (!profileIds.contains(t.profileId))
             continue;
         if (t.type != QLatin1String("local") && t.type != QLatin1String("remote")
@@ -473,9 +474,13 @@ void normalize(AppConfigData *data)
         if (t.type == QLatin1String("dynamic")) {
             t.targetHost.clear();
             t.targetPort = 0;
+            if (t.socksUsername.toUtf8().size() > 255)
+                t.socksUsername.clear();
         } else if (t.targetHost.isEmpty() || t.targetPort < 1 || t.targetPort > 65535) {
             continue;
         }
+        if (t.type != QLatin1String("dynamic"))
+            t.socksUsername.clear();
         if (t.id.isEmpty() || tunnelIds.contains(t.id))
             t.id = newId();
         tunnelIds.insert(t.id);
@@ -637,6 +642,7 @@ QJsonObject toJson(const AppConfigData &data)
         o.insert(QStringLiteral("listenPort"), t.listenPort);
         o.insert(QStringLiteral("targetHost"), t.targetHost);
         o.insert(QStringLiteral("targetPort"), t.targetPort);
+        o.insert(QStringLiteral("socksUsername"), t.socksUsername);
         o.insert(QStringLiteral("autoStart"), t.autoStart);
         tunnelsArray.append(o);
     }
@@ -777,6 +783,7 @@ AppConfigData fromJson(const QJsonObject &object, QStringList *warnings)
             t.listenPort = readInt(o, "listenPort", 0);
             t.targetHost = readString(o, "targetHost");
             t.targetPort = readInt(o, "targetPort", 0);
+            t.socksUsername = readString(o, "socksUsername");
             t.autoStart = readBool(o, "autoStart", false);
             data.tunnels.append(t);
         }

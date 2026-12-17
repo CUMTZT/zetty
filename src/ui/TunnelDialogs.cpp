@@ -147,17 +147,20 @@ TunnelEditorDialog::TunnelEditorDialog(const SshTunnel &tunnel,
     profileCombo_->setObjectName(QStringLiteral("tunnelProfileCombo"));
     int selectedProfile = -1;
     for (const SshProfile &profile : profiles) {
-        if (ConfigStore::normalizedSshBackend(profile.backend) != QLatin1String("openssh"))
-            continue;
-        const QString label = profile.name == profile.host
+        QString label = profile.name == profile.host
             ? profile.name
             : QStringLiteral("%1 — %2").arg(profile.name, profile.host);
+        if (ConfigStore::normalizedSshBackend(profile.backend) == QLatin1String("builtin"))
+            label += QStringLiteral("（内置 SSH）");
         profileCombo_->addItem(label, profile.id);
+        profileCombo_->setItemData(profileCombo_->count() - 1,
+                                   ConfigStore::normalizedSshBackend(profile.backend),
+                                   Qt::UserRole + 1);
         if (profile.id == tunnel.profileId)
             selectedProfile = profileCombo_->count() - 1;
     }
     if (profileCombo_->count() == 0) {
-        profileCombo_->addItem(QStringLiteral("没有可用的 OpenSSH 主机"), QString());
+        profileCombo_->addItem(QStringLiteral("没有可用的 SSH 主机"), QString());
         profileCombo_->setEnabled(false);
     } else if (selectedProfile >= 0) {
         profileCombo_->setCurrentIndex(selectedProfile);
@@ -223,11 +226,34 @@ TunnelEditorDialog::TunnelEditorDialog(const SshTunnel &tunnel,
     form->addWidget(targetPortLabel_, row, 0, Qt::AlignLeft | Qt::AlignVCenter);
     form->addWidget(targetPortSpin_, row++, 1);
 
+    socksAuthCheck_ = new QCheckBox(QStringLiteral("使用 SOCKS5 用户名/密码认证"), formWidget);
+    socksAuthCheck_->setObjectName(QStringLiteral("tunnelSocksAuthCheck"));
+    socksAuthCheck_->setChecked(!tunnel.socksUsername.trimmed().isEmpty());
+    socksAuthCheck_->setToolTip(
+        QStringLiteral("仅支持内置 SSH 动态隧道；密码在启动时输入，可选择保存到密码保险库。"));
+    form->addWidget(socksAuthCheck_, row++, 0, 1, 2);
+
+    socksAuthHint_ = hintLabel(
+        QStringLiteral("仅内置 SSH 隧道支持 SOCKS5 用户名/密码认证；密码在启动时输入，"
+                       "可选择保存到密码保险库。"),
+        formWidget);
+    socksAuthHint_->setObjectName(QStringLiteral("tunnelSocksAuthHint"));
+    form->addWidget(socksAuthHint_, row++, 0, 1, 2);
+
+    socksUsernameLabel_ = fieldLabel(QStringLiteral("SOCKS5 用户名"), formWidget);
+    socksUsernameEdit_ = new QLineEdit(formWidget);
+    socksUsernameEdit_->setObjectName(QStringLiteral("tunnelSocksUsernameEdit"));
+    socksUsernameEdit_->setMaxLength(255);
+    socksUsernameEdit_->setText(tunnel.socksUsername);
+    socksUsernameLabel_->setBuddy(socksUsernameEdit_);
+    form->addWidget(socksUsernameLabel_, row, 0, Qt::AlignLeft | Qt::AlignVCenter);
+    form->addWidget(socksUsernameEdit_, row++, 1);
+
     autoStartCheck_ = new QCheckBox(QStringLiteral("启动应用时自动启动此隧道"), formWidget);
     autoStartCheck_->setObjectName(QStringLiteral("tunnelAutoStartCheck"));
     autoStartCheck_->setChecked(tunnel.autoStart);
     autoStartCheck_->setToolTip(
-        QStringLiteral("仅 OpenSSH 隧道支持；交互认证时需先连接对应主机终端。"));
+        QStringLiteral("应用启动后尝试启动；内置 SSH 会按需弹出认证提示。"));
     form->addWidget(autoStartCheck_, row++, 0, 1, 2);
 
     error_ = new QLabel(formWidget);
@@ -259,13 +285,20 @@ TunnelEditorDialog::TunnelEditorDialog(const SshTunnel &tunnel,
                 error_->hide();
             });
     connect(profileCombo_, QOverload<int>::of(&QComboBox::currentIndexChanged), this,
-            [this](int) { error_->hide(); });
+            [this](int) {
+                updateTypeUi();
+                error_->hide();
+            });
+    connect(socksAuthCheck_, &QCheckBox::toggled, this, [this]() {
+        updateTypeUi();
+        error_->hide();
+    });
     connect(listenAddressEdit_, &QLineEdit::textChanged, this, [this]() { error_->hide(); });
     connect(targetHostEdit_, &QLineEdit::textChanged, this, [this]() { error_->hide(); });
     if (tunnel.profileId.trimmed().isEmpty())
         profileCombo_->setCurrentIndex(profileCombo_->count() > 0 ? 0 : -1);
     if (!tunnel.profileId.trimmed().isEmpty() && selectedProfile < 0) {
-        error_->setText(QStringLiteral("原 SSH 主机不存在或不是 OpenSSH 后端，请重新选择。"));
+        error_->setText(QStringLiteral("原 SSH 主机不存在，请重新选择。"));
         error_->show();
     }
     updateTypeUi();
@@ -284,13 +317,32 @@ void TunnelEditorDialog::updateTypeUi()
     targetHostEdit_->setVisible(!dynamic);
     targetPortLabel_->setVisible(!dynamic);
     targetPortSpin_->setVisible(!dynamic);
+
+    socksAuthCheck_->setVisible(dynamic);
+    socksAuthHint_->setVisible(dynamic);
+    const bool socksAuth = dynamic && socksAuthCheck_->isChecked();
+    socksUsernameLabel_->setVisible(socksAuth);
+    socksUsernameEdit_->setVisible(socksAuth);
+    socksUsernameEdit_->setEnabled(socksAuth);
+    const bool builtinProfile =
+        profileCombo_->currentData(Qt::UserRole + 1).toString() == QLatin1String("builtin");
+    if (socksAuthCheck_->isChecked()) {
+        socksAuthHint_->setText(
+            builtinProfile
+                ? QStringLiteral("密码在启动隧道时输入，可选择保存到密码保险库；未保存时每次启动都会询问。")
+                : QStringLiteral("仅内置 SSH 隧道支持 SOCKS5 用户名/密码认证；"
+                                 "OpenSSH 的 -D 不提供本地 SOCKS5 认证。"));
+    } else {
+        socksAuthHint_->setText(
+            QStringLiteral("启用后客户端连接需要 SOCKS5 用户名/密码认证；仅内置 SSH 隧道支持。"));
+    }
 }
 
 void TunnelEditorDialog::submit()
 {
     const QString profileId = profileCombo_->currentData().toString();
     if (profileId.isEmpty()) {
-        error_->setText(QStringLiteral("请选择一个 OpenSSH 主机。"));
+        error_->setText(QStringLiteral("请选择一个 SSH 主机。"));
         error_->show();
         profileCombo_->setFocus();
         return;
@@ -315,12 +367,38 @@ void TunnelEditorDialog::submit()
         }
     }
 
+    QString socksUsername;
+    if (type == QLatin1String("dynamic") && socksAuthCheck_->isChecked()) {
+        socksUsername = socksUsernameEdit_->text().trimmed();
+        if (socksUsername.isEmpty()) {
+            error_->setText(QStringLiteral("请填写 SOCKS5 用户名。"));
+            error_->show();
+            socksUsernameEdit_->setFocus();
+            return;
+        }
+        if (socksUsername.toUtf8().size() > 255) {
+            error_->setText(QStringLiteral("SOCKS5 用户名不能超过 255 字节。"));
+            error_->show();
+            socksUsernameEdit_->setFocus();
+            return;
+        }
+        if (profileCombo_->currentData(Qt::UserRole + 1).toString()
+            != QLatin1String("builtin")) {
+            error_->setText(
+                QStringLiteral("SOCKS5 用户名/密码认证仅支持内置 SSH 隧道。"));
+            error_->show();
+            profileCombo_->setFocus();
+            return;
+        }
+    }
+
     SshTunnel result = result_;
     result.profileId = profileId;
     result.type = type;
     result.listenAddress = listenAddress;
     result.listenPort = listenPortSpin_->value();
     result.autoStart = autoStartCheck_->isChecked();
+    result.socksUsername = socksUsername;
     if (type == QLatin1String("dynamic")) {
         result.targetHost.clear();
         result.targetPort = 0;
@@ -347,10 +425,12 @@ TunnelManagerDialog::TunnelManagerDialog(AppConfigData *data, SshTunnelManager *
     setModal(false);
     resize(840, 600);
     bodyLayout()->addWidget(hintLabel(
-        QStringLiteral("配置本地转发（-L）、远程转发（-R）或 SOCKS 动态转发（-D）。隧道目前只支持 "
-                       "OpenSSH 后端主机；本窗口可与终端同时使用，交互认证时请先连接对应主机终端，"
-                       "再回来启动或重试。启用“启动应用时自动启动”的隧道会在应用启动后尝试连接；"
-                       "需要交互认证时请在连接主机终端后手动启动或重试。"),
+        QStringLiteral("配置本地转发（-L）、远程转发（-R）或 SOCKS 动态转发（-D）。支持 OpenSSH "
+                       "与内置 SSH 后端主机；OpenSSH 交互认证失败时会自动打开对应主机终端并在"
+                       "认证完成后重试，"
+                       "内置 SSH 会在启动时按需弹出认证提示。内置动态转发可选 SOCKS5 用户名/密码认证，"
+                       "密码在启动时输入并可保存到密码保险库。本窗口可与终端同时使用；启用“启动应用时"
+                       "自动启动”的隧道会在应用启动后尝试连接。"),
         this));
 
     auto *actions = new QWidget(this);
@@ -440,13 +520,17 @@ void TunnelManagerDialog::rebuildTunnels()
         QString profileText = profileName(tunnel.profileId);
         for (const SshProfile &profile : data_->profiles) {
             if (profile.id == tunnel.profileId
-                && ConfigStore::normalizedSshBackend(profile.backend) != QLatin1String("openssh")) {
-                profileText += QStringLiteral("（不支持隧道）");
+                && ConfigStore::normalizedSshBackend(profile.backend) == QLatin1String("builtin")) {
+                profileText += QStringLiteral("（内置 SSH）");
                 break;
             }
         }
         QString subtitleText =
             QStringLiteral("%1  ·  %2").arg(profileText, tunnelSummary(tunnel));
+        if (tunnel.type.trimmed().toLower() == QLatin1String("dynamic")
+            && !tunnel.socksUsername.trimmed().isEmpty()) {
+            subtitleText += QStringLiteral("  ·  SOCKS5 认证");
+        }
         if (tunnel.autoStart)
             subtitleText += QStringLiteral("  ·  启动时自动连接");
         auto *subtitle = new QLabel(subtitleText, row);
@@ -535,12 +619,6 @@ bool TunnelManagerDialog::startTunnel(const SshTunnel &tunnel)
                          QStringLiteral("该隧道引用的 SSH 主机已不存在。"));
         return false;
     }
-    if (ConfigStore::normalizedSshBackend(profile->backend) != QLatin1String("openssh")) {
-        ZDialog::warning(this, QStringLiteral("无法启动隧道"),
-                         QStringLiteral("SSH 隧道目前只支持 OpenSSH 后端主机。"));
-        return false;
-    }
-    QVector<JumpHost> jumps;
     for (const QString &jumpId : profile->jumpHostIds) {
         const JumpHost *found = nullptr;
         for (const JumpHost &jump : data_->jumpHosts) {
@@ -554,9 +632,8 @@ bool TunnelManagerDialog::startTunnel(const SshTunnel &tunnel)
                              QStringLiteral("该主机引用的跳板机配置不完整。"));
             return false;
         }
-        jumps.append(*found);
     }
-    return manager_->startTunnel(tunnel, *profile, jumps, data_->ssh);
+    return manager_->startTunnel(tunnel, *data_);
 }
 
 void TunnelManagerDialog::toggleTunnel(const QString &tunnelId)
@@ -579,17 +656,10 @@ void TunnelManagerDialog::addTunnel()
 {
     if (!data_)
         return;
-    bool hasOpenSshProfile = false;
-    for (const SshProfile &profile : data_->profiles) {
-        if (ConfigStore::normalizedSshBackend(profile.backend) == QLatin1String("openssh")) {
-            hasOpenSshProfile = true;
-            break;
-        }
-    }
-    if (!hasOpenSshProfile) {
+    if (data_->profiles.isEmpty()) {
         ZDialog::information(
             this, QStringLiteral("无法新建隧道"),
-            QStringLiteral("请先在“SSH 主机”设置中添加一个 OpenSSH 后端的主机。"));
+            QStringLiteral("请先在“SSH 主机”设置中添加一个 SSH 主机。"));
         return;
     }
 
@@ -598,12 +668,7 @@ void TunnelManagerDialog::addTunnel()
     fresh.listenPort = 8080;
     fresh.targetHost = QStringLiteral("127.0.0.1");
     fresh.targetPort = 80;
-    for (const SshProfile &profile : data_->profiles) {
-        if (ConfigStore::normalizedSshBackend(profile.backend) == QLatin1String("openssh")) {
-            fresh.profileId = profile.id;
-            break;
-        }
-    }
+    fresh.profileId = data_->profiles.first().id;
     TunnelEditorDialog dialog(fresh, data_->profiles, this);
     if (dialog.exec() != QDialog::Accepted)
         return;

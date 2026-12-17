@@ -28,6 +28,7 @@ private slots:
     void restoredSessionSkipsHome();
     void quickConnectCreatesEphemeralTab();
     void autoStartsTunnelsAtLaunch();
+    void opensTerminalAndRetriesTunnel();
     void tunnelManagerOpensModeless();
 };
 
@@ -237,6 +238,114 @@ sleep 30
     QTRY_VERIFY_WITH_TIMEOUT(invocationCount() >= 1, 5000);
     QTest::qWait(1200);
     QCOMPARE(invocationCount(), 1);
+    window.close();
+}
+
+void TestHomePage::opensTerminalAndRetriesTunnel()
+{
+    QTemporaryDir fakeDir;
+    QTemporaryDir configDir;
+    QVERIFY(fakeDir.isValid());
+    QVERIFY(configDir.isValid());
+    const QString binDir = fakeDir.filePath(QStringLiteral("bin"));
+    QVERIFY(QDir().mkpath(binDir));
+    const QString marker = fakeDir.filePath(QStringLiteral("events"));
+    const QString fakeSsh = QDir(binDir).filePath(QStringLiteral("ssh"));
+    {
+        QFile program(fakeSsh);
+        QVERIFY(program.open(QIODevice::WriteOnly | QIODevice::Truncate));
+        QString script = QString::fromUtf8(R"SCRIPT(#!/bin/sh
+log="@MARKER@"
+is_tunnel=0
+control_path=""
+for arg in "$@"; do
+    case "$arg" in
+        -N) is_tunnel=1 ;;
+        ControlPath=*) control_path="${arg#ControlPath=}" ;;
+    esac
+done
+control_path=$(printf '%s' "$control_path" | tr -d '"')
+if [ "$is_tunnel" = "1" ]; then
+    if [ -n "$control_path" ] && [ -f "$control_path" ]; then
+        printf 'tunnel-reused\n' >> "$log"
+        sleep 30
+        exit 0
+    fi
+    printf 'tunnel-auth-failure\n' >> "$log"
+    echo "Permission denied (publickey,password)." >&2
+    exit 255
+fi
+if [ -n "$control_path" ]; then
+    mkdir -p "$(dirname "$control_path")"
+    : > "$control_path"
+    printf 'terminal-opened\n' >> "$log"
+fi
+sleep 30
+exit 0
+)SCRIPT");
+        script.replace(QStringLiteral("@MARKER@"), marker);
+        program.write(script.toUtf8());
+        program.close();
+        QVERIFY(program.setPermissions(QFileDevice::ReadOwner | QFileDevice::WriteOwner
+                                       | QFileDevice::ExeOwner));
+    }
+
+    const QByteArray previousPath = qgetenv("PATH");
+    const bool hadPath = qEnvironmentVariableIsSet("PATH");
+    qputenv("PATH", QFile::encodeName(binDir) + ':' + previousPath);
+    const auto restorePath = qScopeGuard([&]() {
+        if (hadPath)
+            qputenv("PATH", previousPath);
+        else
+            qunsetenv("PATH");
+    });
+
+    AppConfigData config;
+    config.terminal.shell = QStringLiteral("/bin/sh");
+    SshProfile profile;
+    profile.id = QStringLiteral("interactive-tunnel-host");
+    profile.name = QStringLiteral("交互隧道主机");
+    profile.host = QStringLiteral("interactive.example.com");
+    profile.user = QStringLiteral("tester");
+    profile.port = 2222;
+    profile.backend = QStringLiteral("openssh");
+    config.profiles.append(profile);
+
+    SshTunnel tunnel;
+    tunnel.id = QStringLiteral("interactive-tunnel");
+    tunnel.name = QStringLiteral("交互认证隧道");
+    tunnel.profileId = profile.id;
+    tunnel.type = QStringLiteral("local");
+    tunnel.listenAddress = QStringLiteral("127.0.0.1");
+    tunnel.listenPort = 15434;
+    tunnel.targetHost = QStringLiteral("127.0.0.1");
+    tunnel.targetPort = 5432;
+    tunnel.autoStart = true;
+    config.tunnels.append(tunnel);
+
+    MainWindow window(configDir.path(), config, {}, false);
+    window.show();
+    const auto eventLog = [&]() {
+        QFile file(marker);
+        if (!file.open(QIODevice::ReadOnly))
+            return QByteArray();
+        return file.readAll();
+    };
+    QTRY_VERIFY_WITH_TIMEOUT(eventLog().contains("tunnel-auth-failure"), 5000);
+    QTRY_VERIFY_WITH_TIMEOUT(eventLog().contains("terminal-opened"), 5000);
+    QTRY_VERIFY_WITH_TIMEOUT(eventLog().contains("tunnel-reused"), 8000);
+    QTest::qWait(800);
+    const QByteArray events = eventLog();
+    QCOMPARE(events.count("tunnel-auth-failure"), 1);
+    QCOMPARE(events.count("terminal-opened"), 1);
+    QCOMPARE(events.count("tunnel-reused"), 1);
+
+    int terminalPanes = 0;
+    for (Pane *pane : window.findChildren<Pane *>()) {
+        if (!pane->request().isLocal && pane->request().profileId == profile.id)
+            ++terminalPanes;
+    }
+    QCOMPARE(terminalPanes, 1);
     window.close();
 }
 

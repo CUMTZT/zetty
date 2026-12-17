@@ -627,11 +627,14 @@ SecretPromptDialog::SecretPromptDialog(const SshPromptRequest &request, QWidget 
     const bool password = request.type == SshPromptRequest::Password;
     const bool passphrase = request.type == SshPromptRequest::Passphrase;
     const bool interactive = request.type == SshPromptRequest::KeyboardInteractive;
+    const bool socks = request.type == SshPromptRequest::SocksPassword;
 
     if (password)
         setDialogTitle(QStringLiteral("输入 SSH 密码"));
     else if (passphrase)
         setDialogTitle(QStringLiteral("输入私钥口令"));
+    else if (socks)
+        setDialogTitle(QStringLiteral("输入 SOCKS5 密码"));
     else if (interactive) {
         QString title = QStringLiteral("SSH 二次验证");
         if (request.promptCount > 1) {
@@ -652,6 +655,8 @@ SecretPromptDialog::SecretPromptDialog(const SshPromptRequest &request, QWidget 
         headingText = QStringLiteral("需要 SSH 密码");
     else if (passphrase)
         headingText = QStringLiteral("私钥受口令保护");
+    else if (socks)
+        headingText = QStringLiteral("需要 SOCKS5 密码");
     else
         headingText = QStringLiteral("远程主机要求验证");
     heading->setText(headingText);
@@ -661,7 +666,19 @@ SecretPromptDialog::SecretPromptDialog(const SshPromptRequest &request, QWidget 
     QString detailText = request.hopTitle;
     if (!request.hopTitle.isEmpty())
         detailText += QLatin1Char('\n');
-    if (password || interactive) {
+    if (socks) {
+        if (!request.host.isEmpty()) {
+            QString address = request.host;
+            if (request.port > 0)
+                address += QLatin1Char(':') + QString::number(request.port);
+            detailText += QStringLiteral("代理地址：%1").arg(address);
+        }
+        if (!request.user.isEmpty()) {
+            if (!detailText.isEmpty() && !detailText.endsWith(QLatin1Char('\n')))
+                detailText += QLatin1Char('\n');
+            detailText += QStringLiteral("用户名：%1").arg(request.user);
+        }
+    } else if (password || interactive) {
         QString address = request.host;
         if (!request.user.isEmpty())
             address = request.user + QLatin1Char('@') + request.host;
@@ -695,14 +712,17 @@ SecretPromptDialog::SecretPromptDialog(const SshPromptRequest &request, QWidget 
 
     secret_ = new QLineEdit(this);
     secret_->setEchoMode((interactive && request.echo) ? QLineEdit::Normal : QLineEdit::Password);
-    secret_->setPlaceholderText(passphrase ? QStringLiteral("私钥口令")
-                                           : (password ? QStringLiteral("SSH 密码")
-                                                       : QStringLiteral("验证信息")));
+    secret_->setPlaceholderText(
+        socks ? QStringLiteral("SOCKS5 密码")
+              : (passphrase ? QStringLiteral("私钥口令")
+                            : (password ? QStringLiteral("SSH 密码")
+                                        : QStringLiteral("验证信息"))));
     secret_->setMaxLength(1024);
     secret_->setMinimumHeight(36);
     bodyLayout()->addWidget(secret_);
 
-    const bool canRemember = !request.vaultKey.isEmpty() && (password || passphrase);
+    const bool canRemember =
+        !request.vaultKey.isEmpty() && (password || passphrase || socks);
     if (canRemember) {
         remember_ = new QCheckBox(QStringLiteral("保存到密码保险库（主密码加密）"), this);
         remember_->setChecked(false);
@@ -732,6 +752,12 @@ void SecretPromptDialog::submit()
     const QString secret = secret_->text();
     if (secret.isEmpty() && request_.type != SshPromptRequest::KeyboardInteractive) {
         setError(QStringLiteral("请输入所需凭据。"));
+        secret_->setFocus();
+        return;
+    }
+    if (request_.type == SshPromptRequest::SocksPassword
+        && secret.toUtf8().size() > 255) {
+        setError(QStringLiteral("SOCKS5 密码不能超过 255 字节。"));
         secret_->setFocus();
         return;
     }

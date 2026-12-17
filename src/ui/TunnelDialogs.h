@@ -39,6 +39,10 @@ private:
     QSpinBox *listenPortSpin_ = nullptr;
     QLineEdit *targetHostEdit_ = nullptr;
     QSpinBox *targetPortSpin_ = nullptr;
+    QCheckBox *socksAuthCheck_ = nullptr;
+    QLineEdit *socksUsernameEdit_ = nullptr;
+    QLabel *socksAuthHint_ = nullptr;
+    QLabel *socksUsernameLabel_ = nullptr;
     QCheckBox *autoStartCheck_ = nullptr;
     QLabel *listenAddressLabel_ = nullptr;
     QLabel *listenPortLabel_ = nullptr;

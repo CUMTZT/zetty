@@ -102,6 +102,7 @@ struct SshTunnel {
     int listenPort = 0;
     QString targetHost;
     int targetPort = 0;
+    QString socksUsername;
     bool autoStart = false;
 };
 

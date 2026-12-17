@@ -15,6 +15,7 @@ struct SshPromptRequest {
         Passphrase = 1,
         HostKeyUnknown = 2,
         KeyboardInteractive = 3,
+        SocksPassword = 4,
     };
 
     Type type = Password;

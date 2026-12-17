@@ -25,6 +25,7 @@ private slots:
     void savedSessionRoundTrip();
     void savedSessionPrunedAgainstProfiles();
     void tunnelRoundTripAndNormalization();
+    void socksAuthRoundTripAndNormalization();
     void reconnectSettingsAreClamped();
 };
 
@@ -537,6 +538,63 @@ void TestConfigStore::tunnelRoundTripAndNormalization()
     }
     QVERIFY(foundDynamic);
     QVERIFY(foundLocal);
+}
+
+void TestConfigStore::socksAuthRoundTripAndNormalization()
+{
+    QTemporaryDir dir;
+    QVERIFY(dir.isValid());
+    SshProfile profile;
+    profile.id = QStringLiteral("prod");
+    profile.name = QStringLiteral("生产");
+    profile.host = QStringLiteral("prod.example.com");
+    AppConfigData data;
+    data.profiles.append(profile);
+
+    SshTunnel dynamic;
+    dynamic.id = QStringLiteral("socks-auth");
+    dynamic.name = QStringLiteral("SOCKS 认证");
+    dynamic.profileId = profile.id;
+    dynamic.type = QStringLiteral("dynamic");
+    dynamic.listenAddress = QStringLiteral("127.0.0.1");
+    dynamic.listenPort = 1080;
+    dynamic.socksUsername = QStringLiteral("proxy-user");
+    data.tunnels.append(dynamic);
+
+    QString error;
+    QVERIFY2(ConfigStore::save(dir.path(), data, &error), qPrintable(error));
+    AppConfigData loaded;
+    QVERIFY2(ConfigStore::load(dir.path(), &loaded, &error, nullptr), qPrintable(error));
+    QCOMPARE(loaded.tunnels.size(), 1);
+    QCOMPARE(loaded.tunnels.first().socksUsername, QStringLiteral("proxy-user"));
+
+    AppConfigData normalized;
+    normalized.profiles.append(profile);
+    normalized.tunnels.append(dynamic);
+    SshTunnel local = dynamic;
+    local.id = QStringLiteral("local-auth");
+    local.type = QStringLiteral("local");
+    local.targetHost = QStringLiteral("127.0.0.1");
+    local.targetPort = 5432;
+    normalized.tunnels.append(local);
+    SshTunnel tooLong = dynamic;
+    tooLong.id = QStringLiteral("too-long");
+    tooLong.socksUsername = QString(256, QLatin1Char('x'));
+    normalized.tunnels.append(tooLong);
+    ConfigStore::normalize(&normalized);
+    QCOMPARE(normalized.tunnels.size(), 3);
+    bool sawDynamic = false;
+    for (const SshTunnel &tunnel : normalized.tunnels) {
+        if (tunnel.id == dynamic.id) {
+            sawDynamic = true;
+            QCOMPARE(tunnel.socksUsername, QStringLiteral("proxy-user"));
+        } else if (tunnel.id == local.id) {
+            QVERIFY(tunnel.socksUsername.isEmpty());
+        } else if (tunnel.id == tooLong.id) {
+            QVERIFY(tunnel.socksUsername.isEmpty());
+        }
+    }
+    QVERIFY(sawDynamic);
 }
 
 void TestConfigStore::reconnectSettingsAreClamped()

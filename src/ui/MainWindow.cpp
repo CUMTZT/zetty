@@ -101,6 +101,11 @@ MainWindow::MainWindow(const QString &configDir, const AppConfigData &config,
         [this](const SshProfile &profile, const QVector<JumpHost> &jumps) {
             return activeTerminalControlPath(profile, jumps);
         });
+    tunnelManager_->setPromptHandler([this](const SshPromptRequest &request) {
+        return handleSshPrompt(request);
+    });
+    connect(tunnelManager_, &SshTunnelManager::tunnelStateChanged, this,
+            &MainWindow::onTunnelStateChanged);
     ThemeManager::instance().setTheme(data_.appearance.themeId);
     buildUi();
     buildShortcuts();
@@ -486,6 +491,7 @@ void MainWindow::closeEvent(QCloseEvent *event)
             saveTimer_->stop();
         saveNow(false);
         cancelAllAutoReconnects(false);
+        clearTunnelAuthTracking();
         if (tunnelManagerWindow_)
             tunnelManagerWindow_->close();
         shutdownSftpForExit();
@@ -913,6 +919,8 @@ void MainWindow::onReconnectRequested(Pane *pane)
 void MainWindow::onPaneSessionEstablished(Pane *pane)
 {
     cancelAutoReconnect(pane, true);
+    if (pane)
+        retryPendingTunnelsForProfile(pane->request().profileId);
 }
 
 void MainWindow::onPaneSessionEndedUnexpectedly(Pane *pane, bool wasEstablished)
@@ -1223,35 +1231,139 @@ void MainWindow::startAutoStartTunnels()
     for (const SshTunnel &tunnel : data_.tunnels) {
         if (!tunnel.autoStart || tunnelManager_->isActive(tunnel.id))
             continue;
-        const SshProfile *profile = nullptr;
-        for (const SshProfile &candidate : data_.profiles) {
-            if (candidate.id == tunnel.profileId) {
-                profile = &candidate;
-                break;
-            }
-        }
-        if (!profile)
-            continue;
-        QVector<JumpHost> jumps;
-        bool complete = true;
-        for (const QString &jumpId : profile->jumpHostIds) {
-            const JumpHost *found = nullptr;
-            for (const JumpHost &jump : data_.jumpHosts) {
-                if (jump.id == jumpId) {
-                    found = &jump;
-                    break;
-                }
-            }
-            if (!found) {
-                complete = false;
-                break;
-            }
-            jumps.append(*found);
-        }
-        if (!complete)
-            continue;
-        tunnelManager_->startTunnel(tunnel, *profile, jumps, data_.ssh);
+        tunnelManager_->startTunnel(tunnel, data_);
     }
+}
+
+void MainWindow::onTunnelStateChanged(const QString &tunnelId)
+{
+    if (closing_ || !tunnelManager_)
+        return;
+    const SshTunnelManager::State state = tunnelManager_->state(tunnelId);
+    if (state == SshTunnelManager::State::Starting) {
+        if (!autoRetryingTunnelIds_.contains(tunnelId)) {
+            pendingTunnelAuthRetries_.remove(tunnelId);
+            autoOpenedTunnelAuth_.remove(tunnelId);
+        }
+        return;
+    }
+    if (state == SshTunnelManager::State::Running
+        || state == SshTunnelManager::State::Stopped) {
+        pendingTunnelAuthRetries_.remove(tunnelId);
+        autoOpenedTunnelAuth_.remove(tunnelId);
+        return;
+    }
+    if (state != SshTunnelManager::State::Failed)
+        return;
+    if (!tunnelManager_->needsInteractiveAuthentication(tunnelId)) {
+        pendingTunnelAuthRetries_.remove(tunnelId);
+        return;
+    }
+    if (autoOpenedTunnelAuth_.contains(tunnelId))
+        return;
+
+    const SshTunnel *tunnel = nullptr;
+    for (const SshTunnel &candidate : data_.tunnels) {
+        if (candidate.id == tunnelId) {
+            tunnel = &candidate;
+            break;
+        }
+    }
+    if (!tunnel)
+        return;
+    const SshProfile *profile = nullptr;
+    for (const SshProfile &candidate : data_.profiles) {
+        if (candidate.id == tunnel->profileId) {
+            profile = &candidate;
+            break;
+        }
+    }
+    if (!profile
+        || ConfigStore::normalizedSshBackend(profile->backend) != QLatin1String("openssh")) {
+        return;
+    }
+
+    autoOpenedTunnelAuth_.insert(tunnelId);
+    pendingTunnelAuthRetries_.insert(tunnelId);
+    if (profileHasStartingTerminal(profile->id))
+        return;
+    if (profileHasActiveTerminal(profile->id)) {
+        pendingTunnelAuthRetries_.remove(tunnelId);
+        autoOpenedTunnelAuth_.remove(tunnelId);
+        return;
+    }
+    openProfileTab(profile->id);
+}
+
+void MainWindow::retryPendingTunnelsForProfile(const QString &profileId)
+{
+    if (profileId.isEmpty() || closing_ || !tunnelManager_)
+        return;
+    const QSet<QString> pending = pendingTunnelAuthRetries_;
+    for (const QString &tunnelId : pending) {
+        const SshTunnel *tunnel = nullptr;
+        for (const SshTunnel &candidate : data_.tunnels) {
+            if (candidate.id == tunnelId) {
+                tunnel = &candidate;
+                break;
+            }
+        }
+        if (!tunnel) {
+            pendingTunnelAuthRetries_.remove(tunnelId);
+            autoOpenedTunnelAuth_.remove(tunnelId);
+            continue;
+        }
+        if (tunnel->profileId != profileId)
+            continue;
+        pendingTunnelAuthRetries_.remove(tunnelId);
+        if (tunnelManager_->isActive(tunnelId))
+            continue;
+        autoRetryingTunnelIds_.insert(tunnelId);
+        tunnelManager_->startTunnel(*tunnel, data_);
+        autoRetryingTunnelIds_.remove(tunnelId);
+    }
+}
+
+bool MainWindow::profileHasStartingTerminal(const QString &profileId) const
+{
+    if (profileId.isEmpty())
+        return false;
+    for (TabPage *tab : tabs_) {
+        for (Pane *pane : tab->panes()) {
+            if (!pane || pane->request().profileId != profileId)
+                continue;
+            if (pane->view() && pane->view()->state() == TerminalView::State::Starting)
+                return true;
+        }
+    }
+    return false;
+}
+
+bool MainWindow::profileHasActiveTerminal(const QString &profileId) const
+{
+    if (profileId.isEmpty())
+        return false;
+    for (TabPage *tab : tabs_) {
+        for (Pane *pane : tab->panes()) {
+            if (!pane || pane->request().profileId != profileId)
+                continue;
+            const TerminalView::State state =
+                pane->view() ? pane->view()->state() : TerminalView::State::Idle;
+            if (state == TerminalView::State::Starting
+                || state == TerminalView::State::Running
+                || state == TerminalView::State::Unknown) {
+                return true;
+            }
+        }
+    }
+    return false;
+}
+
+void MainWindow::clearTunnelAuthTracking()
+{
+    pendingTunnelAuthRetries_.clear();
+    autoOpenedTunnelAuth_.clear();
+    autoRetryingTunnelIds_.clear();
 }
 
 QString MainWindow::activeTerminalControlPath(const SshProfile &profile,
@@ -1346,7 +1458,8 @@ SshPromptResponse MainWindow::handleSshPrompt(const SshPromptRequest &request)
     }
 
     const bool passwordLike = request.type == SshPromptRequest::Password
-        || request.type == SshPromptRequest::Passphrase;
+        || request.type == SshPromptRequest::Passphrase
+        || request.type == SshPromptRequest::SocksPassword;
     if (!request.vaultKey.isEmpty()) {
         if (vault_.exists() && !vault_.isUnlocked()) {
             VaultPasswordDialog unlock(VaultPasswordDialog::Mode::Unlock, &vault_, this);

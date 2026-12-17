@@ -181,6 +181,19 @@ bool readSshBanner(int port, QByteArray *banner)
     return banner->startsWith("SSH-");
 }
 
+bool readBannerFromFd(int fd)
+{
+    QByteArray banner;
+    while (!banner.contains('\n')) {
+        char buffer[512];
+        const ssize_t received = ::recv(fd, buffer, sizeof(buffer), 0);
+        if (received <= 0)
+            break;
+        banner.append(buffer, static_cast<int>(received));
+    }
+    return banner.startsWith("SSH-");
+}
+
 bool socksGreetingWorks(int port)
 {
     const int fd = connectLoopback(port, 500);
@@ -204,6 +217,249 @@ bool socksGreetingWorks(int port)
     return received == 2 && response[0] == 0x05 && response[1] == 0x00;
 }
 
+bool readExact(int fd, unsigned char *buffer, int length)
+{
+    int received = 0;
+    while (received < length) {
+        const ssize_t n = ::recv(fd, buffer + received,
+                                 static_cast<size_t>(length - received), 0);
+        if (n <= 0)
+            return false;
+        received += static_cast<int>(n);
+    }
+    return true;
+}
+
+bool socksForwardingWorks(int socksPort, int targetPort)
+{
+    const int fd = connectLoopback(socksPort, 500);
+    if (fd < 0)
+        return false;
+    const unsigned char greeting[3] = {0x05, 0x01, 0x00};
+    if (::send(fd, greeting, sizeof(greeting), 0) != static_cast<ssize_t>(sizeof(greeting))) {
+        ::close(fd);
+        return false;
+    }
+    unsigned char greetingReply[2] = {0, 0};
+    if (!readExact(fd, greetingReply, 2) || greetingReply[0] != 0x05
+        || greetingReply[1] != 0x00) {
+        ::close(fd);
+        return false;
+    }
+    const unsigned char request[10] = {
+        0x05, 0x01, 0x00, 0x01, 127, 0, 0, 1,
+        static_cast<unsigned char>((targetPort >> 8) & 0xff),
+        static_cast<unsigned char>(targetPort & 0xff),
+    };
+    if (::send(fd, request, sizeof(request), 0) != static_cast<ssize_t>(sizeof(request))) {
+        ::close(fd);
+        return false;
+    }
+    unsigned char reply[10] = {};
+    if (!readExact(fd, reply, 10) || reply[0] != 0x05 || reply[1] != 0x00) {
+        ::close(fd);
+        return false;
+    }
+    QByteArray banner;
+    while (!banner.contains('\n')) {
+        char buffer[512];
+        const ssize_t n = ::recv(fd, buffer, sizeof(buffer), 0);
+        if (n <= 0)
+            break;
+        banner.append(buffer, static_cast<int>(n));
+    }
+    ::close(fd);
+    return banner.startsWith("SSH-");
+}
+
+bool socksDomainForwardingWorks(int socksPort, int targetPort)
+{
+    const int fd = connectLoopback(socksPort, 500);
+    if (fd < 0)
+        return false;
+    const unsigned char greeting[3] = {0x05, 0x01, 0x00};
+    if (::send(fd, greeting, sizeof(greeting), 0) != static_cast<ssize_t>(sizeof(greeting))) {
+        ::close(fd);
+        return false;
+    }
+    unsigned char greetingReply[2] = {0, 0};
+    if (!readExact(fd, greetingReply, 2) || greetingReply[0] != 0x05
+        || greetingReply[1] != 0x00) {
+        ::close(fd);
+        return false;
+    }
+    const QByteArray host = QByteArrayLiteral("127.0.0.1");
+    QByteArray request;
+    request.append(static_cast<char>(0x05));
+    request.append(static_cast<char>(0x01));
+    request.append(static_cast<char>(0x00));
+    request.append(static_cast<char>(0x03));
+    request.append(static_cast<char>(host.size()));
+    request.append(host);
+    request.append(static_cast<char>((targetPort >> 8) & 0xff));
+    request.append(static_cast<char>(targetPort & 0xff));
+    if (::send(fd, request.constData(), static_cast<size_t>(request.size()), 0)
+        != request.size()) {
+        ::close(fd);
+        return false;
+    }
+    unsigned char reply[10] = {};
+    if (!readExact(fd, reply, 10) || reply[0] != 0x05 || reply[1] != 0x00) {
+        ::close(fd);
+        return false;
+    }
+    QByteArray banner;
+    while (!banner.contains('\n')) {
+        char buffer[512];
+        const ssize_t n = ::recv(fd, buffer, sizeof(buffer), 0);
+        if (n <= 0)
+            break;
+        banner.append(buffer, static_cast<int>(n));
+    }
+    ::close(fd);
+    return banner.startsWith("SSH-");
+}
+
+bool socksNoAuthOnly(int socksPort)
+{
+    const int fd = connectLoopback(socksPort, 500);
+    if (fd < 0)
+        return false;
+    const unsigned char greeting[3] = {0x05, 0x01, 0x02};
+    if (::send(fd, greeting, sizeof(greeting), 0) != static_cast<ssize_t>(sizeof(greeting))) {
+        ::close(fd);
+        return false;
+    }
+    unsigned char response[2] = {0, 0};
+    const bool rejected = readExact(fd, response, 2) && response[0] == 0x05
+        && response[1] == 0xff;
+    ::close(fd);
+    return rejected;
+}
+
+bool sendAll(int fd, const QByteArray &data)
+{
+    int offset = 0;
+    while (offset < data.size()) {
+        const ssize_t n = ::send(fd, data.constData() + offset,
+                                 static_cast<size_t>(data.size() - offset), 0);
+        if (n > 0) {
+            offset += static_cast<int>(n);
+            continue;
+        }
+        if (n < 0 && errno == EINTR)
+            continue;
+        return false;
+    }
+    return true;
+}
+
+bool socksAuthForwardingWorks(int socksPort, int targetPort, const QByteArray &username,
+                              const QByteArray &password)
+{
+    const int fd = connectLoopback(socksPort, 1000);
+    if (fd < 0)
+        return false;
+    const QByteArray greeting = QByteArray("\x05\x02\x00\x02", 4);
+    if (!sendAll(fd, greeting)) {
+        ::close(fd);
+        return false;
+    }
+    unsigned char selected[2] = {0, 0};
+    if (!readExact(fd, selected, 2) || selected[0] != 0x05 || selected[1] != 0x02) {
+        ::close(fd);
+        return false;
+    }
+    QByteArray auth;
+    auth.append(static_cast<char>(0x01));
+    auth.append(static_cast<char>(username.size()));
+    auth.append(username);
+    auth.append(static_cast<char>(password.size()));
+    auth.append(password);
+    if (!sendAll(fd, auth)) {
+        ::close(fd);
+        return false;
+    }
+    unsigned char authReply[2] = {0, 0};
+    if (!readExact(fd, authReply, 2) || authReply[0] != 0x01 || authReply[1] != 0x00) {
+        ::close(fd);
+        return false;
+    }
+    QByteArray request;
+    request.append(static_cast<char>(0x05));
+    request.append(static_cast<char>(0x01));
+    request.append(static_cast<char>(0x00));
+    request.append(static_cast<char>(0x01));
+    request.append(static_cast<char>(127));
+    request.append(static_cast<char>(0));
+    request.append(static_cast<char>(0));
+    request.append(static_cast<char>(1));
+    request.append(static_cast<char>((targetPort >> 8) & 0xff));
+    request.append(static_cast<char>(targetPort & 0xff));
+    if (!sendAll(fd, request)) {
+        ::close(fd);
+        return false;
+    }
+    unsigned char reply[10] = {};
+    if (!readExact(fd, reply, 10) || reply[0] != 0x05 || reply[1] != 0x00) {
+        ::close(fd);
+        return false;
+    }
+    const bool ok = readBannerFromFd(fd);
+    ::close(fd);
+    return ok;
+}
+
+bool socksAuthRejectsWrongPassword(int socksPort, const QByteArray &username,
+                                   const QByteArray &wrongPassword)
+{
+    const int fd = connectLoopback(socksPort, 1000);
+    if (fd < 0)
+        return false;
+    const QByteArray greeting = QByteArray("\x05\x02\x00\x02", 4);
+    if (!sendAll(fd, greeting)) {
+        ::close(fd);
+        return false;
+    }
+    unsigned char selected[2] = {0, 0};
+    if (!readExact(fd, selected, 2) || selected[0] != 0x05 || selected[1] != 0x02) {
+        ::close(fd);
+        return false;
+    }
+    QByteArray auth;
+    auth.append(static_cast<char>(0x01));
+    auth.append(static_cast<char>(username.size()));
+    auth.append(username);
+    auth.append(static_cast<char>(wrongPassword.size()));
+    auth.append(wrongPassword);
+    if (!sendAll(fd, auth)) {
+        ::close(fd);
+        return false;
+    }
+    unsigned char authReply[2] = {0, 0};
+    const bool rejected = readExact(fd, authReply, 2) && authReply[0] == 0x01
+        && authReply[1] != 0x00;
+    ::close(fd);
+    return rejected;
+}
+
+bool socksAuthRequiresUserPass(int socksPort)
+{
+    const int fd = connectLoopback(socksPort, 1000);
+    if (fd < 0)
+        return false;
+    const QByteArray greeting = QByteArray("\x05\x01\x00", 3);
+    if (!sendAll(fd, greeting)) {
+        ::close(fd);
+        return false;
+    }
+    unsigned char response[2] = {0, 0};
+    const bool rejected = readExact(fd, response, 2) && response[0] == 0x05
+        && response[1] == 0xff;
+    ::close(fd);
+    return rejected;
+}
+
 } // namespace
 
 /// Optional integration test for the built-in libssh2 backend and jump relay.
@@ -219,6 +475,7 @@ private slots:
     void twoJumpHosts();
     void forwardOnlyJumpConnectionTest();
     void tunnelManagerForwardsToTarget();
+    void builtinTunnelManagerForwardsToTarget();
     void sftpOperations();
     void systemSftpOperations();
     void systemSftpReusesOpenSshConnection();
@@ -669,8 +926,10 @@ void TestBuiltinSshIntegration::tunnelManagerForwardsToTarget()
         manager.state(conflict.id) == SshTunnelManager::State::Failed, 10000);
     QVERIFY2(manager.lastError(conflict.id).contains(QStringLiteral("已被占用")),
              qPrintable(manager.lastError(conflict.id)));
+    QVERIFY(!manager.needsInteractiveAuthentication(conflict.id));
     manager.stopTunnel(local.id);
     QCOMPARE(manager.state(local.id), SshTunnelManager::State::Stopped);
+    QTRY_VERIFY_WITH_TIMEOUT(!portAcceptsConnections(localPort), 5000);
 
     const int remotePort = reservePort();
     QVERIFY(remotePort > 0);
@@ -701,7 +960,10 @@ void TestBuiltinSshIntegration::tunnelManagerForwardsToTarget()
         manager.state(remoteConflict.id) == SshTunnelManager::State::Failed, 10000);
     QVERIFY2(manager.lastError(remoteConflict.id).contains(QStringLiteral("远端端口")),
              qPrintable(manager.lastError(remoteConflict.id)));
+    QVERIFY(!manager.needsInteractiveAuthentication(remoteConflict.id));
     manager.stopTunnel(remote.id);
+    QCOMPARE(manager.state(remote.id), SshTunnelManager::State::Stopped);
+    QTRY_VERIFY_WITH_TIMEOUT(!portAcceptsConnections(remotePort), 5000);
 
     const int socksPort = reservePort();
     QVERIFY(socksPort > 0);
@@ -724,6 +986,214 @@ void TestBuiltinSshIntegration::tunnelManagerForwardsToTarget()
     QVERIFY2(socksOk, "动态隧道没有启动 SOCKS 监听");
     manager.stopTunnel(dynamic.id);
     QCOMPARE(manager.state(dynamic.id), SshTunnelManager::State::Stopped);
+}
+
+void TestBuiltinSshIntegration::builtinTunnelManagerForwardsToTarget()
+{
+    if (!ready_)
+        QSKIP("sshd 未就绪");
+
+    const QString knownHosts = dir_.filePath(QStringLiteral("known_hosts_builtin_tunnel"));
+    QVERIFY(writeKnownHostsForPorts(knownHosts, dir_.path(), {targetPort_}));
+    ScopedEnvironmentValue knownHostsEnv("ZERMINAL_KNOWN_HOSTS",
+                                         QFile::encodeName(knownHosts));
+
+    SshProfile profile;
+    profile.id = QStringLiteral("builtin-tunnel-target");
+    profile.name = QStringLiteral("内置隧道目标");
+    profile.host = QStringLiteral("127.0.0.1");
+    profile.user = user_;
+    profile.port = targetPort_;
+    profile.identityFile = identityFile_;
+    profile.authMethod = QStringLiteral("publickey");
+    profile.backend = QStringLiteral("builtin");
+    AppConfigData config;
+    config.profiles.append(profile);
+    config.ssh.connectTimeout = 8;
+    config.ssh.keepAlive = false;
+
+    SshTunnelManager manager;
+    QVector<SshPromptRequest> prompts;
+    manager.setPromptHandler([&prompts](const SshPromptRequest &request) {
+        prompts.append(request);
+        SshPromptResponse response;
+        if (request.type == SshPromptRequest::HostKeyUnknown) {
+            response.accepted = true;
+            response.remember = true;
+        } else if (request.type == SshPromptRequest::SocksPassword) {
+            response.accepted = true;
+            response.secret = QStringLiteral("socks-password");
+        }
+        return response;
+    });
+    const int localPort = reservePort();
+    QVERIFY(localPort > 0);
+    SshTunnel local;
+    local.id = QStringLiteral("builtin-local");
+    local.name = QStringLiteral("内置本地");
+    local.profileId = profile.id;
+    local.type = QStringLiteral("local");
+    local.listenAddress = QStringLiteral("127.0.0.1");
+    local.listenPort = localPort;
+    local.targetHost = QStringLiteral("127.0.0.1");
+    local.targetPort = targetPort_;
+    QString error;
+    QVERIFY2(manager.startTunnel(local, config, &error), qPrintable(error));
+    QTRY_VERIFY_WITH_TIMEOUT(
+        manager.state(local.id) == SshTunnelManager::State::Running, 15000);
+    QElapsedTimer timer;
+    timer.start();
+    QByteArray banner;
+    while (timer.elapsed() < 10000 && !banner.startsWith("SSH-")) {
+        if (!readSshBanner(localPort, &banner))
+            QTest::qWait(100);
+    }
+    QVERIFY2(banner.startsWith("SSH-"), "内置本地隧道没有转发到目标 SSH 服务");
+
+    const int extra1 = connectLoopback(localPort, 2000);
+    const int extra2 = connectLoopback(localPort, 2000);
+    QVERIFY(extra1 >= 0 && extra2 >= 0);
+    const bool extra1Ok = readBannerFromFd(extra1);
+    const bool extra2Ok = readBannerFromFd(extra2);
+    ::close(extra1);
+    ::close(extra2);
+    QVERIFY2(extra1Ok && extra2Ok, "内置本地隧道未同时转发多个连接");
+
+    SshTunnel conflict = local;
+    conflict.id = QStringLiteral("builtin-local-conflict");
+    conflict.name = QStringLiteral("内置本地冲突");
+    QVERIFY2(manager.startTunnel(conflict, config, &error), qPrintable(error));
+    QTRY_VERIFY_WITH_TIMEOUT(
+        manager.state(conflict.id) == SshTunnelManager::State::Failed, 10000);
+    QVERIFY2(manager.lastError(conflict.id).contains(QStringLiteral("已被占用")),
+             qPrintable(manager.lastError(conflict.id)));
+    manager.stopTunnel(local.id);
+    QCOMPARE(manager.state(local.id), SshTunnelManager::State::Stopped);
+
+    const int remotePort = reservePort();
+    QVERIFY(remotePort > 0);
+    SshTunnel remote;
+    remote.id = QStringLiteral("builtin-remote");
+    remote.name = QStringLiteral("内置远程");
+    remote.profileId = profile.id;
+    remote.type = QStringLiteral("remote");
+    remote.listenAddress = QStringLiteral("127.0.0.1");
+    remote.listenPort = remotePort;
+    remote.targetHost = QStringLiteral("127.0.0.1");
+    remote.targetPort = targetPort_;
+    QVERIFY2(manager.startTunnel(remote, config, &error), qPrintable(error));
+    QTRY_VERIFY_WITH_TIMEOUT(
+        manager.state(remote.id) == SshTunnelManager::State::Running, 15000);
+    timer.restart();
+    QByteArray remoteBanner;
+    while (timer.elapsed() < 10000 && !remoteBanner.startsWith("SSH-")) {
+        if (!readSshBanner(remotePort, &remoteBanner))
+            QTest::qWait(100);
+    }
+    QVERIFY2(remoteBanner.startsWith("SSH-"), "内置远程隧道没有转发到目标 SSH 服务");
+
+    SshTunnel remoteConflict = remote;
+    remoteConflict.id = QStringLiteral("builtin-remote-conflict");
+    remoteConflict.name = QStringLiteral("内置远程冲突");
+    QVERIFY2(manager.startTunnel(remoteConflict, config, &error), qPrintable(error));
+    QTRY_VERIFY_WITH_TIMEOUT(
+        manager.state(remoteConflict.id) == SshTunnelManager::State::Failed, 10000);
+    QVERIFY2(manager.lastError(remoteConflict.id).contains(QStringLiteral("远端端口")),
+             qPrintable(manager.lastError(remoteConflict.id)));
+    manager.stopTunnel(remote.id);
+
+    const int socksPort = reservePort();
+    QVERIFY(socksPort > 0);
+    SshTunnel dynamic;
+    dynamic.id = QStringLiteral("builtin-dynamic");
+    dynamic.name = QStringLiteral("内置 SOCKS");
+    dynamic.profileId = profile.id;
+    dynamic.type = QStringLiteral("dynamic");
+    dynamic.listenAddress = QStringLiteral("127.0.0.1");
+    dynamic.listenPort = socksPort;
+    QVERIFY2(manager.startTunnel(dynamic, config, &error), qPrintable(error));
+    QTRY_VERIFY_WITH_TIMEOUT(
+        manager.state(dynamic.id) == SshTunnelManager::State::Running, 15000);
+    timer.restart();
+    bool socksOk = false;
+    while (timer.elapsed() < 10000 && !socksOk) {
+        socksOk = socksGreetingWorks(socksPort)
+            && socksForwardingWorks(socksPort, targetPort_)
+            && socksDomainForwardingWorks(socksPort, targetPort_);
+        if (!socksOk)
+            QTest::qWait(100);
+    }
+    QVERIFY2(socksOk, "内置动态隧道没有完成 SOCKS 握手和转发");
+    QVERIFY2(socksNoAuthOnly(socksPort), "内置动态隧道应只接受 SOCKS5 无认证方式");
+    manager.stopTunnel(dynamic.id);
+    QCOMPARE(manager.state(dynamic.id), SshTunnelManager::State::Stopped);
+    QTRY_VERIFY_WITH_TIMEOUT(!portAcceptsConnections(socksPort), 5000);
+
+    const int authPort = reservePort();
+    QVERIFY(authPort > 0);
+    SshTunnel authenticated = dynamic;
+    authenticated.id = QStringLiteral("builtin-dynamic-auth");
+    authenticated.name = QStringLiteral("内置 SOCKS 认证");
+    authenticated.listenPort = authPort;
+    authenticated.socksUsername = QStringLiteral("proxy-user");
+    prompts.clear();
+    QVERIFY2(manager.startTunnel(authenticated, config, &error), qPrintable(error));
+    QTRY_VERIFY_WITH_TIMEOUT(
+        manager.state(authenticated.id) == SshTunnelManager::State::Running, 15000);
+    bool sawSocksPrompt = false;
+    for (const SshPromptRequest &request : prompts) {
+        if (request.type == SshPromptRequest::SocksPassword) {
+            sawSocksPrompt = true;
+            QCOMPARE(request.vaultKey,
+                     QStringLiteral("tunnel:builtin-dynamic-auth:socks-password"));
+            QCOMPARE(request.user, QStringLiteral("proxy-user"));
+            QCOMPARE(request.host, QStringLiteral("127.0.0.1"));
+            QCOMPARE(request.port, authPort);
+        }
+    }
+    QVERIFY2(sawSocksPrompt, "内置 SOCKS5 认证没有触发密码提示");
+    QVERIFY2(socksAuthForwardingWorks(authPort, targetPort_,
+                                      QByteArrayLiteral("proxy-user"),
+                                      QByteArrayLiteral("socks-password")),
+             "内置 SOCKS5 用户名/密码认证转发失败");
+    QVERIFY2(socksAuthRejectsWrongPassword(authPort, QByteArrayLiteral("proxy-user"),
+                                           QByteArrayLiteral("wrong-password")),
+             "内置 SOCKS5 未拒绝错误密码");
+    QVERIFY2(socksAuthRequiresUserPass(authPort),
+             "内置 SOCKS5 认证未拒绝只提供无认证方式的客户端");
+    manager.stopTunnel(authenticated.id);
+    QCOMPARE(manager.state(authenticated.id), SshTunnelManager::State::Stopped);
+    QTRY_VERIFY_WITH_TIMEOUT(!portAcceptsConnections(authPort), 5000);
+
+    const QString emptyKnownHosts =
+        dir_.filePath(QStringLiteral("known_hosts_builtin_tunnel_prompt"));
+    {
+        QFile file(emptyKnownHosts);
+        QVERIFY(file.open(QIODevice::WriteOnly | QIODevice::Truncate));
+        file.close();
+    }
+    {
+        ScopedEnvironmentValue emptyKnownHostsEnv("ZERMINAL_KNOWN_HOSTS",
+                                                  QFile::encodeName(emptyKnownHosts));
+        const int promptPort = reservePort();
+        QVERIFY(promptPort > 0);
+        SshTunnel prompted = local;
+        prompted.id = QStringLiteral("builtin-tunnel-prompt");
+        prompted.name = QStringLiteral("内置提示测试");
+        prompted.listenPort = promptPort;
+        QVERIFY2(manager.startTunnel(prompted, config, &error), qPrintable(error));
+        QTRY_VERIFY_WITH_TIMEOUT(
+            manager.state(prompted.id) == SshTunnelManager::State::Running, 15000);
+        bool sawHostKeyPrompt = false;
+        for (const SshPromptRequest &request : prompts) {
+            if (request.type == SshPromptRequest::HostKeyUnknown) {
+                sawHostKeyPrompt = true;
+                break;
+            }
+        }
+        QVERIFY2(sawHostKeyPrompt, "内置隧道没有通过隧道管理器使用主机密钥提示");
+        manager.stopTunnel(prompted.id);
+    }
 }
 
 void TestBuiltinSshIntegration::sftpOperations()

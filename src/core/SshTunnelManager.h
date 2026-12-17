@@ -1,5 +1,6 @@
 #pragma once
 
+#include "core/BuiltinSshBackend.h"
 #include "core/Models.h"
 
 #include <QByteArray>
@@ -9,15 +10,15 @@
 
 #include <functional>
 #include <memory>
+#include <utility>
 
 class QFile;
 
 namespace zerminal {
 
-/// Owns the background OpenSSH processes that implement configured -L/-R/-D
-/// tunnels.  Interactive authentication is avoided by reusing an active
-/// terminal's ControlMaster when one matches the tunnel's host snapshot; a
-/// standalone BatchMode connection is used otherwise.
+/// Owns the background transports that implement configured -L/-R/-D tunnels.
+/// OpenSSH hosts use `ssh -N` and reuse an active terminal's ControlMaster when
+/// possible; built-in hosts use libssh2 and the normal prompt/vault flow.
 class SshTunnelManager : public QObject {
     Q_OBJECT
 
@@ -31,12 +32,16 @@ public:
 
     using ControlPathLookup =
         std::function<QString(const SshProfile &, const QVector<JumpHost> &)>;
+    using PromptHandler = BuiltinSshBackend::PromptHandler;
 
     explicit SshTunnelManager(QObject *parent = nullptr);
     ~SshTunnelManager() override;
 
     void setControlPathLookup(ControlPathLookup lookup) { controlPathLookup_ = std::move(lookup); }
+    void setPromptHandler(PromptHandler handler) { promptHandler_ = std::move(handler); }
 
+    bool startTunnel(const SshTunnel &tunnel, const AppConfigData &config,
+                     QString *error = nullptr);
     bool startTunnel(const SshTunnel &tunnel, const SshProfile &profile,
                      const QVector<JumpHost> &jumps, const SshSettings &sshSettings,
                      QString *error = nullptr);
@@ -47,6 +52,7 @@ public:
     QStringList activeTunnelIds() const;
     State state(const QString &tunnelId) const;
     QString lastError(const QString &tunnelId) const;
+    bool needsInteractiveAuthentication(const QString &tunnelId) const;
 
 signals:
     void tunnelStateChanged(const QString &tunnelId);
@@ -55,21 +61,30 @@ private:
     struct Runtime {
         SshTunnel tunnel;
         QProcess *process = nullptr;
+        BuiltinSshBackend *builtinBackend = nullptr;
         std::shared_ptr<QFile> configFile;
         QByteArray output;
         State state = State::Stopped;
         QString error;
         quint64 generation = 0;
         bool reusedControlMaster = false;
+        bool needsInteractiveAuth = false;
     };
 
     void finishTunnel(const QString &tunnelId, QProcess *process, int exitCode,
                       QProcess::ExitStatus status);
+    void finishBuiltinTunnel(const QString &tunnelId, BuiltinSshBackend *backend,
+                             const QString &message);
+    bool startTunnelInternal(const SshTunnel &tunnel, const SshProfile &profile,
+                             const QVector<JumpHost> &jumps, const SshSettings &sshSettings,
+                             const AppConfigData *config, QString *error);
     QString friendlyError(const Runtime &runtime, int exitCode,
                           QProcess::ExitStatus status) const;
+    bool requiresInteractiveTerminal(const Runtime &runtime) const;
 
     QHash<QString, Runtime> runtimes_;
     ControlPathLookup controlPathLookup_;
+    PromptHandler promptHandler_;
 };
 
 } // namespace zerminal

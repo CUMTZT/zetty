@@ -15,7 +15,8 @@ namespace zerminal {
 
 struct BuiltinSshSession;
 
-/// Asynchronous libssh2-backed SSH terminal channel for the built-in backend.
+/// Asynchronous libssh2-backed terminal/SFTP/tunnel transports for the built-in
+/// SSH backend.
 ///
 /// The worker thread handles socket I/O and libssh2. Password/passphrase/host
 /// key/MFA prompts are marshalled to the GUI thread through promptUser().
@@ -32,6 +33,8 @@ public:
 
     bool start(const BuiltinSshPlan &plan, int cols, int rows, QString *error = nullptr);
     bool startSftp(const BuiltinSshPlan &plan, QString *error = nullptr);
+    bool startTunnel(const BuiltinSshPlan &plan, const SshTunnel &tunnel,
+                     QString *error = nullptr);
     void write(const QByteArray &data);
     void resize(int cols, int rows);
     void stop();
@@ -68,7 +71,13 @@ public slots:
     SshPromptResponse promptUser(const SshPromptRequest &request);
 
 private:
-    bool startWorker(const BuiltinSshPlan &plan, int cols, int rows, bool sftp, QString *error);
+    enum class WorkerMode {
+        Terminal,
+        Sftp,
+        Tunnel,
+    };
+    bool startWorker(const BuiltinSshPlan &plan, int cols, int rows, WorkerMode mode,
+                     const SshTunnel &tunnel, QString *error);
     bool acceptsRequests() const;
 
     Q_SIGNAL void stopRequested();
