@@ -32,6 +32,7 @@ public:
 
 private:
     void updateBackendUi();
+    void showResolvedConfig();
     void updateJumpButtons();
     void moveJump(int delta);
     void browseIdentity();

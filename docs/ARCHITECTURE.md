@@ -19,6 +19,9 @@ zerminal 分为核心层与界面层：
   - `SshConfigImport`：递归读取用户 `~/.ssh/config` 及 `Include`（相对路径按 OpenSSH 规则使用 `~/.ssh`，
     支持通配符），收集具体的 Host 别名，跳过通配符、否定和已有重复项。导入后的主机地址保留为别名，
     因此 HostName/User/Port/IdentityFile/ProxyJump 等继续由系统 ssh 配置解析。
+  - `SshConfigResolver`：调用 `ssh -G` 只读解析主机/别名的生效配置，提取 HostName、User、Port、
+    IdentityFile、ProxyJump 和 ProxyCommand；主机编辑器用它在“解析”按钮后展示结果，不改变别名存储
+    或实际连接命令。
   - `SshQuickConnect`：把 `ssh [选项] [user@]host` 或 `ssh://[user@]host[:port]` 解析成临时 OpenSSH 主机配置；
     保留交互相关选项，拒绝不启动终端或附加远端命令的输入。
   - `SshTunnelManager`：为配置的 `-L`/`-R`/`-D` 隧道维护后台 `ssh -N` 进程、状态和错误文本。启动时优先
@@ -147,7 +150,8 @@ Esc 和点击空白关闭；点击主机行会立即返回并打开对应标签�
 设置页“SSH 主机”页的“从 SSH 配置导入…”按钮调用 `discoverSshConfigAliases()`；它按 OpenSSH 规则读取
 `~/.ssh/config` 及其 Include（相对路径基于 `~/.ssh`，支持通配符），过滤通配符/否定模式和已存在的主机，
 再由 `SshConfigImportDialog` 让用户勾选导入。导入的主机以别名作为 `host`，属于“SSH 配置”分组，
-连接时仍由系统 ssh 解析 HostName、User、Port、IdentityFile 和 ProxyJump。
+连接时仍由系统 ssh 解析 HostName、User、Port、IdentityFile 和 ProxyJump。主机编辑器的“解析”按钮
+调用 `SshConfigResolver` 展示 `ssh -G` 结果，便于在界面中确认别名实际指向。
 
 ## SSH 隧道
 
@@ -372,3 +376,5 @@ OpenSSH 的跳板链诊断按跳依次执行独立的 `BatchMode=yes` 探测：�
 `test_profileeditor` 验证内置认证方式入口与键盘交互提示对话框。构建沙盒的 sshd 没有可用的 PAM/OTP
 设备；开发时使用自定义 PAM 模块在真实 sshd 上验证了 libssh2 多轮提示与自动认证流程，生产 PAM/OTP
 环境仍应在目标环境验证。
+`test_sshconfigimport` 还使用受控 `ssh -G` 脚本验证生效配置解析和错误路径，
+`test_profileeditor` 验证主机编辑器的解析按钮与结果展示。

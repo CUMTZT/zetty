@@ -1,5 +1,6 @@
 #include "core/SshCommandBuilder.h"
 #include "core/SshConfigImport.h"
+#include "core/SshConfigResolver.h"
 #include "core/SshQuickConnect.h"
 
 #include <QDir>
@@ -19,6 +20,8 @@ private slots:
     void quickConnectCommandForms();
     void quickConnectUrlForms();
     void quickConnectOptionsAndErrors();
+    void resolvesEffectiveSshConfiguration();
+    void resolverReportsErrors();
 };
 
 static QStringList aliasNames(const SshConfigImportResult &result)
@@ -184,6 +187,61 @@ void TestSshConfigImport::quickConnectOptionsAndErrors()
         QVERIFY2(!result.ok, qPrintable(input));
         QVERIFY2(!result.error.isEmpty(), qPrintable(input));
     }
+}
+
+void TestSshConfigImport::resolvesEffectiveSshConfiguration()
+{
+    QTemporaryDir dir;
+    QVERIFY(dir.isValid());
+    const QString program = dir.filePath(QStringLiteral("fake-ssh"));
+    {
+        QFile file(program);
+        QVERIFY(file.open(QIODevice::WriteOnly | QIODevice::Truncate));
+        file.write(R"SCRIPT(#!/bin/sh
+if [ "$1" != "-G" ] || [ "$2" != "db-alias" ]; then
+    echo 'unexpected ssh -G invocation' >&2
+    exit 2
+fi
+cat <<'OUT'
+hostname db.internal
+user postgres
+port 5432
+identityfile ~/.ssh/db
+identityfile ~/.ssh/db
+identityfile /tmp/db-extra
+proxyjump jump.example.com
+proxycommand none
+OUT
+)SCRIPT");
+        file.close();
+        QVERIFY(file.setPermissions(QFileDevice::ReadOwner | QFileDevice::WriteOwner
+                                    | QFileDevice::ExeOwner));
+    }
+
+    const SshResolvedConfig resolved =
+        resolveSshConfigHost(QStringLiteral("db-alias"), program);
+    QVERIFY2(resolved.ok, qPrintable(resolved.error));
+    QCOMPARE(resolved.host, QStringLiteral("db-alias"));
+    QCOMPARE(resolved.hostName, QStringLiteral("db.internal"));
+    QCOMPARE(resolved.user, QStringLiteral("postgres"));
+    QCOMPARE(resolved.port, 5432);
+    QCOMPARE(resolved.identityFiles,
+             QStringList({QStringLiteral("~/.ssh/db"), QStringLiteral("/tmp/db-extra")}));
+    QCOMPARE(resolved.proxyJump, QStringLiteral("jump.example.com"));
+    QVERIFY(resolved.proxyCommand.isEmpty());
+}
+
+void TestSshConfigImport::resolverReportsErrors()
+{
+    const SshResolvedConfig badHost =
+        resolveSshConfigHost(QStringLiteral("-bad"), QStringLiteral("/bin/false"));
+    QVERIFY(!badHost.ok);
+    QVERIFY(!badHost.error.isEmpty());
+
+    const SshResolvedConfig missing =
+        resolveSshConfigHost(QStringLiteral("example.com"), QStringLiteral("/nonexistent/ssh"));
+    QVERIFY(!missing.ok);
+    QVERIFY(!missing.error.isEmpty());
 }
 
 QTEST_GUILESS_MAIN(TestSshConfigImport)

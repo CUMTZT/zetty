@@ -54,7 +54,8 @@ macOS 使用系统原生标题栏、系统菜单栏和 Command 快捷键；两�
   也不支持在目标后附加远端命令。
 - **SSH 配置导入**：设置页“SSH 主机”提供“从 SSH 配置导入…”，读取 `~/.ssh/config` 及其 Include 中的具体
   Host 别名（跳过 `*`、`?`、否定模式和已存在的主机）。导入后将出现在“SSH 配置”分组中，主机地址保留为别名，
-  连接时继续由系统 ssh 解析 HostName、User、Port、IdentityFile 和 ProxyJump 等设置。
+  连接时继续由系统 ssh 解析 HostName、User、Port、IdentityFile 和 ProxyJump 等设置。主机编辑器的“解析”
+  按钮可用 `ssh -G` 预览当前主机的有效 HostName/User/Port/IdentityFile/ProxyJump/ProxyCommand。
 - **SSH 隧道管理**：“配置与连接”选择器提供“SSH 隧道”，可配置本地转发（`-L`）、远程转发（`-R`）和
   SOCKS 动态转发（`-D`），每个隧道绑定一个 OpenSSH 主机并可独立启动或停止。存在已连接终端时优先复用其
   已认证的 ControlMaster；隧道管理窗口为无模态，可与终端同时使用，交互认证时先连接对应主机的终端，
@@ -383,6 +384,7 @@ add-zsh-hook precmd _zerminal_osc7
   共享配置优先级由实际参数决定）；
 - 快速连接（`ssh user@host`、常用 ssh 参数、`ssh://`、错误输入、快速连接窗格不写入配置）和 SSH 配置别名导入
   （Include、通配符过滤、别名去重、导入对话框选择）；
+- SSH 配置别名解析预览（`ssh -G` 输出解析、字段展示、错误路径与主机编辑器集成）；
 - SSH 隧道管理（配置读写与规范化、本地/远程/动态转发、本地与远端端口冲突反馈、隧道编辑器、选择器入口、
   无模态管理窗口和启动时自动启动）；
 - SSH 运行中断线自动重连（已建立会话意外退出后按配置重试与退避、重试状态与次数上限、正常退出与关闭设置不重连）；

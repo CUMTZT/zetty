@@ -3,6 +3,7 @@
 #include "core/ConfigStore.h"
 #include "core/CredentialVault.h"
 #include "core/SshCommandBuilder.h"
+#include "core/SshConfigResolver.h"
 #include "core/SshQuickConnect.h"
 #include "ui/Theme.h"
 #include "ui_JumpHostEditorForm.h"
@@ -232,6 +233,7 @@ ProfileEditorDialog::ProfileEditorDialog(const SshProfile &profile,
     ui_ = new Ui::ProfileEditorForm;
     ui_->setupUi(formWidget_);
     ui_->errorLabel->hide();
+    ui_->resolvedConfigLabel->setTextInteractionFlags(Qt::TextSelectableByMouse);
     ui_->formGrid->setColumnMinimumWidth(0, 68);
     ui_->portSpin->setFixedWidth(100);
     bodyLayout()->addWidget(formWidget_);
@@ -305,6 +307,10 @@ ProfileEditorDialog::ProfileEditorDialog(const SshProfile &profile,
 
     connect(ui_->browseIdentityButton, &QPushButton::clicked, this,
             &ProfileEditorDialog::browseIdentity);
+    connect(ui_->resolveConfigButton, &QPushButton::clicked, this,
+            &ProfileEditorDialog::showResolvedConfig);
+    connect(ui_->hostEdit, &QLineEdit::textChanged, this,
+            [this]() { ui_->resolvedConfigLabel->hide(); });
     connect(ui_->backendCombo, QOverload<int>::of(&QComboBox::currentIndexChanged), this,
             [this](int) { updateBackendUi(); });
     connect(ui_->jumpUpButton, &QPushButton::clicked, this, [this]() { moveJump(-1); });
@@ -328,12 +334,50 @@ void ProfileEditorDialog::updateBackendUi()
     const bool builtin = backend == QLatin1String("builtin");
     ui_->authLabel->setVisible(builtin);
     ui_->authCombo->setVisible(builtin);
+    ui_->resolveConfigButton->setVisible(!builtin);
+    if (builtin)
+        ui_->resolvedConfigLabel->hide();
     ui_->extraArgsLabel->setVisible(!builtin);
     ui_->extraArgsEdit->setVisible(!builtin);
     ui_->backendHintLabel->setText(
         builtin
             ? QStringLiteral("支持密码、键盘交互/OTP、公钥与 SSH Agent。使用公钥认证时，请保留同名的 .pub 文件。")
             : QStringLiteral("使用系统 SSH 和 ~/.ssh/config，连接时在终端中完成认证。"));
+}
+
+void ProfileEditorDialog::showResolvedConfig()
+{
+    if (ConfigStore::normalizedSshBackend(ui_->backendCombo->currentData().toString())
+        != QLatin1String("openssh")) {
+        return;
+    }
+    const QString host = ui_->hostEdit->text().trimmed();
+    if (host.isEmpty()) {
+        setError(QStringLiteral("请先填写主机地址，再解析 SSH 配置。"));
+        ui_->hostEdit->setFocus();
+        return;
+    }
+    const SshResolvedConfig resolved = resolveSshConfigHost(host);
+    if (!resolved.ok) {
+        ui_->resolvedConfigLabel->hide();
+        setError(QStringLiteral("SSH 配置解析失败：%1").arg(resolved.error));
+        return;
+    }
+    setError(QString());
+    QStringList lines;
+    lines.append(QStringLiteral("系统 ssh 解析“%1”：").arg(resolved.host));
+    lines.append(QStringLiteral("HostName：%1").arg(resolved.hostName));
+    if (!resolved.user.isEmpty())
+        lines.append(QStringLiteral("User：%1").arg(resolved.user));
+    lines.append(QStringLiteral("Port：%1").arg(resolved.port));
+    for (const QString &identity : resolved.identityFiles)
+        lines.append(QStringLiteral("IdentityFile：%1").arg(identity));
+    if (!resolved.proxyJump.isEmpty())
+        lines.append(QStringLiteral("ProxyJump：%1").arg(resolved.proxyJump));
+    if (!resolved.proxyCommand.isEmpty())
+        lines.append(QStringLiteral("ProxyCommand：%1").arg(resolved.proxyCommand));
+    ui_->resolvedConfigLabel->setText(lines.join(QLatin1Char('\n')));
+    ui_->resolvedConfigLabel->show();
 }
 
 void ProfileEditorDialog::updateJumpButtons()

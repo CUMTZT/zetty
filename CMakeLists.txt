@@ -61,6 +61,8 @@ set(ZERMINAL_CORE_SOURCES
     src/core/SshCommandBuilder.cpp
     src/core/SshConfigImport.h
     src/core/SshConfigImport.cpp
+    src/core/SshConfigResolver.h
+    src/core/SshConfigResolver.cpp
     src/core/SshQuickConnect.h
     src/core/SshQuickConnect.cpp
     src/core/SshTunnelManager.h

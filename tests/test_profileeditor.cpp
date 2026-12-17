@@ -41,6 +41,7 @@ private slots:
     void settingsExposeRuntimeReconnectOptions();
     void builtinAuthMethodsIncludeKeyboardInteractive();
     void keyboardInteractivePromptAllowsEmptyResponse();
+    void profileEditorResolvesSshConfigPreview();
 };
 
 void TestProfileEditor::groupComboShowsExistingGroups()
@@ -637,6 +638,72 @@ void TestProfileEditor::keyboardInteractivePromptAllowsEmptyResponse()
     auto *echoSecret = echoDialog.findChild<QLineEdit *>();
     QVERIFY(echoSecret);
     QCOMPARE(echoSecret->echoMode(), QLineEdit::Normal);
+}
+
+void TestProfileEditor::profileEditorResolvesSshConfigPreview()
+{
+    QTemporaryDir dir;
+    QVERIFY(dir.isValid());
+    const QString program = dir.filePath(QStringLiteral("ssh"));
+    {
+        QFile file(program);
+        QVERIFY(file.open(QIODevice::WriteOnly | QIODevice::Truncate));
+        file.write(R"SCRIPT(#!/bin/sh
+if [ "$1" != "-G" ] || [ "$2" != "db-alias" ]; then
+    exit 1
+fi
+cat <<'OUT'
+hostname db.internal
+user postgres
+port 5432
+identityfile ~/.ssh/db
+proxyjump jump.example.com
+proxycommand none
+OUT
+)SCRIPT");
+        file.close();
+        QVERIFY(file.setPermissions(QFileDevice::ReadOwner | QFileDevice::WriteOwner
+                                    | QFileDevice::ExeOwner));
+    }
+    const QByteArray previousPath = qgetenv("PATH");
+    const bool hadPath = qEnvironmentVariableIsSet("PATH");
+    qputenv("PATH", QFile::encodeName(dir.path()) + ':' + previousPath);
+    const auto restorePath = qScopeGuard([&]() {
+        if (hadPath)
+            qputenv("PATH", previousPath);
+        else
+            qunsetenv("PATH");
+    });
+    Q_UNUSED(restorePath);
+
+    SshProfile profile;
+    profile.name = QStringLiteral("生产数据库");
+    profile.host = QStringLiteral("db-alias");
+    profile.user = QStringLiteral("postgres");
+    profile.backend = QStringLiteral("openssh");
+    ProfileEditorDialog dialog(profile, {}, {});
+    auto *resolve =
+        dialog.findChild<QPushButton *>(QStringLiteral("resolveConfigButton"));
+    auto *preview =
+        dialog.findChild<QLabel *>(QStringLiteral("resolvedConfigLabel"));
+    QVERIFY(resolve && preview);
+    QVERIFY(!resolve->isHidden());
+    QVERIFY(preview->isHidden());
+
+    resolve->click();
+    QVERIFY(!preview->isHidden());
+    const QString text = preview->text();
+    QVERIFY(text.contains(QStringLiteral("db.internal")));
+    QVERIFY(text.contains(QStringLiteral("postgres")));
+    QVERIFY(text.contains(QStringLiteral("5432")));
+    QVERIFY(text.contains(QStringLiteral("~/.ssh/db")));
+    QVERIFY(text.contains(QStringLiteral("jump.example.com")));
+
+    auto *backend = dialog.findChild<QComboBox *>(QStringLiteral("backendCombo"));
+    QVERIFY(backend);
+    backend->setCurrentIndex(backend->findData(QStringLiteral("builtin")));
+    QVERIFY(resolve->isHidden());
+    QVERIFY(preview->isHidden());
 }
 
 QTEST_MAIN(TestProfileEditor)
