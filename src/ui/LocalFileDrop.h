@@ -1,5 +1,6 @@
 #pragma once
 
+#include <QDropEvent>
 #include <QFileInfo>
 #include <QMimeData>
 #include <QStringList>
@@ -27,6 +28,18 @@ inline QStringList localFilesFromDrop(const QMimeData *mimeData)
         files.append(info.absoluteFilePath());
     }
     return files;
+}
+
+/// Uploads are asynchronous, so a drop must never acknowledge a move request.
+/// Accept only when the drag source offers a copy, and explicitly make that
+/// the resulting action.
+inline bool acceptLocalFileCopy(QDropEvent *event)
+{
+    if (!event || !(event->possibleActions() & Qt::CopyAction))
+        return false;
+    event->setDropAction(Qt::CopyAction);
+    event->accept();
+    return true;
 }
 
 } // namespace zerminal

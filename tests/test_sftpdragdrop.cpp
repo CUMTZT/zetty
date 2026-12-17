@@ -6,6 +6,7 @@
 #include <QCoreApplication>
 #include <QDir>
 #include <QDragEnterEvent>
+#include <QDragMoveEvent>
 #include <QDropEvent>
 #include <QFile>
 #include <QFileInfo>
@@ -20,6 +21,24 @@
 using namespace zerminal;
 
 namespace {
+
+class TestDragEnterEvent : public QDragEnterEvent {
+public:
+    using QDragEnterEvent::QDragEnterEvent;
+    void setProposedActionForTest(Qt::DropAction action) { default_action = action; }
+};
+
+class TestDragMoveEvent : public QDragMoveEvent {
+public:
+    using QDragMoveEvent::QDragMoveEvent;
+    void setProposedActionForTest(Qt::DropAction action) { default_action = action; }
+};
+
+class TestDropEvent : public QDropEvent {
+public:
+    using QDropEvent::QDropEvent;
+    void setProposedActionForTest(Qt::DropAction action) { default_action = action; }
+};
 
 QByteArray fileContents(const QString &path)
 {
@@ -73,22 +92,68 @@ done
     return path;
 }
 
-bool sendDrop(QWidget *target, const QStringList &files)
+bool sendDropAfterAcceptedEnter(QWidget *target, const QStringList &files,
+                                Qt::DropActions enterActions, Qt::DropAction enterProposed,
+                                Qt::DropActions dropActions, Qt::DropAction dropProposed,
+                                Qt::DropAction *enterResult = nullptr,
+                                Qt::DropAction *dropResult = nullptr)
 {
     QList<QUrl> urls;
     for (const QString &file : files)
         urls.append(QUrl::fromLocalFile(file));
     QMimeData mime;
     mime.setUrls(urls);
-    QDragEnterEvent enter(QPoint(10, 10), Qt::CopyAction, &mime,
-                          Qt::LeftButton, Qt::NoModifier);
+    TestDragEnterEvent enter(QPoint(10, 10), enterActions, &mime,
+                             Qt::LeftButton, Qt::NoModifier);
+    enter.setProposedActionForTest(enterProposed);
     QCoreApplication::sendEvent(target, &enter);
-    if (!enter.isAccepted())
+    if (enterResult)
+        *enterResult = enter.dropAction();
+    if (!enter.isAccepted() || enter.proposedAction() != enterProposed)
         return false;
-    QDropEvent drop(QPointF(10, 10), Qt::CopyAction, &mime,
-                    Qt::LeftButton, Qt::NoModifier);
+    TestDropEvent drop(QPointF(10, 10), dropActions, &mime,
+                       Qt::LeftButton, Qt::NoModifier);
+    drop.setProposedActionForTest(dropProposed);
     QCoreApplication::sendEvent(target, &drop);
-    return true;
+    if (dropResult)
+        *dropResult = drop.dropAction();
+    return drop.isAccepted() && drop.proposedAction() == dropProposed;
+}
+
+bool sendDrop(QWidget *target, const QStringList &files,
+              Qt::DropActions possibleActions = Qt::CopyAction,
+              Qt::DropAction proposedAction = Qt::CopyAction,
+              Qt::DropAction *resultingAction = nullptr)
+{
+    return sendDropAfterAcceptedEnter(target, files, possibleActions, proposedAction,
+                                      possibleActions, proposedAction,
+                                      nullptr, resultingAction);
+}
+
+bool sendDragMove(QWidget *target, const QStringList &files,
+                  Qt::DropActions possibleActions, Qt::DropAction proposedAction,
+                  Qt::DropAction *resultingAction = nullptr)
+{
+    QList<QUrl> urls;
+    for (const QString &file : files)
+        urls.append(QUrl::fromLocalFile(file));
+    QMimeData mime;
+    mime.setUrls(urls);
+    TestDragEnterEvent enter(QPoint(10, 10), Qt::CopyAction | Qt::MoveAction, &mime,
+                             Qt::LeftButton, Qt::NoModifier);
+    enter.setProposedActionForTest(Qt::MoveAction);
+    QCoreApplication::sendEvent(target, &enter);
+    if (!enter.isAccepted() || enter.proposedAction() != Qt::MoveAction
+        || enter.dropAction() != Qt::CopyAction) {
+        return false;
+    }
+    TestDragMoveEvent move(QPoint(10, 10), possibleActions, &mime,
+                           Qt::LeftButton, Qt::NoModifier);
+    move.setProposedActionForTest(proposedAction);
+    QCoreApplication::sendEvent(target, &move);
+    if (resultingAction)
+        *resultingAction = move.dropAction();
+    return move.isAccepted() && move.proposedAction() == proposedAction;
 }
 
 SshProfile testProfile()
@@ -134,9 +199,27 @@ void TestSftpDragDrop::terminalDropOnlyForSsh()
     launch.hasSshSnapshot = true;
     launch.sshProfile = testProfile();
     view.showDisconnected(launch, QStringLiteral("test"));
-    QVERIFY(sendDrop(&view, {source}));
+    QVERIFY(!sendDragMove(&view, {source}, Qt::MoveAction, Qt::MoveAction));
+    QVERIFY(QFileInfo::exists(source));
+    Qt::DropAction moveAction = Qt::IgnoreAction;
+    QVERIFY(sendDragMove(&view, {source}, Qt::CopyAction | Qt::MoveAction,
+                         Qt::MoveAction, &moveAction));
+    QCOMPARE(moveAction, Qt::CopyAction);
+    Qt::DropAction resultingAction = Qt::IgnoreAction;
+    QVERIFY(sendDrop(&view, {source}, Qt::CopyAction | Qt::MoveAction,
+                     Qt::MoveAction, &resultingAction));
+    QCOMPARE(resultingAction, Qt::CopyAction);
     QTRY_COMPARE(dropped.count(), 1);
     QCOMPARE(dropped.at(0).at(0).toStringList(), QStringList{source});
+    QVERIFY(!sendDrop(&view, {source}, Qt::MoveAction, Qt::MoveAction));
+    QCOMPARE(dropped.count(), 1);
+    Qt::DropAction enterResult = Qt::IgnoreAction;
+    QVERIFY(!sendDropAfterAcceptedEnter(
+        &view, {source}, Qt::CopyAction | Qt::MoveAction, Qt::MoveAction,
+        Qt::MoveAction, Qt::MoveAction, &enterResult));
+    QCOMPARE(enterResult, Qt::CopyAction);
+    QCOMPARE(dropped.count(), 1);
+    QVERIFY(QFileInfo::exists(source));
 }
 
 void TestSftpDragDrop::sftpPanelDropUploadsToCurrentDirectory()
@@ -171,9 +254,24 @@ void TestSftpDragDrop::sftpPanelDropUploadsToCurrentDirectory()
     QTRY_VERIFY_WITH_TIMEOUT(listed.count() >= 1, 10000);
     QTreeWidget *tree = panel.findChild<QTreeWidget *>();
     QVERIFY(tree);
-    QVERIFY(sendDrop(tree->viewport(), {source}));
-
     const QString target = QDir(remoteDir).filePath(QStringLiteral("source.txt"));
+    QVERIFY(!sendDragMove(tree->viewport(), {source}, Qt::MoveAction, Qt::MoveAction));
+    Qt::DropAction moveAction = Qt::IgnoreAction;
+    QVERIFY(sendDragMove(tree->viewport(), {source}, Qt::CopyAction | Qt::MoveAction,
+                         Qt::MoveAction, &moveAction));
+    QCOMPARE(moveAction, Qt::CopyAction);
+    QVERIFY(!sendDrop(tree->viewport(), {source}, Qt::MoveAction, Qt::MoveAction));
+    Qt::DropAction dropEnterResult = Qt::IgnoreAction;
+    QVERIFY(!sendDropAfterAcceptedEnter(
+        tree->viewport(), {source}, Qt::CopyAction | Qt::MoveAction, Qt::MoveAction,
+        Qt::MoveAction, Qt::MoveAction, &dropEnterResult));
+    QCOMPARE(dropEnterResult, Qt::CopyAction);
+    QVERIFY(!QFileInfo::exists(target));
+    Qt::DropAction panelAction = Qt::IgnoreAction;
+    QVERIFY(sendDrop(tree->viewport(), {source}, Qt::CopyAction | Qt::MoveAction,
+                     Qt::MoveAction, &panelAction));
+    QCOMPARE(panelAction, Qt::CopyAction);
+
     QTRY_VERIFY_WITH_TIMEOUT(QFileInfo::exists(target), 15000);
     QCOMPARE(fileContents(target), QByteArray("drop-content"));
     panel.shutdown();

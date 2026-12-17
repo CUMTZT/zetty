@@ -36,6 +36,10 @@ inline QString transferTempPath(const QString &targetPath)
 /// untouched instead of falling back to an overwriting rename.  When replacing
 /// an existing target, its permission bits are copied to the staged file
 /// before the rename so the replacement cannot silently loosen permissions.
+/// If the target is absent at commit time, even an overwrite-authorized
+/// transfer uses the hard-link commit so an object created concurrently is not
+/// overwritten.  The type check and rename are not atomic with respect to a
+/// concurrent path replacement.
 inline bool commitLocalTransferFile(const QString &tempPath, const QString &targetPath,
                                     bool allowOverwrite = false,
                                     QString *error = nullptr)
@@ -43,7 +47,7 @@ inline bool commitLocalTransferFile(const QString &tempPath, const QString &targ
 #ifdef Q_OS_UNIX
     const QByteArray from = QFile::encodeName(tempPath);
     const QByteArray to = QFile::encodeName(targetPath);
-    if (!allowOverwrite) {
+    auto linkWithoutOverwrite = [&]() -> bool {
         if (::link(from.constData(), to.constData()) == 0) {
             ::unlink(from.constData());
             return true;
@@ -57,10 +61,21 @@ inline bool commitLocalTransferFile(const QString &tempPath, const QString &targ
             *error = QStringLiteral("无法保证不覆盖目标文件：%1")
                          .arg(QString::fromLocal8Bit(std::strerror(errno)));
         return false;
-    }
+    };
+    if (!allowOverwrite)
+        return linkWithoutOverwrite();
+    bool targetExists = false;
     if (allowOverwrite) {
         struct stat targetStat;
-        if (::stat(to.constData(), &targetStat) == 0) {
+        if (::lstat(to.constData(), &targetStat) == 0) {
+            if (!S_ISREG(targetStat.st_mode)) {
+                if (error) {
+                    *error = QStringLiteral("目标路径不是普通文件，拒绝覆盖：%1")
+                                 .arg(targetPath);
+                }
+                return false;
+            }
+            targetExists = true;
             if (::chmod(from.constData(), targetStat.st_mode & 07777) != 0) {
                 if (error)
                     *error = QString::fromLocal8Bit(std::strerror(errno));
@@ -72,6 +87,8 @@ inline bool commitLocalTransferFile(const QString &tempPath, const QString &targ
             return false;
         }
     }
+    if (!targetExists)
+        return linkWithoutOverwrite();
     if (::rename(from.constData(), to.constData()) == 0)
         return true;
     if (error)

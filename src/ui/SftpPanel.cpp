@@ -1336,18 +1336,14 @@ bool SftpPanel::canAcceptLocalFileDrop() const
 void SftpPanel::dragEnterEvent(QDragEnterEvent *event)
 {
     const QStringList files = localFilesFromDrop(event->mimeData());
-    if (canAcceptLocalFileDrop() && !files.isEmpty())
-        event->acceptProposedAction();
-    else
+    if (!canAcceptLocalFileDrop() || files.isEmpty() || !acceptLocalFileCopy(event))
         event->ignore();
 }
 
 void SftpPanel::dragMoveEvent(QDragMoveEvent *event)
 {
     const QStringList files = localFilesFromDrop(event->mimeData());
-    if (canAcceptLocalFileDrop() && !files.isEmpty())
-        event->acceptProposedAction();
-    else
+    if (!canAcceptLocalFileDrop() || files.isEmpty() || !acceptLocalFileCopy(event))
         event->ignore();
 }
 
@@ -1358,7 +1354,10 @@ void SftpPanel::dropEvent(QDropEvent *event)
         event->ignore();
         return;
     }
-    event->acceptProposedAction();
+    if (!acceptLocalFileCopy(event)) {
+        event->ignore();
+        return;
+    }
     uploadLocalFilesToDirectory(files, currentPath_);
 }
 

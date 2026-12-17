@@ -1431,19 +1431,19 @@ void TerminalView::contextMenuEvent(QContextMenuEvent *event)
 void TerminalView::dragEnterEvent(QDragEnterEvent *event)
 {
     const QStringList files = localFilesFromDrop(event->mimeData());
-    if (!currentSpec_.isLocal && currentSpec_.hasSshSnapshot && !files.isEmpty())
-        event->acceptProposedAction();
-    else
+    if (currentSpec_.isLocal || !currentSpec_.hasSshSnapshot || files.isEmpty()
+        || !acceptLocalFileCopy(event)) {
         event->ignore();
+    }
 }
 
 void TerminalView::dragMoveEvent(QDragMoveEvent *event)
 {
     const QStringList files = localFilesFromDrop(event->mimeData());
-    if (!currentSpec_.isLocal && currentSpec_.hasSshSnapshot && !files.isEmpty())
-        event->acceptProposedAction();
-    else
+    if (currentSpec_.isLocal || !currentSpec_.hasSshSnapshot || files.isEmpty()
+        || !acceptLocalFileCopy(event)) {
         event->ignore();
+    }
 }
 
 void TerminalView::dropEvent(QDropEvent *event)
@@ -1453,7 +1453,10 @@ void TerminalView::dropEvent(QDropEvent *event)
         event->ignore();
         return;
     }
-    event->acceptProposedAction();
+    if (!acceptLocalFileCopy(event)) {
+        event->ignore();
+        return;
+    }
     emit localFilesDropped(files);
 }
 

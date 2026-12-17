@@ -25,8 +25,10 @@ private slots:
     void localStageDoesNotDeleteExistingTarget();
     void localStageCancelledDoesNotCreateTarget();
     void localTransferCommit();
+    void localCommitRejectsNonRegularTargets();
     void systemCancelDownloadDuringStart();
     void systemCancelDownloadOnFinalProgress();
+    void systemDownloadRejectsSymlinkTarget();
     void systemEnqueueDuringProgressKeepsCurrentJob();
     void systemCompletedDownloadDoesNotDeleteReusedTempPath();
     void systemCancelDownloadAfterPartialWrite();
@@ -552,6 +554,72 @@ void TestSftpClient::localTransferCommit()
     }
     QVERIFY(!QFileInfo::exists(newTemp));
     QVERIFY(!commitLocalTransferFile(dir.filePath(QStringLiteral("missing")), target, true, &error));
+
+    const QString overwriteNewTarget = dir.filePath(QStringLiteral("overwrite-new.txt"));
+    const QString overwriteNewTemp = dir.filePath(QStringLiteral("overwrite-new-staged.txt"));
+    {
+        QFile file(overwriteNewTemp);
+        QVERIFY(file.open(QIODevice::WriteOnly | QIODevice::Truncate));
+        file.write("overwrite-new");
+    }
+    QVERIFY2(commitLocalTransferFile(overwriteNewTemp, overwriteNewTarget, true, &error),
+             qPrintable(error));
+    QCOMPARE(fileContents(overwriteNewTarget), QByteArray("overwrite-new"));
+    QVERIFY(!QFileInfo::exists(overwriteNewTemp));
+}
+
+void TestSftpClient::localCommitRejectsNonRegularTargets()
+{
+    QTemporaryDir dir;
+    QVERIFY(dir.isValid());
+    const QString temp = dir.filePath(QStringLiteral("staged.txt"));
+    {
+        QFile file(temp);
+        QVERIFY(file.open(QIODevice::WriteOnly | QIODevice::Truncate));
+        file.write("replacement");
+    }
+
+    auto expectRejected = [&](const QString &target, const QString &kind) {
+        QString error;
+        QVERIFY2(!commitLocalTransferFile(temp, target, true, &error),
+                 qPrintable(kind));
+        QVERIFY2(error.contains(QStringLiteral("不是普通文件")), qPrintable(error));
+        QVERIFY(QFileInfo::exists(temp));
+    };
+
+    const QString realTarget = dir.filePath(QStringLiteral("real.txt"));
+    {
+        QFile file(realTarget);
+        QVERIFY(file.open(QIODevice::WriteOnly | QIODevice::Truncate));
+        file.write("real-original");
+    }
+    const QString symlinkTarget = dir.filePath(QStringLiteral("target-link"));
+    QVERIFY(QFile::link(realTarget, symlinkTarget));
+    expectRejected(symlinkTarget, QStringLiteral("普通文件符号链接"));
+    QVERIFY(QFileInfo(symlinkTarget).isSymLink());
+    QCOMPARE(fileContents(realTarget), QByteArray("real-original"));
+    QVERIFY(QFile::remove(symlinkTarget));
+
+    const QString danglingTarget = dir.filePath(QStringLiteral("dangling-link"));
+    QVERIFY(QFile::link(dir.filePath(QStringLiteral("missing-target")), danglingTarget));
+    expectRejected(danglingTarget, QStringLiteral("失效符号链接"));
+    QVERIFY(QFileInfo(danglingTarget).isSymLink());
+    QVERIFY(!QFileInfo::exists(danglingTarget));
+    QVERIFY(QFile::remove(danglingTarget));
+
+    const QString fifoTarget = dir.filePath(QStringLiteral("target.fifo"));
+    QCOMPARE(::mkfifo(QFile::encodeName(fifoTarget).constData(), 0600), 0);
+    expectRejected(fifoTarget, QStringLiteral("FIFO"));
+    struct stat fifoStat;
+    QCOMPARE(::lstat(QFile::encodeName(fifoTarget).constData(), &fifoStat), 0);
+    QVERIFY(S_ISFIFO(fifoStat.st_mode));
+    QVERIFY(QFile::remove(fifoTarget));
+
+    const QString directoryTarget = dir.filePath(QStringLiteral("target-dir"));
+    QVERIFY(QDir().mkpath(directoryTarget));
+    expectRejected(directoryTarget, QStringLiteral("目录"));
+    QVERIFY(QFileInfo(directoryTarget).isDir());
+    QVERIFY(QDir().rmdir(directoryTarget));
 }
 
 void TestSftpClient::systemCancelDownloadDuringStart()
@@ -664,6 +732,60 @@ done
     QTRY_VERIFY_WITH_TIMEOUT(cancelRequested, 10000);
     QCOMPARE(transfer.count(), 0);
     QCOMPARE(fileContents(target), QByteArray("original"));
+    QVERIFY(!hasTransferTempFiles(dir.path()));
+}
+
+void TestSftpClient::systemDownloadRejectsSymlinkTarget()
+{
+    QTemporaryDir dir;
+    QVERIFY(dir.isValid());
+    const QString programPath = dir.filePath(QStringLiteral("fake-sftp-download-link"));
+    QFile program(programPath);
+    QVERIFY(program.open(QIODevice::WriteOnly | QIODevice::Truncate));
+    program.write(R"SCRIPT(#!/bin/sh
+while IFS= read -r command; do
+    case "$command" in
+        pwd)
+            echo 'Remote working directory: /home/user'
+            ;;
+        get*)
+            path=$(printf '%s\n' "$command" | sed -E 's/^[^"]*"[^"]*" "([^"]*)"$/\1/')
+            printf 'downloaded' > "$path"
+            ;;
+        *)
+            ;;
+    esac
+done
+)SCRIPT");
+    program.close();
+    QVERIFY(program.setPermissions(QFile::ReadOwner | QFile::ExeOwner));
+
+    const QString realTarget = dir.filePath(QStringLiteral("real-target.txt"));
+    {
+        QFile file(realTarget);
+        QVERIFY(file.open(QIODevice::WriteOnly | QIODevice::Truncate));
+        file.write("original");
+    }
+    const QString linkTarget = dir.filePath(QStringLiteral("link-target.txt"));
+    QVERIFY(QFile::link(realTarget, linkTarget));
+
+    SftpLaunchSpec spec;
+    spec.useSystemSftp = true;
+    spec.profile.host = QStringLiteral("localhost");
+    spec.sftpProgram = programPath;
+    std::unique_ptr<SftpClient> client(SftpClient::create(spec, {}));
+    QSignalSpy ready(client.get(), &SftpClient::ready);
+    QSignalSpy transfer(client.get(), &SftpClient::transferFinished);
+    QString error;
+    QVERIFY2(client->start(&error), qPrintable(error));
+    QTRY_COMPARE(ready.count(), 1);
+
+    client->downloadFile(QStringLiteral("/remote/file"), linkTarget, 10, true);
+    QTRY_COMPARE_WITH_TIMEOUT(transfer.count(), 1, 10000);
+    QVERIFY(!transfer.at(0).at(0).toBool());
+    QVERIFY(transfer.at(0).at(3).toString().contains(QStringLiteral("不是普通文件")));
+    QVERIFY(QFileInfo(linkTarget).isSymLink());
+    QCOMPARE(fileContents(realTarget), QByteArray("original"));
     QVERIFY(!hasTransferTempFiles(dir.path()));
 }
 
