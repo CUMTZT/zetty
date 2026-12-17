@@ -77,7 +77,12 @@ SftpLaunchSpec sftpLaunchSpecForSession(const LaunchSpec &launch,
 
 /// Number of background remote staging-cleanup processes still pending.
 int pendingRemoteCleanupCount();
-/// Gives the event loop a bounded window to finish background SFTP cleanup.
+/// Starts the one shared SFTP close-phase budget used by both per-panel stop
+/// waits and the final background-cleanup flush.
+void beginRemoteCleanupShutdown(int timeoutMs);
+/// Gives the event loop the remaining shared budget to finish SFTP cleanup.
+void waitForPendingRemoteCleanup();
+/// Convenience overload: starts a shutdown budget when none is active.
 void waitForPendingRemoteCleanup(int timeoutMs);
 
 } // namespace zerminal

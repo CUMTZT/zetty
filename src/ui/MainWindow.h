@@ -40,6 +40,7 @@ public:
 
     void showWindow();
     void shutdownSftpForExit();
+    SshPromptResponse handleSshPrompt(const SshPromptRequest &request);
 
 protected:
     void closeEvent(QCloseEvent *event) override;
@@ -99,7 +100,6 @@ private:
 
     void createProfile();
 
-    SshPromptResponse handleSshPrompt(const SshPromptRequest &request);
     bool saveVaultSecret(const QString &key, const QString &secret);
 
     void applyInitialGeometry();
@@ -115,6 +115,8 @@ private:
     QString startupProfile_;
     bool restoreAllowed_ = true;
     bool closing_ = false;
+    bool exitPromptsBlocked_ = false;
+    bool sftpExitTimerStarted_ = false;
 
     FramedWindow *frame_ = nullptr;
     TitleBar *titleBar_ = nullptr;

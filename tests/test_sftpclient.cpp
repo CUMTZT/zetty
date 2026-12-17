@@ -25,6 +25,9 @@ private slots:
     void localStageDoesNotDeleteExistingTarget();
     void localStageCancelledDoesNotCreateTarget();
     void localTransferCommit();
+    void systemCancelDownloadDuringStart();
+    void systemCancelDownloadOnFinalProgress();
+    void systemCancelDownloadAfterPartialWrite();
 };
 
 static bool hasTransferTempFiles(const QString &path)
@@ -462,6 +465,7 @@ void TestSftpClient::localStageDoesNotDeleteExistingTarget()
     stageLocalRegularFile(source, target, state);
     QVERIFY(!state->success);
     QVERIFY(!state->owned.load());
+    QCOMPARE(state->phase.load(), static_cast<int>(LocalStagePhase::Failed));
     QCOMPARE(fileContents(target), QByteArray("pre-existing-content"));
 }
 
@@ -478,10 +482,11 @@ void TestSftpClient::localStageCancelledDoesNotCreateTarget()
     }
 
     auto state = std::make_shared<LocalStageState>();
-    state->cancelled.store(true);
+    state->phase.store(static_cast<int>(LocalStagePhase::Cancelled));
     stageLocalRegularFile(source, target, state);
     QVERIFY(!state->success);
     QVERIFY(!state->owned.load());
+    QCOMPARE(state->phase.load(), static_cast<int>(LocalStagePhase::Cancelled));
     QVERIFY(!QFileInfo::exists(target));
 }
 
@@ -540,6 +545,183 @@ void TestSftpClient::localTransferCommit()
     }
     QVERIFY(!QFileInfo::exists(newTemp));
     QVERIFY(!commitLocalTransferFile(dir.filePath(QStringLiteral("missing")), target, true, &error));
+}
+
+void TestSftpClient::systemCancelDownloadDuringStart()
+{
+    QTemporaryDir dir;
+    QVERIFY(dir.isValid());
+    const QString markerPath = dir.filePath(QStringLiteral("start-marker"));
+    const QString programPath = dir.filePath(QStringLiteral("fake-sftp-download-start"));
+    QFile program(programPath);
+    QVERIFY(program.open(QIODevice::WriteOnly | QIODevice::Truncate));
+    QString script = QString::fromUtf8(R"SCRIPT(#!/bin/sh
+while IFS= read -r command; do
+    case "$command" in
+        pwd)
+            echo 'Remote working directory: /home/user'
+            ;;
+        get*)
+            path=$(printf '%s\n' "$command" | sed -E 's/^[^"]*"[^"]*" "([^"]*)"$/\1/')
+            printf 'partial' > "$path"
+            printf 'get-ran\n' >> '@MARKER@'
+            sleep 30
+            ;;
+        *)
+            ;;
+    esac
+done
+)SCRIPT");
+    script.replace(QStringLiteral("@MARKER@"), markerPath);
+    program.write(script.toUtf8());
+    program.close();
+    QVERIFY(program.setPermissions(QFile::ReadOwner | QFile::ExeOwner));
+
+    const QString target = dir.filePath(QStringLiteral("target.txt"));
+    {
+        QFile file(target);
+        QVERIFY(file.open(QIODevice::WriteOnly | QIODevice::Truncate));
+        file.write("original");
+    }
+
+    SftpLaunchSpec spec;
+    spec.useSystemSftp = true;
+    spec.profile.host = QStringLiteral("localhost");
+    spec.sftpProgram = programPath;
+    std::unique_ptr<SftpClient> client(SftpClient::create(spec, {}));
+    QSignalSpy ready(client.get(), &SftpClient::ready);
+    QString error;
+    QVERIFY2(client->start(&error), qPrintable(error));
+    QTRY_COMPARE(ready.count(), 1);
+
+    client->downloadFile(QStringLiteral("/remote/file"), target, 8, true);
+    client->stop();
+    QTest::qWait(300);
+    QVERIFY(!QFileInfo::exists(markerPath));
+    QVERIFY(!hasTransferTempFiles(dir.path()));
+    QCOMPARE(fileContents(target), QByteArray("original"));
+}
+
+void TestSftpClient::systemCancelDownloadOnFinalProgress()
+{
+    QTemporaryDir dir;
+    QVERIFY(dir.isValid());
+    const QString programPath = dir.filePath(QStringLiteral("fake-sftp-download-complete"));
+    QFile program(programPath);
+    QVERIFY(program.open(QIODevice::WriteOnly | QIODevice::Truncate));
+    program.write(R"SCRIPT(#!/bin/sh
+while IFS= read -r command; do
+    case "$command" in
+        pwd)
+            echo 'Remote working directory: /home/user'
+            ;;
+        get*)
+            path=$(printf '%s\n' "$command" | sed -E 's/^[^"]*"[^"]*" "([^"]*)"$/\1/')
+            printf 'downloaded' > "$path"
+            ;;
+        *)
+            ;;
+    esac
+done
+)SCRIPT");
+    program.close();
+    QVERIFY(program.setPermissions(QFile::ReadOwner | QFile::ExeOwner));
+
+    const QString target = dir.filePath(QStringLiteral("target.txt"));
+    {
+        QFile file(target);
+        QVERIFY(file.open(QIODevice::WriteOnly | QIODevice::Truncate));
+        file.write("original");
+    }
+
+    SftpLaunchSpec spec;
+    spec.useSystemSftp = true;
+    spec.profile.host = QStringLiteral("localhost");
+    spec.sftpProgram = programPath;
+    std::unique_ptr<SftpClient> client(SftpClient::create(spec, {}));
+    QSignalSpy ready(client.get(), &SftpClient::ready);
+    QSignalSpy transfer(client.get(), &SftpClient::transferFinished);
+    QString error;
+    QVERIFY2(client->start(&error), qPrintable(error));
+    QTRY_COMPARE(ready.count(), 1);
+
+    bool cancelRequested = false;
+    QObject::connect(client.get(), &SftpClient::transferProgress, client.get(),
+                     [&](const QString &, const QString &, qint64 done, qint64 total) {
+                         if (!cancelRequested && total > 0 && done == total) {
+                             cancelRequested = true;
+                             client->stop();
+                         }
+                     });
+    client->downloadFile(QStringLiteral("/remote/file"), target, 10, true);
+    QTRY_VERIFY_WITH_TIMEOUT(cancelRequested, 10000);
+    QCOMPARE(transfer.count(), 0);
+    QCOMPARE(fileContents(target), QByteArray("original"));
+    QVERIFY(!hasTransferTempFiles(dir.path()));
+}
+
+void TestSftpClient::systemCancelDownloadAfterPartialWrite()
+{
+    beginRemoteCleanupShutdown(0);
+    QTemporaryDir dir;
+    QVERIFY(dir.isValid());
+    const QString markerPath = dir.filePath(QStringLiteral("partial-marker"));
+    const QString programPath = dir.filePath(QStringLiteral("fake-sftp-download-partial"));
+    QFile program(programPath);
+    QVERIFY(program.open(QIODevice::WriteOnly | QIODevice::Truncate));
+    QString script = QString::fromUtf8(R"SCRIPT(#!/bin/sh
+while IFS= read -r command; do
+    case "$command" in
+        pwd)
+            echo 'Remote working directory: /home/user'
+            ;;
+        get*)
+            path=$(printf '%s\n' "$command" | sed -E 's/^[^"]*"[^"]*" "([^"]*)"$/\1/')
+            printf 'partial' > "$path"
+            printf 'get-started %s\n' "$path" >> '@MARKER@'
+            sleep 30
+            ;;
+        *)
+            ;;
+    esac
+done
+)SCRIPT");
+    script.replace(QStringLiteral("@MARKER@"), markerPath);
+    program.write(script.toUtf8());
+    program.close();
+    QVERIFY(program.setPermissions(QFile::ReadOwner | QFile::ExeOwner));
+
+    const QString target = dir.filePath(QStringLiteral("target.txt"));
+    {
+        QFile file(target);
+        QVERIFY(file.open(QIODevice::WriteOnly | QIODevice::Truncate));
+        file.write("original");
+    }
+
+    SftpLaunchSpec spec;
+    spec.useSystemSftp = true;
+    spec.profile.host = QStringLiteral("localhost");
+    spec.sftpProgram = programPath;
+    std::unique_ptr<SftpClient> client(SftpClient::create(spec, {}));
+    QSignalSpy ready(client.get(), &SftpClient::ready);
+    QString error;
+    QVERIFY2(client->start(&error), qPrintable(error));
+    QTRY_COMPARE(ready.count(), 1);
+    client->downloadFile(QStringLiteral("/remote/file"), target, 8, true);
+    QTRY_VERIFY_WITH_TIMEOUT(fileContents(markerPath).contains("get-started"), 10000);
+
+    const QString markerText = QString::fromUtf8(fileContents(markerPath));
+    const int lineEnd = markerText.indexOf(QLatin1Char('\n'));
+    const QString prefix = QStringLiteral("get-started ");
+    QVERIFY(lineEnd > prefix.size());
+    const QString tempLocal = markerText.mid(prefix.size(), lineEnd - prefix.size());
+    QVERIFY(!tempLocal.isEmpty());
+    QVERIFY(QFileInfo::exists(tempLocal));
+
+    client->stop();
+    client.reset();
+    QTRY_VERIFY_WITH_TIMEOUT(!QFileInfo::exists(tempLocal), 5000);
+    QCOMPARE(fileContents(target), QByteArray("original"));
 }
 
 QTEST_GUILESS_MAIN(TestSftpClient)

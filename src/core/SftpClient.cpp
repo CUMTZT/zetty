@@ -39,6 +39,93 @@ namespace zerminal {
 namespace {
 
 std::atomic<int> g_pendingRemoteCleanups{0};
+bool g_shutdownBudgetActive = false;
+QElapsedTimer g_shutdownBudgetTimer;
+qint64 g_shutdownBudgetMs = 0;
+
+int shutdownStopWaitMs(int defaultMs)
+{
+    if (!g_shutdownBudgetActive)
+        return defaultMs;
+    const qint64 remaining = g_shutdownBudgetMs - g_shutdownBudgetTimer.elapsed();
+    if (remaining <= 0)
+        return 0;
+    return static_cast<int>(qMin<qint64>(defaultMs, remaining));
+}
+
+void retireKilledProcess(QProcess *proc, std::function<void()> cleanup = {})
+{
+    if (!proc) {
+        if (cleanup)
+            cleanup();
+        return;
+    }
+    if (proc->state() == QProcess::NotRunning) {
+        if (cleanup)
+            cleanup();
+        proc->deleteLater();
+        return;
+    }
+    // Keep the process independent of its owning panel so panel destruction
+    // cannot block while the process is reaped.  This bounds window closing
+    // only; Qt may still wait for a remaining process during application
+    // teardown after the event loop has returned.
+    proc->setParent(QCoreApplication::instance());
+    const auto done = std::make_shared<std::atomic<bool>>(false);
+    auto complete = [proc, cleanup = std::move(cleanup), done]() {
+        if (!done->exchange(true) && cleanup)
+            cleanup();
+        proc->deleteLater();
+    };
+    QObject::connect(proc, QOverload<int, QProcess::ExitStatus>::of(&QProcess::finished),
+                     proc, [complete](int, QProcess::ExitStatus) { complete(); });
+    QObject::connect(proc, &QProcess::errorOccurred, proc,
+                     [complete](QProcess::ProcessError error) {
+                         if (error == QProcess::FailedToStart)
+                             complete();
+                     });
+    // A process that is still Starting must not receive its queued batch
+    // once cancellation has won.  Catch the late start and kill it there.
+    QObject::connect(proc, &QProcess::started, proc, [proc]() {
+        if (proc->state() != QProcess::NotRunning)
+            proc->kill();
+    });
+    proc->kill();
+}
+
+void finishKilledProcess(QProcess *proc, int waitMs,
+                         std::function<void()> cleanup = {})
+{
+    if (!proc) {
+        if (cleanup)
+            cleanup();
+        return;
+    }
+    if (proc->state() == QProcess::NotRunning) {
+        if (cleanup)
+            cleanup();
+        proc->deleteLater();
+        return;
+    }
+    if (proc->state() == QProcess::Starting) {
+        retireKilledProcess(proc, std::move(cleanup));
+        return;
+    }
+    proc->kill();
+    if (waitMs > 0 && proc->waitForFinished(waitMs)) {
+        if (cleanup)
+            cleanup();
+        proc->deleteLater();
+        return;
+    }
+    if (proc->state() == QProcess::NotRunning) {
+        if (cleanup)
+            cleanup();
+        proc->deleteLater();
+        return;
+    }
+    retireKilledProcess(proc, std::move(cleanup));
+}
 
 bool batchSafe(const QString &value)
 {
@@ -369,8 +456,13 @@ public:
 
     void stop() override
     {
-        if (currentJob_.type == JobType::Download && !currentJob_.tempLocalPath.isEmpty())
-            QFile::remove(currentJob_.tempLocalPath);
+        if (stopping_)
+            return;
+        QString canceledDownloadTemp;
+        if (currentJob_.type == JobType::Download && currentJob_.downloadCommandSent
+            && !currentJob_.tempLocalPath.isEmpty()) {
+            canceledDownloadTemp = currentJob_.tempLocalPath;
+        }
 
         const bool canCleanRemote = started_ && !program_.isEmpty();
         QStringList remoteTemps;
@@ -385,21 +477,33 @@ public:
             if (!path.isEmpty() && !remoteTemps.contains(path))
                 remoteTemps.append(path);
         };
-        if (process_)
+        if (process_ || jobActive_)
             collectJobTemp(currentJob_);
         for (const Job &job : queue_)
             collectJobTemp(job);
+        jobActive_ = false;
 
         stopping_ = true;
         started_ = false;
         queue_.clear();
         stopTransferMonitor();
-        if (currentJob_.type == JobType::UploadStage && stageState_
-            && stageState_->owned.load()) {
-            QFile::remove(currentJob_.stagedLocalPath);
+        if (currentJob_.type == JobType::UploadStage && stageState_) {
+            int phase = stageState_->phase.load();
+            if (phase == static_cast<int>(LocalStagePhase::Running)) {
+                int expected = phase;
+                if (!stageState_->phase.compare_exchange_strong(
+                        expected, static_cast<int>(LocalStagePhase::Cancelled))) {
+                    phase = expected;
+                } else {
+                    phase = static_cast<int>(LocalStagePhase::Cancelled);
+                }
+            }
+            // Once HandedOff is observed the worker has closed both files and
+            // will not touch the path again.  In every other phase the worker
+            // remains the sole owner of the final unlink.
+            if (phase == static_cast<int>(LocalStagePhase::HandedOff))
+                QFile::remove(currentJob_.stagedLocalPath);
         }
-        if (stageState_)
-            stageState_->cancelled.store(true);
         if (stageWatcher_) {
             stageWatcher_->disconnect(this);
             stageWatcher_->deleteLater();
@@ -411,9 +515,15 @@ public:
             QProcess *proc = process_;
             process_ = nullptr;
             QObject::disconnect(proc, nullptr, this, nullptr);
-            proc->kill();
-            proc->waitForFinished(1000);
-            proc->deleteLater();
+            std::function<void()> cleanup;
+            if (!canceledDownloadTemp.isEmpty()) {
+                cleanup = [canceledDownloadTemp]() {
+                    QFile::remove(canceledDownloadTemp);
+                };
+            }
+            finishKilledProcess(proc, shutdownStopWaitMs(1000), std::move(cleanup));
+        } else if (!canceledDownloadTemp.isEmpty()) {
+            QFile::remove(canceledDownloadTemp);
         }
         for (const QString &stage : localUploadStages_)
             QFile::remove(stage);
@@ -527,9 +637,9 @@ private:
         QString tempLocalPath;
         QString tempRemotePath;
         bool allowOverwrite = false;
+        bool downloadCommandSent = false;
         QString sourceMode;
         QString stagedLocalPath;
-        bool stageOwned = false;
         QString targetMode;
     };
 
@@ -638,6 +748,7 @@ private:
         if (stopping_ || process_ || stageInProgress_ || queue_.isEmpty())
             return;
         currentJob_ = queue_.dequeue();
+        jobActive_ = true;
         const bool isTransfer = currentJob_.type == JobType::UploadPut
             || currentJob_.type == JobType::Download;
         transferJob_ = isTransfer ? currentJob_ : Job();
@@ -654,6 +765,8 @@ private:
             emit transferProgress(currentJob_.localPath, currentJob_.remotePath,
                                   0, transferTotal_);
         }
+        if (stopping_)
+            return;
         if (currentJob_.type == JobType::UploadStage) {
             stageInProgress_ = true;
             stageState_ = std::make_shared<LocalStageState>();
@@ -673,7 +786,6 @@ private:
                         if (stopping_)
                             return;
                         currentJob_.sourceMode = state->sourceMode;
-                        currentJob_.stageOwned = state->owned.load();
                         if (state->success)
                             localUploadStages_.insert(currentJob_.stagedLocalPath);
                         finishJob(state->success, QByteArray(),
@@ -695,6 +807,8 @@ private:
         connect(process_, &QProcess::started, this, [this, batch]() {
             if (!process_)
                 return;
+            if (currentJob_.type == JobType::Download)
+                currentJob_.downloadCommandSent = true;
             process_->write(batch);
             process_->closeWriteChannel();
             if (currentJob_.type == JobType::UploadPut || currentJob_.type == JobType::Download)
@@ -730,6 +844,8 @@ private:
                                       transferTotal_, transferTotal_);
             stopTransferMonitor();
         }
+        if (stopping_)
+            return;
         finishJob(ok, out, err, exitCode);
         runNext();
     }
@@ -831,9 +947,7 @@ private:
             QProcess *proc = pollProcess_;
             pollProcess_ = nullptr;
             QObject::disconnect(proc, nullptr, this, nullptr);
-            proc->kill();
-            proc->waitForFinished(300);
-            proc->deleteLater();
+            finishKilledProcess(proc, shutdownStopWaitMs(300));
         }
         transferJob_ = Job();
         transferTotal_ = 0;
@@ -842,6 +956,7 @@ private:
 
     void finishJob(bool success, const QByteArray &out, const QByteArray &err, int exitCode)
     {
+        jobActive_ = false;
         QString error = success ? QString() : sftpFailureText(out, err, exitCode);
         if (currentJob_.type == JobType::Download && !currentJob_.tempLocalPath.isEmpty()) {
             if (success) {
@@ -899,8 +1014,6 @@ private:
             break;
         case JobType::UploadStage: {
             if (!success) {
-                if (currentJob_.stageOwned)
-                    QFile::remove(currentJob_.stagedLocalPath);
                 localUploadStages_.remove(currentJob_.stagedLocalPath);
                 emit transferFinished(false, currentJob_.localPath,
                                       currentJob_.remotePath, error);
@@ -1010,6 +1123,7 @@ private:
     qint64 transferDone_ = 0;
     bool started_ = false;
     bool stopping_ = false;
+    bool jobActive_ = false;
     bool stageInProgress_ = false;
     std::shared_ptr<LocalStageState> stageState_;
     QFutureWatcher<void> *stageWatcher_ = nullptr;
@@ -1034,15 +1148,31 @@ int pendingRemoteCleanupCount()
     return g_pendingRemoteCleanups.load();
 }
 
+void beginRemoteCleanupShutdown(int timeoutMs)
+{
+    g_shutdownBudgetMs = qMax(0, timeoutMs);
+    g_shutdownBudgetTimer.start();
+    g_shutdownBudgetActive = true;
+}
+
+void waitForPendingRemoteCleanup()
+{
+    if (!g_shutdownBudgetActive || !QCoreApplication::instance())
+        return;
+    while (g_pendingRemoteCleanups.load() > 0) {
+        const qint64 remaining = g_shutdownBudgetMs - g_shutdownBudgetTimer.elapsed();
+        if (remaining <= 0)
+            break;
+        QCoreApplication::processEvents(QEventLoop::ExcludeUserInputEvents,
+                                        static_cast<int>(qMin<qint64>(remaining, 25)));
+    }
+}
+
 void waitForPendingRemoteCleanup(int timeoutMs)
 {
-    if (timeoutMs <= 0 || !QCoreApplication::instance())
-        return;
-    QElapsedTimer timer;
-    timer.start();
-    while (g_pendingRemoteCleanups.load() > 0 && timer.elapsed() < timeoutMs) {
-        QCoreApplication::processEvents(QEventLoop::ExcludeUserInputEvents, 25);
-    }
+    if (!g_shutdownBudgetActive)
+        beginRemoteCleanupShutdown(timeoutMs);
+    waitForPendingRemoteCleanup();
 }
 
 SftpLaunchSpec sftpLaunchSpecForSession(const LaunchSpec &launch,

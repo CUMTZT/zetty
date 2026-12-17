@@ -13,8 +13,18 @@
 
 namespace zerminal {
 
+enum class LocalStagePhase : int {
+    Running = 0,
+    HandedOff = 1,
+    Failed = 2,
+    Cancelled = 3,
+};
+
 struct LocalStageState {
-    std::atomic<bool> cancelled{false};
+    // The worker owns cleanup while the phase is Running.  Only
+    // Running -> HandedOff transfers ownership to the GUI; a cancellation or
+    // failure makes the worker perform the final unlink.
+    std::atomic<int> phase{static_cast<int>(LocalStagePhase::Running)};
     // Set only after this task's O_EXCL creation succeeded.  Cleanup paths
     // must never remove a pre-existing file that merely shares our staged
     // path.
@@ -24,11 +34,24 @@ struct LocalStageState {
     QString sourceMode;
 };
 
+inline bool localStageRunning(const LocalStageState &state)
+{
+    return state.phase.load() == static_cast<int>(LocalStagePhase::Running);
+}
+
+inline void failLocalStage(LocalStageState &state)
+{
+    int expected = static_cast<int>(LocalStagePhase::Running);
+    state.phase.compare_exchange_strong(expected, static_cast<int>(LocalStagePhase::Failed));
+    state.owned.store(false);
+}
+
 /// Copies a regular local source file to a private 0600 stage before any
 /// remote transfer starts.  The source is opened with O_NONBLOCK/O_NOFOLLOW
 /// and validated through fstat on that same descriptor, so a path replaced
-/// after validation cannot redirect the upload.  The stage is only reported
-/// as owned after O_EXCL creation succeeds.
+/// after validation cannot redirect the upload.  The stage is only handed to
+/// the GUI after O_EXCL creation and a successful copy, which keeps cleanup
+/// single-owner in both failure and cancellation paths.
 inline void stageLocalRegularFile(const QString &sourcePath, const QString &targetPath,
                                   const std::shared_ptr<LocalStageState> &state)
 {
@@ -39,6 +62,7 @@ inline void stageLocalRegularFile(const QString &sourcePath, const QString &targ
     if (sourceFd < 0) {
         state->error = QStringLiteral("无法打开本地文件 %1：%2")
                            .arg(sourcePath, QString::fromLocal8Bit(std::strerror(errno)));
+        failLocalStage(*state);
         return;
     }
     struct stat st;
@@ -46,11 +70,13 @@ inline void stageLocalRegularFile(const QString &sourcePath, const QString &targ
         state->error = QStringLiteral("无法检查本地文件 %1：%2")
                            .arg(sourcePath, QString::fromLocal8Bit(std::strerror(errno)));
         ::close(sourceFd);
+        failLocalStage(*state);
         return;
     }
     if (!S_ISREG(st.st_mode)) {
         state->error = QStringLiteral("只能上传普通文件：%1").arg(sourcePath);
         ::close(sourceFd);
+        failLocalStage(*state);
         return;
     }
     // Ordinary put() only carries the rwx bits; do not propagate setuid,
@@ -60,9 +86,10 @@ inline void stageLocalRegularFile(const QString &sourcePath, const QString &targ
     const int sourceFlags = ::fcntl(sourceFd, F_GETFL);
     if (sourceFlags >= 0)
         ::fcntl(sourceFd, F_SETFL, sourceFlags & ~O_NONBLOCK);
-    if (state->cancelled.load()) {
+    if (!localStageRunning(*state)) {
         state->error = QStringLiteral("传输已取消");
         ::close(sourceFd);
+        failLocalStage(*state);
         return;
     }
 
@@ -72,6 +99,7 @@ inline void stageLocalRegularFile(const QString &sourcePath, const QString &targ
         state->error = QStringLiteral("无法创建本地暂存文件：%1")
                            .arg(QString::fromLocal8Bit(std::strerror(errno)));
         ::close(sourceFd);
+        failLocalStage(*state);
         return;
     }
     state->owned.store(true);
@@ -81,18 +109,19 @@ inline void stageLocalRegularFile(const QString &sourcePath, const QString &targ
         ::close(targetFd);
         ::close(sourceFd);
         ::unlink(targetName.constData());
+        failLocalStage(*state);
         return;
     }
 
     bool success = true;
     QString error;
     char buffer[64 * 1024];
-    while (!state->cancelled.load()) {
+    while (localStageRunning(*state)) {
         const ssize_t readCount = ::read(sourceFd, buffer, sizeof(buffer));
         if (readCount > 0) {
             const char *data = buffer;
             qint64 remaining = readCount;
-            while (remaining > 0 && !state->cancelled.load()) {
+            while (remaining > 0 && localStageRunning(*state)) {
                 const ssize_t written = ::write(targetFd, data, static_cast<size_t>(remaining));
                 if (written > 0) {
                     data += written;
@@ -119,7 +148,7 @@ inline void stageLocalRegularFile(const QString &sourcePath, const QString &targ
         success = false;
         break;
     }
-    if (state->cancelled.load()) {
+    if (!localStageRunning(*state)) {
         success = false;
         error = QStringLiteral("传输已取消");
     }
@@ -131,10 +160,20 @@ inline void stageLocalRegularFile(const QString &sourcePath, const QString &targ
     }
     if (!success) {
         ::unlink(targetName.constData());
+        failLocalStage(*state);
         state->error = error;
         return;
     }
-    state->success = true;
+
+    int expected = static_cast<int>(LocalStagePhase::Running);
+    if (state->phase.compare_exchange_strong(expected,
+                                             static_cast<int>(LocalStagePhase::HandedOff))) {
+        state->success = true;
+        return;
+    }
+    ::unlink(targetName.constData());
+    failLocalStage(*state);
+    state->error = QStringLiteral("传输已取消");
 }
 
 } // namespace zerminal
