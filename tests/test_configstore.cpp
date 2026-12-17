@@ -294,6 +294,8 @@ void TestConfigStore::normalizedBackendAndAuth()
              QStringLiteral("publickey"));
     QCOMPARE(ConfigStore::normalizedAuthMethod(QStringLiteral("agent")),
              QStringLiteral("agent"));
+    QCOMPARE(ConfigStore::normalizedAuthMethod(QStringLiteral("KEYBOARD-INTERACTIVE")),
+             QStringLiteral("keyboard-interactive"));
     QCOMPARE(ConfigStore::normalizedAuthMethod(QStringLiteral("otp")),
              QStringLiteral("auto"));
 
@@ -305,14 +307,21 @@ void TestConfigStore::normalizedBackendAndAuth()
                     {QStringLiteral("authMethod"), QStringLiteral("AGENT")}}});
     root.insert(QStringLiteral("profiles"),
                 QJsonArray{QJsonObject{
-                    {QStringLiteral("id"), QStringLiteral("host")},
-                    {QStringLiteral("host"), QStringLiteral("host.example.com")},
-                    {QStringLiteral("backend"), QStringLiteral("BUILTIN")},
-                    {QStringLiteral("authMethod"), QStringLiteral("Unknown")}}});
+                                {QStringLiteral("id"), QStringLiteral("host")},
+                                {QStringLiteral("host"), QStringLiteral("host.example.com")},
+                                {QStringLiteral("backend"), QStringLiteral("BUILTIN")},
+                                {QStringLiteral("authMethod"), QStringLiteral("Unknown")}},
+                            QJsonObject{
+                                {QStringLiteral("id"), QStringLiteral("host-otp")},
+                                {QStringLiteral("host"), QStringLiteral("otp.example.com")},
+                                {QStringLiteral("backend"), QStringLiteral("builtin")},
+                                {QStringLiteral("authMethod"),
+                                 QStringLiteral("keyboard-interactive")}}});
     const AppConfigData data = ConfigStore::fromJson(root);
     QCOMPARE(data.jumpHosts.first().authMethod, QStringLiteral("agent"));
     QCOMPARE(data.profiles.first().backend, QStringLiteral("builtin"));
     QCOMPARE(data.profiles.first().authMethod, QStringLiteral("auto"));
+    QCOMPARE(data.profiles.at(1).authMethod, QStringLiteral("keyboard-interactive"));
     QVERIFY(data.session.restoreOnStartup);
     QVERIFY(data.session.autoReconnectSsh);
 }

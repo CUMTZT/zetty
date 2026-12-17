@@ -266,6 +266,8 @@ ProfileEditorDialog::ProfileEditorDialog(const SshProfile &profile,
 
     ui_->authCombo->addItem(QStringLiteral("自动（推荐）"), QStringLiteral("auto"));
     ui_->authCombo->addItem(QStringLiteral("密码"), QStringLiteral("password"));
+    ui_->authCombo->addItem(QStringLiteral("键盘交互 / OTP"),
+                            QStringLiteral("keyboard-interactive"));
     ui_->authCombo->addItem(QStringLiteral("公钥文件"), QStringLiteral("publickey"));
     ui_->authCombo->addItem(QStringLiteral("SSH Agent"), QStringLiteral("agent"));
     ui_->authCombo->setCurrentIndex(qMax(
@@ -330,7 +332,7 @@ void ProfileEditorDialog::updateBackendUi()
     ui_->extraArgsEdit->setVisible(!builtin);
     ui_->backendHintLabel->setText(
         builtin
-            ? QStringLiteral("支持密码、公钥与 SSH Agent。使用公钥认证时，请保留同名的 .pub 文件。")
+            ? QStringLiteral("支持密码、键盘交互/OTP、公钥与 SSH Agent。使用公钥认证时，请保留同名的 .pub 文件。")
             : QStringLiteral("使用系统 SSH 和 ~/.ssh/config，连接时在终端中完成认证。"));
 }
 
@@ -506,6 +508,8 @@ JumpHostEditorDialog::JumpHostEditorDialog(const JumpHost &jumpHost, QWidget *pa
 
     ui_->authCombo->addItem(QStringLiteral("自动（推荐）"), QStringLiteral("auto"));
     ui_->authCombo->addItem(QStringLiteral("密码"), QStringLiteral("password"));
+    ui_->authCombo->addItem(QStringLiteral("键盘交互 / OTP"),
+                            QStringLiteral("keyboard-interactive"));
     ui_->authCombo->addItem(QStringLiteral("公钥文件"), QStringLiteral("publickey"));
     ui_->authCombo->addItem(QStringLiteral("SSH Agent"), QStringLiteral("agent"));
     ui_->authCombo->setCurrentIndex(qMax(
@@ -584,8 +588,15 @@ SecretPromptDialog::SecretPromptDialog(const SshPromptRequest &request, QWidget 
         setDialogTitle(QStringLiteral("输入 SSH 密码"));
     else if (passphrase)
         setDialogTitle(QStringLiteral("输入私钥口令"));
-    else if (interactive)
-        setDialogTitle(QStringLiteral("SSH 二次验证"));
+    else if (interactive) {
+        QString title = QStringLiteral("SSH 二次验证");
+        if (request.promptCount > 1) {
+            title += QStringLiteral("（%1/%2）")
+                         .arg(request.promptIndex + 1)
+                         .arg(request.promptCount);
+        }
+        setDialogTitle(title);
+    }
 
     error_ = new QLabel(this);
     styleDialogError(error_);
@@ -620,6 +631,13 @@ SecretPromptDialog::SecretPromptDialog(const SshPromptRequest &request, QWidget 
             detailText += QLatin1Char('\n') + request.identityFile;
     }
     if (interactive) {
+        if (request.promptCount > 1) {
+            if (!detailText.isEmpty())
+                detailText += QLatin1Char('\n');
+            detailText += QStringLiteral("第 %1/%2 项")
+                              .arg(request.promptIndex + 1)
+                              .arg(request.promptCount);
+        }
         if (!request.instruction.isEmpty())
             detailText += QLatin1Char('\n') + request.instruction;
         if (!request.promptText.isEmpty())
@@ -636,11 +654,11 @@ SecretPromptDialog::SecretPromptDialog(const SshPromptRequest &request, QWidget 
     secret_->setPlaceholderText(passphrase ? QStringLiteral("私钥口令")
                                            : (password ? QStringLiteral("SSH 密码")
                                                        : QStringLiteral("验证信息")));
+    secret_->setMaxLength(1024);
     secret_->setMinimumHeight(36);
     bodyLayout()->addWidget(secret_);
 
-    const bool canRemember = !request.vaultKey.isEmpty()
-        && (password || passphrase || (interactive && !request.echo));
+    const bool canRemember = !request.vaultKey.isEmpty() && (password || passphrase);
     if (canRemember) {
         remember_ = new QCheckBox(QStringLiteral("保存到密码保险库（主密码加密）"), this);
         remember_->setChecked(false);
@@ -668,7 +686,7 @@ void SecretPromptDialog::setError(const QString &message)
 void SecretPromptDialog::submit()
 {
     const QString secret = secret_->text();
-    if (secret.isEmpty()) {
+    if (secret.isEmpty() && request_.type != SshPromptRequest::KeyboardInteractive) {
         setError(QStringLiteral("请输入所需凭据。"));
         secret_->setFocus();
         return;

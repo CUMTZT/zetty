@@ -435,7 +435,8 @@ void SshConnectionTester::testJumpHost(const JumpHost &jump, const AppConfigData
 
     // Jump hosts have no backend of their own.  Follow the backend of the
     // hosts that use them; an unreferenced jump host defaults to OpenSSH
-    // unless a password was explicitly configured for the built-in client.
+    // unless password or keyboard-interactive auth was explicitly configured
+    // for the built-in client.
     // This matters because libssh2 1.8 lacks the ECDH/curve25519 key exchange
     // used by modern servers such as OpenSSH 10.
     bool referenced = false;
@@ -454,8 +455,9 @@ void SshConnectionTester::testJumpHost(const JumpHost &jump, const AppConfigData
         testOpenSsh(profile, config, true);
         return;
     }
-    if (!referenced
-        && ConfigStore::normalizedAuthMethod(jump.authMethod) != QLatin1String("password")) {
+    const QString jumpAuth = ConfigStore::normalizedAuthMethod(jump.authMethod);
+    if (!referenced && jumpAuth != QLatin1String("password")
+        && jumpAuth != QLatin1String("keyboard-interactive")) {
         profile.backend = QStringLiteral("openssh");
         testOpenSsh(profile, config, true);
         return;

@@ -39,6 +39,8 @@ private slots:
     void tunnelEditorBuildsLocalAndDynamicTunnels();
     void tunnelManagerDialogAddsTunnel();
     void settingsExposeRuntimeReconnectOptions();
+    void builtinAuthMethodsIncludeKeyboardInteractive();
+    void keyboardInteractivePromptAllowsEmptyResponse();
 };
 
 void TestProfileEditor::groupComboShowsExistingGroups()
@@ -531,6 +533,104 @@ void TestProfileEditor::settingsExposeRuntimeReconnectOptions()
     interval->setValue(12);
     QCOMPARE(dialog.data().session.reconnectAttempts, 6);
     QCOMPARE(dialog.data().session.reconnectInterval, 12);
+}
+
+void TestProfileEditor::builtinAuthMethodsIncludeKeyboardInteractive()
+{
+    SshProfile profile;
+    profile.name = QStringLiteral("生产");
+    profile.host = QStringLiteral("prod.example.com");
+    profile.user = QStringLiteral("root");
+    profile.backend = QStringLiteral("builtin");
+    ProfileEditorDialog profileDialog(profile, {}, {});
+    auto *profileAuth =
+        profileDialog.findChild<QComboBox *>(QStringLiteral("authCombo"));
+    QVERIFY(profileAuth);
+    QVERIFY(profileAuth->findData(QStringLiteral("keyboard-interactive")) >= 0);
+    profileAuth->setCurrentIndex(
+        profileAuth->findData(QStringLiteral("keyboard-interactive")));
+    QPushButton *profileSave = nullptr;
+    for (QPushButton *button : profileDialog.findChildren<QPushButton *>()) {
+        if (button->text() == QStringLiteral("保存")) {
+            profileSave = button;
+            break;
+        }
+    }
+    QVERIFY(profileSave);
+    profileSave->click();
+    QCOMPARE(profileDialog.result(), int(QDialog::Accepted));
+    QCOMPARE(profileDialog.profile().authMethod,
+             QStringLiteral("keyboard-interactive"));
+
+    JumpHost jump;
+    jump.name = QStringLiteral("堡垒机");
+    jump.host = QStringLiteral("jump.example.com");
+    JumpHostEditorDialog jumpDialog(jump);
+    auto *jumpAuth = jumpDialog.findChild<QComboBox *>(QStringLiteral("authCombo"));
+    QVERIFY(jumpAuth);
+    QVERIFY(jumpAuth->findData(QStringLiteral("keyboard-interactive")) >= 0);
+    jumpAuth->setCurrentIndex(jumpAuth->findData(QStringLiteral("keyboard-interactive")));
+    QPushButton *jumpSave = nullptr;
+    for (QPushButton *button : jumpDialog.findChildren<QPushButton *>()) {
+        if (button->text() == QStringLiteral("保存")) {
+            jumpSave = button;
+            break;
+        }
+    }
+    QVERIFY(jumpSave);
+    jumpSave->click();
+    QCOMPARE(jumpDialog.result(), int(QDialog::Accepted));
+    QCOMPARE(jumpDialog.jumpHost().authMethod,
+             QStringLiteral("keyboard-interactive"));
+}
+
+void TestProfileEditor::keyboardInteractivePromptAllowsEmptyResponse()
+{
+    SshPromptRequest request;
+    request.type = SshPromptRequest::KeyboardInteractive;
+    request.hopTitle = QStringLiteral("目标主机 · 生产");
+    request.host = QStringLiteral("prod.example.com");
+    request.port = 2222;
+    request.user = QStringLiteral("alice");
+    request.instruction = QStringLiteral("Enter the one-time code");
+    request.promptText = QStringLiteral("Verification code:");
+    request.promptIndex = 1;
+    request.promptCount = 2;
+    request.echo = false;
+    request.vaultKey = QStringLiteral("profile:prod:password");
+
+    SecretPromptDialog dialog(request);
+    QVERIFY(dialog.windowTitle().contains(QStringLiteral("2/2")));
+    auto *secret = dialog.findChild<QLineEdit *>();
+    QVERIFY(secret);
+    QCOMPARE(secret->echoMode(), QLineEdit::Password);
+    QVERIFY(!dialog.findChild<QCheckBox *>());
+    QString details;
+    for (QLabel *label : dialog.findChildren<QLabel *>())
+        details += label->text() + QLatin1Char('\n');
+    QVERIFY(details.contains(QStringLiteral("第 2/2 项")));
+    QVERIFY(details.contains(request.instruction));
+    QVERIFY(details.contains(request.promptText));
+
+    QPushButton *submit = nullptr;
+    for (QPushButton *button : dialog.findChildren<QPushButton *>()) {
+        if (button->text() == QStringLiteral("继续")) {
+            submit = button;
+            break;
+        }
+    }
+    QVERIFY(submit);
+    secret->clear();
+    submit->click();
+    QCOMPARE(dialog.result(), int(QDialog::Accepted));
+    QVERIFY(dialog.response().accepted);
+    QVERIFY(dialog.response().secret.isEmpty());
+
+    request.echo = true;
+    SecretPromptDialog echoDialog(request);
+    auto *echoSecret = echoDialog.findChild<QLineEdit *>();
+    QVERIFY(echoSecret);
+    QCOMPARE(echoSecret->echoMode(), QLineEdit::Normal);
 }
 
 QTEST_MAIN(TestProfileEditor)

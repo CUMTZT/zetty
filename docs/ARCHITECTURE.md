@@ -44,6 +44,8 @@ zerminal 分为核心层与界面层：
   - `BuiltinSshBackend` / `SshPrompt`：libssh2 后台线程、认证、多级通道转发、SFTP 操作与交互式提示；
     `SftpTypes.h` 定义目录项和 SFTP 结果数据类型；`SftpClient` 抽象终端面板使用的 SFTP 后端，
     并包含 libssh2 与系统 `sftp` 两种实现。
+  - `SshKeyboardInteractive`：把 libssh2 单轮 keyboard-interactive 提示转换为按 `promptIndex`/`promptCount`
+    逐个处理的 `SshPromptRequest`，统一校验提示数量、响应长度和取消状态；OTP 响应不进入保险库。
 - `src/ui/` 只处理呈现与用户交互：
   - `MainWindow` 负责窗口/标签/分屏编排、顶栏“配置与连接”选择器、配置应用、会话恢复、钥匙串提示、命令分发。
     macOS 构建额外安装系统菜单栏（文件/编辑/终端/视图/窗口/帮助），并把 About/Preferences/Quit 交给系统应用菜单。
@@ -259,11 +261,20 @@ SFTP 侧栏直接上传到当前显示目录；多个本地文件按队列串行
 
 - `Password` / `Passphrase`：若保险库已解锁且存在条目则直接返回；否则显示 `SecretPromptDialog`。
   若保险库存在但锁定，会先提示解锁；用户也可以跳过并手动输入。
+- `KeyboardInteractive`：每个 prompt 单独显示 `SecretPromptDialog`，支持 `echo`、`instruction`、
+  `promptIndex`/`promptCount`、空响应和多轮提示；取消会中止本轮并停止后续 prompt。
+  该类型不提供“保存到密码保险库”选项，OTP 或一次性响应不会被持久化。
 - `HostKeyUnknown`：显示 `HostKeyPromptDialog`，展示指纹与 known_hosts 路径，默认接受并保存。
 - 用户勾选保存后，主线程通过 `CredentialVault` 保存密钥；内置 SSH 不会收到明文调度参数。
 - 密码学操作（PBKDF2、AES-GCM）在主线程只发生于创建/解锁保险库时；会话建立和传输均在后台线程。
 
 保险库只保存内置 SSH 需要的密码/口令；OpenSSH 后端的认证完全由系统 ssh 负责。
+
+内置 SSH 的 `auto` 认证会先尝试可用的 ssh-agent 与私钥，然后用 `libssh2_userauth_list()` 查询服务器
+声明的认证方式，按需尝试 `password` 和 `keyboard-interactive`；服务器只声明 keyboard-interactive 时
+不会先弹出无用的密码提示。显式选择“键盘交互 / OTP”时直接执行该方式。`BuiltinSshBackend` 通过
+`libssh2_session_abstract()` 把 worker 指针交给 C 回调，回调把响应写入 libssh2 的响应数组；每轮最多
+接受 8 个 prompt、最多 16 轮，单个响应不超过 4096 字节，异常数量会被拒绝并反馈认证失败原因。
 
 ## 配置
 
@@ -271,7 +282,7 @@ SFTP 侧栏直接上传到当前显示目录；多个本地文件按队列串行
 主机列表、跳板机列表、SSH 隧道及会话布局。`ConfigStore` 在保存和加载时做以下处理：
 
 - 生成缺失 ID；去除无效主机/跳板机；修剪不存在或被重复引用的跳板机；
-- 规范化 SSH 后端（`openssh` / `builtin`）、认证方式（`auto`/`password`/`publickey`/`agent`）和主机分组
+- 规范化 SSH 后端（`openssh` / `builtin`）、认证方式（`auto`/`password`/`keyboard-interactive`/`publickey`/`agent`）和主机分组
   （去除首尾空白、合并大小写变体、限制长度，并保留“未分组”作为无分组状态）；
 - 限制字号、行高、回滚行数、窗口尺寸与标签/窗格布局规模；
 - 将 `reconnectAttempts` 限制为 1–10、`reconnectInterval` 限制为 1–60 秒；
@@ -353,3 +364,7 @@ OpenSSH 的跳板链诊断按跳依次执行独立的 `BatchMode=yes` 探测：�
 该测试以不请求远端 PTY 的模式运行；真实远端的 PTY shell 需在目标机器验证。
 界面测试还使用受控的 ssh 进程验证运行中断线自动重连的重试链、指数退避、状态文本和次数上限；
 真实 OpenSSH 会话测试验证控制套接字就绪后的 `sessionEstablished` 信号。
+`test_sshkeyboardinteractive` 验证多 prompt、取消、空响应及数量/长度限制；
+`test_profileeditor` 验证内置认证方式入口与键盘交互提示对话框。构建沙盒的 sshd 没有可用的 PAM/OTP
+设备；开发时使用自定义 PAM 模块在真实 sshd 上验证了 libssh2 多轮提示与自动认证流程，生产 PAM/OTP
+环境仍应在目标环境验证。

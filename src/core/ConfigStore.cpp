@@ -348,7 +348,7 @@ QString normalizedAuthMethod(const QString &value)
 {
     const QString v = value.trimmed().toLower();
     if (v == QLatin1String("password") || v == QLatin1String("publickey")
-        || v == QLatin1String("agent")) {
+        || v == QLatin1String("agent") || v == QLatin1String("keyboard-interactive")) {
         return v;
     }
     return QStringLiteral("auto");

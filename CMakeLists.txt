@@ -67,6 +67,8 @@ set(ZERMINAL_CORE_SOURCES
     src/core/SshTunnelManager.cpp
     src/core/SshConnectionTester.h
     src/core/SshConnectionTester.cpp
+    src/core/SshKeyboardInteractive.h
+    src/core/SshKeyboardInteractive.cpp
     src/core/SessionLauncher.h
     src/core/SessionLauncher.cpp
     src/core/PtyProcess.h

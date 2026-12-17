@@ -2,6 +2,7 @@
 
 #include "core/ConfigStore.h"
 #include "core/SftpTransfer.h"
+#include "core/SshKeyboardInteractive.h"
 #include "core/UnixFd.h"
 
 #include <QDir>
@@ -20,6 +21,7 @@
 #include <cerrno>
 #include <csignal>
 #include <condition_variable>
+#include <cstdlib>
 #include <cstring>
 #include <fcntl.h>
 #include <memory>
@@ -661,6 +663,15 @@ private:
     AuthResult tryAgent(int index, LIBSSH2_SESSION *session);
     AuthResult tryPublicKey(int index, LIBSSH2_SESSION *session);
     AuthResult tryPassword(int index, LIBSSH2_SESSION *session);
+    AuthResult tryKeyboardInteractive(int index, LIBSSH2_SESSION *session);
+    void handleKeyboardInteractive(const char *instruction, int instructionLength,
+                                   int numPrompts,
+                                   const LIBSSH2_USERAUTH_KBDINT_PROMPT *prompts,
+                                   LIBSSH2_USERAUTH_KBDINT_RESPONSE *responses);
+    static void keyboardInteractiveCallback(
+        const char *name, int nameLength, const char *instruction, int instructionLength,
+        int numPrompts, const LIBSSH2_USERAUTH_KBDINT_PROMPT *prompts,
+        LIBSSH2_USERAUTH_KBDINT_RESPONSE *responses, void **abstract);
     SshPromptResponse ask(const SshPromptRequest &request);
 
     void finish(int exitCode, bool normalExit, const QString &message);
@@ -684,6 +695,10 @@ private:
     QElapsedTimer keepAliveTimer_;
     bool keepAlive_ = true;
     bool finished_ = false;
+    int keyboardInteractiveNode_ = -1;
+    int keyboardInteractiveRounds_ = 0;
+    bool keyboardInteractiveAborted_ = false;
+    QString keyboardInteractiveAbortReason_;
 };
 
 BuiltinSshWorker::BuiltinSshWorker(std::shared_ptr<BuiltinSshSession> session)
@@ -1213,6 +1228,158 @@ BuiltinSshWorker::AuthResult BuiltinSshWorker::tryPassword(int index, LIBSSH2_SE
     return {AuthStatus::Failed, sessionError(session, QStringLiteral("密码认证失败"))};
 }
 
+BuiltinSshWorker::AuthResult BuiltinSshWorker::tryKeyboardInteractive(
+    int index, LIBSSH2_SESSION *session)
+{
+    const BuiltinSshHop &hop = hopAt(index);
+    if (session_->cancelled.load())
+        return {AuthStatus::Aborted, QStringLiteral("连接已取消")};
+
+    keyboardInteractiveAborted_ = false;
+    keyboardInteractiveAbortReason_.clear();
+    keyboardInteractiveRounds_ = 0;
+    keyboardInteractiveNode_ = index;
+    *libssh2_session_abstract(session) = this;
+
+    const QByteArray user = hop.user.toUtf8();
+    const int rc = libssh2_userauth_keyboard_interactive_ex(
+        session, user.constData(), static_cast<unsigned int>(user.size()),
+        &BuiltinSshWorker::keyboardInteractiveCallback);
+    keyboardInteractiveNode_ = -1;
+    if (keyboardInteractiveAborted_) {
+        return {AuthStatus::Aborted,
+                keyboardInteractiveAbortReason_.isEmpty()
+                    ? QStringLiteral("用户取消键盘交互验证")
+                    : keyboardInteractiveAbortReason_};
+    }
+    if (rc == 0)
+        return {AuthStatus::Ok, QString()};
+    return {AuthStatus::Failed,
+            sessionError(session, QStringLiteral("键盘交互认证失败"))};
+}
+
+void BuiltinSshWorker::keyboardInteractiveCallback(
+    const char *name, int nameLength, const char *instruction, int instructionLength,
+    int numPrompts, const LIBSSH2_USERAUTH_KBDINT_PROMPT *prompts,
+    LIBSSH2_USERAUTH_KBDINT_RESPONSE *responses, void **abstract)
+{
+    Q_UNUSED(name);
+    Q_UNUSED(nameLength);
+    BuiltinSshWorker *self =
+        abstract ? static_cast<BuiltinSshWorker *>(*abstract) : nullptr;
+    if (!self || !responses || numPrompts < 0)
+        return;
+    self->handleKeyboardInteractive(instruction, instructionLength, numPrompts,
+                                    prompts, responses);
+}
+
+void BuiltinSshWorker::handleKeyboardInteractive(
+    const char *instruction, int instructionLength, int numPrompts,
+    const LIBSSH2_USERAUTH_KBDINT_PROMPT *prompts,
+    LIBSSH2_USERAUTH_KBDINT_RESPONSE *responses)
+{
+    auto setResponse = [&](int index, const QByteArray &bytes) -> bool {
+        if (index < 0 || index >= numPrompts)
+            return false;
+        const size_t size = static_cast<size_t>(bytes.size());
+        char *text = static_cast<char *>(std::malloc(size + 1));
+        if (!text)
+            return false;
+        if (size > 0)
+            std::memcpy(text, bytes.constData(), size);
+        text[size] = '\0';
+        responses[index].text = text;
+        responses[index].length = static_cast<unsigned int>(size);
+        return true;
+    };
+    auto fillEmpty = [&](int from) {
+        for (int i = from; i < numPrompts; ++i) {
+            if (!responses[i].text)
+                setResponse(i, QByteArray());
+        }
+    };
+    for (int i = 0; i < numPrompts; ++i) {
+        responses[i].text = nullptr;
+        responses[i].length = 0;
+    }
+
+    if (keyboardInteractiveAborted_ || session_->cancelled.load()
+        || keyboardInteractiveNode_ < 0) {
+        if (!keyboardInteractiveAborted_ && session_->cancelled.load())
+            keyboardInteractiveAbortReason_ = QStringLiteral("连接已取消");
+        keyboardInteractiveAborted_ = true;
+        fillEmpty(0);
+        return;
+    }
+    if (numPrompts > 8) {
+        keyboardInteractiveAborted_ = true;
+        keyboardInteractiveAbortReason_ =
+            QStringLiteral("服务器请求的键盘交互验证项目数量无效（%1 项）").arg(numPrompts);
+        fillEmpty(0);
+        return;
+    }
+    if (++keyboardInteractiveRounds_ > 16) {
+        keyboardInteractiveAborted_ = true;
+        keyboardInteractiveAbortReason_ =
+            QStringLiteral("服务器要求过多轮键盘交互验证");
+        fillEmpty(0);
+        return;
+    }
+    if (numPrompts == 0)
+        return;
+
+    const int nodeIndex = keyboardInteractiveNode_;
+    const BuiltinSshHop &hop = hopAt(nodeIndex);
+    auto limitedText = [](const char *text, int length) {
+        if (!text || length <= 0)
+            return QString();
+        return QString::fromUtf8(text, qMin(length, 4096));
+    };
+
+    SshKeyboardInteractiveRound round;
+    round.instruction = limitedText(instruction, instructionLength);
+    round.prompts.reserve(numPrompts);
+    for (int i = 0; i < numPrompts; ++i) {
+        SshKeyboardInteractivePrompt prompt;
+        if (prompts) {
+            if (prompts[i].text) {
+                const unsigned int length = qMin<unsigned int>(prompts[i].length, 4096);
+                prompt.text = QString::fromUtf8(prompts[i].text, static_cast<int>(length));
+            }
+            prompt.echo = prompts[i].echo != 0;
+        }
+        round.prompts.append(prompt);
+    }
+
+    SshPromptRequest base;
+    base.type = SshPromptRequest::KeyboardInteractive;
+    base.hopTitle = hopTitle(nodeIndex);
+    base.host = hop.host;
+    base.port = hop.port;
+    base.user = hop.user;
+    const SshKeyboardInteractiveResult result =
+        collectKeyboardInteractiveResponses(
+            round, base,
+            [this](const SshPromptRequest &request) { return ask(request); });
+    if (!result.accepted || result.responses.size() != numPrompts) {
+        keyboardInteractiveAborted_ = true;
+        keyboardInteractiveAbortReason_ = result.error.isEmpty()
+            ? QStringLiteral("用户取消键盘交互验证")
+            : result.error;
+        fillEmpty(0);
+        return;
+    }
+    for (int i = 0; i < numPrompts; ++i) {
+        if (!setResponse(i, result.responses.at(i).toUtf8())) {
+            keyboardInteractiveAborted_ = true;
+            keyboardInteractiveAbortReason_ =
+                QStringLiteral("无法分配键盘交互验证响应");
+            fillEmpty(i + 1);
+            return;
+        }
+    }
+}
+
 bool BuiltinSshWorker::authenticateNode(int index, LIBSSH2_SESSION *session, QString *error)
 {
     const BuiltinSshHop &hop = hopAt(index);
@@ -1249,8 +1416,15 @@ bool BuiltinSshWorker::authenticateNode(int index, LIBSSH2_SESSION *session, QSt
             return true;
         return abortWith(QStringLiteral("%1 认证失败：%2").arg(title, r.message));
     }
+    if (method == QLatin1String("keyboard-interactive")) {
+        const AuthResult r = tryKeyboardInteractive(index, session);
+        if (r.status == AuthStatus::Ok)
+            return true;
+        return abortWith(QStringLiteral("%1 认证失败：%2").arg(title, r.message));
+    }
 
-    // auto: agent, then key file, then password.
+    // auto: agent, key file, then password and/or keyboard-interactive.
+    QStringList attemptedMethods;
     if (!qgetenv("SSH_AUTH_SOCK").isEmpty()) {
         const AuthResult r = tryAgent(index, session);
         if (r.status == AuthStatus::Ok)
@@ -1258,6 +1432,7 @@ bool BuiltinSshWorker::authenticateNode(int index, LIBSSH2_SESSION *session, QSt
         if (r.status == AuthStatus::Aborted)
             return abortWith(QStringLiteral("%1 认证已取消：%2").arg(title, r.message));
         attempts.append(r.message);
+        attemptedMethods.append(QStringLiteral("ssh-agent"));
     }
     if (!hop.identityFile.trimmed().isEmpty()) {
         const AuthResult r = tryPublicKey(index, session);
@@ -1266,18 +1441,61 @@ bool BuiltinSshWorker::authenticateNode(int index, LIBSSH2_SESSION *session, QSt
         if (r.status == AuthStatus::Aborted)
             return abortWith(QStringLiteral("%1 认证已取消：%2").arg(title, r.message));
         attempts.append(r.message);
+        attemptedMethods.append(QStringLiteral("公钥"));
     }
-    {
+
+    const QByteArray user = hop.user.toUtf8();
+    const char *methodList =
+        libssh2_userauth_list(session, user.constData(),
+                              static_cast<unsigned int>(user.size()));
+    if (!methodList && libssh2_userauth_authenticated(session))
+        return true;
+    QStringList advertised;
+    if (methodList) {
+        for (const QString &raw :
+             QString::fromLatin1(methodList).split(QLatin1Char(','))) {
+            const QString value = raw.trimmed().toLower();
+            if (!value.isEmpty())
+                advertised.append(value);
+        }
+    }
+    const bool haveMethodList = methodList != nullptr;
+    const bool tryPasswordMethod =
+        !haveMethodList || advertised.contains(QStringLiteral("password"));
+    const bool tryKeyboardMethod =
+        !haveMethodList || advertised.contains(QStringLiteral("keyboard-interactive"));
+
+    if (tryPasswordMethod) {
         const AuthResult r = tryPassword(index, session);
         if (r.status == AuthStatus::Ok)
             return true;
         if (r.status == AuthStatus::Aborted)
             return abortWith(QStringLiteral("%1 认证已取消：%2").arg(title, r.message));
         attempts.append(r.message);
+        attemptedMethods.append(QStringLiteral("密码"));
+    }
+    if (tryKeyboardMethod) {
+        const AuthResult r = tryKeyboardInteractive(index, session);
+        if (r.status == AuthStatus::Ok)
+            return true;
+        if (r.status == AuthStatus::Aborted)
+            return abortWith(QStringLiteral("%1 认证已取消：%2").arg(title, r.message));
+        attempts.append(r.message);
+        attemptedMethods.append(QStringLiteral("键盘交互"));
     }
     if (error) {
-        *error = QStringLiteral("%1 认证失败（自动认证已尝试 ssh-agent、公钥与密码）：%2")
-                     .arg(title, attempts.join(QStringLiteral("；")));
+        if (attemptedMethods.isEmpty()) {
+            *error = QStringLiteral(
+                         "%1 认证失败：服务器提供的认证方式（%2）中没有可用的自动认证选项")
+                         .arg(title,
+                              advertised.isEmpty() ? QStringLiteral("未知")
+                                                   : advertised.join(QStringLiteral("、")));
+        } else {
+            *error = QStringLiteral("%1 认证失败（自动认证已尝试 %2）：%3")
+                         .arg(title, attemptedMethods.join(QStringLiteral("、")),
+                              attempts.isEmpty() ? QStringLiteral("无详细信息")
+                                                 : attempts.join(QStringLiteral("；")));
+        }
     }
     return false;
 }

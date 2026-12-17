@@ -78,6 +78,8 @@ QString authDisplayName(const QString &authMethod)
     const QString auth = ConfigStore::normalizedAuthMethod(authMethod);
     if (auth == QLatin1String("password"))
         return QStringLiteral("密码认证");
+    if (auth == QLatin1String("keyboard-interactive"))
+        return QStringLiteral("键盘交互 / OTP");
     if (auth == QLatin1String("publickey"))
         return QStringLiteral("公钥认证");
     if (auth == QLatin1String("agent"))

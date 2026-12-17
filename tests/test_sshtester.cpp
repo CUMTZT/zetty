@@ -4,6 +4,7 @@
 #include <QDir>
 #include <QElapsedTimer>
 #include <QFile>
+#include <QFileInfo>
 #include <QMap>
 #include <QSignalSpy>
 #include <QTemporaryDir>
@@ -25,6 +26,7 @@ private slots:
     void openSshMultiHopDiagnostics();
     void builtinConnectionFailureFinishes();
     void unreferencedJumpHostUsesOpenSsh();
+    void unreferencedKeyboardInteractiveJumpUsesBuiltin();
 };
 
 class EnvironmentGuard {
@@ -481,6 +483,33 @@ void TestSshTester::unreferencedJumpHostUsesOpenSsh()
     QVERIFY(args.contains("-p\n2200"));
     QVERIFY(args.contains("-N"));
     QVERIFY(args.contains("ops@jump.example"));
+}
+
+void TestSshTester::unreferencedKeyboardInteractiveJumpUsesBuiltin()
+{
+    QTemporaryDir dir;
+    QVERIFY(dir.isValid());
+    EnvironmentGuard env;
+    prepareFakeSsh(&env, dir);
+    AppConfigData config;
+    JumpHost jump;
+    jump.id = QStringLiteral("jump-otp");
+    jump.name = QStringLiteral("OTP 堡垒机");
+    jump.host = QStringLiteral("127.0.0.1");
+    jump.user = QStringLiteral("ops");
+    jump.port = 1;
+    jump.authMethod = QStringLiteral("keyboard-interactive");
+    config.jumpHosts.append(jump);
+
+    SshConnectionTester tester;
+    QSignalSpy spy(&tester, &SshConnectionTester::finished);
+    tester.testJumpHost(jump, config);
+    const QList<QVariant> result = waitForResult(spy);
+    QVERIFY(!result.isEmpty());
+    QVERIFY(!result.at(0).toBool());
+    QVERIFY(!QFileInfo::exists(dir.filePath(QStringLiteral("args.log"))));
+    QCOMPARE(tester.diagnostics().size(), 1);
+    QCOMPARE(tester.diagnostics().at(0).stage, SshConnectionStage::Tcp);
 }
 
 QTEST_GUILESS_MAIN(TestSshTester)

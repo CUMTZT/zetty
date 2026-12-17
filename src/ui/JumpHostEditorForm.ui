@@ -226,7 +226,7 @@
    <item>
     <widget class="QLabel" name="hintLabel">
      <property name="text">
-      <string>认证方式仅用于内置 SSH。公钥认证需要与私钥同名的 .pub 文件。</string>
+      <string>认证方式仅用于内置 SSH。键盘交互支持多轮提示与 OTP；公钥认证需要与私钥同名的 .pub 文件。</string>
      </property>
      <property name="wordWrap">
       <bool>true</bool>

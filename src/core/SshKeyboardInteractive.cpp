@@ -1,0 +1,59 @@
+#include "core/SshKeyboardInteractive.h"
+
+#include <QByteArray>
+
+namespace zerminal {
+
+SshKeyboardInteractiveResult collectKeyboardInteractiveResponses(
+    const SshKeyboardInteractiveRound &round,
+    const SshPromptRequest &baseRequest,
+    const std::function<SshPromptResponse(const SshPromptRequest &)> &handler,
+    int maxPrompts,
+    int maxResponseBytes)
+{
+    SshKeyboardInteractiveResult result;
+    const int promptCount = round.prompts.size();
+    if (promptCount < 1 || promptCount > maxPrompts) {
+        result.accepted = false;
+        result.error = QStringLiteral("服务器请求的键盘交互验证项目数量无效（%1 项）")
+                           .arg(promptCount);
+        return result;
+    }
+    if (!handler) {
+        result.accepted = false;
+        result.error = QStringLiteral("缺少键盘交互验证处理器");
+        return result;
+    }
+
+    result.responses.reserve(promptCount);
+    for (int i = 0; i < promptCount; ++i) {
+        const SshKeyboardInteractivePrompt &prompt = round.prompts.at(i);
+        SshPromptRequest request = baseRequest;
+        request.type = SshPromptRequest::KeyboardInteractive;
+        request.promptText = prompt.text;
+        request.echo = prompt.echo;
+        request.instruction = round.instruction;
+        request.promptIndex = i;
+        request.promptCount = promptCount;
+
+        const SshPromptResponse response = handler(request);
+        if (!response.accepted) {
+            result.accepted = false;
+            result.error = QStringLiteral("用户取消键盘交互验证");
+            result.responses.clear();
+            return result;
+        }
+        const QByteArray bytes = response.secret.toUtf8();
+        if (maxResponseBytes > 0 && bytes.size() > maxResponseBytes) {
+            result.accepted = false;
+            result.error = QStringLiteral("键盘交互验证响应过长（最多 %1 字节）")
+                               .arg(maxResponseBytes);
+            result.responses.clear();
+            return result;
+        }
+        result.responses.append(response.secret);
+    }
+    return result;
+}
+
+} // namespace zerminal
