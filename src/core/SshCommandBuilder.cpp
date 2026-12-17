@@ -250,6 +250,13 @@ SshBuildResult SshCommandBuilder::build(const SshProfile &profile,
                                  QStringLiteral("-o"),
                                  QStringLiteral("ControlPath=%1")
                                      .arg(quoteConfigValue(options.controlPath))});
+        if (!options.reuseControlMaster) {
+            // Keep the authenticated master briefly after the terminal is
+            // replaced so background cleanup of abandoned SFTP staging files
+            // can still reuse the same authenticated connection.
+            args->append(QStringList{QStringLiteral("-o"),
+                                     QStringLiteral("ControlPersist=15")});
+        }
     };
 
     if (!hasJumps) {

@@ -15,6 +15,7 @@ struct SftpEntry {
     quint32 mtime = 0;
     bool isDirectory = false;
     bool isSymlink = false;
+    bool isRegularFile = false;
 };
 
 using SftpEntryList = QVector<SftpEntry>;

@@ -2,13 +2,18 @@
 #include "core/SftpClient.h"
 
 #include "core/BuiltinSshBackend.h"
+#include "core/LocalStage.h"
 #include "core/SftpTransfer.h"
 #include "core/SshCommandBuilder.h"
 
 #include <QDateTime>
+#include <QCoreApplication>
 #include <QDir>
+#include <QElapsedTimer>
+#include <QEventLoop>
 #include <QFile>
 #include <QFileInfo>
+#include <QFutureWatcher>
 #include <QLocale>
 #include <QMetaType>
 #include <QProcess>
@@ -19,13 +24,21 @@
 #include <QStandardPaths>
 #include <QTemporaryFile>
 #include <QTimer>
+#include <QtConcurrent>
 
+#include <atomic>
+#include <cerrno>
+#include <cstring>
+#include <fcntl.h>
 #include <memory>
 #include <sys/stat.h>
+#include <unistd.h>
 
 namespace zerminal {
 
 namespace {
+
+std::atomic<int> g_pendingRemoteCleanups{0};
 
 bool batchSafe(const QString &value)
 {
@@ -99,17 +112,6 @@ QString octalPermissions(quint32 permissions)
 {
     return QString::number(static_cast<qulonglong>(permissions & 07777), 8)
         .rightJustified(3, QLatin1Char('0'));
-}
-
-QString localFileOctalMode(const QString &path)
-{
-    struct stat st;
-    const QByteArray encoded = QFile::encodeName(path);
-    if (::stat(encoded.constData(), &st) != 0)
-        return QString();
-    // Ordinary put() only carries the rwx bits; do not propagate setuid,
-    // setgid or sticky bits to a newly created remote file.
-    return octalPermissions(static_cast<quint32>(st.st_mode & 0777));
 }
 
 quint32 modeFromPermissions(const QString &permissions)
@@ -200,6 +202,7 @@ SftpEntryList parseListing(const QByteArray &output)
         entry.size = match.captured(4).toULongLong();
         entry.permissions = modeFromPermissions(permissions);
         entry.isDirectory = type == QLatin1String("d");
+        entry.isRegularFile = type == QLatin1String("-");
         entry.mtime = parseMtime(match.captured(5), match.captured(6), match.captured(7));
         entries.append(entry);
     }
@@ -382,7 +385,8 @@ public:
             if (!path.isEmpty() && !remoteTemps.contains(path))
                 remoteTemps.append(path);
         };
-        collectJobTemp(currentJob_);
+        if (process_)
+            collectJobTemp(currentJob_);
         for (const Job &job : queue_)
             collectJobTemp(job);
 
@@ -390,6 +394,19 @@ public:
         started_ = false;
         queue_.clear();
         stopTransferMonitor();
+        if (currentJob_.type == JobType::UploadStage && stageState_
+            && stageState_->owned.load()) {
+            QFile::remove(currentJob_.stagedLocalPath);
+        }
+        if (stageState_)
+            stageState_->cancelled.store(true);
+        if (stageWatcher_) {
+            stageWatcher_->disconnect(this);
+            stageWatcher_->deleteLater();
+            stageWatcher_ = nullptr;
+        }
+        stageInProgress_ = false;
+        stageState_.reset();
         if (process_) {
             QProcess *proc = process_;
             process_ = nullptr;
@@ -402,24 +419,47 @@ public:
             QFile::remove(stage);
         localUploadStages_.clear();
 
-        if (canCleanRemote && !remoteTemps.isEmpty()) {
-            QProcess cleanup;
-            cleanup.setProcessChannelMode(QProcess::MergedChannels);
-            cleanup.setProcessEnvironment(sftpProcessEnvironment());
-            cleanup.start(program_, args_);
-            if (cleanup.waitForStarted(500)) {
-                QByteArray batch;
-                for (const QString &path : remoteTemps)
-                    batch += QStringLiteral("-rm %1\n").arg(quoteSftpArgument(path));
-                cleanup.write(batch);
-                cleanup.closeWriteChannel();
-                if (!cleanup.waitForFinished(1500)) {
-                    cleanup.kill();
-                    cleanup.waitForFinished(300);
-                }
-            }
-        }
+        if (canCleanRemote && !remoteTemps.isEmpty())
+            scheduleRemoteCleanup(remoteTemps);
         configFile_.reset();
+    }
+
+    void scheduleRemoteCleanup(const QStringList &paths)
+    {
+        if (paths.isEmpty() || program_.isEmpty())
+            return;
+        g_pendingRemoteCleanups.fetch_add(1);
+        auto *cleanup = new QProcess(QCoreApplication::instance());
+        const auto config = configFile_;
+        const auto completed = std::make_shared<std::atomic<bool>>(false);
+        auto finish = [cleanup, completed, config]() {
+            if (!completed->exchange(true))
+                g_pendingRemoteCleanups.fetch_sub(1);
+            cleanup->deleteLater();
+        };
+        QByteArray batch;
+        for (const QString &path : paths)
+            batch += QStringLiteral("-rm %1\n").arg(quoteSftpArgument(path));
+        cleanup->setProcessChannelMode(QProcess::MergedChannels);
+        cleanup->setProcessEnvironment(sftpProcessEnvironment());
+        connect(cleanup, &QProcess::started, cleanup, [cleanup, batch]() {
+            cleanup->write(batch);
+            cleanup->closeWriteChannel();
+        });
+        connect(cleanup, QOverload<int, QProcess::ExitStatus>::of(&QProcess::finished),
+                cleanup, [finish](int, QProcess::ExitStatus) {
+                    finish();
+                });
+        connect(cleanup, &QProcess::errorOccurred, cleanup,
+                [finish](QProcess::ProcessError error) {
+                    if (error == QProcess::FailedToStart)
+                        finish();
+                });
+        QTimer::singleShot(5000, cleanup, [cleanup]() {
+            if (cleanup->state() != QProcess::NotRunning)
+                cleanup->kill();
+        });
+        cleanup->start(program_, args_);
     }
 
     void listDirectory(const QString &path) override
@@ -489,6 +529,7 @@ private:
         bool allowOverwrite = false;
         QString sourceMode;
         QString stagedLocalPath;
+        bool stageOwned = false;
         QString targetMode;
     };
 
@@ -508,10 +549,6 @@ private:
 
     void emitFailure(const Job &job, const QString &message)
     {
-        if (!job.stagedLocalPath.isEmpty()) {
-            QFile::remove(job.stagedLocalPath);
-            localUploadStages_.remove(job.stagedLocalPath);
-        }
         switch (job.type) {
         case JobType::Pwd:
             emit connectionClosed(message);
@@ -598,7 +635,7 @@ private:
 
     void runNext()
     {
-        if (stopping_ || process_ || queue_.isEmpty())
+        if (stopping_ || process_ || stageInProgress_ || queue_.isEmpty())
             return;
         currentJob_ = queue_.dequeue();
         const bool isTransfer = currentJob_.type == JobType::UploadPut
@@ -617,25 +654,40 @@ private:
             emit transferProgress(currentJob_.localPath, currentJob_.remotePath,
                                   0, transferTotal_);
         }
+        if (currentJob_.type == JobType::UploadStage) {
+            stageInProgress_ = true;
+            stageState_ = std::make_shared<LocalStageState>();
+            auto *watcher = new QFutureWatcher<void>(this);
+            stageWatcher_ = watcher;
+            const QString source = currentJob_.localPath;
+            const QString target = currentJob_.stagedLocalPath;
+            const auto state = stageState_;
+            connect(watcher, &QFutureWatcher<void>::finished, this,
+                    [this, watcher, state]() {
+                        if (stageWatcher_ != watcher)
+                            return;
+                        watcher->deleteLater();
+                        stageWatcher_ = nullptr;
+                        stageState_.reset();
+                        stageInProgress_ = false;
+                        if (stopping_)
+                            return;
+                        currentJob_.sourceMode = state->sourceMode;
+                        currentJob_.stageOwned = state->owned.load();
+                        if (state->success)
+                            localUploadStages_.insert(currentJob_.stagedLocalPath);
+                        finishJob(state->success, QByteArray(),
+                                  state->error.toLocal8Bit(), state->success ? 0 : -1);
+                        runNext();
+                    });
+            watcher->setFuture(QtConcurrent::run([source, target, state]() {
+                stageLocalRegularFile(source, target, state);
+            }));
+            return;
+        }
         QString program = program_;
         QStringList args = args_;
         QByteArray batch = batchCommand(currentJob_).toUtf8();
-        if (currentJob_.type == JobType::UploadStage) {
-            localUploadStages_.insert(currentJob_.stagedLocalPath);
-            currentJob_.sourceMode = localFileOctalMode(currentJob_.localPath);
-            bool modeValid = false;
-            currentJob_.sourceMode.toUInt(&modeValid, 8);
-            if (!modeValid)
-                currentJob_.sourceMode = QStringLiteral("644");
-            program = QStringLiteral("/bin/sh");
-            args = QStringList{
-                QStringLiteral("-c"),
-                QStringLiteral("umask 077; exec cp \"$1\" \"$2\""),
-                QStringLiteral("zerminal-copy"),
-                currentJob_.localPath,
-                currentJob_.stagedLocalPath};
-            batch.clear();
-        }
 
         process_ = new QProcess(this);
         process_->setProcessChannelMode(QProcess::SeparateChannels);
@@ -847,7 +899,8 @@ private:
             break;
         case JobType::UploadStage: {
             if (!success) {
-                QFile::remove(currentJob_.stagedLocalPath);
+                if (currentJob_.stageOwned)
+                    QFile::remove(currentJob_.stagedLocalPath);
                 localUploadStages_.remove(currentJob_.stagedLocalPath);
                 emit transferFinished(false, currentJob_.localPath,
                                       currentJob_.remotePath, error);
@@ -897,6 +950,14 @@ private:
                         .arg(currentJob_.remotePath));
                 break;
             }
+            if (targetFound && !targetEntry.isRegularFile) {
+                queueCleanupTemp();
+                emit transferFinished(
+                    false, currentJob_.localPath, currentJob_.remotePath,
+                    QStringLiteral("远端目标不是普通文件，拒绝覆盖：%1")
+                        .arg(currentJob_.remotePath));
+                break;
+            }
             if (targetFound && !currentJob_.allowOverwrite) {
                 queueCleanupTemp();
                 emit transferFinished(
@@ -907,6 +968,7 @@ private:
             }
             Job commit = currentJob_;
             commit.type = JobType::UploadRename;
+            commit.allowOverwrite = targetFound && currentJob_.allowOverwrite;
             commit.targetMode = targetFound
                 ? octalPermissions(targetEntry.permissions)
                 : currentJob_.sourceMode;
@@ -948,6 +1010,9 @@ private:
     qint64 transferDone_ = 0;
     bool started_ = false;
     bool stopping_ = false;
+    bool stageInProgress_ = false;
+    std::shared_ptr<LocalStageState> stageState_;
+    QFutureWatcher<void> *stageWatcher_ = nullptr;
     QSet<QString> localUploadStages_;
     std::shared_ptr<QFile> configFile_;
 };
@@ -962,6 +1027,22 @@ SftpClient *SftpClient::create(const SftpLaunchSpec &spec, SftpPromptHandler pro
     if (spec.useSystemSftp)
         return new SystemSftpClient(spec, parent);
     return new Libssh2SftpClient(spec.builtinPlan, std::move(promptHandler), parent);
+}
+
+int pendingRemoteCleanupCount()
+{
+    return g_pendingRemoteCleanups.load();
+}
+
+void waitForPendingRemoteCleanup(int timeoutMs)
+{
+    if (timeoutMs <= 0 || !QCoreApplication::instance())
+        return;
+    QElapsedTimer timer;
+    timer.start();
+    while (g_pendingRemoteCleanups.load() > 0 && timer.elapsed() < timeoutMs) {
+        QCoreApplication::processEvents(QEventLoop::ExcludeUserInputEvents, 25);
+    }
 }
 
 SftpLaunchSpec sftpLaunchSpecForSession(const LaunchSpec &launch,

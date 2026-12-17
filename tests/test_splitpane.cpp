@@ -28,6 +28,7 @@ private slots:
     void dropZoneUsesTwoFifths();
     void reconnectClosesSftpPanel();
     void reconnectStopsInFlightSftp();
+    void closeWaitsForPendingSftpCleanup();
 };
 
 static IconButton *buttonFor(Pane *pane, IconType type)
@@ -37,6 +38,14 @@ static IconButton *buttonFor(Pane *pane, IconType type)
             return button;
     }
     return nullptr;
+}
+
+static QByteArray fileContents(const QString &path)
+{
+    QFile file(path);
+    if (!file.open(QIODevice::ReadOnly))
+        return QByteArray();
+    return file.readAll();
 }
 
 void TestSplitPane::alternatingSplitAndClose()
@@ -221,6 +230,88 @@ void TestSplitPane::reconnectStopsInFlightSftp()
     QTRY_VERIFY(::kill(static_cast<pid_t>(pid), 0) != 0);
     QCoreApplication::sendPostedEvents(nullptr, QEvent::DeferredDelete);
     QVERIFY(panel.isNull());
+}
+
+void TestSplitPane::closeWaitsForPendingSftpCleanup()
+{
+    QTemporaryDir transferDir;
+    QVERIFY(transferDir.isValid());
+    const QString markerPath = transferDir.filePath(QStringLiteral("close-marker"));
+    const QString programPath = transferDir.filePath(QStringLiteral("fake-sftp-close"));
+    QFile program(programPath);
+    QVERIFY(program.open(QIODevice::WriteOnly | QIODevice::Truncate));
+    QString script = QString::fromUtf8(R"SCRIPT(#!/bin/sh
+while IFS= read -r command; do
+    case "$command" in
+        pwd)
+            echo 'Remote working directory: /home/user'
+            ;;
+        put\ -p*)
+            temp=$(printf '%s\n' "$command" | sed -E 's/^[^"]*"[^"]*" "([^"]*)"$/\1/')
+            printf 'partial' > "$temp"
+            printf 'put-started %s\n' "$temp" >> '@MARKER@'
+            exec sleep 30
+            ;;
+        -rm*)
+            temp=$(printf '%s\n' "$command" | sed -E 's/^[^"]*"([^"]*)"$/\1/')
+            sleep 0.3
+            rm -f "$temp"
+            printf 'cleanup-ran\n' >> '@MARKER@'
+            ;;
+        *)
+            ;;
+    esac
+done
+)SCRIPT");
+    script.replace(QStringLiteral("@MARKER@"), markerPath);
+    program.write(script.toUtf8());
+    program.close();
+    QVERIFY(program.setPermissions(QFile::ReadOwner | QFile::ExeOwner));
+
+    const QString source = transferDir.filePath(QStringLiteral("source.txt"));
+    {
+        QFile file(source);
+        QVERIFY(file.open(QIODevice::WriteOnly | QIODevice::Truncate));
+        file.write("close-test");
+    }
+    const QString target = transferDir.filePath(QStringLiteral("target.txt"));
+
+    SftpLaunchSpec spec;
+    spec.useSystemSftp = true;
+    spec.profile.host = QStringLiteral("localhost");
+    spec.sftpProgram = programPath;
+    std::unique_ptr<SftpClient> client(SftpClient::create(spec, {}));
+    QSignalSpy ready(client.get(), &SftpClient::ready);
+    QString error;
+    QVERIFY2(client->start(&error), qPrintable(error));
+    QTRY_COMPARE(ready.count(), 1);
+    client->uploadFile(source, target, false);
+    QTRY_VERIFY_WITH_TIMEOUT(fileContents(markerPath).contains("put-started"), 10000);
+
+    QString remoteTemp;
+    for (const QString &line : QString::fromUtf8(fileContents(markerPath)).split(QLatin1Char('\n'))) {
+        if (line.startsWith(QStringLiteral("put-started "))) {
+            remoteTemp = line.mid(QStringLiteral("put-started ").size());
+            break;
+        }
+    }
+    QVERIFY(!remoteTemp.isEmpty());
+    QVERIFY(QFileInfo::exists(remoteTemp));
+    client->stop();
+    QVERIFY(pendingRemoteCleanupCount() > 0);
+    QVERIFY(QFileInfo::exists(remoteTemp));
+
+    QTemporaryDir configDir;
+    QVERIFY(configDir.isValid());
+    AppConfigData config;
+    config.terminal.shell = QStringLiteral("/bin/sh");
+    MainWindow window(configDir.path(), config, {}, false);
+    QVERIFY(pendingRemoteCleanupCount() > 0);
+    QVERIFY(!fileContents(markerPath).contains("cleanup-ran"));
+    window.close();
+    QVERIFY(!QFileInfo::exists(remoteTemp));
+    QVERIFY(fileContents(markerPath).contains("cleanup-ran"));
+    QCOMPARE(pendingRemoteCleanupCount(), 0);
 }
 
 QTEST_MAIN(TestSplitPane)

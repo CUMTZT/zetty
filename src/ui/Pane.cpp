@@ -592,6 +592,12 @@ void Pane::closeSftpPanel()
         view_->focusTerminal();
 }
 
+void Pane::shutdownSftpPanel()
+{
+    if (sftpPanel_)
+        closeSftpPanel();
+}
+
 void Pane::updateMetadata(const LaunchSpec &spec)
 {
     displayName_ = spec.displayName.trimmed();

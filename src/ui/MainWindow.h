@@ -39,6 +39,7 @@ public:
     ~MainWindow() override;
 
     void showWindow();
+    void shutdownSftpForExit();
 
 protected:
     void closeEvent(QCloseEvent *event) override;

@@ -154,5 +154,9 @@ int main(int argc, char **argv)
     zerminal::MainWindow window(configDir, config, parser.value(profileOption),
                                 !parser.isSet(noRestoreOption));
     window.showWindow();
-    return QApplication::exec();
+    const int exitCode = QApplication::exec();
+    // closeEvent normally handles this while the event loop is alive.  Keep a
+    // final bounded flush for quit paths that bypass window close events.
+    window.shutdownSftpForExit();
+    return exitCode;
 }

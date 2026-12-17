@@ -438,8 +438,21 @@ void MainWindow::closeEvent(QCloseEvent *event)
         if (saveTimer_)
             saveTimer_->stop();
         saveNow(false);
+        shutdownSftpForExit();
     }
     event->accept();
+}
+
+void MainWindow::shutdownSftpForExit()
+{
+    // Shut SFTP sidebars down while we still have a running event loop.  The
+    // wait is bounded and processes only non-input events so remote staging
+    // files can be removed before the process exits.
+    for (TabPage *tab : tabs_) {
+        for (Pane *pane : tab->panes())
+            pane->shutdownSftpPanel();
+    }
+    waitForPendingRemoteCleanup(2000);
 }
 
 void MainWindow::changeEvent(QEvent *event)

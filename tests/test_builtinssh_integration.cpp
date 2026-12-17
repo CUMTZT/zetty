@@ -107,6 +107,7 @@ private slots:
     void sftpOperations();
     void systemSftpOperations();
     void systemSftpReusesOpenSshConnection();
+    void systemSftpCleanupSurvivesMasterReplacement();
     void systemSftpReportsProgress();
 
 private:
@@ -534,6 +535,31 @@ void TestBuiltinSshIntegration::sftpOperations()
     QCOMPARE(fileContents(downloadPath), remoteContent);
     QTRY_VERIFY_WITH_TIMEOUT(!hasTransferTempFiles(transferDir.path()), 10000);
 
+    const QString linkTarget = transferDir.filePath(QStringLiteral("link-target.txt"));
+    const QString remoteLink = transferDir.filePath(QStringLiteral("zerminal-sftp-link"));
+    {
+        QFile file(linkTarget);
+        QVERIFY(file.open(QIODevice::WriteOnly | QIODevice::Truncate));
+        file.write("link-target-content");
+    }
+    QVERIFY(QFile::link(linkTarget, remoteLink));
+    backend.uploadSftpFile(localFile, remoteLink, true);
+    QTRY_VERIFY_WITH_TIMEOUT(transferSpy.count() == 7, 15000);
+    QVERIFY(!transferSpy.at(6).at(0).toBool());
+    QVERIFY(QFileInfo(remoteLink).isSymLink());
+    QCOMPARE(fileContents(linkTarget), QByteArray("link-target-content"));
+    QVERIFY(QFile::remove(remoteLink));
+    QVERIFY(QFile::remove(linkTarget));
+
+    const QString fifo = transferDir.filePath(QStringLiteral("upload-source.fifo"));
+    QCOMPARE(::mkfifo(QFile::encodeName(fifo).constData(), 0600), 0);
+    const QString fifoRemote = transferDir.filePath(QStringLiteral("fifo-target.txt"));
+    backend.uploadSftpFile(fifo, fifoRemote);
+    QTRY_VERIFY_WITH_TIMEOUT(transferSpy.count() == 8, 15000);
+    QVERIFY(!transferSpy.at(7).at(0).toBool());
+    QVERIFY(!QFileInfo::exists(fifoRemote));
+    QVERIFY(QFile::remove(fifo));
+
     const QString remoteDirectory = transferDir.filePath(QStringLiteral("zerminal-sftp-test-dir"));
     backend.createSftpDirectory(remoteDirectory);
     QTRY_VERIFY_WITH_TIMEOUT(operationSpy.count() == 1, 10000);
@@ -763,6 +789,22 @@ void TestBuiltinSshIntegration::systemSftpOperations()
     QCOMPARE(fileContents(setuidTarget), updatedContent);
     QCOMPARE(fileMode(setuidTarget), 0755);
 
+    const QString linkTarget = transferDir.filePath(QStringLiteral("link-target.txt"));
+    const QString remoteLink = transferDir.filePath(QStringLiteral("zerminal-system-sftp-link"));
+    {
+        QFile file(linkTarget);
+        QVERIFY(file.open(QIODevice::WriteOnly | QIODevice::Truncate));
+        file.write("link-target-content");
+    }
+    QVERIFY(QFile::link(linkTarget, remoteLink));
+    client->uploadFile(localFile, remoteLink, true);
+    QTRY_VERIFY_WITH_TIMEOUT(transferSpy.count() == 10, 20000);
+    QVERIFY(!transferSpy.at(9).at(0).toBool());
+    QVERIFY(QFileInfo(remoteLink).isSymLink());
+    QCOMPARE(fileContents(linkTarget), QByteArray("link-target-content"));
+    QVERIFY(QFile::remove(remoteLink));
+    QVERIFY(QFile::remove(linkTarget));
+
     const QString remoteDirectory = transferDir.filePath(QStringLiteral("zerminal-system-sftp-dir"));
     client->createDirectory(remoteDirectory);
     QTRY_VERIFY_WITH_TIMEOUT(operationSpy.count() == 1, 20000);
@@ -872,6 +914,148 @@ void TestBuiltinSshIntegration::systemSftpReusesOpenSshConnection()
                                                   ? QStringLiteral("shared sftp did not become ready")
                                                   : closedMessage));
     client->stop();
+}
+
+void TestBuiltinSshIntegration::systemSftpCleanupSurvivesMasterReplacement()
+{
+    if (!ready_)
+        QSKIP("sshd 未就绪");
+    const QString ssh = QStandardPaths::findExecutable(QStringLiteral("ssh"));
+    const QString sftp = QStandardPaths::findExecutable(QStringLiteral("sftp"));
+    if (ssh.isEmpty() || sftp.isEmpty())
+        QSKIP("未找到系统 ssh/sftp 客户端");
+
+    const QString knownHosts = dir_.filePath(QStringLiteral("known_hosts_reconnect_cleanup"));
+    {
+        QFile file(knownHosts);
+        QVERIFY(file.open(QIODevice::WriteOnly | QIODevice::Truncate));
+        for (const QString &name : {QStringLiteral("host_ed25519.pub"), QStringLiteral("host_rsa.pub")}) {
+            QFile pub(dir_.filePath(name));
+            QVERIFY(pub.open(QIODevice::ReadOnly));
+            const QStringList parts = QString::fromLatin1(pub.readAll()).split(
+                QRegularExpression(QStringLiteral("\\s+")), ZERMINAL_SKIP_EMPTY_PARTS);
+            if (parts.size() < 2)
+                continue;
+            file.write(QStringLiteral("[127.0.0.1]:%1 %2 %3\n")
+                           .arg(targetPort_)
+                           .arg(parts.at(0), parts.at(1))
+                           .toUtf8());
+        }
+    }
+
+    SshProfile sftpProfile;
+    sftpProfile.id = QStringLiteral("profile-reconnect-cleanup");
+    sftpProfile.name = QStringLiteral("重连清理");
+    sftpProfile.host = QStringLiteral("127.0.0.1");
+    sftpProfile.user = user_;
+    sftpProfile.port = targetPort_;
+    sftpProfile.identityFile = dir_.filePath(QStringLiteral("id_rsa_reconnect_unauthorized"));
+    sftpProfile.backend = QStringLiteral("openssh");
+    sftpProfile.extraArgs = QStringLiteral("-l 2000");
+    {
+        QProcess keygen;
+        keygen.start(QStringLiteral("ssh-keygen"),
+                     {QStringLiteral("-q"), QStringLiteral("-t"), QStringLiteral("rsa"),
+                      QStringLiteral("-b"), QStringLiteral("2048"), QStringLiteral("-m"),
+                      QStringLiteral("PEM"), QStringLiteral("-N"), QString(),
+                      QStringLiteral("-f"), sftpProfile.identityFile});
+        QVERIFY(keygen.waitForFinished(15000) && keygen.exitCode() == 0);
+    }
+
+    const QString controlPath = dir_.filePath(QStringLiteral("reconnect-cleanup.sock"));
+    {
+        QFile socket(controlPath);
+        socket.remove();
+    }
+    QProcess master;
+    master.setProcessChannelMode(QProcess::MergedChannels);
+    master.start(ssh, {QStringLiteral("-M"), QStringLiteral("-N"), QStringLiteral("-S"),
+                       controlPath, QStringLiteral("-o"), QStringLiteral("BatchMode=yes"),
+                       QStringLiteral("-o"), QStringLiteral("ControlMaster=auto"),
+                       QStringLiteral("-o"), QStringLiteral("ControlPersist=10"),
+                       QStringLiteral("-o"),
+                       QStringLiteral("UserKnownHostsFile=%1").arg(knownHosts),
+                       QStringLiteral("-o"), QStringLiteral("StrictHostKeyChecking=yes"),
+                       QStringLiteral("-i"), identityFile_,
+                       QStringLiteral("-p"), QString::number(targetPort_),
+                       QStringLiteral("%1@127.0.0.1").arg(user_)});
+    QVERIFY2(master.waitForStarted(3000), qPrintable(master.errorString()));
+    QElapsedTimer timer;
+    timer.start();
+    while (timer.elapsed() < 10000 && !QFileInfo::exists(controlPath))
+        QTest::qWait(50);
+    QVERIFY2(QFileInfo::exists(controlPath), qPrintable(master.readAll()));
+
+    SftpLaunchSpec spec;
+    spec.useSystemSftp = true;
+    spec.profile = sftpProfile;
+    spec.sshSettings.connectTimeout = 8;
+    spec.sshSettings.keepAlive = false;
+    spec.knownHostsPath = knownHosts;
+    spec.controlPath = controlPath;
+    std::unique_ptr<SftpClient> client(SftpClient::create(spec, SftpPromptHandler()));
+    QVERIFY(client);
+    QSignalSpy readySpy(client.get(), &SftpClient::ready);
+    QString error;
+    QVERIFY2(client->start(&error), qPrintable(error));
+    QTRY_COMPARE_WITH_TIMEOUT(readySpy.count(), 1, 20000);
+
+    QTemporaryDir transferDir;
+    QVERIFY(transferDir.isValid());
+    QTemporaryDir sourceDir;
+    QVERIFY(sourceDir.isValid());
+    const QString sourceFile = sourceDir.filePath(QStringLiteral("large-source.bin"));
+    {
+        QFile file(sourceFile);
+        QVERIFY(file.open(QIODevice::WriteOnly | QIODevice::Truncate));
+        QVERIFY(file.resize(4 * 1024 * 1024));
+    }
+    const QString targetFile = transferDir.filePath(QStringLiteral("reconnect-target.bin"));
+    client->uploadFile(sourceFile, targetFile, false);
+
+    auto findRemoteTemp = [&transferDir]() -> QString {
+        const QFileInfoList entries = QDir(transferDir.path()).entryInfoList(
+            QDir::Files | QDir::Hidden | QDir::NoDotAndDotDot);
+        for (const QFileInfo &entry : entries) {
+            if (entry.fileName().startsWith(QStringLiteral(".zerminal-part-")))
+                return entry.absoluteFilePath();
+        }
+        return QString();
+    };
+    QString remoteTemp;
+    timer.restart();
+    while (timer.elapsed() < 20000 && remoteTemp.isEmpty()) {
+        remoteTemp = findRemoteTemp();
+        if (remoteTemp.isEmpty())
+            QTest::qWait(10);
+    }
+    QVERIFY2(!remoteTemp.isEmpty(), "没有观察到正在上传的远端暂存文件");
+
+    master.terminate();
+    if (!master.waitForFinished(3000)) {
+        master.kill();
+        master.waitForFinished(1000);
+    }
+    QVERIFY2(QFileInfo::exists(controlPath),
+             "ControlPersist 未保住旧 SSH 主连接");
+
+    client->stop();
+    QTRY_VERIFY_WITH_TIMEOUT(!QFileInfo::exists(remoteTemp), 15000);
+    QVERIFY(!QFileInfo::exists(targetFile));
+
+    QProcess closeMaster;
+    closeMaster.start(ssh, {QStringLiteral("-S"), controlPath, QStringLiteral("-O"),
+                            QStringLiteral("exit"), QStringLiteral("-o"),
+                            QStringLiteral("BatchMode=yes"), QStringLiteral("-o"),
+                            QStringLiteral("UserKnownHostsFile=%1").arg(knownHosts),
+                            QStringLiteral("-o"), QStringLiteral("StrictHostKeyChecking=yes"),
+                            QStringLiteral("-i"), identityFile_,
+                            QStringLiteral("-p"), QString::number(targetPort_),
+                            QStringLiteral("%1@127.0.0.1").arg(user_)});
+    if (!closeMaster.waitForFinished(3000)) {
+        closeMaster.kill();
+        closeMaster.waitForFinished(1000);
+    }
 }
 
 void TestBuiltinSshIntegration::systemSftpReportsProgress()

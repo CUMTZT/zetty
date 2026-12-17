@@ -121,6 +121,7 @@ void TestSshCommandBuilder::pathsWithSpaces()
     QVERIFY2(proc.exitCode() == 0, proc.readAllStandardError().constData());
     const QByteArray output = proc.readAllStandardOutput();
     QVERIFY(output.contains("controlpath " + options.controlPath.toUtf8() + "\n"));
+    QVERIFY(output.contains("controlpersist 15\n"));
     QVERIFY(output.contains("userknownhostsfile " + options.knownHostsPath.toUtf8() + "\n"));
 }
 

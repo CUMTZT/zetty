@@ -1439,6 +1439,7 @@ void BuiltinSshWorker::listSftpDirectory(const QString &path)
                 entry.permissions = attrs.permissions;
                 entry.isDirectory = S_ISDIR(attrs.permissions);
                 entry.isSymlink = S_ISLNK(attrs.permissions);
+                entry.isRegularFile = S_ISREG(attrs.permissions);
             }
             if (attrs.flags & LIBSSH2_SFTP_ATTR_SIZE)
                 entry.size = attrs.filesize;
@@ -1507,17 +1508,38 @@ void BuiltinSshWorker::uploadSftpFile(const QString &localPath, const QString &r
             fail(QStringLiteral("远端目标是目录，无法用文件覆盖：%1").arg(remotePath));
             return;
         }
+        if (!S_ISREG(targetAttrs.permissions)) {
+            fail(QStringLiteral("远端目标不是普通文件，拒绝覆盖：%1").arg(remotePath));
+            return;
+        }
         if (!allowOverwrite) {
             fail(QStringLiteral("远端文件已存在，未确认覆盖：%1").arg(remotePath));
             return;
         }
     }
 
-    QFile local(localPath);
-    if (!local.open(QIODevice::ReadOnly)) {
-        fail(QStringLiteral("无法打开本地文件：%1").arg(local.errorString()));
+    const QByteArray encodedLocal = QFile::encodeName(localPath);
+    const int sourceFd = ::open(encodedLocal.constData(),
+                                O_RDONLY | O_NONBLOCK | O_NOFOLLOW | O_CLOEXEC);
+    if (sourceFd < 0) {
+        fail(QStringLiteral("无法打开本地文件：%1")
+                 .arg(QString::fromLocal8Bit(std::strerror(errno))));
         return;
     }
+    struct stat sourceStat;
+    if (::fstat(sourceFd, &sourceStat) != 0) {
+        const QString message = QStringLiteral("无法检查本地文件：%1")
+                                    .arg(QString::fromLocal8Bit(std::strerror(errno)));
+        ::close(sourceFd);
+        fail(message);
+        return;
+    }
+    if (!S_ISREG(sourceStat.st_mode)) {
+        ::close(sourceFd);
+        fail(QStringLiteral("只能上传普通文件：%1").arg(localPath));
+        return;
+    }
+    const qint64 total = qMax<qint64>(0, static_cast<qint64>(sourceStat.st_size));
     const long tempMode = targetExists
         ? static_cast<long>(targetAttrs.permissions & 07777) : 0644L;
     const QString tempRemote = transferTempPath(remotePath);
@@ -1528,13 +1550,12 @@ void BuiltinSshWorker::uploadSftpFile(const QString &localPath, const QString &r
         LIBSSH2_FXF_WRITE | LIBSSH2_FXF_CREAT | LIBSSH2_FXF_TRUNC, tempMode,
         LIBSSH2_SFTP_OPENFILE);
     if (!handle) {
-        local.close();
+        ::close(sourceFd);
         fail(sftpError(finalSession_, sftp_,
                        QStringLiteral("无法创建远程文件 %1").arg(remotePath)));
         return;
     }
 
-    const qint64 total = local.size();
     qint64 done = 0;
     emit sftpTransferProgress(localPath, remotePath, 0, total);
     QElapsedTimer throttle;
@@ -1543,16 +1564,23 @@ void BuiltinSshWorker::uploadSftpFile(const QString &localPath, const QString &r
     bool success = true;
     char buffer[64 * 1024];
     while (!session_->cancelled.load()) {
-        const qint64 read = local.read(buffer, sizeof(buffer));
-        if (read < 0) {
-            error = QStringLiteral("读取本地文件失败：%1").arg(local.errorString());
+        const ssize_t readCount = ::read(sourceFd, buffer, sizeof(buffer));
+        if (readCount < 0) {
+            if (errno == EINTR)
+                continue;
+            if (errno == EAGAIN) {
+                QThread::msleep(5);
+                continue;
+            }
+            error = QStringLiteral("读取本地文件失败：%1")
+                        .arg(QString::fromLocal8Bit(std::strerror(errno)));
             success = false;
             break;
         }
-        if (read == 0)
+        if (readCount == 0)
             break;
         const char *data = buffer;
-        qint64 remaining = read;
+        qint64 remaining = readCount;
         while (remaining > 0) {
             const ssize_t written = libssh2_sftp_write(handle, data,
                                                         static_cast<size_t>(remaining));
@@ -1583,7 +1611,7 @@ void BuiltinSshWorker::uploadSftpFile(const QString &localPath, const QString &r
         error = QStringLiteral("传输已取消");
     }
     const int closeResult = libssh2_sftp_close(handle);
-    local.close();
+    ::close(sourceFd);
     if (success && closeResult != 0) {
         success = false;
         error = sftpError(finalSession_, sftp_,
@@ -1603,6 +1631,9 @@ void BuiltinSshWorker::uploadSftpFile(const QString &localPath, const QString &r
             } else if (S_ISDIR(currentAttrs.permissions)) {
                 success = false;
                 error = QStringLiteral("远端目标是目录，无法用文件覆盖：%1").arg(remotePath);
+            } else if (!S_ISREG(currentAttrs.permissions)) {
+                success = false;
+                error = QStringLiteral("远端目标不是普通文件，拒绝覆盖：%1").arg(remotePath);
             } else if (!allowOverwrite) {
                 success = false;
                 error = QStringLiteral("远端文件已存在，未确认覆盖：%1").arg(remotePath);

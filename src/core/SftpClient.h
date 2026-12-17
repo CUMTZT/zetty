@@ -75,4 +75,9 @@ signals:
 SftpLaunchSpec sftpLaunchSpecForSession(const LaunchSpec &launch,
                                         const QString &initialDirectory = QString());
 
+/// Number of background remote staging-cleanup processes still pending.
+int pendingRemoteCleanupCount();
+/// Gives the event loop a bounded window to finish background SFTP cleanup.
+void waitForPendingRemoteCleanup(int timeoutMs);
+
 } // namespace zerminal

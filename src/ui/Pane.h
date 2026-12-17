@@ -31,6 +31,7 @@ public:
 
     void setPromptHandler(TerminalView::PromptHandler handler);
     void openSftpPanel(const SftpLaunchSpec &spec);
+    void shutdownSftpPanel();
     bool startSession(const LaunchSpec &spec);
     void showDisconnected(const LaunchSpec &spec, const QString &reason);
     void applySettings(const AppearanceSettings &appearance,

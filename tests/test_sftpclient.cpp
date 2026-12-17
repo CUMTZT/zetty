@@ -1,4 +1,5 @@
 #include "core/SftpClient.h"
+#include "core/LocalStage.h"
 #include "core/SftpTransfer.h"
 
 #include <QDir>
@@ -6,6 +7,8 @@
 #include <QFileInfo>
 #include <QTemporaryDir>
 #include <QtTest>
+
+#include <sys/stat.h>
 
 using namespace zerminal;
 
@@ -17,6 +20,10 @@ private slots:
     void systemTransferFailurePreservesTarget();
     void systemStopCleansRemoteTemp();
     void systemCleanupFailureDoesNotUndoCommit();
+    void systemNonRegularSourceIsRejected();
+    void systemUnlistedTargetIsNotOverwritten();
+    void localStageDoesNotDeleteExistingTarget();
+    void localStageCancelledDoesNotCreateTarget();
     void localTransferCommit();
 };
 
@@ -195,10 +202,14 @@ while IFS= read -r command; do
             echo 'Remote working directory: /home/user'
             ;;
         put\ -p*)
-            printf 'put-started\n' >> '@MARKER@'
+            temp=$(printf '%s\n' "$command" | sed -E 's/^[^"]*"[^"]*" "([^"]*)"$/\1/')
+            printf 'partial' > "$temp"
+            printf 'put-started %s\n' "$temp" >> '@MARKER@'
             exec sleep 30
             ;;
         -rm*)
+            temp=$(printf '%s\n' "$command" | sed -E 's/^[^"]*"([^"]*)"$/\1/')
+            rm -f "$temp"
             printf 'cleanup-ran\n' >> '@MARKER@'
             ;;
         *)
@@ -231,8 +242,18 @@ done
 
     client->uploadFile(source, target, false);
     QTRY_VERIFY_WITH_TIMEOUT(fileContents(markerPath).contains("put-started"), 10000);
+    QString remoteTemp;
+    for (const QString &line : QString::fromUtf8(fileContents(markerPath)).split(QLatin1Char('\n'))) {
+        if (line.startsWith(QStringLiteral("put-started "))) {
+            remoteTemp = line.mid(QStringLiteral("put-started ").size());
+            break;
+        }
+    }
+    QVERIFY(!remoteTemp.isEmpty());
+    QVERIFY(QFileInfo::exists(remoteTemp));
     client->stop();
-    QVERIFY(fileContents(markerPath).contains("cleanup-ran"));
+    QTRY_VERIFY_WITH_TIMEOUT(fileContents(markerPath).contains("cleanup-ran"), 10000);
+    QVERIFY(!QFileInfo::exists(remoteTemp));
 }
 
 void TestSftpClient::systemCleanupFailureDoesNotUndoCommit()
@@ -302,6 +323,166 @@ done
     QCOMPARE(transfer.count(), 1);
     QVERIFY(hasTransferTempFiles(dir.path()));
     client->stop();
+}
+
+void TestSftpClient::systemNonRegularSourceIsRejected()
+{
+    QTemporaryDir dir;
+    QVERIFY(dir.isValid());
+    const QString programPath = dir.filePath(QStringLiteral("fake-sftp-type"));
+    QFile program(programPath);
+    QVERIFY(program.open(QIODevice::WriteOnly | QIODevice::Truncate));
+    program.write(R"SCRIPT(#!/bin/sh
+read -r command
+case "$command" in
+    pwd) echo 'Remote working directory: /home/user' ;;
+    *) exit 1 ;;
+esac
+)SCRIPT");
+    program.close();
+    QVERIFY(program.setPermissions(QFile::ReadOwner | QFile::ExeOwner));
+
+    const QString fifo = dir.filePath(QStringLiteral("source.fifo"));
+    QCOMPARE(::mkfifo(QFile::encodeName(fifo).constData(), 0600), 0);
+    const QString target = dir.filePath(QStringLiteral("target.txt"));
+
+    SftpLaunchSpec spec;
+    spec.useSystemSftp = true;
+    spec.profile.host = QStringLiteral("localhost");
+    spec.sftpProgram = programPath;
+    std::unique_ptr<SftpClient> client(SftpClient::create(spec, {}));
+    QSignalSpy ready(client.get(), &SftpClient::ready);
+    QSignalSpy transfer(client.get(), &SftpClient::transferFinished);
+    QString error;
+    QVERIFY2(client->start(&error), qPrintable(error));
+    QTRY_COMPARE(ready.count(), 1);
+
+    client->uploadFile(fifo, target, false);
+    QTRY_COMPARE(transfer.count(), 1);
+    QVERIFY(!transfer.at(0).at(0).toBool());
+    QVERIFY(!QFileInfo::exists(target));
+    client->stop();
+}
+
+void TestSftpClient::systemUnlistedTargetIsNotOverwritten()
+{
+    QTemporaryDir dir;
+    QVERIFY(dir.isValid());
+    const QString programPath = dir.filePath(QStringLiteral("fake-sftp-hidden-listing"));
+    QFile program(programPath);
+    QVERIFY(program.open(QIODevice::WriteOnly | QIODevice::Truncate));
+    program.write(R"SCRIPT(#!/bin/sh
+while IFS= read -r command; do
+    case "$command" in
+        pwd)
+            echo 'Remote working directory: /home/user'
+            ;;
+        put\ -p*)
+            first=$(printf '%s\n' "$command" | sed -E 's/^[^"]*"([^"]*)" "([^"]*)"$/\1/')
+            second=$(printf '%s\n' "$command" | sed -E 's/^[^"]*"([^"]*)" "([^"]*)"$/\2/')
+            cp "$first" "$second"
+            ;;
+        ls\ -la*)
+            # Simulate a listing where the existing target entry is missing.
+            ;;
+        chmod*)
+            ;;
+        ln*)
+            first=$(printf '%s\n' "$command" | sed -E 's/^[^"]*"([^"]*)" "([^"]*)"$/\1/')
+            second=$(printf '%s\n' "$command" | sed -E 's/^[^"]*"([^"]*)" "([^"]*)"$/\2/')
+            ln "$first" "$second" || exit 1
+            ;;
+        rename*)
+            first=$(printf '%s\n' "$command" | sed -E 's/^[^"]*"([^"]*)" "([^"]*)"$/\1/')
+            second=$(printf '%s\n' "$command" | sed -E 's/^[^"]*"([^"]*)" "([^"]*)"$/\2/')
+            mv "$first" "$second"
+            ;;
+        rm*)
+            first=$(printf '%s\n' "$command" | sed -E 's/^[^"]*"([^"]*)"$/\1/')
+            rm -f "$first"
+            ;;
+        *)
+            ;;
+    esac
+done
+)SCRIPT");
+    program.close();
+    QVERIFY(program.setPermissions(QFile::ReadOwner | QFile::ExeOwner));
+
+    const QString source = dir.filePath(QStringLiteral("source.txt"));
+    const QString target = dir.filePath(QStringLiteral("target.txt"));
+    {
+        QFile file(source);
+        QVERIFY(file.open(QIODevice::WriteOnly | QIODevice::Truncate));
+        file.write("new-content");
+    }
+    {
+        QFile file(target);
+        QVERIFY(file.open(QIODevice::WriteOnly | QIODevice::Truncate));
+        file.write("original-content");
+    }
+
+    SftpLaunchSpec spec;
+    spec.useSystemSftp = true;
+    spec.profile.host = QStringLiteral("localhost");
+    spec.sftpProgram = programPath;
+    std::unique_ptr<SftpClient> client(SftpClient::create(spec, {}));
+    QSignalSpy ready(client.get(), &SftpClient::ready);
+    QSignalSpy transfer(client.get(), &SftpClient::transferFinished);
+    QString error;
+    QVERIFY2(client->start(&error), qPrintable(error));
+    QTRY_COMPARE(ready.count(), 1);
+
+    client->uploadFile(source, target, true);
+    QTRY_COMPARE(transfer.count(), 1);
+    QVERIFY(!transfer.at(0).at(0).toBool());
+    QCOMPARE(fileContents(target), QByteArray("original-content"));
+    QTRY_VERIFY_WITH_TIMEOUT(!hasTransferTempFiles(dir.path()), 10000);
+    client->stop();
+}
+
+void TestSftpClient::localStageDoesNotDeleteExistingTarget()
+{
+    QTemporaryDir dir;
+    QVERIFY(dir.isValid());
+    const QString source = dir.filePath(QStringLiteral("source.txt"));
+    const QString target = dir.filePath(QStringLiteral("existing-stage.txt"));
+    {
+        QFile file(source);
+        QVERIFY(file.open(QIODevice::WriteOnly | QIODevice::Truncate));
+        file.write("source-content");
+    }
+    {
+        QFile file(target);
+        QVERIFY(file.open(QIODevice::WriteOnly | QIODevice::Truncate));
+        file.write("pre-existing-content");
+    }
+
+    auto state = std::make_shared<LocalStageState>();
+    stageLocalRegularFile(source, target, state);
+    QVERIFY(!state->success);
+    QVERIFY(!state->owned.load());
+    QCOMPARE(fileContents(target), QByteArray("pre-existing-content"));
+}
+
+void TestSftpClient::localStageCancelledDoesNotCreateTarget()
+{
+    QTemporaryDir dir;
+    QVERIFY(dir.isValid());
+    const QString source = dir.filePath(QStringLiteral("source.txt"));
+    const QString target = dir.filePath(QStringLiteral("new-stage.txt"));
+    {
+        QFile file(source);
+        QVERIFY(file.open(QIODevice::WriteOnly | QIODevice::Truncate));
+        file.write("source-content");
+    }
+
+    auto state = std::make_shared<LocalStageState>();
+    state->cancelled.store(true);
+    stageLocalRegularFile(source, target, state);
+    QVERIFY(!state->success);
+    QVERIFY(!state->owned.load());
+    QVERIFY(!QFileInfo::exists(target));
 }
 
 void TestSftpClient::localTransferCommit()

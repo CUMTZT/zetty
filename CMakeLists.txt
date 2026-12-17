@@ -18,20 +18,20 @@ option(ZERMINAL_BUILD_TESTS "Build the zerminal test suite" ON)
 
 set(ZERMINAL_QT_MAJOR "" CACHE STRING "Qt major version to use (5 or 6); empty auto-detects, preferring Qt6")
 if(ZERMINAL_QT_MAJOR STREQUAL "6")
-    find_package(Qt6 REQUIRED COMPONENTS Core Gui Widgets Test)
+    find_package(Qt6 REQUIRED COMPONENTS Core Gui Widgets Test Concurrent)
     set(ZERMINAL_QT Qt6)
 elseif(ZERMINAL_QT_MAJOR STREQUAL "5")
     # Deliberately do not pin a Qt 5 minor/patch version; use whatever Qt 5
     # development kit was found by CMake.
-    find_package(Qt5 REQUIRED COMPONENTS Core Gui Widgets Test)
+    find_package(Qt5 REQUIRED COMPONENTS Core Gui Widgets Test Concurrent)
     set(ZERMINAL_QT Qt5)
 else()
-    find_package(Qt6 QUIET COMPONENTS Core Gui Widgets Test)
+    find_package(Qt6 QUIET COMPONENTS Core Gui Widgets Test Concurrent)
     if(Qt6_FOUND)
         set(ZERMINAL_QT Qt6)
     else()
         # Same as the explicit Qt 5 branch above: no fixed Qt 5 version.
-        find_package(Qt5 REQUIRED COMPONENTS Core Gui Widgets Test)
+        find_package(Qt5 REQUIRED COMPONENTS Core Gui Widgets Test Concurrent)
         set(ZERMINAL_QT Qt5)
     endif()
 endif()
@@ -70,6 +70,7 @@ set(ZERMINAL_CORE_SOURCES
     src/core/CredentialVault.h
     src/core/CredentialVault.cpp
     src/core/SshPrompt.h
+    src/core/LocalStage.h
     src/core/SftpTypes.h
     src/core/SftpClient.h
     src/core/SftpClient.cpp
@@ -94,6 +95,7 @@ target_link_libraries(zerminal_core
     PUBLIC
         ${ZERMINAL_QT}::Core
         ${ZERMINAL_QT}::Gui
+        ${ZERMINAL_QT}::Concurrent
         OpenSSL::Crypto
         ${LIBSSH2_LIBRARY}
         Threads::Threads
