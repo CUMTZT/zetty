@@ -379,6 +379,8 @@ void normalize(AppConfigData *data)
     t.scrollbackLines = qBound(100, t.scrollbackLines, 200000);
 
     data->ssh.connectTimeout = qBound(3, data->ssh.connectTimeout, 120);
+    data->session.reconnectAttempts = qBound(1, data->session.reconnectAttempts, 10);
+    data->session.reconnectInterval = qBound(1, data->session.reconnectInterval, 60);
 
     WindowSettings &w = data->window;
     w.width = qBound(720, w.width, 10000);
@@ -572,6 +574,10 @@ QJsonObject toJson(const AppConfigData &data)
     QJsonObject session;
     session.insert(QStringLiteral("restoreOnStartup"), data.session.restoreOnStartup);
     session.insert(QStringLiteral("autoReconnectSsh"), data.session.autoReconnectSsh);
+    session.insert(QStringLiteral("autoReconnectOnDisconnect"),
+                   data.session.autoReconnectOnDisconnect);
+    session.insert(QStringLiteral("reconnectAttempts"), data.session.reconnectAttempts);
+    session.insert(QStringLiteral("reconnectInterval"), data.session.reconnectInterval);
     session.insert(QStringLiteral("activeTab"), data.savedSession.activeTab);
     QJsonArray tabsArray;
     for (const SessionTabState &tab : data.savedSession.tabs)
@@ -676,6 +682,10 @@ AppConfigData fromJson(const QJsonObject &object, QStringList *warnings)
     const QJsonObject session = object.value(QStringLiteral("session")).toObject();
     data.session.restoreOnStartup = readBool(session, "restoreOnStartup", true);
     data.session.autoReconnectSsh = readBool(session, "autoReconnectSsh", true);
+    data.session.autoReconnectOnDisconnect =
+        readBool(session, "autoReconnectOnDisconnect", true);
+    data.session.reconnectAttempts = readInt(session, "reconnectAttempts", 3);
+    data.session.reconnectInterval = readInt(session, "reconnectInterval", 2);
     data.savedSession.activeTab = readInt(session, "activeTab", 0);
     const QJsonValue tabsValue = session.value(QStringLiteral("tabs"));
     if (tabsValue.isArray()) {

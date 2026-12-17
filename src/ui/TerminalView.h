@@ -73,6 +73,12 @@ public:
     }
     QString lastExitMessage() const { return lastExitMessage_; }
     QString connectionStatusText() const { return connectionStatusText_; }
+    QString autoReconnectStatus() const { return autoReconnectStatus_; }
+
+    /// Status shown in the pane while the window is waiting to retry an
+    /// unexpectedly ended SSH session.  Empty during normal sessions.
+    void setAutoReconnectStatus(const QString &text);
+    void clearAutoReconnectStatus();
 
 public slots:
     void copySelection();
@@ -85,6 +91,12 @@ signals:
     void titleChanged(const QString &title);
     void stateChanged();
     void connectionStatusChanged();
+    /// Emitted once when a remote SSH session has authenticated and is usable.
+    void sessionEstablished();
+    /// Emitted when a remote SSH backend exits non-zero/abnormally, or ends
+    /// before the session became established.  The argument records whether
+    /// this session had reached the established state.
+    void sessionEndedUnexpectedly(bool wasEstablished);
     void gridResized(int columns, int rows);
     void focusGainedTerminal();
     void splitRequested(Qt::Orientation orientation);
@@ -126,6 +138,8 @@ private:
     void markFailure(const QString &message);
     void appendNotice(const QString &message, bool error);
     void checkOpenSshConnectionReady();
+    bool isRemoteSsh() const;
+    void markSessionEstablished();
 
     void updateFontMetrics();
     void recalcGrid();
@@ -175,7 +189,9 @@ private:
     QString terminalTitle_;
     QString lastExitMessage_;
     QString connectionStatusText_;
+    QString autoReconnectStatus_;
     QString monitoredControlPath_;
+    bool sessionEstablished_ = false;
     bool layoutFrozen_ = false;
     AppearanceSettings appearance_;
     TerminalSettings terminalSettings_;

@@ -272,7 +272,106 @@
       <item>
        <widget class="QLabel" name="sessionHintLabel">
         <property name="text">
-         <string>关闭自动重连后，SSH 窗格会保留位置，等待手动连接。</string>
+         <string>关闭启动自动重连后，恢复的 SSH 窗格会保留位置，等待手动连接。</string>
+        </property>
+        <property name="wordWrap">
+         <bool>true</bool>
+        </property>
+        <property name="role" stdset="0">
+         <string>hint</string>
+        </property>
+       </widget>
+      </item>
+      <item>
+       <widget class="QCheckBox" name="autoReconnectOnDisconnectCheck">
+        <property name="text">
+         <string>连接意外断开时自动重连 SSH 主机</string>
+        </property>
+       </widget>
+      </item>
+      <item>
+       <layout class="QHBoxLayout" name="runtimeReconnectRow">
+        <property name="spacing">
+         <number>8</number>
+        </property>
+        <property name="leftMargin">
+         <number>24</number>
+        </property>
+        <property name="topMargin">
+         <number>0</number>
+        </property>
+        <property name="rightMargin">
+         <number>0</number>
+        </property>
+        <property name="bottomMargin">
+         <number>0</number>
+        </property>
+        <item>
+         <widget class="QLabel" name="reconnectAttemptsLabel">
+          <property name="text">
+           <string>最多重试</string>
+          </property>
+         </widget>
+        </item>
+        <item>
+         <widget class="QSpinBox" name="reconnectAttemptsSpin">
+          <property name="minimum">
+           <number>1</number>
+          </property>
+          <property name="maximum">
+           <number>10</number>
+          </property>
+          <property name="suffix">
+           <string> 次</string>
+          </property>
+         </widget>
+        </item>
+        <item>
+         <widget class="QLabel" name="reconnectIntervalLabel">
+          <property name="text">
+           <string>首次间隔</string>
+          </property>
+         </widget>
+        </item>
+        <item>
+         <widget class="QSpinBox" name="reconnectIntervalSpin">
+          <property name="minimum">
+           <number>1</number>
+          </property>
+          <property name="maximum">
+           <number>60</number>
+          </property>
+          <property name="suffix">
+           <string> 秒</string>
+          </property>
+         </widget>
+        </item>
+        <item>
+         <widget class="QLabel" name="reconnectBackoffLabel">
+          <property name="text">
+           <string>逐次翻倍，最长 60 秒</string>
+          </property>
+         </widget>
+        </item>
+        <item>
+         <spacer name="runtimeReconnectSpacer">
+          <property name="orientation">
+           <enum>Qt::Horizontal</enum>
+          </property>
+          <property name="sizeHint" stdset="0">
+           <size>
+            <width>0</width>
+            <height>20</height>
+           </size>
+          </property>
+         </spacer>
+        </item>
+       </layout>
+      </item>
+      <item>
+       <widget class="QLabel" name="runtimeReconnectHintLabel">
+        <property name="text">
+         <string>仅对已建立的 SSH 连接意外断开生效；远端正常退出、主动关闭窗格或首次连接失败不会自动重连。达到重试上限后保留窗格，可手动重新连接。</string>
         </property>
         <property name="wordWrap">
          <bool>true</bool>

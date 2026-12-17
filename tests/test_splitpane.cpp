@@ -46,6 +46,10 @@ private slots:
     void closeWaitsForMultipleActiveTransfers();
     void opensshStaysStartingUntilControlSocket();
     void opensshWithoutControlMasterReportsUnknown();
+    void autoReconnectSignalsFollowSshExit();
+    void autoReconnectsSshAfterUnexpectedExit();
+    void autoReconnectStopsAtAttemptLimit();
+    void disabledAutoReconnectDoesNotRetry();
 };
 
 static IconButton *buttonFor(Pane *pane, IconType type)
@@ -100,6 +104,82 @@ static bool portAcceptsConnections(int port)
     const bool ok = ::connect(fd, reinterpret_cast<struct sockaddr *>(&addr), sizeof(addr)) == 0;
     ::close(fd);
     return ok;
+}
+
+static LaunchSpec fakeOpenSshLaunchSpec(const QString &program, const QString &socketPath)
+{
+    LaunchSpec spec;
+    spec.backend = LaunchBackend::Process;
+    spec.program = program;
+    spec.isLocal = false;
+    spec.hasSshSnapshot = true;
+    spec.sshControlPath = socketPath;
+    spec.displayName = QStringLiteral("SSH 会话");
+    spec.args << QStringLiteral("-o") << QStringLiteral("ControlMaster=auto")
+              << QStringLiteral("-o")
+              << (QStringLiteral("ControlPath=") + socketPath);
+    spec.environment.insert(QStringLiteral("TERM"), QStringLiteral("xterm-256color"));
+    spec.environment.insert(QStringLiteral("ZERMINAL_TEST_SOCKET"), socketPath);
+    return spec;
+}
+
+static QString writeAutoReconnectFakeSsh(const QString &rootDir, const QString &countPath,
+                                         int succeedAt)
+{
+    const QString binDir = QDir(rootDir).filePath(QStringLiteral("bin"));
+    if (!QDir().mkpath(binDir))
+        return QString();
+    const QString fakeSsh = QDir(binDir).filePath(QStringLiteral("ssh"));
+    QFile program(fakeSsh);
+    if (!program.open(QIODevice::WriteOnly | QIODevice::Truncate))
+        return QString();
+    QString script = QString::fromUtf8(R"SCRIPT(#!/bin/sh
+count=0
+if [ -f "@COUNT@" ]; then
+    count=$(cat "@COUNT@")
+fi
+count=$((count + 1))
+printf '%s\n' "$count" > "@COUNT@"
+control=""
+for arg in "$@"; do
+    case "$arg" in
+        ControlPath=*)
+            control=${arg#ControlPath=}
+            control=${control#\"}
+            control=${control%\"}
+            ;;
+    esac
+done
+if [ "$count" -eq 1 ] || [ "$count" -ge @SUCCEED_AT@ ]; then
+    if [ -n "$control" ]; then
+        : > "$control"
+    fi
+fi
+printf 'fake ssh prompt\n'
+if [ "$count" -eq 1 ]; then
+    sleep 0.5
+    if [ -n "$control" ]; then
+        rm -f "$control"
+    fi
+    exit 255
+fi
+if [ "$count" -lt @SUCCEED_AT@ ]; then
+    exit 255
+fi
+trap 'if [ -n "$control" ]; then rm -f "$control"; fi; exit 0' TERM INT HUP
+while :; do
+    sleep 1
+done
+)SCRIPT");
+    script.replace(QStringLiteral("@COUNT@"), countPath);
+    script.replace(QStringLiteral("@SUCCEED_AT@"), QString::number(succeedAt));
+    program.write(script.toUtf8());
+    program.close();
+    if (!program.setPermissions(QFileDevice::ReadOwner | QFileDevice::WriteOwner
+                                | QFileDevice::ExeOwner)) {
+        return QString();
+    }
+    return binDir;
 }
 
 void TestSplitPane::alternatingSplitAndClose()
@@ -849,12 +929,266 @@ void TestSplitPane::opensshWithoutControlMasterReportsUnknown()
     TerminalView sharedView;
     sharedView.resize(640, 400);
     sharedView.show();
+    QSignalSpy sharedEstablished(&sharedView, &TerminalView::sessionEstablished);
     QVERIFY(sharedView.startSession(sharedSpec));
     QCOMPARE(sharedView.state(), TerminalView::State::Starting);
     QTRY_COMPARE_WITH_TIMEOUT(sharedView.state(), TerminalView::State::Running, 5000);
+    QTRY_COMPARE_WITH_TIMEOUT(sharedEstablished.count(), 1, 5000);
     QVERIFY(QFileInfo::exists(options.controlPath));
     sharedView.stopSession();
     QTRY_VERIFY_WITH_TIMEOUT(!QFileInfo::exists(options.controlPath), 5000);
+}
+
+void TestSplitPane::autoReconnectSignalsFollowSshExit()
+{
+    QTemporaryDir dir;
+    QVERIFY(dir.isValid());
+
+    auto makeScript = [&](const QString &name, bool createSocket, int exitCode) {
+        const QString path = dir.filePath(name);
+        QFile program(path);
+        if (!program.open(QIODevice::WriteOnly | QIODevice::Truncate))
+            return QString();
+        QString script = QString::fromUtf8(R"SCRIPT(#!/bin/sh
+if [ "@CREATE@" = "1" ]; then
+    : > "$ZERMINAL_TEST_SOCKET"
+fi
+printf 'fake ssh output\n'
+sleep 0.4
+exit @CODE@
+)SCRIPT");
+        script.replace(QStringLiteral("@CREATE@"), createSocket ? QStringLiteral("1")
+                                                                 : QStringLiteral("0"));
+        script.replace(QStringLiteral("@CODE@"), QString::number(exitCode));
+        program.write(script.toUtf8());
+        program.close();
+        if (!program.setPermissions(QFileDevice::ReadOwner | QFileDevice::WriteOwner
+                                    | QFileDevice::ExeOwner)) {
+            return QString();
+        }
+        return path;
+    };
+
+    {
+        const QString socket = dir.filePath(QStringLiteral("unexpected.sock"));
+        const QString program = makeScript(QStringLiteral("unexpected-ssh"), true, 255);
+        QVERIFY(!program.isEmpty());
+        TerminalView view;
+        view.resize(640, 400);
+        view.show();
+        QSignalSpy established(&view, &TerminalView::sessionEstablished);
+        QSignalSpy ended(&view, &TerminalView::sessionEndedUnexpectedly);
+        QVERIFY(view.startSession(fakeOpenSshLaunchSpec(program, socket)));
+        QTRY_COMPARE_WITH_TIMEOUT(view.state(), TerminalView::State::Running, 5000);
+        QTRY_COMPARE_WITH_TIMEOUT(established.count(), 1, 5000);
+        QTRY_COMPARE_WITH_TIMEOUT(view.state(), TerminalView::State::Exited, 5000);
+        QTRY_COMPARE_WITH_TIMEOUT(ended.count(), 1, 5000);
+        QVERIFY(ended.at(0).at(0).toBool());
+    }
+    {
+        const QString socket = dir.filePath(QStringLiteral("normal.sock"));
+        const QString program = makeScript(QStringLiteral("normal-ssh"), true, 0);
+        QVERIFY(!program.isEmpty());
+        TerminalView view;
+        view.resize(640, 400);
+        view.show();
+        QSignalSpy established(&view, &TerminalView::sessionEstablished);
+        QSignalSpy ended(&view, &TerminalView::sessionEndedUnexpectedly);
+        QVERIFY(view.startSession(fakeOpenSshLaunchSpec(program, socket)));
+        QTRY_COMPARE_WITH_TIMEOUT(view.state(), TerminalView::State::Running, 5000);
+        QTRY_COMPARE_WITH_TIMEOUT(established.count(), 1, 5000);
+        QTRY_COMPARE_WITH_TIMEOUT(view.state(), TerminalView::State::Exited, 5000);
+        QTest::qWait(100);
+        QCOMPARE(ended.count(), 0);
+    }
+    {
+        const QString socket = dir.filePath(QStringLiteral("preauth.sock"));
+        const QString program = makeScript(QStringLiteral("preauth-ssh"), false, 255);
+        QVERIFY(!program.isEmpty());
+        TerminalView view;
+        view.resize(640, 400);
+        view.show();
+        QSignalSpy established(&view, &TerminalView::sessionEstablished);
+        QSignalSpy ended(&view, &TerminalView::sessionEndedUnexpectedly);
+        QVERIFY(view.startSession(fakeOpenSshLaunchSpec(program, socket)));
+        QTRY_COMPARE_WITH_TIMEOUT(view.state(), TerminalView::State::Exited, 5000);
+        QTRY_COMPARE_WITH_TIMEOUT(ended.count(), 1, 5000);
+        QVERIFY(!ended.at(0).at(0).toBool());
+        QCOMPARE(established.count(), 0);
+        QCOMPARE(view.state(), TerminalView::State::Exited);
+    }
+}
+
+void TestSplitPane::autoReconnectsSshAfterUnexpectedExit()
+{
+    QTemporaryDir fakeDir;
+    QVERIFY(fakeDir.isValid());
+    const QString countPath = fakeDir.filePath(QStringLiteral("invocations"));
+    const QString binDir =
+        writeAutoReconnectFakeSsh(fakeDir.path(), countPath, 3);
+    QVERIFY(!binDir.isEmpty());
+    const QString fakeSsh = QDir(binDir).filePath(QStringLiteral("ssh"));
+
+    const QByteArray previousPath = qgetenv("PATH");
+    const bool hadPath = qEnvironmentVariableIsSet("PATH");
+    qputenv("PATH", QFile::encodeName(binDir) + ':' + previousPath);
+    const auto restorePath = qScopeGuard([&]() {
+        if (hadPath)
+            qputenv("PATH", previousPath);
+        else
+            qunsetenv("PATH");
+    });
+    QCOMPARE(QFileInfo(QStandardPaths::findExecutable(QStringLiteral("ssh"))).absoluteFilePath(),
+             QFileInfo(fakeSsh).absoluteFilePath());
+
+    AppConfigData config;
+    config.terminal.shell = QStringLiteral("/bin/sh");
+    config.session.restoreOnStartup = true;
+    config.session.autoReconnectSsh = true;
+    config.session.autoReconnectOnDisconnect = true;
+    config.session.reconnectAttempts = 3;
+    config.session.reconnectInterval = 1;
+    SshProfile profile;
+    profile.id = QStringLiteral("auto-reconnect");
+    profile.name = QStringLiteral("自动重连");
+    profile.host = QStringLiteral("fake.example.com");
+    profile.user = QStringLiteral("tester");
+    profile.port = 2222;
+    profile.backend = QStringLiteral("openssh");
+    config.profiles.append(profile);
+    SessionTabState saved;
+    saved.root.request = SessionRequest::ssh(profile.id);
+    config.savedSession.tabs.append(saved);
+
+    QTemporaryDir configDir;
+    QVERIFY(configDir.isValid());
+    MainWindow window(configDir.path(), config, {}, true);
+    window.show();
+    Pane *pane = nullptr;
+    QTRY_VERIFY_WITH_TIMEOUT((pane = window.findChild<Pane *>()) != nullptr, 5000);
+    QVERIFY(pane);
+    QTRY_VERIFY_WITH_TIMEOUT(fileContents(countPath).trimmed().toInt() >= 2, 5000);
+    QTRY_VERIFY_WITH_TIMEOUT(
+        pane->view()->autoReconnectStatus().contains(QStringLiteral("自动重连中")), 5000);
+    QTRY_VERIFY_WITH_TIMEOUT(
+        fileContents(countPath).trimmed().toInt() >= 3
+            && pane->view()->state() == TerminalView::State::Running,
+        15000);
+    QCOMPARE(fileContents(countPath).trimmed().toInt(), 3);
+    QTRY_VERIFY_WITH_TIMEOUT(pane->view()->autoReconnectStatus().isEmpty(), 5000);
+    QTest::qWait(500);
+    QCOMPARE(fileContents(countPath).trimmed().toInt(), 3);
+    window.close();
+}
+
+void TestSplitPane::autoReconnectStopsAtAttemptLimit()
+{
+    QTemporaryDir fakeDir;
+    QVERIFY(fakeDir.isValid());
+    const QString countPath = fakeDir.filePath(QStringLiteral("invocations"));
+    const QString binDir =
+        writeAutoReconnectFakeSsh(fakeDir.path(), countPath, 99);
+    QVERIFY(!binDir.isEmpty());
+    const QString fakeSsh = QDir(binDir).filePath(QStringLiteral("ssh"));
+
+    const QByteArray previousPath = qgetenv("PATH");
+    const bool hadPath = qEnvironmentVariableIsSet("PATH");
+    qputenv("PATH", QFile::encodeName(binDir) + ':' + previousPath);
+    const auto restorePath = qScopeGuard([&]() {
+        if (hadPath)
+            qputenv("PATH", previousPath);
+        else
+            qunsetenv("PATH");
+    });
+    QCOMPARE(QFileInfo(QStandardPaths::findExecutable(QStringLiteral("ssh"))).absoluteFilePath(),
+             QFileInfo(fakeSsh).absoluteFilePath());
+
+    AppConfigData config;
+    config.terminal.shell = QStringLiteral("/bin/sh");
+    config.session.restoreOnStartup = true;
+    config.session.autoReconnectSsh = true;
+    config.session.autoReconnectOnDisconnect = true;
+    config.session.reconnectAttempts = 1;
+    config.session.reconnectInterval = 1;
+    SshProfile profile;
+    profile.id = QStringLiteral("auto-reconnect-limit");
+    profile.name = QStringLiteral("自动重连上限");
+    profile.host = QStringLiteral("fake.example.com");
+    profile.user = QStringLiteral("tester");
+    profile.port = 2222;
+    profile.backend = QStringLiteral("openssh");
+    config.profiles.append(profile);
+    SessionTabState saved;
+    saved.root.request = SessionRequest::ssh(profile.id);
+    config.savedSession.tabs.append(saved);
+
+    QTemporaryDir configDir;
+    QVERIFY(configDir.isValid());
+    MainWindow window(configDir.path(), config, {}, true);
+    window.show();
+    Pane *pane = nullptr;
+    QTRY_VERIFY_WITH_TIMEOUT((pane = window.findChild<Pane *>()) != nullptr, 5000);
+    QVERIFY(pane);
+    QTRY_VERIFY_WITH_TIMEOUT(fileContents(countPath).trimmed().toInt() >= 2, 8000);
+    QTRY_VERIFY_WITH_TIMEOUT(
+        pane->view()->autoReconnectStatus().contains(QStringLiteral("自动重连失败")), 5000);
+    QCOMPARE(pane->view()->state(), TerminalView::State::Exited);
+    QTest::qWait(1500);
+    QCOMPARE(fileContents(countPath).trimmed().toInt(), 2);
+    window.close();
+}
+
+void TestSplitPane::disabledAutoReconnectDoesNotRetry()
+{
+    QTemporaryDir fakeDir;
+    QVERIFY(fakeDir.isValid());
+    const QString countPath = fakeDir.filePath(QStringLiteral("invocations"));
+    const QString binDir =
+        writeAutoReconnectFakeSsh(fakeDir.path(), countPath, 3);
+    QVERIFY(!binDir.isEmpty());
+
+    const QByteArray previousPath = qgetenv("PATH");
+    const bool hadPath = qEnvironmentVariableIsSet("PATH");
+    qputenv("PATH", QFile::encodeName(binDir) + ':' + previousPath);
+    const auto restorePath = qScopeGuard([&]() {
+        if (hadPath)
+            qputenv("PATH", previousPath);
+        else
+            qunsetenv("PATH");
+    });
+
+    AppConfigData config;
+    config.terminal.shell = QStringLiteral("/bin/sh");
+    config.session.restoreOnStartup = true;
+    config.session.autoReconnectSsh = true;
+    config.session.autoReconnectOnDisconnect = false;
+    config.session.reconnectAttempts = 3;
+    config.session.reconnectInterval = 1;
+    SshProfile profile;
+    profile.id = QStringLiteral("auto-reconnect-disabled");
+    profile.name = QStringLiteral("关闭自动重连");
+    profile.host = QStringLiteral("fake.example.com");
+    profile.user = QStringLiteral("tester");
+    profile.port = 2222;
+    profile.backend = QStringLiteral("openssh");
+    config.profiles.append(profile);
+    SessionTabState saved;
+    saved.root.request = SessionRequest::ssh(profile.id);
+    config.savedSession.tabs.append(saved);
+
+    QTemporaryDir configDir;
+    QVERIFY(configDir.isValid());
+    MainWindow window(configDir.path(), config, {}, true);
+    window.show();
+    Pane *pane = nullptr;
+    QTRY_VERIFY_WITH_TIMEOUT((pane = window.findChild<Pane *>()) != nullptr, 5000);
+    QVERIFY(pane);
+    QTRY_VERIFY_WITH_TIMEOUT(fileContents(countPath).trimmed().toInt() >= 1, 5000);
+    QTRY_VERIFY_WITH_TIMEOUT(pane->view()->state() == TerminalView::State::Exited, 5000);
+    QVERIFY(pane->view()->autoReconnectStatus().isEmpty());
+    QTest::qWait(1500);
+    QCOMPARE(fileContents(countPath).trimmed().toInt(), 1);
+    window.close();
 }
 
 QTEST_MAIN(TestSplitPane)

@@ -556,6 +556,11 @@ QWidget *SettingsDialog::buildTerminalPage()
     ui.restoreSessionCheck->setChecked(data_.session.restoreOnStartup);
     ui.autoReconnectCheck->setChecked(data_.session.autoReconnectSsh);
     ui.autoReconnectCheck->setEnabled(data_.session.restoreOnStartup);
+    ui.autoReconnectOnDisconnectCheck->setChecked(data_.session.autoReconnectOnDisconnect);
+    ui.reconnectAttemptsSpin->setValue(data_.session.reconnectAttempts);
+    ui.reconnectIntervalSpin->setValue(data_.session.reconnectInterval);
+    ui.reconnectAttemptsSpin->setEnabled(data_.session.autoReconnectOnDisconnect);
+    ui.reconnectIntervalSpin->setEnabled(data_.session.autoReconnectOnDisconnect);
     ui.connectTimeoutSpin->setValue(data_.ssh.connectTimeout);
     ui.keepAliveCheck->setChecked(data_.ssh.keepAlive);
 
@@ -577,6 +582,18 @@ QWidget *SettingsDialog::buildTerminalPage()
             });
     connect(ui.autoReconnectCheck, &QCheckBox::toggled, this,
             [this](bool checked) { data_.session.autoReconnectSsh = checked; });
+    QSpinBox *reconnectAttemptsSpin = ui.reconnectAttemptsSpin;
+    QSpinBox *reconnectIntervalSpin = ui.reconnectIntervalSpin;
+    connect(ui.autoReconnectOnDisconnectCheck, &QCheckBox::toggled, this,
+            [this, reconnectAttemptsSpin, reconnectIntervalSpin](bool checked) {
+                data_.session.autoReconnectOnDisconnect = checked;
+                reconnectAttemptsSpin->setEnabled(checked);
+                reconnectIntervalSpin->setEnabled(checked);
+            });
+    connect(ui.reconnectAttemptsSpin, QOverload<int>::of(&QSpinBox::valueChanged), this,
+            [this](int value) { data_.session.reconnectAttempts = value; });
+    connect(ui.reconnectIntervalSpin, QOverload<int>::of(&QSpinBox::valueChanged), this,
+            [this](int value) { data_.session.reconnectInterval = value; });
     connect(ui.connectTimeoutSpin, QOverload<int>::of(&QSpinBox::valueChanged), this,
             [this](int value) { data_.ssh.connectTimeout = value; });
     connect(ui.keepAliveCheck, &QCheckBox::toggled, this,

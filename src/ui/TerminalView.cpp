@@ -251,6 +251,7 @@ void TerminalView::releaseChannel()
 void TerminalView::markFailure(const QString &message)
 {
     state_ = State::Exited;
+    sessionEstablished_ = false;
     lastExitMessage_ = message;
     appendNotice(message, true);
     updateBlinkState();
@@ -281,6 +282,8 @@ bool TerminalView::startSession(const LaunchSpec &spec)
 {
     releaseChannel();
     state_ = State::Idle;
+    sessionEstablished_ = false;
+    autoReconnectStatus_.clear();
     terminalTitle_.clear();
     lastExitMessage_.clear();
     currentSpec_ = spec;
@@ -378,6 +381,8 @@ void TerminalView::showDisconnected(const LaunchSpec &spec, const QString &reaso
 {
     releaseChannel();
     state_ = State::Disconnected;
+    sessionEstablished_ = false;
+    autoReconnectStatus_.clear();
     terminalTitle_.clear();
     currentSpec_ = spec;
     scrollOffset_ = 0;
@@ -401,12 +406,40 @@ void TerminalView::showDisconnected(const LaunchSpec &spec, const QString &reaso
 void TerminalView::stopSession()
 {
     releaseChannel();
+    sessionEstablished_ = false;
+    autoReconnectStatus_.clear();
     if (state_ != State::Idle) {
         state_ = State::Idle;
         updateBlinkState();
         update();
         emit stateChanged();
     }
+}
+
+void TerminalView::setAutoReconnectStatus(const QString &text)
+{
+    if (autoReconnectStatus_ == text)
+        return;
+    autoReconnectStatus_ = text;
+    emit connectionStatusChanged();
+}
+
+void TerminalView::clearAutoReconnectStatus()
+{
+    setAutoReconnectStatus(QString());
+}
+
+bool TerminalView::isRemoteSsh() const
+{
+    return !currentSpec_.isLocal && currentSpec_.hasSshSnapshot;
+}
+
+void TerminalView::markSessionEstablished()
+{
+    if (sessionEstablished_ || !isRemoteSsh())
+        return;
+    sessionEstablished_ = true;
+    emit sessionEstablished();
 }
 
 bool TerminalView::hasRunningProcess() const
@@ -421,6 +454,8 @@ void TerminalView::onBackendData(const QByteArray &data)
     if (data.isEmpty())
         return;
     emulator_->feed(data);
+    if (state_ == State::Running || state_ == State::Unknown)
+        markSessionEstablished();
 }
 
 void TerminalView::onBackendConnected()
@@ -432,6 +467,7 @@ void TerminalView::onBackendConnected()
     connectionStatusText_.clear();
     monitoredControlPath_.clear();
     state_ = State::Running;
+    markSessionEstablished();
     updateBlinkState();
     updateScrollBar();
     update();
@@ -442,6 +478,9 @@ void TerminalView::onBackendFinished(int exitCode, bool normalExit, const QStrin
 {
     if (state_ == State::Idle)
         return;
+    const bool wasEstablished = sessionEstablished_;
+    const bool unexpected =
+        isRemoteSsh() && (!normalExit || exitCode != 0 || !wasEstablished);
     if (sshReadyTimer_)
         sshReadyTimer_->stop();
     connectionStatusText_.clear();
@@ -456,6 +495,9 @@ void TerminalView::onBackendFinished(int exitCode, bool normalExit, const QStrin
     update();
     emit connectionStatusChanged();
     emit stateChanged();
+    sessionEstablished_ = false;
+    if (unexpected)
+        emit sessionEndedUnexpectedly(wasEstablished);
 }
 
 void TerminalView::checkOpenSshConnectionReady()
@@ -471,6 +513,7 @@ void TerminalView::checkOpenSshConnectionReady()
     sshReadyTimer_->stop();
     connectionStatusText_.clear();
     state_ = State::Running;
+    markSessionEstablished();
     updateBlinkState();
     updateScrollBar();
     update();

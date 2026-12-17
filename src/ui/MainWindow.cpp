@@ -121,6 +121,7 @@ MainWindow::MainWindow(const QString &configDir, const AppConfigData &config,
 
 MainWindow::~MainWindow()
 {
+    cancelAllAutoReconnects(false);
 #ifdef Q_OS_MACOS
     delete macMenuBar_;
     macMenuBar_ = nullptr;
@@ -481,6 +482,7 @@ void MainWindow::closeEvent(QCloseEvent *event)
         if (saveTimer_)
             saveTimer_->stop();
         saveNow(false);
+        cancelAllAutoReconnects(false);
         shutdownSftpForExit();
         if (tunnelManager_)
             tunnelManager_->stopAll();
@@ -625,6 +627,9 @@ void MainWindow::closeTab(int index, bool skipConfirmation)
         }
     }
     TabPage *page = tabs_.takeAt(index);
+    const QVector<Pane *> closingPanes = page->panes();
+    for (Pane *pane : closingPanes)
+        cancelAutoReconnect(pane, false);
     disconnect(page, nullptr, this, nullptr);
     stack_->removeWidget(page);
     page->hide();
@@ -780,6 +785,14 @@ Pane *MainWindow::createBlankPane(const SessionRequest &request)
         return handleSshPrompt(prompt);
     });
     connect(pane, &Pane::sftpRequested, this, &MainWindow::openSftpPanel);
+    connect(pane, &Pane::closeRequested, this,
+            [this, pane](Pane *) { cancelAutoReconnect(pane, false); });
+    connect(pane->view(), &TerminalView::sessionEstablished, this,
+            [this, pane]() { onPaneSessionEstablished(pane); });
+    connect(pane->view(), &TerminalView::sessionEndedUnexpectedly, this,
+            [this, pane](bool wasEstablished) {
+                onPaneSessionEndedUnexpectedly(pane, wasEstablished);
+            });
     pane->applySettings(data_.appearance, data_.terminal);
     pane->applyShortcutSettings(data_.shortcuts);
     return pane;
@@ -831,8 +844,10 @@ void MainWindow::closeCurrentPane()
     TabPage *tab = currentTab();
     if (!tab)
         return;
-    if (Pane *pane = tab->activePane())
+    if (Pane *pane = tab->activePane()) {
+        cancelAutoReconnect(pane, false);
         tab->closePane(pane);
+    }
 }
 
 void MainWindow::splitCurrentPane(Qt::Orientation orientation)
@@ -868,6 +883,7 @@ void MainWindow::onReconnectRequested(Pane *pane)
 {
     if (!pane)
         return;
+    cancelAutoReconnect(pane, true);
     TabPage *owner = nullptr;
     for (TabPage *tab : tabs_) {
         if (tab->panes().contains(pane)) {
@@ -887,6 +903,144 @@ void MainWindow::onReconnectRequested(Pane *pane)
     if (currentTab() == owner)
         pane->focusTerminal();
     scheduleSave();
+}
+
+void MainWindow::onPaneSessionEstablished(Pane *pane)
+{
+    cancelAutoReconnect(pane, true);
+}
+
+void MainWindow::onPaneSessionEndedUnexpectedly(Pane *pane, bool wasEstablished)
+{
+    if (!pane)
+        return;
+    const bool tracking = autoReconnectStates_.contains(pane);
+    if (closing_ || !data_.session.autoReconnectOnDisconnect) {
+        if (tracking)
+            cancelAutoReconnect(pane, true);
+        return;
+    }
+    if (!tracking && !wasEstablished)
+        return;
+    scheduleAutoReconnect(pane);
+}
+
+int MainWindow::reconnectDelaySeconds(int attempt) const
+{
+    int delay = qBound(1, data_.session.reconnectInterval, 60);
+    for (int i = 1; i < attempt && delay < 60; ++i)
+        delay = qMin(60, delay * 2);
+    return delay;
+}
+
+void MainWindow::scheduleAutoReconnect(Pane *pane)
+{
+    if (!pane || !pane->view() || closing_
+        || !data_.session.autoReconnectOnDisconnect) {
+        if (pane)
+            cancelAutoReconnect(pane, true);
+        return;
+    }
+    auto it = autoReconnectStates_.find(pane);
+    if (it == autoReconnectStates_.end()) {
+        AutoReconnectState state;
+        state.pane = pane;
+        it = autoReconnectStates_.insert(pane, state);
+    }
+    AutoReconnectState &state = *it;
+    if (state.timer) {
+        state.timer->stop();
+        state.timer->deleteLater();
+        state.timer = nullptr;
+    }
+    const int maxAttempts = qBound(1, data_.session.reconnectAttempts, 10);
+    if (state.attempts >= maxAttempts) {
+        if (pane->view()) {
+            pane->view()->setAutoReconnectStatus(
+                QStringLiteral("自动重连失败，已停止重试"));
+        }
+        autoReconnectStates_.erase(it);
+        return;
+    }
+    ++state.attempts;
+    const int attempt = state.attempts;
+    const int delay = reconnectDelaySeconds(attempt);
+    if (pane->view()) {
+        pane->view()->setAutoReconnectStatus(
+            QStringLiteral("连接中断 · 自动重连中（第 %1/%2 次，%3 秒后）")
+                .arg(attempt).arg(maxAttempts).arg(delay));
+    }
+    auto *timer = new QTimer(this);
+    timer->setSingleShot(true);
+    state.timer = timer;
+    connect(timer, &QTimer::timeout, this, [this, pane, timer]() {
+        auto it = autoReconnectStates_.find(pane);
+        if (it == autoReconnectStates_.end() || it->timer != timer) {
+            timer->deleteLater();
+            return;
+        }
+        it->timer = nullptr;
+        timer->deleteLater();
+        if (!it->pane) {
+            autoReconnectStates_.erase(it);
+            return;
+        }
+        if (closing_ || !data_.session.autoReconnectOnDisconnect) {
+            cancelAutoReconnect(pane, true);
+            return;
+        }
+        startAutoReconnectAttempt(pane);
+    });
+    timer->start(delay * 1000);
+}
+
+void MainWindow::startAutoReconnectAttempt(Pane *pane)
+{
+    if (!pane || !pane->view()) {
+        if (pane)
+            cancelAutoReconnect(pane, true);
+        return;
+    }
+    if (autoReconnectStates_.find(pane) == autoReconnectStates_.end())
+        return;
+    if (closing_ || !data_.session.autoReconnectOnDisconnect) {
+        cancelAutoReconnect(pane, true);
+        return;
+    }
+    pane->view()->clearAutoReconnectStatus();
+    const LaunchResult launch = SessionLauncher::create(
+        pane->request(), launchConfig(), QStringLiteral(ZERMINAL_VERSION_STRING));
+    if (!launch.ok || !pane->startSession(launch.spec)) {
+        scheduleAutoReconnect(pane);
+        return;
+    }
+    scheduleSave();
+}
+
+void MainWindow::cancelAutoReconnect(Pane *pane, bool clearStatus)
+{
+    auto it = autoReconnectStates_.find(pane);
+    if (it != autoReconnectStates_.end()) {
+        if (it->timer) {
+            it->timer->stop();
+            it->timer->deleteLater();
+        }
+        autoReconnectStates_.erase(it);
+    }
+    if (clearStatus && pane && pane->view())
+        pane->view()->clearAutoReconnectStatus();
+}
+
+void MainWindow::cancelAllAutoReconnects(bool clearStatus)
+{
+    const QHash<Pane *, AutoReconnectState> states = autoReconnectStates_;
+    for (const AutoReconnectState &state : states) {
+        if (state.pane)
+            cancelAutoReconnect(state.pane.data(), clearStatus);
+    }
+    const QList<Pane *> remaining = autoReconnectStates_.keys();
+    for (Pane *pane : remaining)
+        cancelAutoReconnect(pane, false);
 }
 
 void MainWindow::openSftpPanel(Pane *pane)
@@ -1098,6 +1252,8 @@ void MainWindow::applySettingsData(const AppConfigData &data)
                 tunnelManager_->stopTunnel(id);
         }
     }
+    if (!data_.session.autoReconnectOnDisconnect)
+        cancelAllAutoReconnects(true);
     ThemeManager::instance().setTheme(data_.appearance.themeId);
     for (TabPage *tab : tabs_)
         tab->applySettings(data_.appearance, data_.terminal);

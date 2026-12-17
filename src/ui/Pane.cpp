@@ -507,7 +507,10 @@ Pane::Pane(const SessionRequest &request, QWidget *parent)
             [this]() { emit closeRequested(this); });
     connect(view_, &TerminalView::stateChanged, this, &Pane::onViewStateChanged);
     connect(view_, &TerminalView::connectionStatusChanged, this,
-            [this]() { updateStatusBar(); });
+            [this]() {
+                updateStatusBar();
+                updateConnectionBanner();
+            });
     connect(view_, &TerminalView::titleChanged, this, &Pane::onViewTitleChanged);
     connect(view_, &TerminalView::splitRequested, this,
             [this](Qt::Orientation orientation) {
@@ -665,11 +668,12 @@ void Pane::updateStatusBar()
     statusBar_->setActive(active_);
     statusBar_->setBadge(connectionBadge());
     const TerminalView::State terminalState = view_->state();
-    const QString connectionProgress =
-        (terminalState == TerminalView::State::Starting
-         || terminalState == TerminalView::State::Unknown)
-        ? view_->connectionStatusText()
-        : QString();
+    QString connectionProgress = view_->autoReconnectStatus();
+    if (connectionProgress.isEmpty()
+        && (terminalState == TerminalView::State::Starting
+            || terminalState == TerminalView::State::Unknown)) {
+        connectionProgress = view_->connectionStatusText();
+    }
     statusBar_->setConnectionLabel(connectionProgress.isEmpty()
                                        ? connectionLabel_
                                        : connectionProgress);
@@ -688,9 +692,14 @@ void Pane::updateConnectionBanner()
 {
     const TerminalView::State state = view_->state();
     if (state == TerminalView::State::Exited) {
-        const QString message = view_->lastExitMessage();
-        banner_->setMessage(message.isEmpty() ? QStringLiteral("会话已结束")
-                                              : QStringLiteral("会话已结束 · ") + message);
+        const QString reconnect = view_->autoReconnectStatus();
+        if (!reconnect.isEmpty()) {
+            banner_->setMessage(reconnect);
+        } else {
+            const QString message = view_->lastExitMessage();
+            banner_->setMessage(message.isEmpty() ? QStringLiteral("会话已结束")
+                                                  : QStringLiteral("会话已结束 · ") + message);
+        }
         banner_->show();
         layoutBanner();
         banner_->raise();

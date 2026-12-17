@@ -25,6 +25,7 @@ private slots:
     void savedSessionRoundTrip();
     void savedSessionPrunedAgainstProfiles();
     void tunnelRoundTripAndNormalization();
+    void reconnectSettingsAreClamped();
 };
 
 void TestConfigStore::defaultsOnFirstRun()
@@ -44,6 +45,9 @@ void TestConfigStore::defaultsOnFirstRun()
     QCOMPARE(data.appearance.cursorStyle, CursorStyle::Block);
     QVERIFY(data.terminal.copyOnSelect);
     QVERIFY(data.terminal.rightClickPaste);
+    QVERIFY(data.session.autoReconnectOnDisconnect);
+    QCOMPARE(data.session.reconnectAttempts, 3);
+    QCOMPARE(data.session.reconnectInterval, 2);
     QVERIFY(data.profiles.isEmpty());
     QVERIFY(data.jumpHosts.isEmpty());
     QVERIFY(!QFile::exists(ConfigStore::configFilePath(dir.path())));
@@ -69,6 +73,9 @@ void TestConfigStore::roundTrip()
     data.ssh.keepAlive = false;
     data.session.restoreOnStartup = false;
     data.session.autoReconnectSsh = false;
+    data.session.autoReconnectOnDisconnect = false;
+    data.session.reconnectAttempts = 5;
+    data.session.reconnectInterval = 7;
     data.window.hasGeometry = true;
     data.window.x = 120;
     data.window.y = 80;
@@ -124,6 +131,9 @@ void TestConfigStore::roundTrip()
     QCOMPARE(loaded.window.maximized, true);
     QCOMPARE(loaded.session.restoreOnStartup, false);
     QCOMPARE(loaded.session.autoReconnectSsh, false);
+    QCOMPARE(loaded.session.autoReconnectOnDisconnect, false);
+    QCOMPARE(loaded.session.reconnectAttempts, 5);
+    QCOMPARE(loaded.session.reconnectInterval, 7);
     QCOMPARE(loaded.jumpHosts.size(), 1);
     QCOMPARE(loaded.jumpHosts.first().name, QStringLiteral("堡垒机"));
     QCOMPARE(loaded.jumpHosts.first().port, 2200);
@@ -516,6 +526,22 @@ void TestConfigStore::tunnelRoundTripAndNormalization()
     }
     QVERIFY(foundDynamic);
     QVERIFY(foundLocal);
+}
+
+void TestConfigStore::reconnectSettingsAreClamped()
+{
+    AppConfigData data;
+    data.session.reconnectAttempts = 0;
+    data.session.reconnectInterval = 999;
+    ConfigStore::normalize(&data);
+    QCOMPARE(data.session.reconnectAttempts, 1);
+    QCOMPARE(data.session.reconnectInterval, 60);
+
+    data.session.reconnectAttempts = 99;
+    data.session.reconnectInterval = -4;
+    ConfigStore::normalize(&data);
+    QCOMPARE(data.session.reconnectAttempts, 10);
+    QCOMPARE(data.session.reconnectInterval, 1);
 }
 
 QTEST_GUILESS_MAIN(TestConfigStore)

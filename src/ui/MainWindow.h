@@ -82,6 +82,13 @@ private:
     void onSplitRequested(TabPage *tab, Pane *source, Qt::Orientation orientation,
                           SessionRequest request);
     void onReconnectRequested(Pane *pane);
+    void onPaneSessionEstablished(Pane *pane);
+    void onPaneSessionEndedUnexpectedly(Pane *pane, bool wasEstablished);
+    void scheduleAutoReconnect(Pane *pane);
+    void startAutoReconnectAttempt(Pane *pane);
+    void cancelAutoReconnect(Pane *pane, bool clearStatus);
+    void cancelAllAutoReconnects(bool clearStatus);
+    int reconnectDelaySeconds(int attempt) const;
     void openSftpPanel(Pane *pane);
     void focusPaneDirection(Qt::ArrowType direction);
     void nextTab(int delta);
@@ -139,6 +146,12 @@ private:
     QMap<QString, QAction *> shortcutMenuActions_;
     QVector<QShortcut *> shortcutObjects_;
     QVector<QPair<QPointer<Pane>, LaunchSpec>> pendingBuiltinStarts_;
+    struct AutoReconnectState {
+        QPointer<Pane> pane;
+        QTimer *timer = nullptr;
+        int attempts = 0;
+    };
+    QHash<Pane *, AutoReconnectState> autoReconnectStates_;
     QHash<QString, SshProfile> ephemeralProfiles_;
     SshTunnelManager *tunnelManager_ = nullptr;
     bool startingBuiltin_ = false;

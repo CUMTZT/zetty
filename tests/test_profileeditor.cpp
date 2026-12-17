@@ -38,6 +38,7 @@ private slots:
     void importsSshConfigAliases();
     void tunnelEditorBuildsLocalAndDynamicTunnels();
     void tunnelManagerDialogAddsTunnel();
+    void settingsExposeRuntimeReconnectOptions();
 };
 
 void TestProfileEditor::groupComboShowsExistingGroups()
@@ -496,6 +497,40 @@ void TestProfileEditor::tunnelManagerDialogAddsTunnel()
     QCOMPARE(tunnel.targetPort, 5432);
     QVERIFY(managerDialog.findChild<QPushButton *>(
         QStringLiteral("tunnelToggleButton")));
+}
+
+void TestProfileEditor::settingsExposeRuntimeReconnectOptions()
+{
+    QTemporaryDir dir;
+    QVERIFY(dir.isValid());
+    AppConfigData config;
+    config.session.autoReconnectOnDisconnect = true;
+    config.session.reconnectAttempts = 4;
+    config.session.reconnectInterval = 9;
+    CredentialVault vault(CredentialVault::vaultFilePath(dir.path()));
+    SettingsDialog dialog(config, &vault, dir.path(), nullptr,
+                          QStringLiteral("terminal"));
+    auto *enabled = dialog.findChild<QCheckBox *>(
+        QStringLiteral("autoReconnectOnDisconnectCheck"));
+    auto *attempts =
+        dialog.findChild<QSpinBox *>(QStringLiteral("reconnectAttemptsSpin"));
+    auto *interval =
+        dialog.findChild<QSpinBox *>(QStringLiteral("reconnectIntervalSpin"));
+    QVERIFY(enabled && attempts && interval);
+    QVERIFY(enabled->isChecked());
+    QVERIFY(attempts->isEnabled());
+    QVERIFY(interval->isEnabled());
+    QCOMPARE(attempts->value(), 4);
+    QCOMPARE(interval->value(), 9);
+
+    enabled->setChecked(false);
+    QVERIFY(!attempts->isEnabled());
+    QVERIFY(!interval->isEnabled());
+    QCOMPARE(dialog.data().session.autoReconnectOnDisconnect, false);
+    attempts->setValue(6);
+    interval->setValue(12);
+    QCOMPARE(dialog.data().session.reconnectAttempts, 6);
+    QCOMPARE(dialog.data().session.reconnectInterval, 12);
 }
 
 QTEST_MAIN(TestProfileEditor)

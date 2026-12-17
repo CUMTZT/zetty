@@ -47,6 +47,9 @@ struct SshSettings {
 struct SessionSettings {
     bool restoreOnStartup = true;
     bool autoReconnectSsh = true;
+    bool autoReconnectOnDisconnect = true;
+    int reconnectAttempts = 3;
+    int reconnectInterval = 2;
 };
 
 struct WindowSettings {
