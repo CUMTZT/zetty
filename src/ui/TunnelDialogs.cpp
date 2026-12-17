@@ -6,6 +6,7 @@
 #include "ui/IconPainter.h"
 #include "ui/Theme.h"
 
+#include <QCheckBox>
 #include <QComboBox>
 #include <QFrame>
 #include <QFontMetrics>
@@ -222,6 +223,13 @@ TunnelEditorDialog::TunnelEditorDialog(const SshTunnel &tunnel,
     form->addWidget(targetPortLabel_, row, 0, Qt::AlignLeft | Qt::AlignVCenter);
     form->addWidget(targetPortSpin_, row++, 1);
 
+    autoStartCheck_ = new QCheckBox(QStringLiteral("启动应用时自动启动此隧道"), formWidget);
+    autoStartCheck_->setObjectName(QStringLiteral("tunnelAutoStartCheck"));
+    autoStartCheck_->setChecked(tunnel.autoStart);
+    autoStartCheck_->setToolTip(
+        QStringLiteral("仅 OpenSSH 隧道支持；交互认证时需先连接对应主机终端。"));
+    form->addWidget(autoStartCheck_, row++, 0, 1, 2);
+
     error_ = new QLabel(formWidget);
     error_->setObjectName(QStringLiteral("tunnelEditorError"));
     error_->setProperty("role", QStringLiteral("danger"));
@@ -312,6 +320,7 @@ void TunnelEditorDialog::submit()
     result.type = type;
     result.listenAddress = listenAddress;
     result.listenPort = listenPortSpin_->value();
+    result.autoStart = autoStartCheck_->isChecked();
     if (type == QLatin1String("dynamic")) {
         result.targetHost.clear();
         result.targetPort = 0;
@@ -334,10 +343,14 @@ TunnelManagerDialog::TunnelManagerDialog(AppConfigData *data, SshTunnelManager *
     , saveCallback_(std::move(saveCallback))
 {
     setObjectName(QStringLiteral("tunnelManagerDialog"));
+    setWindowModality(Qt::NonModal);
+    setModal(false);
     resize(840, 600);
     bodyLayout()->addWidget(hintLabel(
         QStringLiteral("配置本地转发（-L）、远程转发（-R）或 SOCKS 动态转发（-D）。隧道目前只支持 "
-                       "OpenSSH 后端主机；交互认证时请先连接对应主机终端，再打开本窗口，隧道会复用其已认证连接。"),
+                       "OpenSSH 后端主机；本窗口可与终端同时使用，交互认证时请先连接对应主机终端，"
+                       "再回来启动或重试。启用“启动应用时自动启动”的隧道会在应用启动后尝试连接；"
+                       "需要交互认证时请在连接主机终端后手动启动或重试。"),
         this));
 
     auto *actions = new QWidget(this);
@@ -362,17 +375,24 @@ TunnelManagerDialog::TunnelManagerDialog(AppConfigData *data, SshTunnelManager *
     scroll_->setWidget(container_);
     bodyLayout()->addWidget(scroll_, 1);
 
-    auto *close = new QPushButton(QStringLiteral("关闭"), this);
-    close->setProperty("role", QStringLiteral("primary"));
-    close->setDefault(true);
+    auto *closeButton = new QPushButton(QStringLiteral("关闭"), this);
+    closeButton->setProperty("role", QStringLiteral("primary"));
+    closeButton->setDefault(true);
     footerLayout()->addStretch(1);
-    footerLayout()->addWidget(close);
-    connect(close, &QPushButton::clicked, this, &QDialog::accept);
+    footerLayout()->addWidget(closeButton);
+    connect(closeButton, &QPushButton::clicked, this, [this]() { close(); });
 
     if (manager_) {
         connect(manager_, &SshTunnelManager::tunnelStateChanged, this,
                 [this](const QString &) { rebuildTunnels(); });
     }
+    connect(&ThemeManager::instance(), &ThemeManager::themeChanged, this,
+            [this]() { rebuildTunnels(); });
+    rebuildTunnels();
+}
+
+void TunnelManagerDialog::refresh()
+{
     rebuildTunnels();
 }
 
@@ -425,8 +445,11 @@ void TunnelManagerDialog::rebuildTunnels()
                 break;
             }
         }
-        auto *subtitle = new QLabel(
-            QStringLiteral("%1  ·  %2").arg(profileText, tunnelSummary(tunnel)), row);
+        QString subtitleText =
+            QStringLiteral("%1  ·  %2").arg(profileText, tunnelSummary(tunnel));
+        if (tunnel.autoStart)
+            subtitleText += QStringLiteral("  ·  启动时自动连接");
+        auto *subtitle = new QLabel(subtitleText, row);
         subtitle->setProperty("role", QStringLiteral("hint"));
         subtitle->setWordWrap(true);
         textLayout->addWidget(title);

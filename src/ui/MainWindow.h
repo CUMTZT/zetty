@@ -101,6 +101,7 @@ private:
     void quickConnect();
     AppConfigData launchConfig() const;
     void showTunnelManager();
+    void startAutoStartTunnels();
     QString activeTerminalControlPath(const SshProfile &profile,
                                       const QVector<JumpHost> &jumps) const;
 
@@ -154,6 +155,7 @@ private:
     QHash<Pane *, AutoReconnectState> autoReconnectStates_;
     QHash<QString, SshProfile> ephemeralProfiles_;
     SshTunnelManager *tunnelManager_ = nullptr;
+    QPointer<QWidget> tunnelManagerWindow_;
     bool startingBuiltin_ = false;
 };
 

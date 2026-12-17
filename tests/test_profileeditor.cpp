@@ -382,13 +382,17 @@ void TestProfileEditor::tunnelEditorBuildsLocalAndDynamicTunnels()
         dialog.findChild<QSpinBox *>(QStringLiteral("tunnelListenPortSpin"));
     auto *targetHost = dialog.findChild<QLineEdit *>(QStringLiteral("tunnelTargetHostEdit"));
     auto *targetPort = dialog.findChild<QSpinBox *>(QStringLiteral("tunnelTargetPortSpin"));
-    QVERIFY(name && type && listenAddress && listenPort && targetHost && targetPort);
+    auto *autoStart =
+        dialog.findChild<QCheckBox *>(QStringLiteral("tunnelAutoStartCheck"));
+    QVERIFY(name && type && listenAddress && listenPort && targetHost && targetPort
+            && autoStart);
     name->setText(QStringLiteral("PostgreSQL"));
     type->setCurrentIndex(type->findData(QStringLiteral("remote")));
     listenAddress->setText(QStringLiteral("127.0.0.1"));
     listenPort->setValue(15432);
     targetHost->setText(QStringLiteral("db.internal"));
     targetPort->setValue(5432);
+    autoStart->setChecked(true);
     QPushButton *save = nullptr;
     for (QPushButton *button : dialog.findChildren<QPushButton *>()) {
         if (button->text() == QStringLiteral("保存")) {
@@ -406,6 +410,7 @@ void TestProfileEditor::tunnelEditorBuildsLocalAndDynamicTunnels()
     QCOMPARE(dialog.tunnel().listenPort, 15432);
     QCOMPARE(dialog.tunnel().targetHost, QStringLiteral("db.internal"));
     QCOMPARE(dialog.tunnel().targetPort, 5432);
+    QVERIFY(dialog.tunnel().autoStart);
 
     TunnelEditorDialog dynamicDialog(fresh, profiles);
     auto *dynamicType =
@@ -431,6 +436,7 @@ void TestProfileEditor::tunnelEditorBuildsLocalAndDynamicTunnels()
     QCOMPARE(dynamicDialog.tunnel().type, QStringLiteral("dynamic"));
     QVERIFY(dynamicDialog.tunnel().targetHost.isEmpty());
     QCOMPARE(dynamicDialog.tunnel().targetPort, 0);
+    QVERIFY(!dynamicDialog.tunnel().autoStart);
     QVERIFY(dynamicDialog.tunnel().name.startsWith(QStringLiteral("SOCKS ")));
 }
 

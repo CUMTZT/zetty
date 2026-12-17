@@ -5,6 +5,7 @@
 
 #include <functional>
 
+class QCheckBox;
 class QComboBox;
 class QLabel;
 class QLineEdit;
@@ -38,6 +39,7 @@ private:
     QSpinBox *listenPortSpin_ = nullptr;
     QLineEdit *targetHostEdit_ = nullptr;
     QSpinBox *targetPortSpin_ = nullptr;
+    QCheckBox *autoStartCheck_ = nullptr;
     QLabel *listenAddressLabel_ = nullptr;
     QLabel *listenPortLabel_ = nullptr;
     QLabel *targetHostLabel_ = nullptr;
@@ -52,6 +54,7 @@ class TunnelManagerDialog : public ZDialog {
 public:
     TunnelManagerDialog(AppConfigData *data, SshTunnelManager *manager,
                         std::function<void()> saveCallback, QWidget *parent = nullptr);
+    void refresh();
 
 private:
     void rebuildTunnels();

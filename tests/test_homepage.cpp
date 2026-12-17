@@ -4,11 +4,15 @@
 #include "ui/Editors.h"
 #include "ui/ProfileSelectorDialog.h"
 #include "ui/TabPage.h"
+#include "ui/TunnelDialogs.h"
 #include "core/ConfigStore.h"
 
 #include <QApplication>
+#include <QDir>
+#include <QFile>
 #include <QLineEdit>
 #include <QPushButton>
+#include <QScopeGuard>
 #include <QStandardPaths>
 #include <QTemporaryDir>
 #include <QTimer>
@@ -23,6 +27,8 @@ private slots:
     void emptyStateAndCloseLastTab();
     void restoredSessionSkipsHome();
     void quickConnectCreatesEphemeralTab();
+    void autoStartsTunnelsAtLaunch();
+    void tunnelManagerOpensModeless();
 };
 
 void TestHomePage::emptyStateAndCloseLastTab()
@@ -154,6 +160,128 @@ void TestHomePage::quickConnectCreatesEphemeralTab()
              qPrintable(loadError));
     QVERIFY(reloaded.profiles.isEmpty());
     QVERIFY(reloaded.savedSession.tabs.isEmpty());
+}
+
+void TestHomePage::autoStartsTunnelsAtLaunch()
+{
+    QTemporaryDir fakeDir;
+    QTemporaryDir configDir;
+    QVERIFY(fakeDir.isValid());
+    QVERIFY(configDir.isValid());
+    const QString binDir = fakeDir.filePath(QStringLiteral("bin"));
+    QVERIFY(QDir().mkpath(binDir));
+    const QString marker = fakeDir.filePath(QStringLiteral("started"));
+    const QString fakeSsh = QDir(binDir).filePath(QStringLiteral("ssh"));
+    {
+        QFile program(fakeSsh);
+        QVERIFY(program.open(QIODevice::WriteOnly | QIODevice::Truncate));
+        QString script = QString::fromUtf8(R"SCRIPT(#!/bin/sh
+printf 'started\n' >> "@MARKER@"
+sleep 30
+)SCRIPT");
+        script.replace(QStringLiteral("@MARKER@"), marker);
+        program.write(script.toUtf8());
+        program.close();
+        QVERIFY(program.setPermissions(QFileDevice::ReadOwner | QFileDevice::WriteOwner
+                                       | QFileDevice::ExeOwner));
+    }
+
+    const QByteArray previousPath = qgetenv("PATH");
+    const bool hadPath = qEnvironmentVariableIsSet("PATH");
+    qputenv("PATH", QFile::encodeName(binDir) + ':' + previousPath);
+    const auto restorePath = qScopeGuard([&]() {
+        if (hadPath)
+            qputenv("PATH", previousPath);
+        else
+            qunsetenv("PATH");
+    });
+
+    AppConfigData config;
+    config.terminal.shell = QStringLiteral("/bin/sh");
+    SshProfile profile;
+    profile.id = QStringLiteral("tunnel-host");
+    profile.name = QStringLiteral("隧道主机");
+    profile.host = QStringLiteral("fake.example.com");
+    profile.user = QStringLiteral("tester");
+    profile.port = 2222;
+    profile.backend = QStringLiteral("openssh");
+    config.profiles.append(profile);
+
+    SshTunnel autoTunnel;
+    autoTunnel.id = QStringLiteral("auto-tunnel");
+    autoTunnel.name = QStringLiteral("自动隧道");
+    autoTunnel.profileId = profile.id;
+    autoTunnel.type = QStringLiteral("local");
+    autoTunnel.listenAddress = QStringLiteral("127.0.0.1");
+    autoTunnel.listenPort = 15432;
+    autoTunnel.targetHost = QStringLiteral("127.0.0.1");
+    autoTunnel.targetPort = 5432;
+    autoTunnel.autoStart = true;
+    config.tunnels.append(autoTunnel);
+
+    SshTunnel manualTunnel = autoTunnel;
+    manualTunnel.id = QStringLiteral("manual-tunnel");
+    manualTunnel.name = QStringLiteral("手动隧道");
+    manualTunnel.listenPort = 15433;
+    manualTunnel.autoStart = false;
+    config.tunnels.append(manualTunnel);
+
+    MainWindow window(configDir.path(), config, {}, false);
+    window.show();
+    const auto invocationCount = [&]() {
+        QFile file(marker);
+        if (!file.open(QIODevice::ReadOnly))
+            return 0;
+        return file.readAll().count(QByteArrayLiteral("started"));
+    };
+    QTRY_VERIFY_WITH_TIMEOUT(invocationCount() >= 1, 5000);
+    QTest::qWait(1200);
+    QCOMPARE(invocationCount(), 1);
+    window.close();
+}
+
+void TestHomePage::tunnelManagerOpensModeless()
+{
+    QTemporaryDir dir;
+    QVERIFY(dir.isValid());
+    AppConfigData config;
+    config.terminal.shell = QStringLiteral("/bin/sh");
+    MainWindow window(dir.path(), config, {}, false);
+    window.show();
+    auto *connections =
+        window.findChild<QPushButton *>(QStringLiteral("connections"));
+    QVERIFY(connections);
+
+    QTimer poll;
+    poll.setInterval(20);
+    bool handledSelector = false;
+    QObject::connect(&poll, &QTimer::timeout, [&]() {
+        auto *selector = qobject_cast<ProfileSelectorDialog *>(
+            QApplication::activeModalWidget());
+        if (!selector || handledSelector)
+            return;
+        auto *search =
+            selector->findChild<QLineEdit *>(QStringLiteral("profileSelectorSearch"));
+        if (!search)
+            return;
+        handledSelector = true;
+        search->setText(QStringLiteral("SSH 隧道"));
+        QTest::keyClick(search, Qt::Key_Return);
+    });
+    poll.start();
+    connections->click();
+    poll.stop();
+    QVERIFY(handledSelector);
+
+    TunnelManagerDialog *dialog = nullptr;
+    QTRY_VERIFY_WITH_TIMEOUT(
+        (dialog = window.findChild<TunnelManagerDialog *>()) != nullptr, 5000);
+    QVERIFY(dialog->isVisible());
+    QVERIFY(!dialog->isModal());
+    QVERIFY(!QApplication::activeModalWidget());
+    dialog->close();
+    QTRY_VERIFY_WITH_TIMEOUT(window.findChild<TunnelManagerDialog *>() == nullptr, 5000);
+    window.close();
 }
 
 QTEST_MAIN(TestHomePage)

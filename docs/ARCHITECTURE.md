@@ -94,8 +94,9 @@ zerminal 分为核心层与界面层：
     `SftpPanel` 是 SSH 窗格右侧的 SFTP 浏览器（面包屑、列表、上传/下载、新建目录、删除、筛选和进度条）；
     窄侧栏会按宽度自动隐藏修改时间/权限列。
   - `TunnelDialogs` 提供 `TunnelEditorDialog` 与 `TunnelManagerDialog`：前者编辑隧道类型、绑定主机、
-    监听地址/端口和目标主机/端口，后者显示隧道卡片、运行/失败状态及启动/停止/编辑/删除入口。运行状态
-    由 `SshTunnelManager` 的信号刷新；修改立即写入主窗口配置。
+    监听地址/端口、目标主机/端口和“启动应用时自动启动”，后者以无模态窗口显示隧道卡片、运行/失败状态
+    及启动/停止/编辑/删除入口。运行状态由 `SshTunnelManager` 的信号刷新；修改立即写入主窗口配置，
+    主题变化或主窗口应用新配置后刷新列表。
   - `Theme` 提供主题定义、全局 QSS 和字体辅助；`IconPainter` 对 Tabby 自带的 SVG 图标使用预渲染位图着色，
     常用操作由 QPainter 绘制，文件和链接使用嵌入的 Line Awesome 字体。
 
@@ -151,13 +152,15 @@ Esc 和点击空白关闭；点击主机行会立即返回并打开对应标签�
 ## SSH 隧道
 
 “SSH 隧道”选择器入口打开 `TunnelManagerDialog`。隧道定义包含绑定的 OpenSSH 主机、类型（`local`/`remote`/
-`dynamic`）、监听地址/端口和目标主机/端口；配置保存在 `config.json` 的 `tunnels` 字段，规范化时会丢弃
+`dynamic`）、监听地址/端口、目标主机/端口和 `autoStart`；配置保存在 `config.json` 的 `tunnels` 字段，规范化时会丢弃
 缺少主机或无效端口/目标类型的条目，并为缺失 ID/名称补齐值。
 
 启动后由 `SshTunnelManager` 启动 `ssh -N -o ExitOnForwardFailure=yes -o BatchMode=yes` 进程。若主窗口
 能找到与当前主机及跳板链连接字段匹配、状态为运行中且 ControlPath 存在的终端，则通过 `ControlMaster=no`
 复用该已认证连接；否则独立连接。隧道列表会显示启动中、运行中、已停止或失败状态，端口冲突和认证错误
-会显示在状态列中。隧道进程不会随应用启动自动启动；窗口关闭时由 `MainWindow` 停止本程序启动的全部隧道。
+会显示在状态列中。管理窗口为无模态窗口，关闭后隧道继续运行；`MainWindow` 在启动完成后会尝试启动
+`autoStart` 隧道，需要交互认证的隧道若没有可用终端会失败并可在终端认证后手动重试。窗口关闭时由
+`MainWindow` 停止本程序启动的全部隧道。
 
 ## SFTP
 
@@ -363,7 +366,8 @@ OpenSSH 的跳板链诊断按跳依次执行独立的 `BatchMode=yes` 探测：�
 复用已有 OpenSSH ControlMaster 连接，以及系统 SFTP 的上传/下载进度。由于构建沙盒的 `/dev/pts` 权限限制，
 该测试以不请求远端 PTY 的模式运行；真实远端的 PTY shell 需在目标机器验证。
 界面测试还使用受控的 ssh 进程验证运行中断线自动重连的重试链、指数退避、状态文本和次数上限；
-真实 OpenSSH 会话测试验证控制套接字就绪后的 `sessionEstablished` 信号。
+真实 OpenSSH 会话测试验证控制套接字就绪后的 `sessionEstablished` 信号；`test_homepage` 验证隧道自动启动
+只启动标记为自动启动的隧道，并验证隧道管理窗口以无模态方式打开。
 `test_sshkeyboardinteractive` 验证多 prompt、取消、空响应及数量/长度限制；
 `test_profileeditor` 验证内置认证方式入口与键盘交互提示对话框。构建沙盒的 sshd 没有可用的 PAM/OTP
 设备；开发时使用自定义 PAM 模块在真实 sshd 上验证了 libssh2 多轮提示与自动认证流程，生产 PAM/OTP

@@ -102,6 +102,7 @@ struct SshTunnel {
     int listenPort = 0;
     QString targetHost;
     int targetPort = 0;
+    bool autoStart = false;
 };
 
 /// Describes which backend a pane should run. Local shells use a special request

@@ -482,6 +482,7 @@ void TestConfigStore::tunnelRoundTripAndNormalization()
     tunnel.listenPort = 15432;
     tunnel.targetHost = QStringLiteral("db.internal");
     tunnel.targetPort = 5432;
+    tunnel.autoStart = true;
     data.tunnels.append(tunnel);
 
     QString error;
@@ -496,6 +497,7 @@ void TestConfigStore::tunnelRoundTripAndNormalization()
     QCOMPARE(loaded.tunnels.first().listenPort, 15432);
     QCOMPARE(loaded.tunnels.first().targetHost, QStringLiteral("db.internal"));
     QCOMPARE(loaded.tunnels.first().targetPort, 5432);
+    QCOMPARE(loaded.tunnels.first().autoStart, true);
 
     AppConfigData normalized;
     SshProfile other = profile;

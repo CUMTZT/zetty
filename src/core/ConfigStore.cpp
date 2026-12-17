@@ -637,6 +637,7 @@ QJsonObject toJson(const AppConfigData &data)
         o.insert(QStringLiteral("listenPort"), t.listenPort);
         o.insert(QStringLiteral("targetHost"), t.targetHost);
         o.insert(QStringLiteral("targetPort"), t.targetPort);
+        o.insert(QStringLiteral("autoStart"), t.autoStart);
         tunnelsArray.append(o);
     }
     root.insert(QStringLiteral("tunnels"), tunnelsArray);
@@ -776,6 +777,7 @@ AppConfigData fromJson(const QJsonObject &object, QStringList *warnings)
             t.listenPort = readInt(o, "listenPort", 0);
             t.targetHost = readString(o, "targetHost");
             t.targetPort = readInt(o, "targetPort", 0);
+            t.autoStart = readBool(o, "autoStart", false);
             data.tunnels.append(t);
         }
     }

@@ -116,7 +116,10 @@ MainWindow::MainWindow(const QString &configDir, const AppConfigData &config,
     saveTimer_->setInterval(700);
     connect(saveTimer_, &QTimer::timeout, this, [this]() { saveNow(false); });
 
-    QTimer::singleShot(0, this, &MainWindow::performStartup);
+    QTimer::singleShot(0, this, [this]() {
+        performStartup();
+        QTimer::singleShot(900, this, &MainWindow::startAutoStartTunnels);
+    });
 }
 
 MainWindow::~MainWindow()
@@ -483,6 +486,8 @@ void MainWindow::closeEvent(QCloseEvent *event)
             saveTimer_->stop();
         saveNow(false);
         cancelAllAutoReconnects(false);
+        if (tunnelManagerWindow_)
+            tunnelManagerWindow_->close();
         shutdownSftpForExit();
         if (tunnelManager_)
             tunnelManager_->stopAll();
@@ -1196,9 +1201,57 @@ void MainWindow::showTunnelManager()
 {
     if (!tunnelManager_)
         return;
-    TunnelManagerDialog dialog(
+    if (tunnelManagerWindow_) {
+        tunnelManagerWindow_->show();
+        tunnelManagerWindow_->raise();
+        tunnelManagerWindow_->activateWindow();
+        return;
+    }
+    auto *dialog = new TunnelManagerDialog(
         &data_, tunnelManager_, [this]() { saveNow(false); }, this);
-    dialog.exec();
+    tunnelManagerWindow_ = dialog;
+    dialog->setAttribute(Qt::WA_DeleteOnClose);
+    dialog->show();
+    dialog->raise();
+    dialog->activateWindow();
+}
+
+void MainWindow::startAutoStartTunnels()
+{
+    if (!tunnelManager_ || closing_)
+        return;
+    for (const SshTunnel &tunnel : data_.tunnels) {
+        if (!tunnel.autoStart || tunnelManager_->isActive(tunnel.id))
+            continue;
+        const SshProfile *profile = nullptr;
+        for (const SshProfile &candidate : data_.profiles) {
+            if (candidate.id == tunnel.profileId) {
+                profile = &candidate;
+                break;
+            }
+        }
+        if (!profile)
+            continue;
+        QVector<JumpHost> jumps;
+        bool complete = true;
+        for (const QString &jumpId : profile->jumpHostIds) {
+            const JumpHost *found = nullptr;
+            for (const JumpHost &jump : data_.jumpHosts) {
+                if (jump.id == jumpId) {
+                    found = &jump;
+                    break;
+                }
+            }
+            if (!found) {
+                complete = false;
+                break;
+            }
+            jumps.append(*found);
+        }
+        if (!complete)
+            continue;
+        tunnelManager_->startTunnel(tunnel, *profile, jumps, data_.ssh);
+    }
 }
 
 QString MainWindow::activeTerminalControlPath(const SshProfile &profile,
@@ -1254,6 +1307,10 @@ void MainWindow::applySettingsData(const AppConfigData &data)
     }
     if (!data_.session.autoReconnectOnDisconnect)
         cancelAllAutoReconnects(true);
+    if (auto *dialog =
+            qobject_cast<TunnelManagerDialog *>(tunnelManagerWindow_.data())) {
+        dialog->refresh();
+    }
     ThemeManager::instance().setTheme(data_.appearance.themeId);
     for (TabPage *tab : tabs_)
         tab->applySettings(data_.appearance, data_.terminal);
