@@ -1,12 +1,15 @@
 #pragma once
 
 #include "core/Models.h"
+#include "core/SshConfigImport.h"
 #include "core/SshPrompt.h"
 #include "ui/ZDialog.h"
 
 class QCheckBox;
 class QLabel;
 class QLineEdit;
+class QListWidget;
+class QPushButton;
 
 namespace Ui {
 class ProfileEditorForm;
@@ -60,6 +63,40 @@ private:
     JumpHost result_;
     QWidget *formWidget_ = nullptr;
     Ui::JumpHostEditorForm *ui_ = nullptr;
+};
+
+/// One-off SSH connection entry.  The parsed profile is kept only in memory.
+class QuickConnectDialog : public ZDialog {
+    Q_OBJECT
+
+public:
+    explicit QuickConnectDialog(QWidget *parent = nullptr);
+    SshProfile profile() const { return profile_; }
+
+private:
+    void submit();
+
+    QLineEdit *input_ = nullptr;
+    QLabel *error_ = nullptr;
+    SshProfile profile_;
+};
+
+/// Selection list for importing Host aliases from ~/.ssh/config.
+class SshConfigImportDialog : public ZDialog {
+    Q_OBJECT
+
+public:
+    SshConfigImportDialog(const QVector<SshConfigAliasInfo> &aliases,
+                          const QStringList &files, QWidget *parent = nullptr);
+    QStringList selectedAliases() const;
+
+private:
+    void updateImportState();
+
+    QVector<SshConfigAliasInfo> aliases_;
+    QListWidget *list_ = nullptr;
+    QCheckBox *selectAll_ = nullptr;
+    QPushButton *importButton_ = nullptr;
 };
 
 /// Password / passphrase / keyboard-interactive prompt for the built-in SSH

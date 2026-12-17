@@ -26,6 +26,8 @@ public:
         Profile,
         CreateProfile,
         ManageProfiles,
+        QuickConnect,
+        Tunnels,
     };
 
     explicit ProfileSelectorDialog(const QVector<SshProfile> &profiles,
@@ -49,6 +51,8 @@ private:
         ManageRow,
         SeparatorRow,
         EmptyRow,
+        QuickConnectRow,
+        TunnelRow,
     };
 
     void rebuild(const QString &filter);

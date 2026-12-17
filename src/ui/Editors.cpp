@@ -3,6 +3,7 @@
 #include "core/ConfigStore.h"
 #include "core/CredentialVault.h"
 #include "core/SshCommandBuilder.h"
+#include "core/SshQuickConnect.h"
 #include "ui/Theme.h"
 #include "ui_JumpHostEditorForm.h"
 #include "ui_ProfileEditorForm.h"
@@ -18,6 +19,7 @@
 #include <QLineEdit>
 #include <QListWidget>
 #include <QPushButton>
+#include <QSignalBlocker>
 #include <QSpinBox>
 #include <QTreeView>
 #include <QVBoxLayout>
@@ -869,6 +871,126 @@ void VaultPasswordDialog::submit()
         }
     }
     accept();
+}
+
+QuickConnectDialog::QuickConnectDialog(QWidget *parent)
+    : ZDialog(QStringLiteral("快速连接"), parent)
+{
+    setObjectName(QStringLiteral("quickConnectDialog"));
+    setMinimumWidth(480);
+    bodyLayout()->addWidget(hintLabel(
+        QStringLiteral("输入 ssh 命令或 ssh:// 地址，仅本次连接有效，不会保存为 SSH 主机。"
+                       "例如 ssh user@host 或 ssh://user@host:22。"),
+        this));
+    input_ = new QLineEdit(this);
+    input_->setObjectName(QStringLiteral("quickConnectInput"));
+    input_->setPlaceholderText(QStringLiteral("ssh user@host 或 ssh://user@host:22"));
+    bodyLayout()->addWidget(input_);
+    error_ = new QLabel(this);
+    error_->setObjectName(QStringLiteral("quickConnectError"));
+    error_->setProperty("role", QStringLiteral("danger"));
+    error_->setWordWrap(true);
+    error_->hide();
+    bodyLayout()->addWidget(error_);
+    bodyLayout()->addStretch(1);
+
+    QPushButton *primary = addFooterButtons(this, QStringLiteral("连接"));
+    connect(primary, &QPushButton::clicked, this, &QuickConnectDialog::submit);
+    connect(input_, &QLineEdit::returnPressed, this, &QuickConnectDialog::submit);
+}
+
+void QuickConnectDialog::submit()
+{
+    const SshQuickConnectResult result = parseSshQuickConnect(input_->text());
+    if (!result.ok) {
+        error_->setText(result.error);
+        error_->setVisible(true);
+        input_->setFocus();
+        return;
+    }
+    profile_ = result.profile;
+    accept();
+}
+
+SshConfigImportDialog::SshConfigImportDialog(const QVector<SshConfigAliasInfo> &aliases,
+                                             const QStringList &files, QWidget *parent)
+    : ZDialog(QStringLiteral("从 SSH 配置导入"), parent)
+    , aliases_(aliases)
+{
+    setObjectName(QStringLiteral("sshConfigImportDialog"));
+    setMinimumWidth(560);
+    bodyLayout()->addWidget(hintLabel(
+        QStringLiteral("发现 %1 个 Host 别名。导入后会在“SSH 配置”分组中显示；连接时继续使用系统 ssh "
+                       "配置中的 HostName、User、Port、IdentityFile 和 ProxyJump 等设置。")
+            .arg(aliases_.size()),
+        this));
+    if (!files.isEmpty()) {
+        QLabel *source = hintLabel(
+            files.size() == 1
+                ? QStringLiteral("来源：%1").arg(files.first())
+                : QStringLiteral("来源：%1 个配置文件").arg(files.size()),
+            this);
+        source->setToolTip(files.join(QLatin1Char('\n')));
+        bodyLayout()->addWidget(source);
+    }
+
+    selectAll_ = new QCheckBox(QStringLiteral("全选"), this);
+    selectAll_->setChecked(true);
+    bodyLayout()->addWidget(selectAll_);
+
+    list_ = new QListWidget(this);
+    list_->setObjectName(QStringLiteral("sshConfigAliasList"));
+    list_->setSelectionMode(QAbstractItemView::NoSelection);
+    list_->setMinimumHeight(260);
+    for (const SshConfigAliasInfo &alias : aliases_) {
+        auto *item = new QListWidgetItem(alias.alias, list_);
+        item->setFlags(item->flags() | Qt::ItemIsUserCheckable);
+        item->setCheckState(Qt::Checked);
+        item->setToolTip(alias.sourceFile);
+        item->setData(Qt::UserRole, alias.alias);
+    }
+    bodyLayout()->addWidget(list_, 1);
+
+    importButton_ = addFooterButtons(this, QStringLiteral("导入选中"));
+    connect(importButton_, &QPushButton::clicked, this, &QDialog::accept);
+    connect(selectAll_, &QCheckBox::toggled, this, [this](bool checked) {
+        const QSignalBlocker blocker(list_);
+        for (int i = 0; i < list_->count(); ++i)
+            list_->item(i)->setCheckState(checked ? Qt::Checked : Qt::Unchecked);
+        updateImportState();
+    });
+    connect(list_, &QListWidget::itemChanged, this,
+            [this](QListWidgetItem *) { updateImportState(); });
+    updateImportState();
+}
+
+QStringList SshConfigImportDialog::selectedAliases() const
+{
+    QStringList selected;
+    if (!list_)
+        return selected;
+    for (int i = 0; i < list_->count(); ++i) {
+        const QListWidgetItem *item = list_->item(i);
+        if (item && item->checkState() == Qt::Checked)
+            selected.append(item->data(Qt::UserRole).toString());
+    }
+    return selected;
+}
+
+void SshConfigImportDialog::updateImportState()
+{
+    if (!list_ || !selectAll_ || !importButton_)
+        return;
+    int checked = 0;
+    for (int i = 0; i < list_->count(); ++i) {
+        if (list_->item(i)->checkState() == Qt::Checked)
+            ++checked;
+    }
+    {
+        const QSignalBlocker blocker(selectAll_);
+        selectAll_->setChecked(checked == list_->count() && checked > 0);
+    }
+    importButton_->setEnabled(checked > 0);
 }
 
 } // namespace zerminal

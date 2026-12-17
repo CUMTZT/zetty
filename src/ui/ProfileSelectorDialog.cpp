@@ -71,6 +71,8 @@ public:
         case 3: return QSize(0, 42);
         case 4: return QSize(0, 12);
         case 5: return QSize(0, 48);
+        case 6: return QSize(0, 42);
+        case 7: return QSize(0, 42);
         default: return QSize(0, 40);
         }
     }
@@ -131,7 +133,9 @@ public:
         const QString title = index.data(Qt::DisplayRole).toString();
         const QString description = index.data(Role::DescriptionRole).toString();
         const auto icon = kind == 1 ? IconType::Server
-            : (kind == 2 ? IconType::Plus : IconType::Settings);
+            : (kind == 2 ? IconType::Plus
+                         : (kind == 6 ? IconType::Connections
+                                      : (kind == 7 ? IconType::Link : IconType::Settings)));
         paintIcon(*painter, QRectF(row.left() + 12, row.center().y() - 10, 20, 20),
                   icon, selected ? t.accent : t.textSecondary);
         const int left = int(row.left()) + 44;
@@ -450,6 +454,15 @@ void ProfileSelectorDialog::rebuild(const QString &filter)
 
     const QString createText = QStringLiteral("新建 SSH 主机");
     const QString createSearch = QStringLiteral("新建 SSH 主机 new profile ssh");
+    const QString quickText = QStringLiteral("快速连接");
+    const QString quickSearch = QStringLiteral("快速连接 quick connect ssh user@host ssh://");
+    if (needle.isEmpty() || quickSearch.contains(needle, Qt::CaseInsensitive))
+        appendAction(QuickConnectRow, quickText, quickSearch);
+    const QString tunnelText = QStringLiteral("SSH 隧道");
+    const QString tunnelSearch = QStringLiteral("SSH 隧道 tunnel forward -L -R -D");
+    if (needle.isEmpty() || tunnelSearch.contains(needle, Qt::CaseInsensitive))
+        appendAction(TunnelRow, tunnelText, tunnelSearch);
+
     if (needle.isEmpty() || createSearch.contains(needle, Qt::CaseInsensitive))
         appendAction(CreateRow, createText, createSearch);
 
@@ -528,6 +541,12 @@ void ProfileSelectorDialog::activateRow(int row)
         accept();
     } else if (kind == ManageRow) {
         choice_ = Choice::ManageProfiles;
+        accept();
+    } else if (kind == QuickConnectRow) {
+        choice_ = Choice::QuickConnect;
+        accept();
+    } else if (kind == TunnelRow) {
+        choice_ = Choice::Tunnels;
         accept();
     }
 }

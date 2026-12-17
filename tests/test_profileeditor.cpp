@@ -1,13 +1,22 @@
 #include "core/Models.h"
 #include "core/CredentialVault.h"
+#include "core/SshTunnelManager.h"
 #include "ui/Editors.h"
+#include "ui/ProfileSelectorDialog.h"
 #include "ui/SettingsDialog.h"
+#include "ui/TunnelDialogs.h"
 
 #include <QApplication>
+#include <QCheckBox>
 #include <QComboBox>
+#include <QDir>
+#include <QFile>
 #include <QLabel>
 #include <QLineEdit>
+#include <QListWidget>
+#include <QScopeGuard>
 #include <QPushButton>
+#include <QSpinBox>
 #include <QTimer>
 #include <QTemporaryDir>
 #include <QtTest>
@@ -22,6 +31,13 @@ private slots:
     void newGroupButtonAddsAndSelectsGroup();
     void newGroupValidatesNames();
     void settingsRowsHaveConnectionTestButtons();
+    void quickConnectDialogAcceptsInput();
+    void sshConfigImportDialogChecksAliases();
+    void profileSelectorOffersQuickConnect();
+    void profileSelectorOffersTunnels();
+    void importsSshConfigAliases();
+    void tunnelEditorBuildsLocalAndDynamicTunnels();
+    void tunnelManagerDialogAddsTunnel();
 };
 
 void TestProfileEditor::groupComboShowsExistingGroups()
@@ -152,6 +168,334 @@ void TestProfileEditor::settingsRowsHaveConnectionTestButtons()
         QCOMPARE(button->accessibleName(), QStringLiteral("测试连接"));
         QVERIFY(button->isEnabled());
     }
+    QVERIFY(dialog.findChild<QPushButton *>(QStringLiteral("importSshConfigButton")));
+}
+
+void TestProfileEditor::quickConnectDialogAcceptsInput()
+{
+    QuickConnectDialog dialog;
+    auto *input = dialog.findChild<QLineEdit *>(QStringLiteral("quickConnectInput"));
+    QVERIFY(input);
+    QPushButton *connect = nullptr;
+    for (QPushButton *button : dialog.findChildren<QPushButton *>()) {
+        if (button->text() == QStringLiteral("连接")) {
+            connect = button;
+            break;
+        }
+    }
+    QVERIFY(connect);
+
+    input->setText(QStringLiteral("ssh -p 2222 deploy@example.com"));
+    connect->click();
+    QCOMPARE(dialog.result(), int(QDialog::Accepted));
+    QCOMPARE(dialog.profile().host, QStringLiteral("example.com"));
+    QCOMPARE(dialog.profile().user, QStringLiteral("deploy"));
+    QCOMPARE(dialog.profile().port, 2222);
+
+    QuickConnectDialog invalidDialog;
+    auto *invalidInput =
+        invalidDialog.findChild<QLineEdit *>(QStringLiteral("quickConnectInput"));
+    QVERIFY(invalidInput);
+    QPushButton *invalidConnect = nullptr;
+    for (QPushButton *button : invalidDialog.findChildren<QPushButton *>()) {
+        if (button->text() == QStringLiteral("连接")) {
+            invalidConnect = button;
+            break;
+        }
+    }
+    QVERIFY(invalidConnect);
+    invalidInput->setText(QStringLiteral("ssh -N user@host"));
+    invalidConnect->click();
+    QVERIFY(invalidDialog.result() != int(QDialog::Accepted));
+    auto *error = invalidDialog.findChild<QLabel *>(QStringLiteral("quickConnectError"));
+    QVERIFY(error);
+    QVERIFY(!error->isHidden());
+    QVERIFY(!error->text().isEmpty());
+}
+
+void TestProfileEditor::sshConfigImportDialogChecksAliases()
+{
+    QVector<SshConfigAliasInfo> aliases;
+    aliases.append({QStringLiteral("alpha"), QStringLiteral("/tmp/ssh_config")});
+    aliases.append({QStringLiteral("beta"), QStringLiteral("/tmp/ssh_config")});
+    SshConfigImportDialog dialog(aliases, QStringList{QStringLiteral("/tmp/ssh_config")});
+    auto *list = dialog.findChild<QListWidget *>(QStringLiteral("sshConfigAliasList"));
+    QVERIFY(list);
+    QCOMPARE(list->count(), 2);
+    QCOMPARE(dialog.selectedAliases(),
+             QStringList({QStringLiteral("alpha"), QStringLiteral("beta")}));
+
+    list->item(0)->setCheckState(Qt::Unchecked);
+    QCOMPARE(dialog.selectedAliases(), QStringList({QStringLiteral("beta")}));
+
+    auto *selectAll = dialog.findChild<QCheckBox *>();
+    QVERIFY(selectAll);
+    selectAll->setChecked(true);
+    QCOMPARE(list->item(0)->checkState(), Qt::Checked);
+    selectAll->setChecked(false);
+    QCOMPARE(list->item(0)->checkState(), Qt::Unchecked);
+    QVERIFY(dialog.selectedAliases().isEmpty());
+    QPushButton *import = nullptr;
+    for (QPushButton *button : dialog.findChildren<QPushButton *>()) {
+        if (button->text() == QStringLiteral("导入选中")) {
+            import = button;
+            break;
+        }
+    }
+    QVERIFY(import);
+    QVERIFY(!import->isEnabled());
+    selectAll->setChecked(true);
+    QVERIFY(import->isEnabled());
+    import->click();
+    QCOMPARE(dialog.result(), int(QDialog::Accepted));
+    QCOMPARE(dialog.selectedAliases(),
+             QStringList({QStringLiteral("alpha"), QStringLiteral("beta")}));
+}
+
+void TestProfileEditor::profileSelectorOffersQuickConnect()
+{
+    ProfileSelectorDialog dialog({});
+    dialog.resize(800, 600);
+    dialog.show();
+    QVERIFY(QTest::qWaitForWindowExposed(&dialog));
+    auto *list = dialog.findChild<QListWidget *>(QStringLiteral("profileSelectorList"));
+    QVERIFY(list);
+    int quickRow = -1;
+    for (int i = 0; i < list->count(); ++i) {
+        if (list->item(i)->text() == QStringLiteral("快速连接")) {
+            quickRow = i;
+            break;
+        }
+    }
+    QVERIFY(quickRow >= 0);
+    const QRect itemRect = list->visualItemRect(list->item(quickRow));
+    QTest::mouseClick(list->viewport(), Qt::LeftButton, Qt::NoModifier, itemRect.center());
+    QCOMPARE(static_cast<int>(dialog.choice()),
+             static_cast<int>(ProfileSelectorDialog::Choice::QuickConnect));
+}
+
+void TestProfileEditor::profileSelectorOffersTunnels()
+{
+    ProfileSelectorDialog dialog({});
+    dialog.resize(800, 600);
+    dialog.show();
+    QVERIFY(QTest::qWaitForWindowExposed(&dialog));
+    auto *list = dialog.findChild<QListWidget *>(QStringLiteral("profileSelectorList"));
+    QVERIFY(list);
+    int tunnelRow = -1;
+    for (int i = 0; i < list->count(); ++i) {
+        if (list->item(i)->text() == QStringLiteral("SSH 隧道")) {
+            tunnelRow = i;
+            break;
+        }
+    }
+    QVERIFY(tunnelRow >= 0);
+    const QRect itemRect = list->visualItemRect(list->item(tunnelRow));
+    QTest::mouseClick(list->viewport(), Qt::LeftButton, Qt::NoModifier, itemRect.center());
+    QCOMPARE(static_cast<int>(dialog.choice()),
+             static_cast<int>(ProfileSelectorDialog::Choice::Tunnels));
+}
+
+void TestProfileEditor::importsSshConfigAliases()
+{
+    QTemporaryDir home;
+    QVERIFY(home.isValid());
+    QVERIFY(QDir(home.path()).mkpath(QStringLiteral(".ssh")));
+    {
+        QFile file(home.filePath(QStringLiteral(".ssh/config")));
+        QVERIFY(file.open(QIODevice::WriteOnly | QIODevice::Truncate));
+        file.write("Host alpha\n    HostName alpha.example.com\n"
+                   "Host beta\n    HostName beta.example.com\n");
+    }
+    QTemporaryDir configDir;
+    QVERIFY(configDir.isValid());
+    const bool hadHome = qEnvironmentVariableIsSet("HOME");
+    const QByteArray previousHome = qgetenv("HOME");
+    qputenv("HOME", QFile::encodeName(home.path()));
+    const auto restoreHome = qScopeGuard([&]() {
+        if (hadHome)
+            qputenv("HOME", previousHome);
+        else
+            qunsetenv("HOME");
+    });
+
+    AppConfigData config;
+    SshProfile existing;
+    existing.id = QStringLiteral("existing-alpha");
+    existing.name = QStringLiteral("alpha");
+    existing.host = QStringLiteral("alpha");
+    config.profiles.append(existing);
+
+    CredentialVault vault(CredentialVault::vaultFilePath(configDir.path()));
+    SettingsDialog dialog(config, &vault, configDir.path(), nullptr,
+                          QStringLiteral("hosts"));
+    auto *import = dialog.findChild<QPushButton *>(
+        QStringLiteral("importSshConfigButton"));
+    QVERIFY(import);
+    QTimer::singleShot(0, []() {
+        auto *modal = qobject_cast<SshConfigImportDialog *>(
+            QApplication::activeModalWidget());
+        if (!modal)
+            return;
+        for (QPushButton *button : modal->findChildren<QPushButton *>()) {
+            if (button->text() == QStringLiteral("导入选中")) {
+                button->click();
+                return;
+            }
+        }
+        modal->close();
+    });
+    QTimer::singleShot(3000, []() {
+        if (QWidget *modal = QApplication::activeModalWidget())
+            modal->close();
+    });
+    import->click();
+
+    QCOMPARE(dialog.data().profiles.size(), 2);
+    const SshProfile &imported = dialog.data().profiles.at(1);
+    QCOMPARE(imported.name, QStringLiteral("beta"));
+    QCOMPARE(imported.host, QStringLiteral("beta"));
+    QCOMPARE(imported.group, QStringLiteral("SSH 配置"));
+    QCOMPARE(imported.backend, QStringLiteral("openssh"));
+}
+
+void TestProfileEditor::tunnelEditorBuildsLocalAndDynamicTunnels()
+{
+    SshProfile profile;
+    profile.id = QStringLiteral("prod");
+    profile.name = QStringLiteral("生产");
+    profile.host = QStringLiteral("prod.example.com");
+    profile.backend = QStringLiteral("openssh");
+    QVector<SshProfile> profiles = {profile};
+
+    SshTunnel fresh;
+    fresh.profileId = profile.id;
+    TunnelEditorDialog dialog(fresh, profiles);
+    auto *name = dialog.findChild<QLineEdit *>(QStringLiteral("tunnelNameEdit"));
+    auto *type = dialog.findChild<QComboBox *>(QStringLiteral("tunnelTypeCombo"));
+    auto *listenAddress =
+        dialog.findChild<QLineEdit *>(QStringLiteral("tunnelListenAddressEdit"));
+    auto *listenPort =
+        dialog.findChild<QSpinBox *>(QStringLiteral("tunnelListenPortSpin"));
+    auto *targetHost = dialog.findChild<QLineEdit *>(QStringLiteral("tunnelTargetHostEdit"));
+    auto *targetPort = dialog.findChild<QSpinBox *>(QStringLiteral("tunnelTargetPortSpin"));
+    QVERIFY(name && type && listenAddress && listenPort && targetHost && targetPort);
+    name->setText(QStringLiteral("PostgreSQL"));
+    type->setCurrentIndex(type->findData(QStringLiteral("remote")));
+    listenAddress->setText(QStringLiteral("127.0.0.1"));
+    listenPort->setValue(15432);
+    targetHost->setText(QStringLiteral("db.internal"));
+    targetPort->setValue(5432);
+    QPushButton *save = nullptr;
+    for (QPushButton *button : dialog.findChildren<QPushButton *>()) {
+        if (button->text() == QStringLiteral("保存")) {
+            save = button;
+            break;
+        }
+    }
+    QVERIFY(save);
+    save->click();
+    QCOMPARE(dialog.result(), int(QDialog::Accepted));
+    QCOMPARE(dialog.tunnel().name, QStringLiteral("PostgreSQL"));
+    QCOMPARE(dialog.tunnel().profileId, profile.id);
+    QCOMPARE(dialog.tunnel().type, QStringLiteral("remote"));
+    QCOMPARE(dialog.tunnel().listenAddress, QStringLiteral("127.0.0.1"));
+    QCOMPARE(dialog.tunnel().listenPort, 15432);
+    QCOMPARE(dialog.tunnel().targetHost, QStringLiteral("db.internal"));
+    QCOMPARE(dialog.tunnel().targetPort, 5432);
+
+    TunnelEditorDialog dynamicDialog(fresh, profiles);
+    auto *dynamicType =
+        dynamicDialog.findChild<QComboBox *>(QStringLiteral("tunnelTypeCombo"));
+    auto *dynamicTargetHost =
+        dynamicDialog.findChild<QLineEdit *>(QStringLiteral("tunnelTargetHostEdit"));
+    auto *dynamicTargetPort =
+        dynamicDialog.findChild<QSpinBox *>(QStringLiteral("tunnelTargetPortSpin"));
+    QVERIFY(dynamicType && dynamicTargetHost && dynamicTargetPort);
+    dynamicType->setCurrentIndex(dynamicType->findData(QStringLiteral("dynamic")));
+    QVERIFY(dynamicTargetHost->isHidden());
+    QVERIFY(dynamicTargetPort->isHidden());
+    QPushButton *dynamicSave = nullptr;
+    for (QPushButton *button : dynamicDialog.findChildren<QPushButton *>()) {
+        if (button->text() == QStringLiteral("保存")) {
+            dynamicSave = button;
+            break;
+        }
+    }
+    QVERIFY(dynamicSave);
+    dynamicSave->click();
+    QCOMPARE(dynamicDialog.result(), int(QDialog::Accepted));
+    QCOMPARE(dynamicDialog.tunnel().type, QStringLiteral("dynamic"));
+    QVERIFY(dynamicDialog.tunnel().targetHost.isEmpty());
+    QCOMPARE(dynamicDialog.tunnel().targetPort, 0);
+    QVERIFY(dynamicDialog.tunnel().name.startsWith(QStringLiteral("SOCKS ")));
+}
+
+void TestProfileEditor::tunnelManagerDialogAddsTunnel()
+{
+    AppConfigData data;
+    SshProfile profile;
+    profile.id = QStringLiteral("prod");
+    profile.name = QStringLiteral("生产");
+    profile.host = QStringLiteral("prod.example.com");
+    profile.backend = QStringLiteral("openssh");
+    data.profiles.append(profile);
+
+    SshTunnelManager manager;
+    int saves = 0;
+    TunnelManagerDialog managerDialog(
+        &data, &manager, [&saves]() { ++saves; });
+    auto *add = managerDialog.findChild<QPushButton *>(QStringLiteral("addTunnelButton"));
+    QVERIFY(add);
+    QTimer::singleShot(0, []() {
+        auto *editor = qobject_cast<TunnelEditorDialog *>(
+            QApplication::activeModalWidget());
+        if (!editor) {
+            if (QWidget *modal = QApplication::activeModalWidget())
+                modal->close();
+            return;
+        }
+        auto *name = editor->findChild<QLineEdit *>(QStringLiteral("tunnelNameEdit"));
+        auto *listenPort =
+            editor->findChild<QSpinBox *>(QStringLiteral("tunnelListenPortSpin"));
+        auto *targetHost =
+            editor->findChild<QLineEdit *>(QStringLiteral("tunnelTargetHostEdit"));
+        auto *targetPort =
+            editor->findChild<QSpinBox *>(QStringLiteral("tunnelTargetPortSpin"));
+        if (name)
+            name->setText(QStringLiteral("数据库"));
+        if (listenPort)
+            listenPort->setValue(15432);
+        if (targetHost)
+            targetHost->setText(QStringLiteral("db.internal"));
+        if (targetPort)
+            targetPort->setValue(5432);
+        for (QPushButton *button : editor->findChildren<QPushButton *>()) {
+            if (button->text() == QStringLiteral("保存")) {
+                button->click();
+                return;
+            }
+        }
+        editor->close();
+    });
+    QTimer::singleShot(3000, &managerDialog, [&managerDialog]() {
+        if (QWidget *modal = QApplication::activeModalWidget())
+            modal->close();
+        managerDialog.close();
+    });
+    add->click();
+
+    QCOMPARE(data.tunnels.size(), 1);
+    QCOMPARE(saves, 1);
+    const SshTunnel &tunnel = data.tunnels.first();
+    QCOMPARE(tunnel.name, QStringLiteral("数据库"));
+    QCOMPARE(tunnel.profileId, profile.id);
+    QCOMPARE(tunnel.type, QStringLiteral("local"));
+    QCOMPARE(tunnel.listenPort, 15432);
+    QCOMPARE(tunnel.targetHost, QStringLiteral("db.internal"));
+    QCOMPARE(tunnel.targetPort, 5432);
+    QVERIFY(managerDialog.findChild<QPushButton *>(
+        QStringLiteral("tunnelToggleButton")));
 }
 
 QTEST_MAIN(TestProfileEditor)

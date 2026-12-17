@@ -86,6 +86,21 @@ struct SshProfile {
     QString authMethod = QStringLiteral("auto");
 };
 
+/// An OpenSSH forwarding configured independently of a terminal.  The type is
+/// local (-L), remote (-R), or dynamic SOCKS (-D).  listenAddress is the bind
+/// address on the local/remote side; targetHost/targetPort are unused by
+/// dynamic tunnels.
+struct SshTunnel {
+    QString id;
+    QString name;
+    QString profileId;
+    QString type = QStringLiteral("local");
+    QString listenAddress;
+    int listenPort = 0;
+    QString targetHost;
+    int targetPort = 0;
+};
+
 /// Describes which backend a pane should run. Local shells use a special request
 /// with isLocal == true. SSH requests reference a profile by its stable id so a
 /// later reconnect picks up edits to that profile.
@@ -174,6 +189,7 @@ struct AppConfigData {
     SessionLayoutState savedSession;
     QVector<JumpHost> jumpHosts;
     QVector<SshProfile> profiles;
+    QVector<SshTunnel> tunnels;
     QMap<QString, ShortcutState> shortcuts;
 };
 

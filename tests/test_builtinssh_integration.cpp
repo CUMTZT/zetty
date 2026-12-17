@@ -3,6 +3,7 @@
 #include "core/SftpClient.h"
 #include "core/SshCommandBuilder.h"
 #include "core/SshConnectionTester.h"
+#include "core/SshTunnelManager.h"
 
 #include <QDir>
 #include <QElapsedTimer>
@@ -19,6 +20,7 @@
 #include <netinet/in.h>
 #include <sys/socket.h>
 #include <sys/stat.h>
+#include <sys/time.h>
 #include <unistd.h>
 
 #include <cstring>
@@ -116,6 +118,92 @@ private:
     QByteArray previous_;
 };
 
+bool writeKnownHostsForPorts(const QString &path, const QString &keyDirectory,
+                             const QVector<int> &ports)
+{
+    QFile file(path);
+    if (!file.open(QIODevice::WriteOnly | QIODevice::Truncate))
+        return false;
+    for (const int port : ports) {
+        for (const QString &name : {QStringLiteral("host_ed25519.pub"),
+                                    QStringLiteral("host_rsa.pub")}) {
+            QFile pub(QDir(keyDirectory).filePath(name));
+            if (!pub.open(QIODevice::ReadOnly))
+                continue;
+            const QStringList raw = QString::fromLatin1(pub.readAll()).split(
+                QRegularExpression(QStringLiteral("\\s+")), ZERMINAL_SKIP_EMPTY_PARTS);
+            if (raw.size() < 2)
+                continue;
+            file.write(QStringLiteral("[127.0.0.1]:%1 %2 %3\n")
+                           .arg(port)
+                           .arg(raw.at(0), raw.at(1))
+                           .toUtf8());
+        }
+    }
+    return true;
+}
+
+int connectLoopback(int port, int timeoutMs)
+{
+    const int fd = ::socket(AF_INET, SOCK_STREAM, 0);
+    if (fd < 0)
+        return -1;
+    struct timeval timeout;
+    timeout.tv_sec = timeoutMs / 1000;
+    timeout.tv_usec = (timeoutMs % 1000) * 1000;
+    ::setsockopt(fd, SOL_SOCKET, SO_RCVTIMEO, &timeout, sizeof(timeout));
+    ::setsockopt(fd, SOL_SOCKET, SO_SNDTIMEO, &timeout, sizeof(timeout));
+    struct sockaddr_in addr;
+    std::memset(&addr, 0, sizeof(addr));
+    addr.sin_family = AF_INET;
+    addr.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+    addr.sin_port = htons(static_cast<quint16>(port));
+    if (::connect(fd, reinterpret_cast<struct sockaddr *>(&addr), sizeof(addr)) != 0) {
+        ::close(fd);
+        return -1;
+    }
+    return fd;
+}
+
+bool readSshBanner(int port, QByteArray *banner)
+{
+    const int fd = connectLoopback(port, 500);
+    if (fd < 0)
+        return false;
+    while (!banner->contains('\n')) {
+        char buffer[512];
+        const ssize_t received = ::recv(fd, buffer, sizeof(buffer), 0);
+        if (received <= 0)
+            break;
+        banner->append(buffer, static_cast<int>(received));
+    }
+    ::close(fd);
+    return banner->startsWith("SSH-");
+}
+
+bool socksGreetingWorks(int port)
+{
+    const int fd = connectLoopback(port, 500);
+    if (fd < 0)
+        return false;
+    const unsigned char request[3] = {0x05, 0x01, 0x00};
+    if (::send(fd, request, sizeof(request), 0) != static_cast<ssize_t>(sizeof(request))) {
+        ::close(fd);
+        return false;
+    }
+    unsigned char response[2] = {0, 0};
+    ssize_t received = 0;
+    while (received < 2) {
+        const ssize_t n = ::recv(fd, response + received,
+                                 static_cast<size_t>(2 - received), 0);
+        if (n <= 0)
+            break;
+        received += n;
+    }
+    ::close(fd);
+    return received == 2 && response[0] == 0x05 && response[1] == 0x00;
+}
+
 } // namespace
 
 /// Optional integration test for the built-in libssh2 backend and jump relay.
@@ -130,6 +218,7 @@ private slots:
     void knownHostsIsReused();
     void twoJumpHosts();
     void forwardOnlyJumpConnectionTest();
+    void tunnelManagerForwardsToTarget();
     void sftpOperations();
     void systemSftpOperations();
     void systemSftpReusesOpenSshConnection();
@@ -519,6 +608,122 @@ void TestBuiltinSshIntegration::forwardOnlyJumpConnectionTest()
     QCOMPARE(jumpTester.diagnostics().at(0).state, SshConnectionState::Succeeded);
     QCOMPARE(jumpTester.diagnostics().at(0).stage, SshConnectionStage::Ready);
     QVERIFY(jumpSpy.at(0).at(2).toString().contains(QStringLiteral("未执行远端命令")));
+}
+
+void TestBuiltinSshIntegration::tunnelManagerForwardsToTarget()
+{
+    if (!ready_)
+        QSKIP("sshd 未就绪");
+    if (QStandardPaths::findExecutable(QStringLiteral("ssh")).isEmpty())
+        QSKIP("未找到系统 ssh 客户端");
+
+    const QString knownHosts = dir_.filePath(QStringLiteral("known_hosts_tunnel"));
+    QVERIFY(writeKnownHostsForPorts(knownHosts, dir_.path(), {targetPort_}));
+    ScopedEnvironmentValue knownHostsEnv("ZERMINAL_KNOWN_HOSTS",
+                                         QFile::encodeName(knownHosts));
+
+    SshProfile profile;
+    profile.id = QStringLiteral("tunnel-target");
+    profile.name = QStringLiteral("隧道目标");
+    profile.host = QStringLiteral("127.0.0.1");
+    profile.user = user_;
+    profile.port = targetPort_;
+    profile.identityFile = identityFile_;
+    profile.authMethod = QStringLiteral("publickey");
+    profile.backend = QStringLiteral("openssh");
+    SshSettings settings;
+    settings.connectTimeout = 8;
+    settings.keepAlive = false;
+
+    SshTunnelManager manager;
+    const int localPort = reservePort();
+    QVERIFY(localPort > 0);
+    SshTunnel local;
+    local.id = QStringLiteral("local");
+    local.name = QStringLiteral("本地");
+    local.profileId = profile.id;
+    local.type = QStringLiteral("local");
+    local.listenAddress = QStringLiteral("127.0.0.1");
+    local.listenPort = localPort;
+    local.targetHost = QStringLiteral("127.0.0.1");
+    local.targetPort = targetPort_;
+    QString error;
+    QVERIFY2(manager.startTunnel(local, profile, {}, settings, &error),
+             qPrintable(error));
+    QElapsedTimer timer;
+    timer.start();
+    QByteArray banner;
+    while (timer.elapsed() < 10000 && !banner.startsWith("SSH-")) {
+        if (!readSshBanner(localPort, &banner))
+            QTest::qWait(100);
+    }
+    QVERIFY2(banner.startsWith("SSH-"), "本地隧道没有转发到目标 SSH 服务");
+    QVERIFY(manager.isActive(local.id));
+
+    SshTunnel conflict = local;
+    conflict.id = QStringLiteral("local-conflict");
+    conflict.name = QStringLiteral("冲突");
+    QVERIFY2(manager.startTunnel(conflict, profile, {}, settings, &error),
+             qPrintable(error));
+    QTRY_VERIFY_WITH_TIMEOUT(
+        manager.state(conflict.id) == SshTunnelManager::State::Failed, 10000);
+    QVERIFY2(manager.lastError(conflict.id).contains(QStringLiteral("已被占用")),
+             qPrintable(manager.lastError(conflict.id)));
+    manager.stopTunnel(local.id);
+    QCOMPARE(manager.state(local.id), SshTunnelManager::State::Stopped);
+
+    const int remotePort = reservePort();
+    QVERIFY(remotePort > 0);
+    SshTunnel remote;
+    remote.id = QStringLiteral("remote");
+    remote.name = QStringLiteral("远程");
+    remote.profileId = profile.id;
+    remote.type = QStringLiteral("remote");
+    remote.listenAddress = QStringLiteral("127.0.0.1");
+    remote.listenPort = remotePort;
+    remote.targetHost = QStringLiteral("127.0.0.1");
+    remote.targetPort = targetPort_;
+    QVERIFY2(manager.startTunnel(remote, profile, {}, settings, &error),
+             qPrintable(error));
+    timer.restart();
+    QByteArray remoteBanner;
+    while (timer.elapsed() < 10000 && !remoteBanner.startsWith("SSH-")) {
+        if (!readSshBanner(remotePort, &remoteBanner))
+            QTest::qWait(100);
+    }
+    QVERIFY2(remoteBanner.startsWith("SSH-"), "远程隧道没有转发到目标 SSH 服务");
+    SshTunnel remoteConflict = remote;
+    remoteConflict.id = QStringLiteral("remote-conflict");
+    remoteConflict.name = QStringLiteral("远程冲突");
+    QVERIFY2(manager.startTunnel(remoteConflict, profile, {}, settings, &error),
+             qPrintable(error));
+    QTRY_VERIFY_WITH_TIMEOUT(
+        manager.state(remoteConflict.id) == SshTunnelManager::State::Failed, 10000);
+    QVERIFY2(manager.lastError(remoteConflict.id).contains(QStringLiteral("远端端口")),
+             qPrintable(manager.lastError(remoteConflict.id)));
+    manager.stopTunnel(remote.id);
+
+    const int socksPort = reservePort();
+    QVERIFY(socksPort > 0);
+    SshTunnel dynamic;
+    dynamic.id = QStringLiteral("dynamic");
+    dynamic.name = QStringLiteral("SOCKS");
+    dynamic.profileId = profile.id;
+    dynamic.type = QStringLiteral("dynamic");
+    dynamic.listenAddress = QStringLiteral("127.0.0.1");
+    dynamic.listenPort = socksPort;
+    QVERIFY2(manager.startTunnel(dynamic, profile, {}, settings, &error),
+             qPrintable(error));
+    timer.restart();
+    bool socksOk = false;
+    while (timer.elapsed() < 10000 && !socksOk) {
+        socksOk = socksGreetingWorks(socksPort);
+        if (!socksOk)
+            QTest::qWait(100);
+    }
+    QVERIFY2(socksOk, "动态隧道没有启动 SOCKS 监听");
+    manager.stopTunnel(dynamic.id);
+    QCOMPARE(manager.state(dynamic.id), SshTunnelManager::State::Stopped);
 }
 
 void TestBuiltinSshIntegration::sftpOperations()

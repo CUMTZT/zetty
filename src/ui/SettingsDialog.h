@@ -56,6 +56,7 @@ private:
     QWidget *makeHostRow(int index);
     QWidget *makeJumpRow(int index);
     void addProfile();
+    void importProfiles();
     void editProfile(int index);
     void deleteProfile(int index);
     void addJumpHost();

@@ -4,6 +4,7 @@
 #include "core/ConfigStore.h"
 #include "core/SessionLauncher.h"
 #include "core/SftpClient.h"
+#include "core/SshTunnelManager.h"
 #include "ui/Editors.h"
 #include "ui/FramedWindow.h"
 #include "ui/HomePage.h"
@@ -14,6 +15,7 @@
 #include "ui/Theme.h"
 #include "core/ShortcutModel.h"
 #include "ui/TitleBar.h"
+#include "ui/TunnelDialogs.h"
 #include "ui/ZDialog.h"
 #include "ui/ZTabBar.h"
 
@@ -22,6 +24,7 @@
 #include <QCloseEvent>
 #include <QDir>
 #include <QEvent>
+#include <QFileInfo>
 #include <QGuiApplication>
 #include <QIcon>
 #include <QKeySequence>
@@ -41,6 +44,35 @@
 #include <algorithm>
 
 namespace zerminal {
+
+namespace {
+
+bool sameSshConnection(const SshProfile &a, const SshProfile &b)
+{
+    return a.host == b.host && a.user == b.user && a.port == b.port
+        && a.identityFile == b.identityFile && a.extraArgs == b.extraArgs
+        && ConfigStore::normalizedSshBackend(a.backend)
+            == ConfigStore::normalizedSshBackend(b.backend);
+}
+
+bool sameJumpHost(const JumpHost &a, const JumpHost &b)
+{
+    return a.host == b.host && a.user == b.user && a.port == b.port
+        && a.identityFile == b.identityFile && a.authMethod == b.authMethod;
+}
+
+bool sameJumpChain(const QVector<JumpHost> &a, const QVector<JumpHost> &b)
+{
+    if (a.size() != b.size())
+        return false;
+    for (int i = 0; i < a.size(); ++i) {
+        if (!sameJumpHost(a.at(i), b.at(i)))
+            return false;
+    }
+    return true;
+}
+
+} // namespace
 
 MainWindow::MainWindow(const QString &configDir, const AppConfigData &config,
                        const QString &startupProfile, bool restoreAllowed, QWidget *parent)
@@ -64,6 +96,11 @@ MainWindow::MainWindow(const QString &configDir, const AppConfigData &config,
     setAttribute(Qt::WA_DeleteOnClose, false);
 
     ConfigStore::normalize(&data_);
+    tunnelManager_ = new SshTunnelManager(this);
+    tunnelManager_->setControlPathLookup(
+        [this](const SshProfile &profile, const QVector<JumpHost> &jumps) {
+            return activeTerminalControlPath(profile, jumps);
+        });
     ThemeManager::instance().setTheme(data_.appearance.themeId);
     buildUi();
     buildShortcuts();
@@ -243,6 +280,10 @@ void MainWindow::buildMacMenuBar()
                       [this]() { newLocalTab(); });
     addMainAction(fileMenu, QStringLiteral("配置与连接…"), QKeySequence(),
               [this]() { showProfilesMenu(); });
+    addMainAction(fileMenu, QStringLiteral("快速连接…"), QKeySequence(),
+              [this]() { quickConnect(); });
+    addMainAction(fileMenu, QStringLiteral("SSH 隧道…"), QKeySequence(),
+              [this]() { showTunnelManager(); });
     addMainAction(fileMenu, QStringLiteral("关闭标签页"),
               QKeySequence(Qt::CTRL | Qt::Key_W), [this]() { closeCurrentTab(); });
     addShortcutAction(fileMenu, QStringLiteral("关闭窗格"), QStringLiteral("close-pane"),
@@ -441,6 +482,8 @@ void MainWindow::closeEvent(QCloseEvent *event)
             saveTimer_->stop();
         saveNow(false);
         shutdownSftpForExit();
+        if (tunnelManager_)
+            tunnelManager_->stopAll();
     }
     event->accept();
 }
@@ -744,7 +787,7 @@ Pane *MainWindow::createBlankPane(const SessionRequest &request)
 
 bool MainWindow::openNewTab(const SessionRequest &request, QString *errorOut)
 {
-    const LaunchResult launch = SessionLauncher::create(request, data_, QStringLiteral(ZERMINAL_VERSION_STRING));
+    const LaunchResult launch = SessionLauncher::create(request, launchConfig(), QStringLiteral(ZERMINAL_VERSION_STRING));
     if (!launch.ok) {
         if (errorOut)
             *errorOut = launch.error;
@@ -808,7 +851,7 @@ void MainWindow::onSplitRequested(TabPage *tab, Pane *source, Qt::Orientation or
 {
     if (!tab || !source)
         return;
-    const LaunchResult launch = SessionLauncher::create(request, data_, QStringLiteral(ZERMINAL_VERSION_STRING));
+    const LaunchResult launch = SessionLauncher::create(request, launchConfig(), QStringLiteral(ZERMINAL_VERSION_STRING));
     if (!launch.ok) {
         showError(QStringLiteral("无法分割窗格"), launch.error);
         return;
@@ -834,7 +877,7 @@ void MainWindow::onReconnectRequested(Pane *pane)
     }
     if (!owner)
         return;
-    const LaunchResult launch = SessionLauncher::create(pane->request(), data_,
+    const LaunchResult launch = SessionLauncher::create(pane->request(), launchConfig(),
                                                         QStringLiteral(ZERMINAL_VERSION_STRING));
     if (!launch.ok) {
         showError(QStringLiteral("无法重新连接"), launch.error);
@@ -945,6 +988,12 @@ void MainWindow::showProfilesMenu()
     case ProfileSelectorDialog::Choice::Profile:
         openProfileTab(dialog.profileId());
         break;
+    case ProfileSelectorDialog::Choice::QuickConnect:
+        quickConnect();
+        break;
+    case ProfileSelectorDialog::Choice::Tunnels:
+        showTunnelManager();
+        break;
     case ProfileSelectorDialog::Choice::CreateProfile:
         createProfile();
         break;
@@ -956,6 +1005,75 @@ void MainWindow::showProfilesMenu()
     }
 }
 
+void MainWindow::quickConnect()
+{
+    QuickConnectDialog dialog(this);
+    if (dialog.exec() != QDialog::Accepted)
+        return;
+    SshProfile profile = dialog.profile();
+    if (profile.id.isEmpty())
+        profile.id = ConfigStore::newId();
+    ephemeralProfiles_.insert(profile.id, profile);
+    QString error;
+    if (!openNewTab(SessionRequest::ssh(profile.id), &error)) {
+        ephemeralProfiles_.remove(profile.id);
+        showError(QStringLiteral("无法快速连接"), error);
+    }
+}
+
+AppConfigData MainWindow::launchConfig() const
+{
+    AppConfigData config = data_;
+    for (auto it = ephemeralProfiles_.constBegin(); it != ephemeralProfiles_.constEnd(); ++it) {
+        bool exists = false;
+        for (const SshProfile &profile : data_.profiles) {
+            if (profile.id == it.key()) {
+                exists = true;
+                break;
+            }
+        }
+        if (!exists)
+            config.profiles.append(it.value());
+    }
+    return config;
+}
+
+void MainWindow::showTunnelManager()
+{
+    if (!tunnelManager_)
+        return;
+    TunnelManagerDialog dialog(
+        &data_, tunnelManager_, [this]() { saveNow(false); }, this);
+    dialog.exec();
+}
+
+QString MainWindow::activeTerminalControlPath(const SshProfile &profile,
+                                              const QVector<JumpHost> &jumps) const
+{
+    for (TabPage *tab : tabs_) {
+        for (Pane *pane : tab->panes()) {
+            TerminalView *view = pane ? pane->view() : nullptr;
+            if (!view || view->state() != TerminalView::State::Running)
+                continue;
+            const LaunchSpec &spec = view->launchSpec();
+            if (!spec.hasSshSnapshot || spec.isLocal
+                || spec.backend != LaunchBackend::Process) {
+                continue;
+            }
+            if (spec.sshControlPath.isEmpty()
+                || !QFileInfo::exists(spec.sshControlPath)) {
+                continue;
+            }
+            if (!sameSshConnection(spec.sshProfile, profile)
+                || !sameJumpChain(spec.sshJumpHosts, jumps)) {
+                continue;
+            }
+            return spec.sshControlPath;
+        }
+    }
+    return QString();
+}
+
 void MainWindow::applySettingsData(const AppConfigData &data)
 {
     data_.appearance = data.appearance;
@@ -964,8 +1082,22 @@ void MainWindow::applySettingsData(const AppConfigData &data)
     data_.session = data.session;
     data_.profiles = data.profiles;
     data_.jumpHosts = data.jumpHosts;
+    data_.tunnels = data.tunnels;
     data_.shortcuts = data.shortcuts;
     ConfigStore::normalize(&data_);
+    if (tunnelManager_) {
+        for (const QString &id : tunnelManager_->activeTunnelIds()) {
+            bool exists = false;
+            for (const SshTunnel &tunnel : data_.tunnels) {
+                if (tunnel.id == id) {
+                    exists = true;
+                    break;
+                }
+            }
+            if (!exists)
+                tunnelManager_->stopTunnel(id);
+        }
+    }
     ThemeManager::instance().setTheme(data_.appearance.themeId);
     for (TabPage *tab : tabs_)
         tab->applySettings(data_.appearance, data_.terminal);
@@ -1145,7 +1277,7 @@ void MainWindow::restoreSavedSession()
         QVector<PaneLaunch> launches;
         for (const SessionRequest &request : requests) {
             const LaunchResult result =
-                SessionLauncher::create(request, data_, QStringLiteral(ZERMINAL_VERSION_STRING));
+                SessionLauncher::create(request, launchConfig(), QStringLiteral(ZERMINAL_VERSION_STRING));
             PaneLaunch info;
             info.local = request.isLocal;
             info.pane = createBlankPane(request);

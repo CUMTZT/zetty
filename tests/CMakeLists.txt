@@ -8,6 +8,7 @@ endfunction()
 
 zerminal_add_test(test_configstore)
 zerminal_add_test(test_sshcommandbuilder)
+zerminal_add_test(test_sshconfigimport)
 zerminal_add_test(test_terminalemulator)
 zerminal_add_test(test_ptyprocess)
 zerminal_add_test(test_credentialvault)

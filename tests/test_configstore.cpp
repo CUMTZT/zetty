@@ -24,6 +24,7 @@ private slots:
     void terminalClipboardDefaultsAndMigration();
     void savedSessionRoundTrip();
     void savedSessionPrunedAgainstProfiles();
+    void tunnelRoundTripAndNormalization();
 };
 
 void TestConfigStore::defaultsOnFirstRun()
@@ -440,6 +441,81 @@ void TestConfigStore::savedSessionPrunedAgainstProfiles()
     QVERIFY(!data.savedSession.tabs.first().root.isSplit);
     QVERIFY(data.savedSession.tabs.first().root.request.isLocal);
     QCOMPARE(data.savedSession.activeTab, 0);
+}
+
+void TestConfigStore::tunnelRoundTripAndNormalization()
+{
+    QTemporaryDir dir;
+    QVERIFY(dir.isValid());
+    AppConfigData data;
+    SshProfile profile;
+    profile.id = QStringLiteral("prod");
+    profile.name = QStringLiteral("生产");
+    profile.host = QStringLiteral("prod.example.com");
+    data.profiles.append(profile);
+
+    SshTunnel tunnel;
+    tunnel.id = QStringLiteral("tunnel-1");
+    tunnel.name = QStringLiteral("数据库");
+    tunnel.profileId = profile.id;
+    tunnel.type = QStringLiteral("local");
+    tunnel.listenAddress = QStringLiteral("127.0.0.1");
+    tunnel.listenPort = 15432;
+    tunnel.targetHost = QStringLiteral("db.internal");
+    tunnel.targetPort = 5432;
+    data.tunnels.append(tunnel);
+
+    QString error;
+    QVERIFY2(ConfigStore::save(dir.path(), data, &error), qPrintable(error));
+    AppConfigData loaded;
+    QVERIFY2(ConfigStore::load(dir.path(), &loaded, &error, nullptr), qPrintable(error));
+    QCOMPARE(loaded.tunnels.size(), 1);
+    QCOMPARE(loaded.tunnels.first().id, tunnel.id);
+    QCOMPARE(loaded.tunnels.first().name, tunnel.name);
+    QCOMPARE(loaded.tunnels.first().profileId, profile.id);
+    QCOMPARE(loaded.tunnels.first().type, QStringLiteral("local"));
+    QCOMPARE(loaded.tunnels.first().listenPort, 15432);
+    QCOMPARE(loaded.tunnels.first().targetHost, QStringLiteral("db.internal"));
+    QCOMPARE(loaded.tunnels.first().targetPort, 5432);
+
+    AppConfigData normalized;
+    SshProfile other = profile;
+    other.id = QStringLiteral("other");
+    normalized.profiles = {profile, other};
+    normalized.tunnels.append(tunnel);
+    SshTunnel noProfile = tunnel;
+    noProfile.id = QStringLiteral("missing-profile");
+    noProfile.profileId = QStringLiteral("nope");
+    normalized.tunnels.append(noProfile);
+    SshTunnel dynamicTunnel = tunnel;
+    dynamicTunnel.id = QStringLiteral("dynamic");
+    dynamicTunnel.type = QStringLiteral("dynamic");
+    dynamicTunnel.targetHost = QStringLiteral("stale");
+    dynamicTunnel.targetPort = 99;
+    dynamicTunnel.listenPort = 1080;
+    normalized.tunnels.append(dynamicTunnel);
+    SshTunnel invalid = tunnel;
+    invalid.id = QStringLiteral("invalid");
+    invalid.listenPort = 0;
+    normalized.tunnels.append(invalid);
+    ConfigStore::normalize(&normalized);
+    QCOMPARE(normalized.tunnels.size(), 2);
+    bool foundDynamic = false;
+    bool foundLocal = false;
+    for (const SshTunnel &t : normalized.tunnels) {
+        if (t.id == QStringLiteral("dynamic")) {
+            foundDynamic = true;
+            QCOMPARE(t.type, QStringLiteral("dynamic"));
+            QVERIFY(t.targetHost.isEmpty());
+            QCOMPARE(t.targetPort, 0);
+        }
+        if (t.id == tunnel.id) {
+            foundLocal = true;
+            QCOMPARE(t.name, tunnel.name);
+        }
+    }
+    QVERIFY(foundDynamic);
+    QVERIFY(foundLocal);
 }
 
 QTEST_GUILESS_MAIN(TestConfigStore)

@@ -9,6 +9,7 @@
 #include <QPair>
 #include <QPointer>
 #include <QPoint>
+#include <QHash>
 #include <QVector>
 #include <QWidget>
 #include <QtGlobal>
@@ -25,6 +26,7 @@ namespace zerminal {
 
 class FramedWindow;
 class HomePage;
+class SshTunnelManager;
 class TitleBar;
 class ZTabBar;
 
@@ -89,6 +91,11 @@ private:
     void toggleFullScreen();
     void showSettings(const QString &page);
     void showProfilesMenu();
+    void quickConnect();
+    AppConfigData launchConfig() const;
+    void showTunnelManager();
+    QString activeTerminalControlPath(const SshProfile &profile,
+                                      const QVector<JumpHost> &jumps) const;
 
 #ifdef Q_OS_MACOS
     void buildMacMenuBar();
@@ -132,6 +139,8 @@ private:
     QMap<QString, QAction *> shortcutMenuActions_;
     QVector<QShortcut *> shortcutObjects_;
     QVector<QPair<QPointer<Pane>, LaunchSpec>> pendingBuiltinStarts_;
+    QHash<QString, SshProfile> ephemeralProfiles_;
+    SshTunnelManager *tunnelManager_ = nullptr;
     bool startingBuiltin_ = false;
 };
 

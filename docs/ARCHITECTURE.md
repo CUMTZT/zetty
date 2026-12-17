@@ -5,7 +5,7 @@
 zerminal 分为核心层与界面层：
 
 - `src/core/` 不依赖任何自绘 UI，可由测试直接链接：
-  - `Models.h`：配置、SSH 主机/跳板机（SSH 主机包含可选显示分组）、LaunchSpec、会话布局树等数据结构。
+  - `Models.h`：配置、SSH 主机/跳板机（SSH 主机包含可选显示分组）、SSH 隧道、LaunchSpec、会话布局树等数据结构。
     SSH 会话的 `LaunchSpec` 同时保存启动时解析出的主机、跳板链和 SSH 设置快照，供同一窗格的 SFTP 侧栏复用。
   - `SshDiagnostics.h`：连接诊断共用的跳板/阶段/状态数据模型和显示文本，供连接测试与内置 SSH 进度信号使用。
   - `ConfigStore`：JSON 序列化、规范化/校验、配置目录解析、原子写入与权限控制。Linux 默认配置目录为
@@ -16,6 +16,15 @@ zerminal 分为核心层与界面层：
     Qt 的运行目录，路径过长时回退到 `/tmp` 下的用户私有目录，以适配 macOS 较短的 Unix socket 路径限制。
     `effectiveControlSharing()` 按实际 `-o`/`-M`/`-S` 顺序解析生效的 ControlMaster/ControlPath，供终端决定
     是否可以等待套接字；`buildJumpAliasProbe()` 使用与目标连接相同的跳板配置块和生成别名构造中间跳探测。
+  - `SshConfigImport`：递归读取用户 `~/.ssh/config` 及 `Include`（相对路径按 OpenSSH 规则使用 `~/.ssh`，
+    支持通配符），收集具体的 Host 别名，跳过通配符、否定和已有重复项。导入后的主机地址保留为别名，
+    因此 HostName/User/Port/IdentityFile/ProxyJump 等继续由系统 ssh 配置解析。
+  - `SshQuickConnect`：把 `ssh [选项] [user@]host` 或 `ssh://[user@]host[:port]` 解析成临时 OpenSSH 主机配置；
+    保留交互相关选项，拒绝不启动终端或附加远端命令的输入。
+  - `SshTunnelManager`：为配置的 `-L`/`-R`/`-D` 隧道维护后台 `ssh -N` 进程、状态和错误文本。启动时优先
+    通过回调查找与主机/跳板快照匹配的已运行终端 ControlPath 并复用，否则使用 `BatchMode=yes` 独立连接。
+    进程使用 `ExitOnForwardFailure=yes`，并将本地端口占用、远端转发失败和认证失败映射为列表可读的错误；
+    内置 SSH 主机会被拒绝，停止/关闭窗口时终止进程并清理临时配置。
   - `SshConnectionTester`：为设置页的连接测试运行诊断连接。OpenSSH 主机按跳依次生成带 `BatchMode=yes` 的
     探测：中间跳通过生成的跳板别名连接，并用 `ssh -W <下一跳>:<端口>` 验证认证与转发，不要求在跳板上执行
     命令；最后验证完整跳板链上的目标。因此能指出首个失败的跳板和阶段；
@@ -41,6 +50,11 @@ zerminal 分为核心层与界面层：
     关闭窗格、标签页、窗口或批量标签页前，会检查 `Pane::hasRunningProcess()`（本地前台作业），
     有运行中进程时弹出确认；取消后保持原状，确认后才执行关闭。SSH 会话不默认确认，
     因为本地进程无法可靠判断远端 shell 的前台作业。
+    快速连接把临时 `SshProfile` 放在内存的 `ephemeralProfiles_` 中；启动、分屏和重连通过
+    `launchConfig()` 把这些临时主机加入本次启动配置。它们不写入 `config.json`，保存布局时
+    `ConfigStore` 会按有效 profile ID 清理，因此快速连接窗格不会在下次启动时恢复。
+    `MainWindow` 还持有 `SshTunnelManager`，向它提供已运行 OpenSSH 终端的 ControlPath 查找回调；
+    只有终端运行中、控制套接字存在且主机/跳板连接字段与当前隧道配置一致时才会复用共享连接。
   - `HomePage` 是 Tabby 风格主界面：居中应用图标、品牌标题、快捷命令卡片（新建本地终端/配置与连接/设置）
     和底部快捷键/关于/版本栏。没有标签时 `MainWindow` 切换到该页面；打开标签后切回终端，关闭最后一个标签时
     停留在主界面而不关闭窗口。空标签栏会收缩，不再为标签栏保留最小宽度。
@@ -72,6 +86,9 @@ zerminal 分为核心层与界面层：
   - `ProfileSelectorDialog` 是 Tabby 风格的搜索选择器：暗色遮罩、搜索框、分组标题、主机地址和键盘选择；
     `SftpPanel` 是 SSH 窗格右侧的 SFTP 浏览器（面包屑、列表、上传/下载、新建目录、删除、筛选和进度条）；
     窄侧栏会按宽度自动隐藏修改时间/权限列。
+  - `TunnelDialogs` 提供 `TunnelEditorDialog` 与 `TunnelManagerDialog`：前者编辑隧道类型、绑定主机、
+    监听地址/端口和目标主机/端口，后者显示隧道卡片、运行/失败状态及启动/停止/编辑/删除入口。运行状态
+    由 `SshTunnelManager` 的信号刷新；修改立即写入主窗口配置。
   - `Theme` 提供主题定义、全局 QSS 和字体辅助；`IconPainter` 对 Tabby 自带的 SVG 图标使用预渲染位图着色，
     常用操作由 QPainter 绘制，文件和链接使用嵌入的 Line Awesome 字体。
 
@@ -113,8 +130,27 @@ SSH 主机引用，并限制深度、窗格数量和标签数量。分屏后也�
 
 顶栏“配置与连接”按钮不再弹出传统 `QMenu`，而是打开 `ProfileSelectorDialog`。它覆盖在主窗口上，
 使用窗口内容区快照作为暗化背景，顶部为搜索输入，下面按主机分组列出 SSH 主机（图标、名称、地址与
-内置/跳板标记），底部提供新建和管理入口。选择器支持输入过滤、上下键/PageUp/PageDown/Enter、
+内置/跳板标记），底部提供快速连接、SSH 隧道、新建和管理入口。选择器支持输入过滤、上下键/PageUp/PageDown/Enter、
 Esc 和点击空白关闭；点击主机行会立即返回并打开对应标签。选择器不修改会话状态，只负责返回选择结果。
+
+快速连接由 `QuickConnectDialog` 收集 `ssh ...` 命令或 `ssh://` 地址，`SshQuickConnect` 解析出主机、用户、
+端口、私钥和需要保留的交互选项。快速连接只影响当前进程。
+
+设置页“SSH 主机”页的“从 SSH 配置导入…”按钮调用 `discoverSshConfigAliases()`；它按 OpenSSH 规则读取
+`~/.ssh/config` 及其 Include（相对路径基于 `~/.ssh`，支持通配符），过滤通配符/否定模式和已存在的主机，
+再由 `SshConfigImportDialog` 让用户勾选导入。导入的主机以别名作为 `host`，属于“SSH 配置”分组，
+连接时仍由系统 ssh 解析 HostName、User、Port、IdentityFile 和 ProxyJump。
+
+## SSH 隧道
+
+“SSH 隧道”选择器入口打开 `TunnelManagerDialog`。隧道定义包含绑定的 OpenSSH 主机、类型（`local`/`remote`/
+`dynamic`）、监听地址/端口和目标主机/端口；配置保存在 `config.json` 的 `tunnels` 字段，规范化时会丢弃
+缺少主机或无效端口/目标类型的条目，并为缺失 ID/名称补齐值。
+
+启动后由 `SshTunnelManager` 启动 `ssh -N -o ExitOnForwardFailure=yes -o BatchMode=yes` 进程。若主窗口
+能找到与当前主机及跳板链连接字段匹配、状态为运行中且 ControlPath 存在的终端，则通过 `ControlMaster=no`
+复用该已认证连接；否则独立连接。隧道列表会显示启动中、运行中、已停止或失败状态，端口冲突和认证错误
+会显示在状态列中。隧道进程不会随应用启动自动启动；窗口关闭时由 `MainWindow` 停止本程序启动的全部隧道。
 
 ## SFTP
 

@@ -59,6 +59,12 @@ set(ZERMINAL_CORE_SOURCES
     src/core/ShortcutModel.cpp
     src/core/SshCommandBuilder.h
     src/core/SshCommandBuilder.cpp
+    src/core/SshConfigImport.h
+    src/core/SshConfigImport.cpp
+    src/core/SshQuickConnect.h
+    src/core/SshQuickConnect.cpp
+    src/core/SshTunnelManager.h
+    src/core/SshTunnelManager.cpp
     src/core/SshConnectionTester.h
     src/core/SshConnectionTester.cpp
     src/core/SessionLauncher.h
@@ -136,6 +142,8 @@ set(ZERMINAL_UI_SOURCES
     src/ui/ProfileSelectorDialog.cpp
     src/ui/Editors.h
     src/ui/Editors.cpp
+    src/ui/TunnelDialogs.h
+    src/ui/TunnelDialogs.cpp
     src/ui/ProfileEditorForm.ui
     src/ui/JumpHostEditorForm.ui
     src/ui/SettingsAppearancePage.ui

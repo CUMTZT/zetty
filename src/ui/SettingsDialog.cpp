@@ -11,6 +11,7 @@
 #include "core/ConfigStore.h"
 #include "core/CredentialVault.h"
 #include "core/ShortcutModel.h"
+#include "core/SshConfigImport.h"
 #include "core/SshConnectionTester.h"
 #include "ui/Editors.h"
 #include "ui/IconButton.h"
@@ -593,6 +594,12 @@ QWidget *SettingsDialog::buildHostsPage()
     auto *actionsLayout = new QHBoxLayout(actions);
     actionsLayout->setContentsMargins(0, 0, 0, 0);
     actionsLayout->addStretch(1);
+    auto *import = new QPushButton(QStringLiteral("从 SSH 配置导入…"), actions);
+    import->setObjectName(QStringLiteral("importSshConfigButton"));
+    import->setProperty("role", "small");
+    import->setAutoDefault(false);
+    actionsLayout->addWidget(import);
+    connect(import, &QPushButton::clicked, this, &SettingsDialog::importProfiles);
     auto *add = new QPushButton(QStringLiteral("新建 SSH 主机"), actions);
     add->setProperty("role", "primarySmall");
     add->setAutoDefault(false);
@@ -1159,6 +1166,62 @@ void SettingsDialog::addProfile()
     if (profile.id.isEmpty())
         profile.id = ConfigStore::newId();
     data_.profiles.append(profile);
+    ConfigStore::normalize(&data_);
+    rebuildHosts();
+    rebuildJumps();
+    rebuildVault();
+}
+
+void SettingsDialog::importProfiles()
+{
+    const SshConfigImportResult result = discoverSshConfigAliases();
+    if (!result.ok) {
+        ZDialog::warning(this, QStringLiteral("无法读取 SSH 配置"), result.error);
+        return;
+    }
+
+    QVector<SshConfigAliasInfo> available;
+    for (const SshConfigAliasInfo &alias : result.aliases) {
+        bool exists = false;
+        for (const SshProfile &profile : data_.profiles) {
+            if (profile.host.compare(alias.alias, Qt::CaseInsensitive) == 0
+                || profile.name.compare(alias.alias, Qt::CaseInsensitive) == 0) {
+                exists = true;
+                break;
+            }
+        }
+        if (!exists)
+            available.append(alias);
+    }
+    if (available.isEmpty()) {
+        if (result.aliases.isEmpty()) {
+            ZDialog::information(this, QStringLiteral("从 SSH 配置导入"),
+                                 QStringLiteral("没有在这份 SSH 配置中找到可导入的 Host 别名。"));
+        } else {
+            ZDialog::information(
+                this, QStringLiteral("从 SSH 配置导入"),
+                QStringLiteral("发现 %1 个 Host 别名，但都已存在于 SSH 主机列表中。")
+                    .arg(result.aliases.size()));
+        }
+        return;
+    }
+
+    SshConfigImportDialog dialog(available, result.files, this);
+    if (dialog.exec() != QDialog::Accepted)
+        return;
+    const QStringList selected = dialog.selectedAliases();
+    if (selected.isEmpty())
+        return;
+    for (const QString &alias : selected) {
+        SshProfile profile;
+        profile.id = ConfigStore::newId();
+        profile.name = alias;
+        profile.group = QStringLiteral("SSH 配置");
+        profile.host = alias;
+        profile.backend = QStringLiteral("openssh");
+        profile.authMethod = QStringLiteral("auto");
+        data_.profiles.append(profile);
+    }
     ConfigStore::normalize(&data_);
     rebuildHosts();
     rebuildJumps();

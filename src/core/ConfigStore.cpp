@@ -450,6 +450,47 @@ void normalize(AppConfigData *data)
     }
     data->profiles = profiles;
 
+    QSet<QString> tunnelIds;
+    QVector<SshTunnel> tunnels;
+    tunnels.reserve(data->tunnels.size());
+    for (SshTunnel t : data->tunnels) {
+        t.id = t.id.trimmed();
+        t.name = t.name.trimmed();
+        t.profileId = t.profileId.trimmed();
+        t.type = t.type.trimmed().toLower();
+        t.listenAddress = t.listenAddress.trimmed();
+        t.targetHost = t.targetHost.trimmed();
+        if (!profileIds.contains(t.profileId))
+            continue;
+        if (t.type != QLatin1String("local") && t.type != QLatin1String("remote")
+            && t.type != QLatin1String("dynamic")) {
+            continue;
+        }
+        if (t.listenPort < 1 || t.listenPort > 65535)
+            continue;
+        if (t.type == QLatin1String("dynamic")) {
+            t.targetHost.clear();
+            t.targetPort = 0;
+        } else if (t.targetHost.isEmpty() || t.targetPort < 1 || t.targetPort > 65535) {
+            continue;
+        }
+        if (t.id.isEmpty() || tunnelIds.contains(t.id))
+            t.id = newId();
+        tunnelIds.insert(t.id);
+        if (t.name.isEmpty()) {
+            if (t.type == QLatin1String("dynamic"))
+                t.name = QStringLiteral("SOCKS %1").arg(t.listenPort);
+            else if (t.type == QLatin1String("remote"))
+                t.name = QStringLiteral("远程转发 %1").arg(t.listenPort);
+            else
+                t.name = QStringLiteral("本地转发 %1").arg(t.listenPort);
+        }
+        tunnels.append(t);
+        if (tunnels.size() >= 128)
+            break;
+    }
+    data->tunnels = tunnels;
+
     // Group names are identifiers in the sidebar, so merge case variants.
     QHash<QString, QString> canonicalGroups;
     for (SshProfile &p : data->profiles) {
@@ -579,6 +620,21 @@ QJsonObject toJson(const AppConfigData &data)
     }
     root.insert(QStringLiteral("profiles"), profilesArray);
 
+    QJsonArray tunnelsArray;
+    for (const SshTunnel &t : data.tunnels) {
+        QJsonObject o;
+        o.insert(QStringLiteral("id"), t.id);
+        o.insert(QStringLiteral("name"), t.name);
+        o.insert(QStringLiteral("profile"), t.profileId);
+        o.insert(QStringLiteral("type"), t.type);
+        o.insert(QStringLiteral("listenAddress"), t.listenAddress);
+        o.insert(QStringLiteral("listenPort"), t.listenPort);
+        o.insert(QStringLiteral("targetHost"), t.targetHost);
+        o.insert(QStringLiteral("targetPort"), t.targetPort);
+        tunnelsArray.append(o);
+    }
+    root.insert(QStringLiteral("tunnels"), tunnelsArray);
+
     QJsonObject shortcuts;
     for (auto it = data.shortcuts.constBegin(); it != data.shortcuts.constEnd(); ++it) {
         if (it.value().keys.isEmpty())
@@ -688,6 +744,29 @@ AppConfigData fromJson(const QJsonObject &object, QStringList *warnings)
             p.backend = readString(o, "backend", QStringLiteral("openssh"));
             p.authMethod = readString(o, "authMethod", QStringLiteral("auto"));
             data.profiles.append(p);
+        }
+    }
+
+    const QJsonValue tunnelsValue = object.value(QStringLiteral("tunnels"));
+    if (tunnelsValue.isArray()) {
+        const QJsonArray array = tunnelsValue.toArray();
+        for (const QJsonValue &value : array) {
+            if (!value.isObject()) {
+                if (warnings)
+                    warnings->append(QStringLiteral("已忽略一个格式不正确的 SSH 隧道条目"));
+                continue;
+            }
+            const QJsonObject o = value.toObject();
+            SshTunnel t;
+            t.id = readString(o, "id");
+            t.name = readString(o, "name");
+            t.profileId = readString(o, "profile");
+            t.type = readString(o, "type", QStringLiteral("local"));
+            t.listenAddress = readString(o, "listenAddress");
+            t.listenPort = readInt(o, "listenPort", 0);
+            t.targetHost = readString(o, "targetHost");
+            t.targetPort = readInt(o, "targetPort", 0);
+            data.tunnels.append(t);
         }
     }
 
