@@ -5,6 +5,7 @@
 #include <QAction>
 #include <QApplication>
 #include <QCheckBox>
+#include <QClipboard>
 #include <QDialog>
 #include <QFile>
 #include <QFileInfo>
@@ -44,6 +45,7 @@ private slots:
     void searchStopsAtEntryLimit();
     void historyNavigation();
     void sortEntries();
+    void copyRemotePaths();
 };
 
 static QString writeFakeSftp(const QString &dir)
@@ -1227,6 +1229,52 @@ void TestSftpSearch::sortEntries()
     QCOMPARE(resultNames(*panel),
              QStringList({QStringLiteral("b.txt"), QStringLiteral("c.txt"),
                           QStringLiteral("a.txt")}));
+    panel->close();
+}
+
+void TestSftpSearch::copyRemotePaths()
+{
+    QTemporaryDir dir;
+    QVERIFY(dir.isValid());
+    const QString program = writeFakeSftp(dir.path());
+    QVERIFY(!program.isEmpty());
+
+    auto panel = createPanel(program);
+    QVERIFY(QTest::qWaitForWindowExposed(panel.get()));
+    QTRY_VERIFY(resultNames(*panel).contains(QStringLiteral("alpha.txt")));
+    auto *tree = panel->findChild<QTreeWidget *>(QStringLiteral("sftpList"));
+    QVERIFY(tree);
+    QTreeWidgetItem *alpha = treeItemNamed(tree, QStringLiteral("alpha.txt"));
+    QTreeWidgetItem *beta = treeItemNamed(tree, QStringLiteral("beta.log"));
+    QVERIFY(alpha);
+    QVERIFY(beta);
+
+    QApplication::clipboard()->clear();
+    bool triggered = false;
+    scheduleTreeMenuAction(tree, alpha, QStringLiteral("复制路径"), &triggered);
+    QTRY_VERIFY(triggered);
+    QCOMPARE(QApplication::clipboard()->text(), QStringLiteral("/searchroot/alpha.txt"));
+
+    tree->clearSelection();
+    alpha->setSelected(true);
+    beta->setSelected(true);
+    QApplication::clipboard()->clear();
+    triggered = false;
+    scheduleTreeMenuAction(tree, alpha, QStringLiteral("复制路径 (2)"), &triggered, false);
+    QTRY_VERIFY(triggered);
+    QStringList copied = QApplication::clipboard()->text().split(QLatin1Char('\n'));
+    copied.removeAll(QString());
+    copied.sort();
+    QCOMPARE(copied, QStringList({QStringLiteral("/searchroot/alpha.txt"),
+                                  QStringLiteral("/searchroot/beta.log")}));
+
+    QTreeWidgetItem *parent = treeItemNamed(tree, QStringLiteral("上一级"));
+    QVERIFY(parent);
+    QApplication::clipboard()->clear();
+    triggered = false;
+    scheduleTreeMenuAction(tree, parent, QStringLiteral("复制当前路径"), &triggered, false);
+    QTRY_VERIFY(triggered);
+    QCOMPARE(QApplication::clipboard()->text(), QStringLiteral("/searchroot"));
     panel->close();
 }
 

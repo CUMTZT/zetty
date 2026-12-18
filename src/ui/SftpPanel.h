@@ -156,6 +156,7 @@ private:
     void downloadItems(QList<EntrySelection> entries);
     QList<EntrySelection> selectedEntries() const;
     void copyEntries(const QList<EntrySelection> &entries);
+    void copyRemotePaths(const QStringList &paths);
     void copySelectedEntries();
     void pasteClipboard();
     void downloadDirectory(const EntrySelection &entry);

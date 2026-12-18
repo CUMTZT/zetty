@@ -12,6 +12,7 @@
 #include <QActionGroup>
 #include <QApplication>
 #include <QCheckBox>
+#include <QClipboard>
 #include <QComboBox>
 #include <QDateTime>
 #include <QDir>
@@ -926,6 +927,25 @@ void SftpPanel::buildUi(const QString &host)
                                  : QStringLiteral("复制"));
             connect(copy, &QAction::triggered, this,
                     [this, selectedEntries]() { copyEntries(selectedEntries); });
+            QAction *copyPath = menu->addAction(
+                makeIcon(IconType::Copy, t.textSecondary, 16),
+                multipleSelected
+                    ? QStringLiteral("复制路径 (%1)").arg(selectedEntries.size())
+                    : QStringLiteral("复制路径"));
+            connect(copyPath, &QAction::triggered, this,
+                    [this, selectedEntries]() {
+                        QStringList paths;
+                        paths.reserve(selectedEntries.size());
+                        for (const EntrySelection &selected : selectedEntries)
+                            paths.append(selected.remotePath);
+                        copyRemotePaths(paths);
+                    });
+        } else if (!currentPath_.isEmpty()) {
+            QAction *copyCurrentPath = menu->addAction(
+                makeIcon(IconType::Copy, t.textSecondary, 16),
+                QStringLiteral("复制当前路径"));
+            connect(copyCurrentPath, &QAction::triggered, this,
+                    [this]() { copyRemotePaths({currentPath_}); });
         }
         if (canPaste) {
             QAction *paste = menu->addAction(makeIcon(IconType::Paste, t.textSecondary, 16),
@@ -2447,6 +2467,19 @@ void SftpPanel::copyEntries(const QList<EntrySelection> &entries)
     setStatus(QStringLiteral("已复制 %1 项，%2 粘贴")
                   .arg(entries.size())
                   .arg(pasteShortcut));
+}
+
+void SftpPanel::copyRemotePaths(const QStringList &paths)
+{
+    if (paths.isEmpty())
+        return;
+    QClipboard *clipboard = QApplication::clipboard();
+    if (!clipboard)
+        return;
+    clipboard->setText(paths.join(QLatin1Char('\n')));
+    setStatus(paths.size() > 1
+                  ? QStringLiteral("已复制 %1 个路径").arg(paths.size())
+                  : QStringLiteral("已复制路径"));
 }
 
 void SftpPanel::copySelectedEntries()
