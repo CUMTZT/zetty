@@ -318,6 +318,7 @@ SftpPanel::SftpPanel(const SftpLaunchSpec &spec, SftpPromptHandler promptHandler
                 requestedPath_.clear();
                 if (!error.isEmpty()) {
                     pendingNavigationStatus_.clear();
+                    pendingHistoryIndex_ = -1;
                     if (!pendingUploads_.isEmpty()) {
                         const PendingUpload &pending = pendingUploads_.first();
                         const QString target = pending.directory.isEmpty()
@@ -338,7 +339,29 @@ SftpPanel::SftpPanel(const SftpLaunchSpec &spec, SftpPromptHandler promptHandler
                     return;
                 }
                 initialListingFallbacks_.clear();
-                currentPath_ = normalizedRemotePath(path);
+                const QString normalized = normalizedRemotePath(path);
+                if (pendingHistoryIndex_ >= 0) {
+                    if (pendingHistoryIndex_ < navigationHistory_.size()
+                        && navigationHistory_.at(pendingHistoryIndex_) == normalized) {
+                        navigationIndex_ = pendingHistoryIndex_;
+                    }
+                } else {
+                    const QString historyPath =
+                        (navigationIndex_ >= 0 && navigationIndex_ < navigationHistory_.size())
+                            ? navigationHistory_.at(navigationIndex_)
+                            : QString();
+                    if (historyPath != normalized) {
+                        while (navigationHistory_.size() > navigationIndex_ + 1)
+                            navigationHistory_.removeLast();
+                        if (navigationHistory_.isEmpty()
+                            || navigationHistory_.last() != normalized) {
+                            navigationHistory_.append(normalized);
+                            navigationIndex_ = navigationHistory_.size() - 1;
+                        }
+                    }
+                }
+                pendingHistoryIndex_ = -1;
+                currentPath_ = normalized;
                 populate(path, entries);
                 updateBreadcrumb();
                 if (pendingNavigationStatus_.isEmpty())
@@ -536,6 +559,9 @@ SftpPanel::SftpPanel(const SftpLaunchSpec &spec, SftpPromptHandler promptHandler
             progressBar_->hide();
         clearDeleteScanState();
         pendingUploads_.clear();
+        navigationHistory_.clear();
+        navigationIndex_ = -1;
+        pendingHistoryIndex_ = -1;
         if (searchActive_)
             resetSearchState();
         if (!ready_) {
@@ -663,6 +689,26 @@ void SftpPanel::buildUi(const QString &host)
     crumbLayout_ = new QHBoxLayout(crumbBar_);
     crumbLayout_->setContentsMargins(10, 0, 10, 5);
     crumbLayout_->setSpacing(2);
+    backButton_ = new IconButton(IconType::ChevronLeft, IconButton::Variant::Normal,
+                                 QSize(24, 24), crumbBar_);
+    backButton_->setFocusPolicy(Qt::NoFocus);
+    backButton_->setCursor(Qt::PointingHandCursor);
+    backButton_->setAccessibleName(QStringLiteral("后退"));
+    backButton_->setToolTip(QStringLiteral("后退 (Alt+←)"));
+    backButton_->setEnabled(false);
+    connect(backButton_, &QAbstractButton::clicked, this,
+            [this]() { navigateHistory(-1); });
+    crumbLayout_->addWidget(backButton_);
+    forwardButton_ = new IconButton(IconType::ChevronRight, IconButton::Variant::Normal,
+                                    QSize(24, 24), crumbBar_);
+    forwardButton_->setFocusPolicy(Qt::NoFocus);
+    forwardButton_->setCursor(Qt::PointingHandCursor);
+    forwardButton_->setAccessibleName(QStringLiteral("前进"));
+    forwardButton_->setToolTip(QStringLiteral("前进 (Alt+→)"));
+    forwardButton_->setEnabled(false);
+    connect(forwardButton_, &QAbstractButton::clicked, this,
+            [this]() { navigateHistory(1); });
+    crumbLayout_->addWidget(forwardButton_);
     root->addWidget(crumbBar_);
 
     pathEditBar_ = new QWidget(this);
@@ -972,6 +1018,19 @@ void SftpPanel::navigate(const QString &path)
     setBusy(true);
     setStatus(QStringLiteral("读取目录…"));
     client_->listDirectory(requestedPath_);
+}
+
+void SftpPanel::navigateHistory(int delta)
+{
+    if (!canOperate() || delta == 0 || navigationHistory_.isEmpty()
+        || navigationIndex_ < 0) {
+        return;
+    }
+    const int target = navigationIndex_ + delta;
+    if (target < 0 || target >= navigationHistory_.size())
+        return;
+    pendingHistoryIndex_ = target;
+    navigate(navigationHistory_.at(target));
 }
 
 void SftpPanel::populate(const QString &path, const QVector<SftpEntry> &entries)
@@ -1448,7 +1507,8 @@ void SftpPanel::updateSearchSummary()
 void SftpPanel::updateBreadcrumb()
 {
     while (QLayoutItem *entry = crumbLayout_->takeAt(0)) {
-        if (QWidget *w = entry->widget()) {
+        QWidget *w = entry->widget();
+        if (w && w != backButton_ && w != forwardButton_) {
             w->hide();
             w->deleteLater();
         }
@@ -1456,6 +1516,11 @@ void SftpPanel::updateBreadcrumb()
     }
     crumbBar_->setToolTip(
         QStringLiteral("双击当前路径或空白处编辑路径（Ctrl+L）\n%1").arg(currentPath_));
+    crumbLayout_->addWidget(backButton_);
+    crumbLayout_->addWidget(forwardButton_);
+    backButton_->setEnabled(navigationIndex_ > 0);
+    forwardButton_->setEnabled(navigationIndex_ >= 0
+                               && navigationIndex_ + 1 < navigationHistory_.size());
     auto addCrumb = [this](const QString &label, const QString &path) {
         const bool current = path == currentPath_;
         auto *button = new QPushButton(crumbBar_);
@@ -2139,6 +2204,18 @@ void SftpPanel::dropEvent(QDropEvent *event)
 
 bool SftpPanel::eventFilter(QObject *watched, QEvent *event)
 {
+    if (event->type() == QEvent::MouseButtonPress
+        && tree_ && (watched == tree_ || watched == tree_->viewport())) {
+        auto *mouseEvent = static_cast<QMouseEvent *>(event);
+        if (mouseEvent->button() == Qt::BackButton) {
+            navigateHistory(-1);
+            return true;
+        }
+        if (mouseEvent->button() == Qt::ForwardButton) {
+            navigateHistory(1);
+            return true;
+        }
+    }
     if (event->type() == QEvent::MouseButtonPress && editingPath_ && pathEditBar_) {
         auto *mouseEvent = static_cast<QMouseEvent *>(event);
         const QPoint global = mouseGlobalPosition(mouseEvent);
@@ -2171,6 +2248,16 @@ bool SftpPanel::eventFilter(QObject *watched, QEvent *event)
     }
     if (tree_ && watched == tree_ && event->type() == QEvent::KeyPress) {
         auto *keyEvent = static_cast<QKeyEvent *>(event);
+        if (keyEvent->modifiers() == Qt::AltModifier) {
+            if (keyEvent->key() == Qt::Key_Left) {
+                navigateHistory(-1);
+                return true;
+            }
+            if (keyEvent->key() == Qt::Key_Right) {
+                navigateHistory(1);
+                return true;
+            }
+        }
         if (keyEvent->matches(QKeySequence::Copy) && canOperate()) {
             copySelectedEntries();
             return true;

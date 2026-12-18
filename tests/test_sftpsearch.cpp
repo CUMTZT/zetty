@@ -42,6 +42,7 @@ private slots:
     void searchStopsAtResultLimit();
     void searchStopsAtDirectoryLimit();
     void searchStopsAtEntryLimit();
+    void historyNavigation();
 };
 
 static QString writeFakeSftp(const QString &dir)
@@ -248,6 +249,30 @@ static IconButton *advancedSearchButton(SftpPanel &panel)
             return button;
     }
     return nullptr;
+}
+
+static IconButton *historyButton(SftpPanel &panel, const QString &name)
+{
+    for (IconButton *button : panel.findChildren<IconButton *>()) {
+        if (button->accessibleName() == name)
+            return button;
+    }
+    return nullptr;
+}
+
+static bool navigateThroughPathEntry(SftpPanel &panel, const QString &path)
+{
+    auto *crumbBar = panel.findChild<QWidget *>(QStringLiteral("sftpPath"));
+    if (!crumbBar)
+        return false;
+    QTest::mouseDClick(crumbBar, Qt::LeftButton, Qt::NoModifier,
+                       QPoint(crumbBar->width() - 12, crumbBar->height() / 2));
+    auto *pathEdit = panel.findChild<QLineEdit *>(QStringLiteral("sftpPathEdit"));
+    if (!pathEdit || !pathEdit->isVisible())
+        return false;
+    pathEdit->setText(path);
+    QTest::keyClick(pathEdit, Qt::Key_Return);
+    return true;
 }
 
 static IconButton *newDirectoryButton(SftpPanel &panel)
@@ -1001,6 +1026,55 @@ void TestSftpSearch::searchStopsAtEntryLimit()
     QVERIFY(resultNames(*panel).isEmpty());
     QVERIFY(statusText(*panel).contains(QStringLiteral("搜索达到上限")));
     QVERIFY(searchSummaryText(*panel).contains(QStringLiteral("已检查条目数达到上限（2）")));
+    panel->close();
+}
+
+void TestSftpSearch::historyNavigation()
+{
+    QTemporaryDir dir;
+    QVERIFY(dir.isValid());
+    const QString program = writeFakeSftp(dir.path());
+    QVERIFY(!program.isEmpty());
+
+    auto panel = createPanel(program);
+    QVERIFY(QTest::qWaitForWindowExposed(panel.get()));
+    QTRY_VERIFY(resultNames(*panel).contains(QStringLiteral("alpha.txt")));
+
+    IconButton *back = historyButton(*panel, QStringLiteral("后退"));
+    IconButton *forward = historyButton(*panel, QStringLiteral("前进"));
+    QVERIFY(back);
+    QVERIFY(forward);
+    QVERIFY(!back->isEnabled());
+    QVERIFY(!forward->isEnabled());
+
+    QVERIFY(navigateThroughPathEntry(*panel, QStringLiteral("/searchroot/sub")));
+    QTRY_VERIFY(resultNames(*panel).contains(QStringLiteral("gamma.txt")));
+    QVERIFY(back->isEnabled());
+    QVERIFY(!forward->isEnabled());
+
+    back->click();
+    QTRY_VERIFY(resultNames(*panel).contains(QStringLiteral("alpha.txt")));
+    QVERIFY(!back->isEnabled());
+    QVERIFY(forward->isEnabled());
+
+    forward->click();
+    QTRY_VERIFY(resultNames(*panel).contains(QStringLiteral("gamma.txt")));
+    auto *tree = panel->findChild<QTreeWidget *>(QStringLiteral("sftpList"));
+    QVERIFY(tree);
+    tree->setFocus();
+    QTest::keyClick(tree, Qt::Key_Left, Qt::AltModifier);
+    QTRY_VERIFY(resultNames(*panel).contains(QStringLiteral("alpha.txt")));
+    QVERIFY(forward->isEnabled());
+
+    QVERIFY(navigateThroughPathEntry(*panel, QStringLiteral("/searchroot/sub/deep")));
+    QTRY_VERIFY(resultNames(*panel).contains(QStringLiteral("alpha.md")));
+    QVERIFY(back->isEnabled());
+    QVERIFY(!forward->isEnabled());
+
+    back->click();
+    QTRY_VERIFY(resultNames(*panel).contains(QStringLiteral("alpha.txt")));
+    QVERIFY(!back->isEnabled());
+    QVERIFY(forward->isEnabled());
     panel->close();
 }
 

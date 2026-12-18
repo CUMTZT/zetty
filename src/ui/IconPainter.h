@@ -40,6 +40,7 @@ enum class IconType {
     Check,
     ChevronUp,
     ChevronDown,
+    ChevronLeft,
     ChevronRight,
     Upload,
     UploadFolder,

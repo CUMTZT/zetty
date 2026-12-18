@@ -120,6 +120,7 @@ private:
     void applyTheme();
     void startConnection();
     void navigate(const QString &path);
+    void navigateHistory(int delta);
     void populate(const QString &path, const QVector<SftpEntry> &entries);
     QTreeWidgetItem *addEntryItem(const QString &displayName, const SftpEntry &entry,
                                   const QString &remotePath);
@@ -195,6 +196,8 @@ private:
     QWidget *header_ = nullptr;
     QWidget *crumbBar_ = nullptr;
     QHBoxLayout *crumbLayout_ = nullptr;
+    IconButton *backButton_ = nullptr;
+    IconButton *forwardButton_ = nullptr;
     QWidget *pathEditBar_ = nullptr;
     QLabel *pathEditPrompt_ = nullptr;
     QLineEdit *pathEdit_ = nullptr;
@@ -222,6 +225,9 @@ private:
 
     QString initialDirectory_;
     QString currentPath_;
+    QStringList navigationHistory_;
+    int navigationIndex_ = -1;
+    int pendingHistoryIndex_ = -1;
     QString requestedPath_;
     QString homePath_;
     QStringList initialListingFallbacks_;
