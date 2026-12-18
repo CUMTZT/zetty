@@ -44,6 +44,9 @@ public:
     /// Recursively downloads a remote directory into a new local directory.
     /// The local target must not exist; symlinks and special entries are skipped.
     void downloadDirectoryTo(const QString &remotePath, const QString &localPath);
+    /// Recursively uploads a local directory into the current remote directory.
+    void uploadLocalDirectoryTo(const QString &localDirectory,
+                                const QString &remoteDirectory);
 
 signals:
     void closed();
@@ -86,6 +89,11 @@ private:
         qint64 size = 0;
     };
 
+    struct LocalUploadFile {
+        QString localPath;
+        QString remotePath;
+    };
+
     enum class SearchMode {
         Substring,
         Regex,
@@ -124,6 +132,15 @@ private:
     void finishDirectoryDownloadScan();
     void abortDirectoryDownload(const QString &error);
     void clearDirectoryDownloadScan();
+    void uploadDirectory();
+    void startUploadDirectoryNext();
+    void startUploadDirectoryFiles();
+    bool collectLocalUploadDirectory(const QString &localDirectory,
+                                     const QString &remoteDirectory,
+                                     QStringList *remoteDirectories,
+                                     QVector<LocalUploadFile> *files,
+                                     int *skipped, QString *error);
+    void clearUploadDirectoryState();
     void uploadFiles();
     void startLocalUploads(const QStringList &files);
     void maybeStartPendingUpload();
@@ -166,6 +183,7 @@ private:
     IconButton *searchButton_ = nullptr;
     IconButton *newDirButton_ = nullptr;
     IconButton *uploadButton_ = nullptr;
+    IconButton *uploadDirButton_ = nullptr;
     IconButton *downloadButton_ = nullptr;
     IconButton *closeButton_ = nullptr;
 
@@ -184,6 +202,12 @@ private:
     QStringList directoryDownloadLocalDirs_;
     int directoryDownloadSkipped_ = 0;
     int directoryDownloadBatchSkipped_ = 0;
+    bool uploadDirectoryActive_ = false;
+    bool uploadDirectoryBatch_ = false;
+    QStringList uploadDirectoryPendingDirs_;
+    QVector<LocalUploadFile> uploadDirectoryFiles_;
+    int uploadDirectorySkipped_ = 0;
+    int uploadDirectoryBatchSkipped_ = 0;
     bool ready_ = false;
     bool busy_ = false;
     bool closedByUser_ = false;

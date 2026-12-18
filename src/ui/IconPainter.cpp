@@ -307,6 +307,29 @@ static void paintVectorIcon(QPainter &painter, const QRectF &rect, IconType type
         painter.drawPath(folder);
         break;
     }
+    case IconType::UploadFolder: {
+        QPainterPath folder;
+        folder.moveTo(3, 8);
+        folder.quadTo(3, 6, 5, 6);
+        folder.lineTo(10, 6);
+        folder.lineTo(12.5, 8.5);
+        folder.lineTo(19, 8.5);
+        folder.quadTo(21, 8.5, 21, 10.5);
+        folder.lineTo(21, 18);
+        folder.quadTo(21, 20, 19, 20);
+        folder.lineTo(5, 20);
+        folder.quadTo(3, 20, 3, 18);
+        folder.closeSubpath();
+        QColor fill = color;
+        fill.setAlpha(24);
+        painter.setBrush(fill);
+        painter.drawPath(folder);
+        painter.setBrush(Qt::NoBrush);
+        painter.drawLine(QPointF(12, 17.4), QPointF(12, 11.4));
+        painter.drawPolyline(QPolygonF({QPointF(9, 14.4), QPointF(12, 11.4),
+                                        QPointF(15, 14.4)}));
+        break;
+    }
     case IconType::Copy:
         drawRoundedRect(painter, 8.6, 8.2, 11.0, 11.6, 2.2);
         painter.drawPolyline(QPolygonF({QPointF(15.4, 8.0), QPointF(15.4, 6.0), QPointF(6.0, 6.0),

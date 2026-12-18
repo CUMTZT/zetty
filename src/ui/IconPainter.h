@@ -41,6 +41,7 @@ enum class IconType {
     ChevronDown,
     ChevronRight,
     Upload,
+    UploadFolder,
     Download,
     Folder,
     FolderOpen,

@@ -61,6 +61,10 @@ while IFS= read -r command; do
             ;;
         ls*)
             ;;
+        mkdir*)
+            path=$(printf '%s\n' "$command" | sed -E 's/^[^"]*"([^"]*)".*/\1/')
+            mkdir -p "$path" || exit 1
+            ;;
         put\ -p*)
             first=$(printf '%s\n' "$command" | sed -E 's/^[^"]*"([^"]*)" "([^"]*)"$/\1/')
             second=$(printf '%s\n' "$command" | sed -E 's/^[^"]*"([^"]*)" "([^"]*)"$/\2/')
@@ -176,6 +180,7 @@ private slots:
     void terminalDropOnlyForSsh();
     void sftpPanelDropUploadsToCurrentDirectory();
     void paneDropUploadsToTerminalDirectory();
+    void sftpPanelUploadsDirectoryRecursively();
 };
 
 void TestSftpDragDrop::terminalDropOnlyForSsh()
@@ -319,6 +324,66 @@ void TestSftpDragDrop::paneDropUploadsToTerminalDirectory()
     QTRY_VERIFY_WITH_TIMEOUT(QFileInfo::exists(target), 15000);
     QCOMPARE(fileContents(target), QByteArray("drop-content"));
     pane.shutdownSftpPanel();
+    QTest::qWait(100);
+}
+
+void TestSftpDragDrop::sftpPanelUploadsDirectoryRecursively()
+{
+    QTemporaryDir dir;
+    QVERIFY(dir.isValid());
+    const QString remoteDir = dir.filePath(QStringLiteral("remote"));
+    const QString binDir = dir.filePath(QStringLiteral("bin"));
+    QVERIFY(QDir().mkpath(remoteDir));
+    QVERIFY(QDir().mkpath(binDir));
+    const QString sftpPath =
+        writeFakeSftp(QDir(binDir).filePath(QStringLiteral("sftp")), remoteDir);
+    QVERIFY(!sftpPath.isEmpty());
+
+    const QString localRoot = dir.filePath(QStringLiteral("upload-source"));
+    QVERIFY(QDir().mkpath(localRoot + QStringLiteral("/sub")));
+    {
+        QFile file(localRoot + QStringLiteral("/a.txt"));
+        QVERIFY(file.open(QIODevice::WriteOnly | QIODevice::Truncate));
+        file.write("dir-a");
+    }
+    {
+        QFile file(localRoot + QStringLiteral("/sub/b.txt"));
+        QVERIFY(file.open(QIODevice::WriteOnly | QIODevice::Truncate));
+        file.write("dir-b");
+    }
+    const QString localLink = localRoot + QStringLiteral("/link");
+    QVERIFY(QFile::link(QFileInfo(localRoot + QStringLiteral("/a.txt")).absoluteFilePath(),
+                        localLink));
+    QVERIFY(QFileInfo(localLink).isSymLink());
+
+    SftpLaunchSpec spec;
+    spec.useSystemSftp = true;
+    spec.profile = testProfile();
+    spec.sftpProgram = sftpPath;
+    spec.initialDirectory = remoteDir;
+    SftpPanel panel(spec, {});
+    panel.show();
+    SftpClient *client = panel.findChild<SftpClient *>();
+    QVERIFY(client);
+    QSignalSpy ready(client, &SftpClient::ready);
+    QSignalSpy listed(client, &SftpClient::directoryListed);
+    QTRY_COMPARE_WITH_TIMEOUT(ready.count(), 1, 10000);
+    QTRY_VERIFY_WITH_TIMEOUT(listed.count() >= 1, 10000);
+    QWidget *uploadDirButton =
+        panel.findChild<QWidget *>(QStringLiteral("sftpUploadDirButton"));
+    QVERIFY(uploadDirButton);
+    QCOMPARE(uploadDirButton->accessibleName(), QStringLiteral("上传目录"));
+
+    panel.uploadLocalDirectoryTo(localRoot, remoteDir);
+    const QString targetRoot = QDir(remoteDir).filePath(QStringLiteral("upload-source"));
+    QTRY_VERIFY_WITH_TIMEOUT(
+        QFileInfo::exists(targetRoot + QStringLiteral("/a.txt")), 15000);
+    QTRY_VERIFY_WITH_TIMEOUT(
+        QFileInfo::exists(targetRoot + QStringLiteral("/sub/b.txt")), 15000);
+    QCOMPARE(fileContents(targetRoot + QStringLiteral("/a.txt")), QByteArray("dir-a"));
+    QCOMPARE(fileContents(targetRoot + QStringLiteral("/sub/b.txt")), QByteArray("dir-b"));
+    QVERIFY(!QFileInfo::exists(targetRoot + QStringLiteral("/link")));
+    panel.shutdown();
     QTest::qWait(100);
 }
 
