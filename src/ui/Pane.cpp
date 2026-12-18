@@ -518,10 +518,20 @@ Pane::Pane(const SessionRequest &request, QWidget *parent)
     connect(statusBar_, &PaneStatusBar::dragFinished, this,
             [this](const QPoint &globalPos) { emit paneDragFinished(this, globalPos); });
     connect(statusBar_, &PaneStatusBar::sftpRequested, this, [this]() {
-        if (sftpPanel_)
+        if (sftpPanel_) {
+            if (sftpPanel_->hasPendingEdits()
+                && !ZDialog::confirm(
+                    this, QStringLiteral("关闭 SFTP"),
+                    QStringLiteral("仍有 %1 个文件的本地修改尚未上传完成。\n"
+                                   "关闭侧栏后将停止自动上传并清理临时文件。\n\n继续关闭？")
+                        .arg(sftpPanel_->pendingEditCount()),
+                    QStringLiteral("继续关闭"))) {
+                return;
+            }
             closeSftpPanel();
-        else
+        } else {
             emit sftpRequested(this);
+        }
     });
     connect(statusBar_, &PaneStatusBar::splitRightRequested, this, [this]() {
         emit splitRequested(this, Qt::Horizontal, request_);
@@ -679,6 +689,11 @@ void Pane::shutdownSftpPanel()
 {
     if (sftpPanel_)
         closeSftpPanel();
+}
+
+bool Pane::hasPendingSftpEdits() const
+{
+    return sftpPanel_ && sftpPanel_->hasPendingEdits();
 }
 
 void Pane::uploadLocalFiles(const QStringList &files)

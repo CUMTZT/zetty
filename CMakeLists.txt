@@ -146,6 +146,8 @@ set(ZERMINAL_UI_SOURCES
     src/ui/TerminalSearchBar.cpp
     src/ui/Pane.h
     src/ui/Pane.cpp
+    src/ui/SftpEditManager.h
+    src/ui/SftpEditManager.cpp
     src/ui/SftpPanel.h
     src/ui/SftpPanel.cpp
     src/ui/TabPage.h

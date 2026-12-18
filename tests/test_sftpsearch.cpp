@@ -47,6 +47,7 @@ private slots:
     void sortEntries();
     void copyRemotePaths();
     void changePermissions();
+    void editActionVisibility();
 };
 
 static QString writeFakeSftp(const QString &dir)
@@ -414,6 +415,26 @@ static void scheduleTreeSubMenuAction(QTreeWidget *tree, QTreeWidgetItem *item,
         tree->setCurrentItem(item);
     const QPoint pos = tree->visualItemRect(item).center();
     tree->customContextMenuRequested(pos);
+}
+
+static QStringList treeMenuLabels(QTreeWidget *tree, QTreeWidgetItem *item)
+{
+    QStringList labels;
+    QTimer::singleShot(0, tree, [&labels]() {
+        auto *menu = qobject_cast<QMenu *>(QApplication::activePopupWidget());
+        if (!menu)
+            return;
+        for (QAction *action : menu->actions())
+            labels.append(action->text());
+        menu->close();
+    });
+    tree->clearSelection();
+    item->setSelected(true);
+    tree->setCurrentItem(item);
+    const QPoint pos = tree->visualItemRect(item).center();
+    tree->customContextMenuRequested(pos);
+    QTest::qWait(50);
+    return labels;
 }
 
 static bool triggerSortAction(SftpPanel &panel, const QString &label)
@@ -1326,6 +1347,28 @@ void TestSftpSearch::changePermissions()
     QVERIFY(log.open(QIODevice::ReadOnly));
     QCOMPARE(log.readAll(), QByteArray("chmod 755 \"/searchroot/alpha.txt\"\n"));
     QTest::qWait(50);
+    panel->close();
+}
+
+void TestSftpSearch::editActionVisibility()
+{
+    QTemporaryDir dir;
+    QVERIFY(dir.isValid());
+    const QString program = writeFakeSftp(dir.path());
+    QVERIFY(!program.isEmpty());
+
+    auto panel = createPanel(program);
+    QVERIFY(QTest::qWaitForWindowExposed(panel.get()));
+    QTRY_VERIFY(resultNames(*panel).contains(QStringLiteral("alpha.txt")));
+    auto *tree = panel->findChild<QTreeWidget *>(QStringLiteral("sftpList"));
+    QVERIFY(tree);
+
+    QTreeWidgetItem *file = treeItemNamed(tree, QStringLiteral("alpha.txt"));
+    QTreeWidgetItem *link = treeItemNamed(tree, QStringLiteral("loop"));
+    QVERIFY(file);
+    QVERIFY(link);
+    QVERIFY(treeMenuLabels(tree, file).contains(QStringLiteral("编辑")));
+    QVERIFY(!treeMenuLabels(tree, link).contains(QStringLiteral("编辑")));
     panel->close();
 }
 

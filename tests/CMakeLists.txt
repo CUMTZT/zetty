@@ -48,6 +48,9 @@ set_tests_properties(test_closeconfirm PROPERTIES TIMEOUT 30)
 zerminal_add_test(test_sftpsearch UI)
 set_tests_properties(test_sftpsearch PROPERTIES TIMEOUT 30)
 
+zerminal_add_test(test_sftpedit UI)
+set_tests_properties(test_sftpedit PROPERTIES TIMEOUT 30)
+
 zerminal_add_test(test_sftpdragdrop UI)
 set_tests_properties(test_sftpdragdrop PROPERTIES TIMEOUT 30)
 

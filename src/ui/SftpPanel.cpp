@@ -5,6 +5,7 @@
 #include "ui/IconButton.h"
 #include "ui/IconPainter.h"
 #include "ui/LocalFileDrop.h"
+#include "ui/SftpEditManager.h"
 #include "ui/Theme.h"
 #include "ui/ZDialog.h"
 
@@ -56,6 +57,7 @@ namespace {
 enum Role {
     IsDirectoryRole = Qt::UserRole,
     IsSymlinkRole,
+    IsRegularFileRole,
     IsParentRole,
     IsNewDirectoryRole,
     EntrySizeRole,
@@ -285,7 +287,22 @@ SftpPanel::SftpPanel(const SftpLaunchSpec &spec, SftpPromptHandler promptHandler
                 finishPathEdit();
             });
 
+    const SftpPromptHandler editPromptHandler = promptHandler;
     client_ = SftpClient::create(spec, std::move(promptHandler), this);
+    editManager_ = new SftpEditManager(
+        [spec, editPromptHandler](QObject *parent) {
+            return SftpClient::create(spec, editPromptHandler, parent);
+        },
+        this, {}, this);
+    connect(editManager_, &SftpEditManager::statusChanged, this,
+            [this](const QString &text) { setStatus(text); });
+    connect(editManager_, &SftpEditManager::errorOccurred, this,
+            [this](const QString &title, const QString &message) {
+                QTimer::singleShot(0, this, [this, title, message]() {
+                    if (!shutdownRequested_)
+                        showError(title, message);
+                });
+            });
     connect(client_, &SftpClient::ready, this, [this](const QString &home) {
         ready_ = true;
         homePath_ = normalizedRemotePath(home);
@@ -606,6 +623,8 @@ void SftpPanel::shutdown()
         copyJob_->deleteLater();
         copyJob_ = nullptr;
     }
+    if (editManager_)
+        editManager_->shutdown();
     clipboardEntries_.clear();
     pendingNavigationStatus_.clear();
     pendingUploads_.clear();
@@ -613,6 +632,16 @@ void SftpPanel::shutdown()
         client_->disconnect(this);
         client_->stop();
     }
+}
+
+bool SftpPanel::hasPendingEdits() const
+{
+    return editManager_ && editManager_->hasPendingEdits();
+}
+
+int SftpPanel::pendingEditCount() const
+{
+    return editManager_ ? editManager_->pendingEditCount() : 0;
 }
 
 void SftpPanel::buildUi(const QString &host)
@@ -856,6 +885,8 @@ void SftpPanel::buildUi(const QString &host)
         downloadItems(std::move(entries));
     });
     connect(closeButton_, &QAbstractButton::clicked, this, [this]() {
+        if (!confirmCloseWithPendingEdits())
+            return;
         closedByUser_ = true;
         emit closed();
     });
@@ -912,6 +943,17 @@ void SftpPanel::buildUi(const QString &host)
             } else {
                 connect(download, &QAction::triggered, this,
                         [this, entry]() { downloadItems({entry}); });
+            }
+            if (!multipleSelected && entry.isRegularFile && !entry.isSymlink
+                && editManager_) {
+                QAction *edit = menu->addAction(
+                    makeIcon(IconType::Edit, t.textSecondary, 16),
+                    QStringLiteral("编辑"));
+                connect(edit, &QAction::triggered, this, [this, entry]() {
+                    editManager_->editFile(entry.remotePath,
+                                           static_cast<quint64>(qMax<qint64>(0, entry.size)),
+                                           entry.mtime);
+                });
             }
             if (!searchActive_ && !multipleSelected) {
                 QAction *rename = menu->addAction(makeIcon(IconType::Edit, t.textSecondary, 16),
@@ -1247,6 +1289,7 @@ QTreeWidgetItem *SftpPanel::addEntryItem(const QString &displayName, const SftpE
     }
     item->setData(0, IsDirectoryRole, entry.isDirectory);
     item->setData(0, IsSymlinkRole, entry.isSymlink);
+    item->setData(0, IsRegularFileRole, entry.isRegularFile);
     item->setData(0, EntrySizeRole, entry.size);
     item->setData(0, EntryMtimeRole, entry.mtime);
     item->setData(0, EntryModeRole, entry.permissions);
@@ -1787,6 +1830,18 @@ void SftpPanel::showError(const QString &title, const QString &message)
     ZDialog::warning(this, title, message);
 }
 
+bool SftpPanel::confirmCloseWithPendingEdits()
+{
+    if (!editManager_ || !editManager_->hasPendingEdits())
+        return true;
+    return ZDialog::confirm(
+        this, QStringLiteral("关闭 SFTP"),
+        QStringLiteral("仍有 %1 个文件的本地修改尚未上传完成。\n"
+                       "关闭侧栏后将停止自动上传并清理临时文件。\n\n继续关闭？")
+            .arg(editManager_->pendingEditCount()),
+        QStringLiteral("继续关闭"));
+}
+
 SftpPanel::EntrySelection SftpPanel::entrySelection(const QTreeWidgetItem &item) const
 {
     const QString storedPath = item.data(0, RemotePathRole).toString();
@@ -1797,7 +1852,9 @@ SftpPanel::EntrySelection SftpPanel::entrySelection(const QTreeWidgetItem &item)
             item.data(0, EntrySizeRole).toLongLong(),
             item.data(0, IsDirectoryRole).toBool(),
             item.data(0, IsSymlinkRole).toBool(),
-            item.data(0, EntryModeRole).toUInt()};
+            item.data(0, EntryModeRole).toUInt(),
+            item.data(0, EntryMtimeRole).toUInt(),
+            item.data(0, IsRegularFileRole).toBool()};
 }
 
 void SftpPanel::uploadFiles()
@@ -3561,6 +3618,8 @@ void SftpPanel::resizeEvent(QResizeEvent *event)
 void SftpPanel::keyPressEvent(QKeyEvent *event)
 {
     if (event->key() == Qt::Key_Escape) {
+        if (!confirmCloseWithPendingEdits())
+            return;
         closedByUser_ = true;
         emit closed();
         return;

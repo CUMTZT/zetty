@@ -27,6 +27,7 @@ namespace zerminal {
 
 class IconButton;
 class SftpCopyJob;
+class SftpEditManager;
 
 /// Traversal and result budgets for the SFTP advanced search.  Values are
 /// clamped to at least one so every search has a well-defined finite bound.
@@ -52,6 +53,8 @@ public:
     /// for the destructor.
     void shutdown();
     bool isShuttingDown() const { return shutdownRequested_; }
+    bool hasPendingEdits() const;
+    int pendingEditCount() const;
     /// Queues local file or directory uploads to a remote directory.  An empty
     /// directory resolves to the SFTP home once the connection is ready.
     void uploadLocalFilesToDirectory(const QStringList &paths, const QString &directory);
@@ -81,6 +84,8 @@ private:
         bool directory = false;
         bool isSymlink = false;
         quint32 permissions = 0;
+        quint32 mtime = 0;
+        bool isRegularFile = false;
     };
 
     struct SearchHit {
@@ -197,6 +202,7 @@ private:
     void finishDeleteBatch();
     void renameItem(EntrySelection entry);
     void changePermissions(const EntrySelection &entry);
+    bool confirmCloseWithPendingEdits();
     void beginInlineEdit(QTreeWidgetItem *item);
     void commitInlineRename(QTreeWidgetItem *item, int column);
     void removeNewDirectoryPlaceholder();
@@ -299,6 +305,7 @@ private:
     bool moveInProgress_ = false;
     QList<EntrySelection> clipboardEntries_;
     SftpCopyJob *copyJob_ = nullptr;
+    SftpEditManager *editManager_ = nullptr;
     QString pendingNavigationStatus_;
 
     bool searchActive_ = false;

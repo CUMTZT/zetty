@@ -46,6 +46,7 @@ public:
     void setDragHandleVisible(bool visible);
     bool isActive() const { return active_; }
     bool hasRunningProcess() const { return view_ && view_->hasRunningProcess(); }
+    bool hasPendingSftpEdits() const;
     void focusTerminal();
 
     QString tabTitle() const;

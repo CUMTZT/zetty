@@ -604,7 +604,7 @@ void MainWindow::connectTab(TabPage *page)
             closeTab(index, true);
     });
     page->setCloseConfirmationHandler([this](Pane *pane) {
-        if (!pane || !pane->hasRunningProcess())
+        if (!pane || (!pane->hasRunningProcess() && !pane->hasPendingSftpEdits()))
             return true;
         return confirmCloseSessions(QVector<Pane *>{pane}, QStringLiteral("关闭窗格"));
     });
@@ -717,8 +717,11 @@ QVector<Pane *> MainWindow::busyPanesInTabs(const QVector<int> &indices) const
         if (index < 0 || index >= tabs_.size())
             continue;
         for (Pane *pane : tabs_.at(index)->panes()) {
-            if (pane && pane->hasRunningProcess() && !result.contains(pane))
+            if (pane
+                && (pane->hasRunningProcess() || pane->hasPendingSftpEdits())
+                && !result.contains(pane)) {
                 result.append(pane);
+            }
         }
     }
     return result;
@@ -728,12 +731,46 @@ bool MainWindow::confirmCloseSessions(const QVector<Pane *> &panes, const QStrin
 {
     if (panes.isEmpty())
         return true;
+    int running = 0;
+    int editing = 0;
+    for (Pane *pane : panes) {
+        if (!pane)
+            continue;
+        if (pane->hasRunningProcess())
+            ++running;
+        if (pane->hasPendingSftpEdits())
+            ++editing;
+    }
+    if (running == 0 && editing == 0)
+        return true;
     QString message;
     if (panes.size() == 1) {
-        message = QStringLiteral("当前会话中仍有正在运行的进程，关闭后将终止该进程。");
+        if (running > 0 && editing > 0) {
+            message = QStringLiteral(
+                "当前会话中仍有正在运行的进程和尚未上传完成的本地修改，"
+                "关闭后将终止进程并放弃这些修改。");
+        } else if (running > 0) {
+            message = QStringLiteral("当前会话中仍有正在运行的进程，关闭后将终止该进程。");
+        } else {
+            message = QStringLiteral(
+                "当前会话中仍有尚未上传完成的本地修改，"
+                "关闭后将放弃这些修改并清理临时文件。");
+        }
     } else {
-        message = QStringLiteral("有 %1 个会话仍在运行进程，关闭后将终止它们。")
-                      .arg(panes.size());
+        if (running > 0 && editing > 0) {
+            message = QStringLiteral(
+                "有 %1 个会话仍有正在运行的进程或尚未上传完成的本地修改，"
+                "关闭后将终止进程并放弃这些修改。")
+                          .arg(panes.size());
+        } else if (running > 0) {
+            message = QStringLiteral("有 %1 个会话仍在运行进程，关闭后将终止它们。")
+                          .arg(panes.size());
+        } else {
+            message = QStringLiteral(
+                "有 %1 个会话仍有尚未上传完成的本地修改，"
+                "关闭后将放弃这些修改并清理临时文件。")
+                          .arg(panes.size());
+        }
     }
     message += QStringLiteral("\n\n确定要关闭吗？");
 
@@ -1053,6 +1090,14 @@ void MainWindow::onReconnectRequested(Pane *pane)
 {
     if (!pane)
         return;
+    if (pane->hasPendingSftpEdits()
+        && !ZDialog::confirm(
+            this, QStringLiteral("重新连接"),
+            QStringLiteral("当前会话仍有尚未上传完成的本地修改。\n"
+                           "重新连接将关闭 SFTP 侧栏并停止自动上传。\n\n继续重新连接？"),
+            QStringLiteral("重新连接"))) {
+        return;
+    }
     cancelAutoReconnect(pane, true);
     TabPage *owner = nullptr;
     for (TabPage *tab : tabs_) {
