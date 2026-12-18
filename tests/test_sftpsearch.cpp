@@ -49,24 +49,31 @@ private slots:
     void applySftpPreferences();
     void copyRemotePaths();
     void changePermissions();
+    void changePermissionsBatch();
+    void changePermissionsBatchPartialFailure();
     void editActionVisibility();
     void cancelCopyJob();
     void cancelFileUploadBatch();
 };
 
-static QString writeFakeSftp(const QString &dir)
+static QString writeFakeSftp(const QString &dir, const QString &failChmodPath = QString())
 {
     const QString path = QDir(dir).filePath(QStringLiteral("fake-sftp"));
     QFile program(path);
     if (!program.open(QIODevice::WriteOnly))
         return QString();
-    program.write(R"SCRIPT(#!/bin/sh
+    QString script = QString::fromUtf8(R"SCRIPT(#!/bin/sh
 read -r command
 case "$command" in
     pwd) echo 'Remote working directory: /searchroot' ;;
     rename\ *) echo "$command" >> "$(dirname "$0")/rename.log" ;;
     mkdir\ *) echo "$command" >> "$(dirname "$0")/mkdir.log" ;;
-    chmod\ *) echo "$command" >> "$(dirname "$0")/chmod.log" ;;
+    chmod\ *)
+        echo "$command" >> "$(dirname "$0")/chmod.log"
+        case "$command" in
+            *"@CHMODFAIL@"*) exit 1 ;;
+        esac
+        ;;
     rm\ *) echo "$command" >> "$(dirname "$0")/delete.log" ;;
     rmdir\ *) echo "$command" >> "$(dirname "$0")/delete.log" ;;
     *searchroot/sub/deep*) cat <<'LIST'
@@ -97,6 +104,11 @@ LIST
     *) exit 1 ;;
 esac
 )SCRIPT");
+    script.replace(QStringLiteral("@CHMODFAIL@"),
+                   failChmodPath.isEmpty()
+                       ? QStringLiteral("__zerminal_no_chmod_failure__")
+                       : failChmodPath);
+    program.write(script.toUtf8());
     program.close();
     if (!program.setPermissions(QFile::ReadOwner | QFile::WriteOwner | QFile::ExeOwner))
         return QString();
@@ -1563,6 +1575,165 @@ void TestSftpSearch::changePermissions()
     QVERIFY(log.open(QIODevice::ReadOnly));
     QCOMPARE(log.readAll(), QByteArray("chmod 755 \"/searchroot/alpha.txt\"\n"));
     QTest::qWait(50);
+    panel->close();
+}
+
+void TestSftpSearch::changePermissionsBatch()
+{
+    QTemporaryDir dir;
+    QVERIFY(dir.isValid());
+    const QString program = writeFakeSftp(dir.path());
+    QVERIFY(!program.isEmpty());
+
+    auto panel = createPanel(program);
+    QVERIFY(QTest::qWaitForWindowExposed(panel.get()));
+    QTRY_VERIFY(resultNames(*panel).contains(QStringLiteral("alpha.txt")));
+    auto *tree = panel->findChild<QTreeWidget *>(QStringLiteral("sftpList"));
+    QVERIFY(tree);
+    QTreeWidgetItem *alpha = treeItemNamed(tree, QStringLiteral("alpha.txt"));
+    QTreeWidgetItem *beta = treeItemNamed(tree, QStringLiteral("beta.log"));
+    QTreeWidgetItem *directory = treeItemNamed(tree, QStringLiteral("sub"));
+    QTreeWidgetItem *link = treeItemNamed(tree, QStringLiteral("loop"));
+    QVERIFY(alpha);
+    QVERIFY(beta);
+    QVERIFY(directory);
+    QVERIFY(link);
+
+    tree->setCurrentItem(alpha);
+    tree->clearSelection();
+    alpha->setSelected(true);
+    beta->setSelected(true);
+    directory->setSelected(true);
+    link->setSelected(true);
+
+    QString dialogText;
+    QTimer permissionsTimer;
+    permissionsTimer.setInterval(10);
+    QObject::connect(&permissionsTimer, &QTimer::timeout, &permissionsTimer, [&]() {
+        auto *dialog = qobject_cast<QDialog *>(QApplication::activeModalWidget());
+        if (!dialog)
+            return;
+        auto *edit = dialog->findChild<QLineEdit *>(QStringLiteral("sftpPermissionsEdit"));
+        if (!edit)
+            return;
+        QStringList labels;
+        for (QLabel *label : dialog->findChildren<QLabel *>())
+            labels.append(label->text());
+        dialogText = labels.join(QLatin1Char('\n'));
+        edit->setText(QStringLiteral("0755"));
+        for (QPushButton *button : dialog->findChildren<QPushButton *>()) {
+            if (button->text() != QStringLiteral("修改"))
+                continue;
+            permissionsTimer.stop();
+            button->click();
+            return;
+        }
+    });
+    permissionsTimer.start();
+
+    bool triggered = false;
+    scheduleTreeMenuAction(tree, alpha, QStringLiteral("修改权限… (3)"), &triggered,
+                           false);
+    QTRY_VERIFY(triggered);
+    const QString logPath =
+        QFileInfo(program).absolutePath() + QStringLiteral("/chmod.log");
+    QTRY_VERIFY_WITH_TIMEOUT(QFileInfo::exists(logPath), 5000);
+    QTRY_VERIFY_WITH_TIMEOUT(fileContents(logPath).count("chmod 755 ") == 3, 5000);
+    const QByteArray commands = fileContents(logPath);
+    QVERIFY(commands.contains("/searchroot/alpha.txt"));
+    QVERIFY(commands.contains("/searchroot/beta.log"));
+    QVERIFY(commands.contains("/searchroot/sub"));
+    QVERIFY(!commands.contains("/searchroot/loop"));
+    QVERIFY2(dialogText.contains(QStringLiteral("将修改 3 个项目")),
+             qPrintable(dialogText));
+    QVERIFY2(dialogText.contains(QStringLiteral("已跳过 1 个符号链接")),
+             qPrintable(dialogText));
+    QTRY_VERIFY_WITH_TIMEOUT(statusText(*panel).contains(QStringLiteral("已修改 3 项权限")),
+                             5000);
+    QVERIFY(statusText(*panel).contains(QStringLiteral("跳过 1 个符号链接")));
+    panel->close();
+}
+
+void TestSftpSearch::changePermissionsBatchPartialFailure()
+{
+    QTemporaryDir dir;
+    QVERIFY(dir.isValid());
+    const QString program =
+        writeFakeSftp(dir.path(), QStringLiteral("/searchroot/beta.log"));
+    QVERIFY(!program.isEmpty());
+
+    auto panel = createPanel(program);
+    QVERIFY(QTest::qWaitForWindowExposed(panel.get()));
+    QTRY_VERIFY(resultNames(*panel).contains(QStringLiteral("alpha.txt")));
+    auto *tree = panel->findChild<QTreeWidget *>(QStringLiteral("sftpList"));
+    QVERIFY(tree);
+    QTreeWidgetItem *alpha = treeItemNamed(tree, QStringLiteral("alpha.txt"));
+    QTreeWidgetItem *beta = treeItemNamed(tree, QStringLiteral("beta.log"));
+    QVERIFY(alpha);
+    QVERIFY(beta);
+    tree->setCurrentItem(alpha);
+    tree->clearSelection();
+    alpha->setSelected(true);
+    beta->setSelected(true);
+
+    QString errorText;
+    bool submitted = false;
+    QTimer dialogTimer;
+    dialogTimer.setInterval(10);
+    QObject::connect(&dialogTimer, &QTimer::timeout, &dialogTimer, [&]() {
+        auto *dialog = qobject_cast<QDialog *>(QApplication::activeModalWidget());
+        if (!dialog)
+            return;
+        if (auto *edit =
+                dialog->findChild<QLineEdit *>(QStringLiteral("sftpPermissionsEdit"))) {
+            edit->setText(QStringLiteral("0700"));
+            for (QPushButton *button : dialog->findChildren<QPushButton *>()) {
+                if (button->text() != QStringLiteral("修改"))
+                    continue;
+                submitted = true;
+                button->click();
+                return;
+            }
+            return;
+        }
+        if (!submitted)
+            return;
+        QStringList labels;
+        for (QLabel *label : dialog->findChildren<QLabel *>())
+            labels.append(label->text());
+        errorText = labels.join(QLatin1Char('\n'));
+        for (QPushButton *button : dialog->findChildren<QPushButton *>()) {
+            if (button->text() != QStringLiteral("关闭"))
+                continue;
+            dialogTimer.stop();
+            button->click();
+            return;
+        }
+    });
+    dialogTimer.start();
+
+    bool triggered = false;
+    scheduleTreeMenuAction(tree, alpha, QStringLiteral("修改权限… (2)"), &triggered,
+                           false);
+    QTRY_VERIFY(triggered);
+    const QString logPath =
+        QFileInfo(program).absolutePath() + QStringLiteral("/chmod.log");
+    QTRY_VERIFY_WITH_TIMEOUT(QFileInfo::exists(logPath), 5000);
+    QTRY_VERIFY_WITH_TIMEOUT(fileContents(logPath).count("chmod 700 ") == 2, 5000);
+    const QByteArray commands = fileContents(logPath);
+    QVERIFY(commands.contains("/searchroot/alpha.txt"));
+    QVERIFY(commands.contains("/searchroot/beta.log"));
+    QTRY_VERIFY_WITH_TIMEOUT(!errorText.isEmpty(), 5000);
+    QVERIFY2(errorText.contains(QStringLiteral("已成功修改 1 项")),
+             qPrintable(errorText));
+    QVERIFY2(errorText.contains(QStringLiteral("以下项目修改失败")),
+             qPrintable(errorText));
+    QVERIFY2(errorText.contains(QStringLiteral("/searchroot/beta.log")),
+             qPrintable(errorText));
+    QVERIFY2(!errorText.contains(QStringLiteral("/searchroot/alpha.txt")),
+             qPrintable(errorText));
+    QTRY_VERIFY_WITH_TIMEOUT(statusText(*panel).contains(QStringLiteral("部分权限修改失败")),
+                             5000);
     panel->close();
 }
 

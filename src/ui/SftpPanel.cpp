@@ -577,6 +577,18 @@ SftpPanel::SftpPanel(const SftpLaunchSpec &spec, SftpPromptHandler promptHandler
                         finishDeleteBatch();
                     return;
                 }
+                if (permissionBatchActive_ && action == QLatin1String("chmod")) {
+                    --permissionRemaining_;
+                    if (!success) {
+                        permissionErrors_.append(
+                            error.isEmpty()
+                                ? path
+                                : QStringLiteral("%1：%2").arg(path, error));
+                    }
+                    if (permissionSetupComplete_ && permissionRemaining_ == 0)
+                        finishPermissionBatch();
+                    return;
+                }
                 if (uploadDirectoryActive_ && action == QLatin1String("mkdir")) {
                     if (uploadDirectoryCancelRequested_) {
                         clearUploadDirectoryState();
@@ -681,6 +693,12 @@ SftpPanel::SftpPanel(const SftpLaunchSpec &spec, SftpPromptHandler promptHandler
         deleteRemaining_ = 0;
         deleteTotalCount_ = 0;
         deleteErrors_.clear();
+        permissionBatchActive_ = false;
+        permissionSetupComplete_ = false;
+        permissionRemaining_ = 0;
+        permissionTotalCount_ = 0;
+        permissionSkippedSymlinks_ = 0;
+        permissionErrors_.clear();
         if (deleteScanActive_)
             progressBar_->hide();
         clearDeleteScanState();
@@ -1104,14 +1122,31 @@ void SftpPanel::buildUi(const QString &host)
                         beginPathEdit(true, entry.remotePath, entry.directory);
                     });
                 });
-                if (!entry.isSymlink) {
+            }
+            if (!searchActive_) {
+                QList<EntrySelection> permissionTargets;
+                if (multipleSelected) {
+                    for (const EntrySelection &selected : selectedEntries) {
+                        if (!selected.isSymlink && !selected.remotePath.isEmpty())
+                            permissionTargets.append(selected);
+                    }
+                } else if (!entry.isSymlink && !entry.remotePath.isEmpty()) {
+                    permissionTargets.append(entry);
+                }
+                if (!permissionTargets.isEmpty()) {
                     QAction *permissions = menu->addAction(
                         makeIcon(IconType::Lock, t.textSecondary, 16),
-                        QStringLiteral("修改权限…"));
-                    connect(permissions, &QAction::triggered, this, [this, entry]() {
-                        QTimer::singleShot(0, this,
-                                           [this, entry]() { changePermissions(entry); });
-                    });
+                        multipleSelected
+                            ? QStringLiteral("修改权限… (%1)").arg(permissionTargets.size())
+                            : QStringLiteral("修改权限…"));
+                    const QList<EntrySelection> permissionEntries =
+                        multipleSelected ? selectedEntries : permissionTargets;
+                    connect(permissions, &QAction::triggered, this,
+                            [this, permissionEntries]() {
+                                QTimer::singleShot(0, this, [this, permissionEntries]() {
+                                    changePermissions(permissionEntries);
+                                });
+                            });
                 }
             }
             QAction *copy = menu->addAction(
@@ -3555,34 +3590,85 @@ void SftpPanel::finishDeleteBatch()
         navigate(currentPath_);
 }
 
-void SftpPanel::changePermissions(const EntrySelection &entry)
+void SftpPanel::changePermissions(const QList<EntrySelection> &entries)
 {
-    if (!canOperate() || searchActive_ || entry.isSymlink || entry.remotePath.isEmpty()
-        || renamingItem_ || creatingEntry_) {
+    if (!canOperate() || searchActive_ || renamingItem_ || creatingEntry_)
+        return;
+
+    QList<EntrySelection> targets;
+    int skippedSymlinks = 0;
+    for (const EntrySelection &entry : entries) {
+        if (entry.remotePath.isEmpty())
+            continue;
+        if (entry.isSymlink) {
+            ++skippedSymlinks;
+            continue;
+        }
+        targets.append(entry);
+    }
+    if (targets.isEmpty()) {
+        if (!entries.isEmpty()) {
+            ZDialog::information(
+                this, QStringLiteral("修改权限"),
+                QStringLiteral("符号链接不支持修改权限，未修改链接目标。"));
+        }
         return;
     }
 
-    const QString currentMode =
-        QString::number(entry.permissions & 07777, 8).rightJustified(4, QLatin1Char('0'));
+    const quint32 commonMode = targets.first().permissions & 07777;
+    bool sameMode = true;
+    for (const EntrySelection &entry : targets) {
+        if ((entry.permissions & 07777) != commonMode) {
+            sameMode = false;
+            break;
+        }
+    }
+    const QString commonModeText =
+        QString::number(commonMode, 8).rightJustified(4, QLatin1Char('0'));
+    QStringList paths;
+    paths.reserve(targets.size());
+    for (const EntrySelection &entry : targets)
+        paths.append(entry.remotePath);
+
     ZDialog dialog(QStringLiteral("修改权限"), this);
     dialog.setFixedWidth(430);
 
-    auto *pathLabel = new QLabel(entry.remotePath, &dialog);
+    auto *pathLabel = new QLabel(&dialog);
     pathLabel->setTextFormat(Qt::PlainText);
     pathLabel->setWordWrap(true);
     pathLabel->setTextInteractionFlags(Qt::TextSelectableByMouse);
     pathLabel->setProperty("role", "hint");
+    if (targets.size() == 1) {
+        pathLabel->setText(targets.first().remotePath);
+    } else {
+        pathLabel->setText(QStringLiteral("将修改 %1 个项目：\n%2")
+                               .arg(targets.size())
+                               .arg(limitedNameList(paths, 8)));
+    }
 
-    auto *modeEdit = new QLineEdit(currentMode, &dialog);
+    auto *modeEdit = new QLineEdit(&dialog);
     modeEdit->setObjectName(QStringLiteral("sftpPermissionsEdit"));
     modeEdit->setMaxLength(4);
     modeEdit->setPlaceholderText(QStringLiteral("例如 644 或 0755"));
+    if (sameMode)
+        modeEdit->setText(commonModeText);
     modeEdit->selectAll();
 
-    auto *hint = new QLabel(
-        QStringLiteral("使用 3–4 位八进制数字，例如 644、0755 或 1777。当前权限：%1 (%2)")
-            .arg(currentMode, modeString(entry.permissions)),
-        &dialog);
+    QString hintText = QStringLiteral(
+        "使用 3–4 位八进制数字，例如 644、0755 或 1777。");
+    if (targets.size() == 1) {
+        hintText += QStringLiteral("当前权限：%1 (%2)")
+                        .arg(commonModeText, modeString(targets.first().permissions));
+    } else if (sameMode) {
+        hintText += QStringLiteral("所选项目当前权限相同：%1").arg(commonModeText);
+    } else {
+        hintText += QStringLiteral("所选项目当前权限不同，将统一设置为输入值。");
+    }
+    if (skippedSymlinks > 0) {
+        hintText += QStringLiteral("\n已跳过 %1 个符号链接，不会修改链接目标。")
+                        .arg(skippedSymlinks);
+    }
+    auto *hint = new QLabel(hintText, &dialog);
     hint->setProperty("role", "hint");
     hint->setWordWrap(true);
 
@@ -3633,9 +3719,79 @@ void SftpPanel::changePermissions(const EntrySelection &entry)
     if (dialog.exec() != QDialog::Accepted || !acceptedMode || !guard || !canOperate())
         return;
 
+    permissionBatchActive_ = true;
+    permissionSetupComplete_ = false;
+    permissionRemaining_ = targets.size();
+    permissionTotalCount_ = targets.size();
+    permissionSkippedSymlinks_ = skippedSymlinks;
+    permissionErrors_.clear();
     setBusy(true);
-    setStatus(QStringLiteral("正在修改权限…"));
-    client_->chmodPath(entry.remotePath, selectedMode);
+    progressBar_->hide();
+    setStatus(targets.size() > 1
+                  ? QStringLiteral("正在修改 %1 项权限…").arg(targets.size())
+                  : QStringLiteral("正在修改权限…"));
+    for (const EntrySelection &target : targets) {
+        client_->chmodPath(target.remotePath, selectedMode);
+        if (closedByUser_ || shutdownRequested_ || connectionClosed_)
+            return;
+    }
+    permissionSetupComplete_ = true;
+    if (permissionRemaining_ == 0)
+        finishPermissionBatch();
+}
+
+void SftpPanel::finishPermissionBatch()
+{
+    if (!permissionBatchActive_)
+        return;
+    const int total = permissionTotalCount_;
+    const int skipped = permissionSkippedSymlinks_;
+    const QStringList errors = permissionErrors_;
+    const int succeeded = qMax(0, total - errors.size());
+    permissionBatchActive_ = false;
+    permissionSetupComplete_ = false;
+    permissionRemaining_ = 0;
+    permissionTotalCount_ = 0;
+    permissionSkippedSymlinks_ = 0;
+    permissionErrors_.clear();
+
+    const bool failed = !errors.isEmpty();
+    QString status;
+    if (failed) {
+        status = succeeded > 0 ? QStringLiteral("部分权限修改失败")
+                               : QStringLiteral("修改权限失败");
+    } else if (total > 1) {
+        status = QStringLiteral("已修改 %1 项权限").arg(total);
+    } else {
+        status = QStringLiteral("权限已修改");
+    }
+    if (skipped > 0)
+        status += QStringLiteral("（跳过 %1 个符号链接）").arg(skipped);
+
+    setBusy(false);
+    setStatus(status, failed);
+    QPointer<SftpPanel> guard(this);
+    if (failed) {
+        QString message;
+        if (succeeded > 0) {
+            message =
+                QStringLiteral("已成功修改 %1 项，以下项目修改失败：\n%2")
+                    .arg(succeeded)
+                    .arg(limitedNameList(errors, 8));
+        } else {
+            message = QStringLiteral("以下项目修改失败：\n%1")
+                          .arg(limitedNameList(errors, 8));
+        }
+        if (skipped > 0) {
+            message += QStringLiteral("\n\n已跳过 %1 个符号链接，未修改链接目标。")
+                           .arg(skipped);
+        }
+        showError(QStringLiteral("修改权限失败"), message);
+    }
+    if (!guard)
+        return;
+    guard->pendingNavigationStatus_ = status;
+    guard->navigate(guard->currentPath_);
 }
 
 void SftpPanel::renameItem(EntrySelection entry)

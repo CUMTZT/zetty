@@ -211,7 +211,8 @@ private:
                          int selectedCount, bool showProgress);
     void finishDeleteBatch();
     void renameItem(EntrySelection entry);
-    void changePermissions(const EntrySelection &entry);
+    void changePermissions(const QList<EntrySelection> &entries);
+    void finishPermissionBatch();
     void cancelActiveTransfers();
     bool confirmCloseWithPendingEdits();
     void beginInlineEdit(QTreeWidgetItem *item);
@@ -296,6 +297,12 @@ private:
     int deleteRemaining_ = 0;
     int deleteTotalCount_ = 0;
     QStringList deleteErrors_;
+    bool permissionBatchActive_ = false;
+    bool permissionSetupComplete_ = false;
+    int permissionRemaining_ = 0;
+    int permissionTotalCount_ = 0;
+    int permissionSkippedSymlinks_ = 0;
+    QStringList permissionErrors_;
     bool deleteScanActive_ = false;
     QString deleteScanCurrentDir_;
     QStringList deleteScanPendingDirs_;
