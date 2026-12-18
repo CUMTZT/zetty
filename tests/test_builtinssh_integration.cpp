@@ -1818,11 +1818,10 @@ void TestBuiltinSshIntegration::systemSftpCleanupSurvivesMasterReplacement()
         QVERIFY(keygen.waitForFinished(15000) && keygen.exitCode() == 0);
     }
 
-    const QString controlPath = dir_.filePath(QStringLiteral("reconnect-cleanup.sock"));
-    {
-        QFile socket(controlPath);
-        socket.remove();
-    }
+    // macOS TMPDIR can exceed sun_path once OpenSSH adds its random suffix.
+    QTemporaryDir socketDir(QStringLiteral("/tmp/zerminal-XXXXXX"));
+    QVERIFY(socketDir.isValid());
+    const QString controlPath = socketDir.filePath(QStringLiteral("control.sock"));
     QProcess master;
     master.setProcessChannelMode(QProcess::MergedChannels);
     master.start(ssh, {QStringLiteral("-M"), QStringLiteral("-N"), QStringLiteral("-S"),

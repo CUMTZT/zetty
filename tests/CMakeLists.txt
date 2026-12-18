@@ -1,6 +1,11 @@
 function(zerminal_add_test target)
     add_executable(${target} ${target}.cpp)
-    target_link_libraries(${target} PRIVATE zerminal_core ${ZERMINAL_QT}::Test)
+    if(ARGV1 STREQUAL "UI")
+        # zerminal_ui already links zerminal_core publicly.
+        target_link_libraries(${target} PRIVATE zerminal_ui ${ZERMINAL_QT}::Test)
+    else()
+        target_link_libraries(${target} PRIVATE zerminal_core ${ZERMINAL_QT}::Test)
+    endif()
     target_include_directories(${target} PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}")
     add_test(NAME ${target} COMMAND ${target})
     set_tests_properties(${target} PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
@@ -22,44 +27,34 @@ zerminal_add_test(test_shortcuts)
 set_tests_properties(test_builtinssh_integration PROPERTIES
     SKIP_REGULAR_EXPRESSION "SKIP +: TestBuiltinSshIntegration::initTestCase")
 
-zerminal_add_test(test_splitpane)
-target_link_libraries(test_splitpane PRIVATE zerminal_ui)
+zerminal_add_test(test_splitpane UI)
 set_tests_properties(test_splitpane test_ptyprocess PROPERTIES TIMEOUT 30)
 
-zerminal_add_test(test_homepage)
-target_link_libraries(test_homepage PRIVATE zerminal_ui)
+zerminal_add_test(test_homepage UI)
 set_tests_properties(test_homepage PROPERTIES TIMEOUT 30)
 
-zerminal_add_test(test_tabmenu)
-target_link_libraries(test_tabmenu PRIVATE zerminal_ui)
+zerminal_add_test(test_tabmenu UI)
 set_tests_properties(test_tabmenu PROPERTIES TIMEOUT 30)
 
-zerminal_add_test(test_shortcutbindings)
-target_link_libraries(test_shortcutbindings PRIVATE zerminal_ui)
+zerminal_add_test(test_shortcutbindings UI)
 set_tests_properties(test_shortcutbindings PROPERTIES TIMEOUT 30)
 
-zerminal_add_test(test_profileeditor)
-target_link_libraries(test_profileeditor PRIVATE zerminal_ui)
+zerminal_add_test(test_profileeditor UI)
 set_tests_properties(test_profileeditor PROPERTIES TIMEOUT 30)
 
-zerminal_add_test(test_closeconfirm)
-target_link_libraries(test_closeconfirm PRIVATE zerminal_ui)
+zerminal_add_test(test_closeconfirm UI)
 set_tests_properties(test_closeconfirm PROPERTIES TIMEOUT 30)
 
-zerminal_add_test(test_sftpsearch)
-target_link_libraries(test_sftpsearch PRIVATE zerminal_ui)
+zerminal_add_test(test_sftpsearch UI)
 set_tests_properties(test_sftpsearch PROPERTIES TIMEOUT 30)
 
-zerminal_add_test(test_sftpdragdrop)
-target_link_libraries(test_sftpdragdrop PRIVATE zerminal_ui)
+zerminal_add_test(test_sftpdragdrop UI)
 set_tests_properties(test_sftpdragdrop PROPERTIES TIMEOUT 30)
 
-zerminal_add_test(test_terminaltab)
-target_link_libraries(test_terminaltab PRIVATE zerminal_ui)
+zerminal_add_test(test_terminaltab UI)
 set_tests_properties(test_terminaltab PROPERTIES TIMEOUT 30)
 
 zerminal_add_test(test_sshtester)
 
-zerminal_add_test(test_zdialog)
-target_link_libraries(test_zdialog PRIVATE zerminal_ui)
+zerminal_add_test(test_zdialog UI)
 set_tests_properties(test_zdialog PROPERTIES TIMEOUT 30)

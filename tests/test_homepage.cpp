@@ -230,7 +230,7 @@ sleep 30
 
     MainWindow window(configDir.path(), config, {}, false);
     window.show();
-    const auto invocationCount = [&]() {
+    const auto invocationCount = [&]() -> qint64 {
         QFile file(marker);
         if (!file.open(QIODevice::ReadOnly))
             return 0;

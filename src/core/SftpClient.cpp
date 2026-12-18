@@ -700,6 +700,7 @@ private:
             emit connectionClosed(message);
             break;
         case JobType::List:
+        case JobType::ResolveSymlinks:
             emit directoryListed(job.path, SftpEntryList(), message);
             break;
         case JobType::UploadStage:

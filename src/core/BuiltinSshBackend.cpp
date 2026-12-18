@@ -1514,7 +1514,8 @@ void BuiltinSshWorker::handleKeyboardInteractive(
         if (prompts) {
             if (prompts[i].text) {
                 const unsigned int length = qMin<unsigned int>(prompts[i].length, 4096);
-                prompt.text = QString::fromUtf8(prompts[i].text, static_cast<int>(length));
+                prompt.text = QString::fromUtf8(
+                    reinterpret_cast<const char *>(prompts[i].text), static_cast<int>(length));
             }
             prompt.echo = prompts[i].echo != 0;
         }

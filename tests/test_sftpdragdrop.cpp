@@ -22,23 +22,25 @@ using namespace zerminal;
 
 namespace {
 
-class TestDragEnterEvent : public QDragEnterEvent {
+// setDropAction() only changes the accepted action. The proposed action
+// must stay independent so we can exercise a move proposed by the source.
+template <typename Event>
+class TestDragEvent : public Event {
 public:
-    using QDragEnterEvent::QDragEnterEvent;
-    void setProposedActionForTest(Qt::DropAction action) { default_action = action; }
+    using Event::Event;
+    void setProposedActionForTest(Qt::DropAction action)
+    {
+#if QT_VERSION >= QT_VERSION_CHECK(6, 0, 0)
+        this->m_defaultAction = action;
+#else
+        this->default_action = action;
+#endif
+    }
 };
 
-class TestDragMoveEvent : public QDragMoveEvent {
-public:
-    using QDragMoveEvent::QDragMoveEvent;
-    void setProposedActionForTest(Qt::DropAction action) { default_action = action; }
-};
-
-class TestDropEvent : public QDropEvent {
-public:
-    using QDropEvent::QDropEvent;
-    void setProposedActionForTest(Qt::DropAction action) { default_action = action; }
-};
+using TestDragEnterEvent = TestDragEvent<QDragEnterEvent>;
+using TestDragMoveEvent = TestDragEvent<QDragMoveEvent>;
+using TestDropEvent = TestDragEvent<QDropEvent>;
 
 QByteArray fileContents(const QString &path)
 {
