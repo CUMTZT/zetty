@@ -46,6 +46,7 @@ private slots:
     void historyNavigation();
     void sortEntries();
     void copyRemotePaths();
+    void changePermissions();
 };
 
 static QString writeFakeSftp(const QString &dir)
@@ -60,6 +61,7 @@ case "$command" in
     pwd) echo 'Remote working directory: /searchroot' ;;
     rename\ *) echo "$command" >> "$(dirname "$0")/rename.log" ;;
     mkdir\ *) echo "$command" >> "$(dirname "$0")/mkdir.log" ;;
+    chmod\ *) echo "$command" >> "$(dirname "$0")/chmod.log" ;;
     rm\ *) echo "$command" >> "$(dirname "$0")/delete.log" ;;
     rmdir\ *) echo "$command" >> "$(dirname "$0")/delete.log" ;;
     *searchroot/sub/deep*) cat <<'LIST'
@@ -1275,6 +1277,55 @@ void TestSftpSearch::copyRemotePaths()
     scheduleTreeMenuAction(tree, parent, QStringLiteral("复制当前路径"), &triggered, false);
     QTRY_VERIFY(triggered);
     QCOMPARE(QApplication::clipboard()->text(), QStringLiteral("/searchroot"));
+    panel->close();
+}
+
+void TestSftpSearch::changePermissions()
+{
+    QTemporaryDir dir;
+    QVERIFY(dir.isValid());
+    const QString program = writeFakeSftp(dir.path());
+    QVERIFY(!program.isEmpty());
+
+    auto panel = createPanel(program);
+    QVERIFY(QTest::qWaitForWindowExposed(panel.get()));
+    QTRY_VERIFY(resultNames(*panel).contains(QStringLiteral("alpha.txt")));
+    auto *tree = panel->findChild<QTreeWidget *>(QStringLiteral("sftpList"));
+    QVERIFY(tree);
+    QTreeWidgetItem *alpha = treeItemNamed(tree, QStringLiteral("alpha.txt"));
+    QVERIFY(alpha);
+
+    QTimer permissionsTimer;
+    permissionsTimer.setInterval(10);
+    QObject::connect(&permissionsTimer, &QTimer::timeout, &permissionsTimer, [&]() {
+        auto *dialog = qobject_cast<QDialog *>(QApplication::activeModalWidget());
+        if (!dialog)
+            return;
+        auto *edit = dialog->findChild<QLineEdit *>(QStringLiteral("sftpPermissionsEdit"));
+        if (!edit)
+            return;
+        edit->setText(QStringLiteral("0755"));
+        for (QPushButton *button : dialog->findChildren<QPushButton *>()) {
+            if (button->text() != QStringLiteral("修改"))
+                continue;
+            permissionsTimer.stop();
+            button->click();
+            return;
+        }
+    });
+    permissionsTimer.start();
+
+    bool triggered = false;
+    scheduleTreeMenuAction(tree, alpha, QStringLiteral("修改权限…"), &triggered);
+    QTRY_VERIFY(triggered);
+
+    const QString logPath =
+        QFileInfo(program).absolutePath() + QStringLiteral("/chmod.log");
+    QTRY_VERIFY_WITH_TIMEOUT(QFileInfo::exists(logPath), 5000);
+    QFile log(logPath);
+    QVERIFY(log.open(QIODevice::ReadOnly));
+    QCOMPARE(log.readAll(), QByteArray("chmod 755 \"/searchroot/alpha.txt\"\n"));
+    QTest::qWait(50);
     panel->close();
 }
 

@@ -51,6 +51,7 @@ public:
     void removeSftpFile(const QString &path);
     void removeSftpDirectory(const QString &path);
     void renameSftpPath(const QString &sourcePath, const QString &destinationPath);
+    void chmodSftpPath(const QString &path, quint32 mode);
 
     bool isRunning() const { return session_ != nullptr; }
 
@@ -98,6 +99,7 @@ private:
     Q_SIGNAL void unlinkRequested(const QString &path);
     Q_SIGNAL void rmdirRequested(const QString &path);
     Q_SIGNAL void renameRequested(const QString &sourcePath, const QString &destinationPath);
+    Q_SIGNAL void chmodRequested(const QString &path, quint32 mode);
 
     PromptHandler promptHandler_;
     std::shared_ptr<BuiltinSshSession> session_;

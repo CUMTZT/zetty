@@ -19,6 +19,7 @@ class TestSftpClient : public QObject {
 
 private slots:
     void systemDirectoryListing();
+    void systemChmodCommand();
     void systemRenameChecksTargetAndRenames();
     void systemTransferFailurePreservesTarget();
     void systemStopCleansRemoteTemp();
@@ -195,6 +196,16 @@ public:
     }
 
     void renamePath(const QString &, const QString &) override {}
+
+    void chmodPath(const QString &path, quint32 mode) override
+    {
+        QTimer::singleShot(0, this, [this, path, mode]() {
+            const bool ok = QFile::setPermissions(
+                path, static_cast<QFileDevice::Permissions>(mode & 07777));
+            emit operationFinished(QStringLiteral("chmod"), ok, path,
+                                   ok ? QString() : QStringLiteral("模拟修改权限失败"));
+        });
+    }
 };
 
 static void connectCopyJob(SftpCopyJob &job, SftpClient &client)
@@ -272,6 +283,48 @@ esac
     QCOMPARE(entries.at(4).name, QStringLiteral("link"));
     QVERIFY(entries.at(4).isSymlink);
     QVERIFY(entries.at(4).isDirectory);
+}
+
+void TestSftpClient::systemChmodCommand()
+{
+    QTemporaryDir dir;
+    QVERIFY(dir.isValid());
+    const QString programPath = dir.filePath(QStringLiteral("fake-sftp-chmod"));
+    QFile program(programPath);
+    QVERIFY(program.open(QIODevice::WriteOnly | QIODevice::Truncate));
+    program.write(R"SCRIPT(#!/bin/sh
+read -r command
+case "$command" in
+    pwd) echo 'Remote working directory: /home/user' ;;
+    chmod\ *) printf '%s\n' "$command" >> "$(dirname "$0")/chmod.log" ;;
+    *) exit 1 ;;
+esac
+)SCRIPT");
+    program.close();
+    QVERIFY(program.setPermissions(QFile::ReadOwner | QFile::WriteOwner | QFile::ExeOwner));
+
+    SftpLaunchSpec spec;
+    spec.useSystemSftp = true;
+    spec.profile.host = QStringLiteral("localhost");
+    spec.sftpProgram = programPath;
+    std::unique_ptr<SftpClient> client(SftpClient::create(spec, {}));
+    QSignalSpy ready(client.get(), &SftpClient::ready);
+    QSignalSpy operations(client.get(), &SftpClient::operationFinished);
+    QString error;
+    QVERIFY2(client->start(&error), qPrintable(error));
+    QTRY_COMPARE(ready.count(), 1);
+
+    client->chmodPath(QStringLiteral("/my files/target.txt"), 0644);
+    QTRY_COMPARE(operations.count(), 1);
+    QCOMPARE(operations.at(0).at(0).toString(), QStringLiteral("chmod"));
+    QVERIFY(operations.at(0).at(1).toBool());
+    QCOMPARE(operations.at(0).at(2).toString(), QStringLiteral("/my files/target.txt"));
+
+    const QString logPath = dir.filePath(QStringLiteral("chmod.log"));
+    QTRY_VERIFY_WITH_TIMEOUT(QFileInfo::exists(logPath), 5000);
+    QFile log(logPath);
+    QVERIFY(log.open(QIODevice::ReadOnly));
+    QCOMPARE(log.readAll(), QByteArray("chmod 644 \"/my files/target.txt\"\n"));
 }
 
 void TestSftpClient::systemRenameChecksTargetAndRenames()

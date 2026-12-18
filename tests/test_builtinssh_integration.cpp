@@ -1406,6 +1406,23 @@ void TestBuiltinSshIntegration::sftpOperations()
     QTRY_VERIFY_WITH_TIMEOUT(operationSpy.count() == 4, 10000);
     QVERIFY2(operationSpy.at(3).at(1).toBool(),
              qPrintable(operationSpy.at(3).at(3).toString()));
+
+    const QString chmodFile = transferDir.filePath(QStringLiteral("zerminal-chmod-test.txt"));
+    {
+        QFile file(chmodFile);
+        QVERIFY(file.open(QIODevice::WriteOnly | QIODevice::Truncate));
+        file.write("chmod");
+    }
+    backend.chmodSftpPath(chmodFile, 0750);
+    QTRY_VERIFY_WITH_TIMEOUT(operationSpy.count() == 5, 10000);
+    QCOMPARE(operationSpy.at(4).at(0).toString(), QStringLiteral("chmod"));
+    QVERIFY2(operationSpy.at(4).at(1).toBool(),
+             qPrintable(operationSpy.at(4).at(3).toString()));
+    QCOMPARE(QFileInfo(chmodFile).permissions(),
+             QFileDevice::ReadOwner | QFileDevice::WriteOwner | QFileDevice::ExeOwner
+                 | QFileDevice::ReadUser | QFileDevice::WriteUser | QFileDevice::ExeUser
+                 | QFileDevice::ReadGroup | QFileDevice::ExeGroup);
+    QVERIFY(QFile::remove(chmodFile));
     backend.stop();
     QTRY_VERIFY_WITH_TIMEOUT(!backend.isRunning(), 5000);
 }

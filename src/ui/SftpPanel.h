@@ -80,6 +80,7 @@ private:
         qint64 size = 0;
         bool directory = false;
         bool isSymlink = false;
+        quint32 permissions = 0;
     };
 
     struct SearchHit {
@@ -195,6 +196,7 @@ private:
                          int selectedCount, bool showProgress);
     void finishDeleteBatch();
     void renameItem(EntrySelection entry);
+    void changePermissions(const EntrySelection &entry);
     void beginInlineEdit(QTreeWidgetItem *item);
     void commitInlineRename(QTreeWidgetItem *item, int column);
     void removeNewDirectoryPlaceholder();

@@ -53,6 +53,7 @@ public:
     virtual void removeDirectory(const QString &path) = 0;
     virtual void renamePath(const QString &sourcePath,
                             const QString &destinationPath) = 0;
+    virtual void chmodPath(const QString &path, quint32 mode) = 0;
 
     static SftpClient *create(const SftpLaunchSpec &spec, SftpPromptHandler promptHandler,
                               QObject *parent = nullptr);

@@ -705,6 +705,7 @@ public slots:
     void removeSftpFile(const QString &path);
     void removeSftpDirectory(const QString &path);
     void renameSftpPath(const QString &sourcePath, const QString &destinationPath);
+    void chmodSftpPath(const QString &path, quint32 mode);
 
 signals:
     void promptRequested(const zerminal::SshPromptRequest &request);
@@ -1012,6 +1013,8 @@ bool BuiltinSshBackend::startWorker(const BuiltinSshPlan &plan, int cols, int ro
             Qt::QueuedConnection);
     connect(this, &BuiltinSshBackend::renameRequested, worker,
             &BuiltinSshWorker::renameSftpPath, Qt::QueuedConnection);
+    connect(this, &BuiltinSshBackend::chmodRequested, worker,
+            &BuiltinSshWorker::chmodSftpPath, Qt::QueuedConnection);
     connect(worker, &BuiltinSshWorker::promptRequested, this,
             [this, session](const SshPromptRequest &request) {
                 if (!session->cancelled.load())
@@ -1097,6 +1100,12 @@ void BuiltinSshBackend::renameSftpPath(const QString &sourcePath,
 {
     if (acceptsRequests())
         emit renameRequested(sourcePath, destinationPath);
+}
+
+void BuiltinSshBackend::chmodSftpPath(const QString &path, quint32 mode)
+{
+    if (acceptsRequests())
+        emit chmodRequested(path, mode);
 }
 
 void BuiltinSshBackend::write(const QByteArray &data)
@@ -3136,6 +3145,32 @@ void BuiltinSshWorker::renameSftpPath(const QString &sourcePath,
             QStringLiteral("rename"), false, sourcePath,
             sftpError(finalSession_, sftp_,
                       QStringLiteral("无法重命名 %1").arg(sourcePath)));
+}
+
+void BuiltinSshWorker::chmodSftpPath(const QString &path, quint32 mode)
+{
+    if (finished_ || session_->cancelled.load())
+        return;
+    if (!sftp_) {
+        emit sftpOperationFinished(QStringLiteral("chmod"), false, path,
+                                   QStringLiteral("SFTP 会话尚未连接"));
+        return;
+    }
+    const QByteArray encodedPath = path.toUtf8();
+    LIBSSH2_SFTP_ATTRIBUTES attributes;
+    std::memset(&attributes, 0, sizeof(attributes));
+    attributes.flags = LIBSSH2_SFTP_ATTR_PERMISSIONS;
+    attributes.permissions = mode & 07777;
+    const int rc = libssh2_sftp_stat_ex(
+        sftp_, encodedPath.constData(), static_cast<unsigned int>(encodedPath.size()),
+        LIBSSH2_SFTP_SETSTAT, &attributes);
+    if (rc == 0)
+        emit sftpOperationFinished(QStringLiteral("chmod"), true, path, QString());
+    else
+        emit sftpOperationFinished(
+            QStringLiteral("chmod"), false, path,
+            sftpError(finalSession_, sftp_,
+                      QStringLiteral("无法修改权限 %1").arg(path)));
 }
 
 void BuiltinSshWorker::writeData(const QByteArray &data)

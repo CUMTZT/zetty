@@ -388,6 +388,10 @@ public:
     {
         backend_->renameSftpPath(sourcePath, destinationPath);
     }
+    void chmodPath(const QString &path, quint32 mode) override
+    {
+        backend_->chmodSftpPath(path, mode);
+    }
 
 private:
     BuiltinSshPlan plan_;
@@ -642,6 +646,14 @@ public:
     {
         enqueue(Job{JobType::RenameCheck, sourcePath, QString(), destinationPath});
     }
+    void chmodPath(const QString &path, quint32 mode) override
+    {
+        Job job;
+        job.type = JobType::Chmod;
+        job.path = path;
+        job.targetMode = octalPermissions(mode);
+        enqueue(job);
+    }
 
 private:
     enum class JobType {
@@ -656,6 +668,7 @@ private:
         Mkdir,
         Unlink,
         Rmdir,
+        Chmod,
         RenameCheck,
         Rename,
         CleanupTemp,
@@ -719,6 +732,9 @@ private:
         case JobType::Rmdir:
             emit operationFinished(QStringLiteral("rmdir"), false, job.path, message);
             break;
+        case JobType::Chmod:
+            emit operationFinished(QStringLiteral("chmod"), false, job.path, message);
+            break;
         case JobType::RenameCheck:
         case JobType::Rename:
             emit operationFinished(QStringLiteral("rename"), false, job.path, message);
@@ -781,6 +797,9 @@ private:
             return QStringLiteral("rm %1\n").arg(quoteSftpArgument(job.path));
         case JobType::Rmdir:
             return QStringLiteral("rmdir %1\n").arg(quoteSftpArgument(job.path));
+        case JobType::Chmod:
+            return QStringLiteral("chmod %1 %2\n")
+                .arg(job.targetMode, quoteSftpArgument(job.path));
         case JobType::RenameCheck:
             return QStringLiteral("ls -la %1\n")
                 .arg(quoteSftpArgument(remoteParentPath(job.remotePath)));
@@ -1202,6 +1221,9 @@ private:
             break;
         case JobType::Rmdir:
             emit operationFinished(QStringLiteral("rmdir"), success, currentJob_.path, error);
+            break;
+        case JobType::Chmod:
+            emit operationFinished(QStringLiteral("chmod"), success, currentJob_.path, error);
             break;
         case JobType::RenameCheck: {
             if (!success) {

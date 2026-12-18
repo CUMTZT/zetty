@@ -519,15 +519,20 @@ SftpPanel::SftpPanel(const SftpLaunchSpec &spec, SftpPromptHandler promptHandler
                     }
                     if (action == QLatin1String("mkdir"))
                         removeNewDirectoryPlaceholder();
-                    showError(moved ? QStringLiteral("移动失败")
-                                    : QStringLiteral("SFTP 操作失败"),
-                              error);
+                    const QString failureTitle =
+                        action == QLatin1String("chmod")
+                        ? QStringLiteral("修改权限失败")
+                        : (moved ? QStringLiteral("移动失败")
+                                 : QStringLiteral("SFTP 操作失败"));
+                    showError(failureTitle, error);
                     return;
                 }
                 if (action == QLatin1String("mkdir"))
                     setStatus(QStringLiteral("目录已创建"));
                 else if (action == QLatin1String("rename"))
                     setStatus(moved ? QStringLiteral("已移动") : QStringLiteral("已重命名"));
+                else if (action == QLatin1String("chmod"))
+                    setStatus(QStringLiteral("权限已修改"));
                 else
                     setStatus(QStringLiteral("已删除"));
                 navigate(currentPath_);
@@ -920,6 +925,15 @@ void SftpPanel::buildUi(const QString &host)
                         beginPathEdit(true, entry.remotePath, entry.directory);
                     });
                 });
+                if (!entry.isSymlink) {
+                    QAction *permissions = menu->addAction(
+                        makeIcon(IconType::Lock, t.textSecondary, 16),
+                        QStringLiteral("修改权限…"));
+                    connect(permissions, &QAction::triggered, this, [this, entry]() {
+                        QTimer::singleShot(0, this,
+                                           [this, entry]() { changePermissions(entry); });
+                    });
+                }
             }
             QAction *copy = menu->addAction(
                 makeIcon(IconType::Copy, t.textSecondary, 16),
@@ -1782,7 +1796,8 @@ SftpPanel::EntrySelection SftpPanel::entrySelection(const QTreeWidgetItem &item)
     return {QFileInfo(remotePath).fileName(), remotePath,
             item.data(0, EntrySizeRole).toLongLong(),
             item.data(0, IsDirectoryRole).toBool(),
-            item.data(0, IsSymlinkRole).toBool()};
+            item.data(0, IsSymlinkRole).toBool(),
+            item.data(0, EntryModeRole).toUInt()};
 }
 
 void SftpPanel::uploadFiles()
@@ -3131,6 +3146,89 @@ void SftpPanel::finishDeleteBatch()
     }
     if (guard)
         navigate(currentPath_);
+}
+
+void SftpPanel::changePermissions(const EntrySelection &entry)
+{
+    if (!canOperate() || searchActive_ || entry.isSymlink || entry.remotePath.isEmpty()
+        || renamingItem_ || creatingDirectory_) {
+        return;
+    }
+
+    const QString currentMode =
+        QString::number(entry.permissions & 07777, 8).rightJustified(4, QLatin1Char('0'));
+    ZDialog dialog(QStringLiteral("修改权限"), this);
+    dialog.setFixedWidth(430);
+
+    auto *pathLabel = new QLabel(entry.remotePath, &dialog);
+    pathLabel->setTextFormat(Qt::PlainText);
+    pathLabel->setWordWrap(true);
+    pathLabel->setTextInteractionFlags(Qt::TextSelectableByMouse);
+    pathLabel->setProperty("role", "hint");
+
+    auto *modeEdit = new QLineEdit(currentMode, &dialog);
+    modeEdit->setObjectName(QStringLiteral("sftpPermissionsEdit"));
+    modeEdit->setMaxLength(4);
+    modeEdit->setPlaceholderText(QStringLiteral("例如 644 或 0755"));
+    modeEdit->selectAll();
+
+    auto *hint = new QLabel(
+        QStringLiteral("使用 3–4 位八进制数字，例如 644、0755 或 1777。当前权限：%1 (%2)")
+            .arg(currentMode, modeString(entry.permissions)),
+        &dialog);
+    hint->setProperty("role", "hint");
+    hint->setWordWrap(true);
+
+    auto *error = new QLabel(&dialog);
+    error->setWordWrap(true);
+    error->setStyleSheet(QStringLiteral("color: %1;").arg(theme().danger.name()));
+    error->hide();
+
+    dialog.bodyLayout()->addWidget(pathLabel);
+    dialog.bodyLayout()->addWidget(modeEdit);
+    dialog.bodyLayout()->addWidget(hint);
+    dialog.bodyLayout()->addWidget(error);
+
+    auto *cancel = new QPushButton(QStringLiteral("取消"), &dialog);
+    cancel->setProperty("role", "small");
+    cancel->setAutoDefault(false);
+    auto *modify = new QPushButton(QStringLiteral("修改"), &dialog);
+    modify->setProperty("role", "primarySmall");
+    modify->setDefault(true);
+    dialog.footerLayout()->addStretch(1);
+    dialog.footerLayout()->addWidget(cancel);
+    dialog.footerLayout()->addWidget(modify);
+
+    quint32 selectedMode = 0;
+    bool acceptedMode = false;
+    auto submit = [&]() {
+        const QString text = modeEdit->text().trimmed();
+        static const QRegularExpression octalMode(QStringLiteral("^[0-7]{3,4}$"));
+        bool ok = false;
+        const uint value = octalMode.match(text).hasMatch() ? text.toUInt(&ok, 8) : 0;
+        if (!ok || value > 07777) {
+            error->setText(QStringLiteral("请输入 3–4 位八进制权限，例如 644 或 0755。"));
+            error->show();
+            modeEdit->setFocus();
+            return;
+        }
+        selectedMode = static_cast<quint32>(value);
+        acceptedMode = true;
+        dialog.accept();
+    };
+    connect(cancel, &QPushButton::clicked, &dialog, &QDialog::reject);
+    connect(modify, &QPushButton::clicked, &dialog, submit);
+    connect(modeEdit, &QLineEdit::returnPressed, &dialog, submit);
+    connect(modeEdit, &QLineEdit::textChanged, &dialog, [error]() { error->hide(); });
+
+    modeEdit->setFocus();
+    QPointer<SftpPanel> guard(this);
+    if (dialog.exec() != QDialog::Accepted || !acceptedMode || !guard || !canOperate())
+        return;
+
+    setBusy(true);
+    setStatus(QStringLiteral("正在修改权限…"));
+    client_->chmodPath(entry.remotePath, selectedMode);
 }
 
 void SftpPanel::renameItem(EntrySelection entry)
