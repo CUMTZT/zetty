@@ -5,10 +5,12 @@
 #include <QStringList>
 #include <QWidget>
 
+class QAction;
 class QLabel;
 class QLineEdit;
 class QProgressBar;
 class QPushButton;
+class QShortcut;
 class QTreeWidget;
 class QTreeWidgetItem;
 class QVBoxLayout;
@@ -110,6 +112,10 @@ private:
     void commitInlineRename(QTreeWidgetItem *item, int column);
     void removeNewDirectoryPlaceholder();
     void createDirectory();
+    void beginPathEdit(bool moving = false, const QString &sourcePath = QString(),
+                       bool sourceIsDirectory = false);
+    void finishPathEdit();
+    void commitPathEdit();
     EntrySelection entrySelection(const QTreeWidgetItem &item) const;
     bool canOperate() const { return ready_ && !busy_ && !closedByUser_; }
 
@@ -117,6 +123,11 @@ private:
     QWidget *header_ = nullptr;
     QWidget *crumbBar_ = nullptr;
     QHBoxLayout *crumbLayout_ = nullptr;
+    QWidget *pathEditBar_ = nullptr;
+    QLabel *pathEditPrompt_ = nullptr;
+    QLineEdit *pathEdit_ = nullptr;
+    QShortcut *pathShortcut_ = nullptr;
+    QAction *pathClearAction_ = nullptr;
     QLineEdit *filterEdit_ = nullptr;
     QWidget *searchSummaryBar_ = nullptr;
     QLabel *searchSummaryLabel_ = nullptr;
@@ -151,6 +162,11 @@ private:
     QString transferError_;
     bool transfersAreUploads_ = false;
     QString filterText_;
+    bool editingPath_ = false;
+    QString moveSourcePath_;
+    QString moveSourceName_;
+    bool moveSourceIsDirectory_ = false;
+    bool moveInProgress_ = false;
 
     bool searchActive_ = false;
     bool searchRunning_ = false;

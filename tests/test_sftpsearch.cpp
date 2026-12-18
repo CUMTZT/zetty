@@ -2,12 +2,15 @@
 #include "ui/IconButton.h"
 #include "ui/SftpPanel.h"
 
+#include <QAction>
 #include <QApplication>
 #include <QCheckBox>
 #include <QDialog>
 #include <QFile>
 #include <QFileInfo>
+#include <QLabel>
 #include <QLineEdit>
+#include <QMenu>
 #include <QPushButton>
 #include <QTemporaryDir>
 #include <QTimer>
@@ -28,6 +31,8 @@ private slots:
     void globWildcardSearch();
     void renameSelectedFile();
     void newDirectoryInlineEdit();
+    void pathEntryNavigates();
+    void moveViaPathEntry();
 };
 
 static QString writeFakeSftp(const QString &dir)
@@ -112,6 +117,57 @@ static IconButton *newDirectoryButton(SftpPanel &panel)
             return button;
     }
     return nullptr;
+}
+
+static QWidget *crumbBarWidget(SftpPanel &panel)
+{
+    return panel.findChild<QWidget *>(QStringLiteral("sftpPath"));
+}
+
+static QPushButton *currentCrumbButton(SftpPanel &panel)
+{
+    QWidget *bar = crumbBarWidget(panel);
+    if (!bar)
+        return nullptr;
+    for (QPushButton *button : bar->findChildren<QPushButton *>()) {
+        if (button->objectName() == QLatin1String("sftpCrumb")
+            && button->property("current").toBool()) {
+            return button;
+        }
+    }
+    return nullptr;
+}
+
+static QTreeWidgetItem *treeItemNamed(QTreeWidget *tree, const QString &name)
+{
+    for (int i = 0; i < tree->topLevelItemCount(); ++i) {
+        if (tree->topLevelItem(i)->text(0) == name)
+            return tree->topLevelItem(i);
+    }
+    return nullptr;
+}
+
+static void scheduleTreeMenuAction(QTreeWidget *tree, QTreeWidgetItem *item,
+                                   const QString &label, bool *triggered)
+{
+    QTimer::singleShot(0, [label, triggered]() {
+        auto *menu = qobject_cast<QMenu *>(QApplication::activePopupWidget());
+        if (!menu)
+            return;
+        for (QAction *action : menu->actions()) {
+            if (action->text() != label)
+                continue;
+            if (action->isEnabled())
+                *triggered = true;
+            action->trigger();
+            menu->close();
+            return;
+        }
+        menu->close();
+    });
+    tree->setCurrentItem(item);
+    const QPoint pos = tree->visualItemRect(item).center();
+    tree->customContextMenuRequested(pos);
 }
 
 static QPushButton *searchReturnButton(SftpPanel &panel)
@@ -351,6 +407,104 @@ void TestSftpSearch::newDirectoryInlineEdit()
     QFile log(logPath);
     QVERIFY(log.open(QIODevice::ReadOnly));
     QVERIFY(log.readAll().contains("/searchroot/created-dir"));
+    panel->close();
+}
+
+void TestSftpSearch::pathEntryNavigates()
+{
+    QTemporaryDir dir;
+    QVERIFY(dir.isValid());
+    const QString program = writeFakeSftp(dir.path());
+    QVERIFY(!program.isEmpty());
+
+    auto panel = createPanel(program);
+    QVERIFY(QTest::qWaitForWindowExposed(panel.get()));
+    QTRY_VERIFY(resultNames(*panel).contains(QStringLiteral("alpha.txt")));
+
+    QWidget *crumbBar = crumbBarWidget(*panel);
+    QVERIFY(crumbBar);
+    QTest::mouseDClick(crumbBar, Qt::LeftButton, Qt::NoModifier,
+                       QPoint(crumbBar->width() - 12, crumbBar->height() / 2));
+    QVERIFY(!QApplication::activeModalWidget());
+    auto *pathEdit = panel->findChild<QLineEdit *>(QStringLiteral("sftpPathEdit"));
+    QVERIFY(pathEdit && pathEdit->isVisible());
+    QCOMPARE(pathEdit->text(), QStringLiteral("/searchroot"));
+    pathEdit->setText(QStringLiteral("/searchroot/sub"));
+    QTest::keyClick(pathEdit, Qt::Key_Return);
+    QTRY_VERIFY(resultNames(*panel).contains(QStringLiteral("gamma.txt")));
+    QVERIFY(!resultNames(*panel).contains(QStringLiteral("alpha.txt")));
+
+    QPushButton *currentCrumb = currentCrumbButton(*panel);
+    QVERIFY(currentCrumb);
+    QTest::mouseDClick(currentCrumb, Qt::LeftButton, Qt::NoModifier,
+                       currentCrumb->rect().center());
+    pathEdit = panel->findChild<QLineEdit *>(QStringLiteral("sftpPathEdit"));
+    QVERIFY(pathEdit && pathEdit->isVisible());
+    QCOMPARE(pathEdit->text(), QStringLiteral("/searchroot/sub"));
+    pathEdit->setText(QStringLiteral(".."));
+    QTest::keyClick(pathEdit, Qt::Key_Return);
+    QTRY_VERIFY(resultNames(*panel).contains(QStringLiteral("alpha.txt")));
+
+    crumbBar = crumbBarWidget(*panel);
+    QVERIFY(crumbBar);
+    QTest::mouseDClick(crumbBar, Qt::LeftButton, Qt::NoModifier,
+                       QPoint(crumbBar->width() - 12, crumbBar->height() / 2));
+    pathEdit = panel->findChild<QLineEdit *>(QStringLiteral("sftpPathEdit"));
+    QVERIFY(pathEdit && pathEdit->isVisible());
+    auto *tree = panel->findChild<QTreeWidget *>(QStringLiteral("sftpList"));
+    QVERIFY(tree);
+    QTreeWidgetItem *alpha = treeItemNamed(tree, QStringLiteral("alpha.txt"));
+    QVERIFY(alpha);
+    QTest::mouseClick(tree->viewport(), Qt::LeftButton, Qt::NoModifier,
+                      tree->visualItemRect(alpha).center());
+    QTRY_VERIFY(!pathEdit->isVisible());
+    panel->close();
+}
+
+void TestSftpSearch::moveViaPathEntry()
+{
+    QTemporaryDir dir;
+    QVERIFY(dir.isValid());
+    const QString program = writeFakeSftp(dir.path());
+    QVERIFY(!program.isEmpty());
+
+    auto panel = createPanel(program);
+    QVERIFY(QTest::qWaitForWindowExposed(panel.get()));
+    QTRY_VERIFY(resultNames(*panel).contains(QStringLiteral("alpha.txt")));
+    auto *tree = panel->findChild<QTreeWidget *>(QStringLiteral("sftpList"));
+    QVERIFY(tree);
+    QTreeWidgetItem *item = treeItemNamed(tree, QStringLiteral("alpha.txt"));
+    QVERIFY(item);
+
+    bool triggered = false;
+    QTimer guard;
+    guard.setSingleShot(true);
+    QObject::connect(&guard, &QTimer::timeout, []() {
+        if (auto *popup = QApplication::activePopupWidget())
+            popup->close();
+    });
+    guard.start(2000);
+    scheduleTreeMenuAction(tree, item, QStringLiteral("移动到…"), &triggered);
+    QTRY_VERIFY(triggered);
+    guard.stop();
+
+    auto *prompt = panel->findChild<QLabel *>(QStringLiteral("sftpPathPrompt"));
+    auto *pathEdit = panel->findChild<QLineEdit *>(QStringLiteral("sftpPathEdit"));
+    QVERIFY(prompt);
+    QTRY_VERIFY(pathEdit && pathEdit->isVisible());
+    QCOMPARE(prompt->text(), QStringLiteral("移动到"));
+    QCOMPARE(pathEdit->text(), QStringLiteral("/searchroot"));
+    pathEdit->setText(QStringLiteral("/searchroot/sub"));
+    QTest::keyClick(pathEdit, Qt::Key_Return);
+
+    const QString logPath =
+        QFileInfo(program).absolutePath() + QStringLiteral("/rename.log");
+    QTRY_VERIFY_WITH_TIMEOUT(QFileInfo::exists(logPath), 5000);
+    QFile log(logPath);
+    QVERIFY(log.open(QIODevice::ReadOnly));
+    const QByteArray command = log.readAll();
+    QVERIFY(command.contains("/searchroot/alpha.txt"));
+    QVERIFY(command.contains("/searchroot/sub/alpha.txt"));
     panel->close();
 }
 

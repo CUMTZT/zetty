@@ -1,7 +1,9 @@
 #include "ui/TerminalSearchBar.h"
 
 #include "ui/IconButton.h"
+#include "ui/Theme.h"
 
+#include <QAction>
 #include <QCheckBox>
 #include <QHBoxLayout>
 #include <QKeyEvent>
@@ -26,12 +28,25 @@ TerminalSearchBar::TerminalSearchBar(QWidget *parent)
     edit_->setObjectName(QStringLiteral("terminalSearchEdit"));
     edit_->setAccessibleName(QStringLiteral("在终端中查找"));
     edit_->setPlaceholderText(QStringLiteral("在终端中查找"));
-    edit_->setClearButtonEnabled(true);
+    edit_->setClearButtonEnabled(false);
     edit_->setMaxLength(512);
     edit_->setMinimumWidth(36);
     edit_->setToolTip(
         QStringLiteral("回车查找下一个，Shift+回车查找上一个，Esc 关闭"));
     edit_->installEventFilter(this);
+    clearAction_ = edit_->addAction(
+        makeIcon(IconType::Close, theme().textSecondary, 14),
+        QLineEdit::TrailingPosition);
+    clearAction_->setToolTip(QStringLiteral("清空查找内容"));
+    clearAction_->setVisible(false);
+    connect(clearAction_, &QAction::triggered, this, [this]() {
+        edit_->clear();
+        edit_->setFocus(Qt::OtherFocusReason);
+    });
+    connect(edit_, &QLineEdit::textChanged, this, [this](const QString &text) {
+        if (clearAction_)
+            clearAction_->setVisible(!text.isEmpty());
+    });
     layout->addWidget(edit_, 1);
 
     status_ = new QLabel(QStringLiteral("0/0"), this);
@@ -96,6 +111,10 @@ TerminalSearchBar::TerminalSearchBar(QWidget *parent)
     connect(regexCheck_, &QCheckBox::toggled, this, [this]() {
         emit searchTextChanged(edit_->text(), caseCheck_->isChecked(),
                                regexCheck_->isChecked());
+    });
+    connect(&ThemeManager::instance(), &ThemeManager::themeChanged, this, [this]() {
+        if (clearAction_)
+            clearAction_->setIcon(makeIcon(IconType::Close, theme().textSecondary, 14));
     });
 }
 

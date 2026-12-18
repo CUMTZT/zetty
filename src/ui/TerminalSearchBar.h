@@ -2,6 +2,7 @@
 
 #include <QWidget>
 
+class QAction;
 class QCheckBox;
 class QLabel;
 class QLineEdit;
@@ -38,6 +39,7 @@ private:
     void updateStatusLabel();
 
     QLineEdit *edit_ = nullptr;
+    QAction *clearAction_ = nullptr;
     QLabel *status_ = nullptr;
     QCheckBox *caseCheck_ = nullptr;
     QCheckBox *regexCheck_ = nullptr;

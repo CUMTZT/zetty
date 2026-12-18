@@ -7,6 +7,8 @@
 #include "ui/Theme.h"
 #include "ui/ZDialog.h"
 
+#include <QAction>
+#include <QApplication>
 #include <QCheckBox>
 #include <QComboBox>
 #include <QDateTime>
@@ -22,6 +24,7 @@
 #include <QLabel>
 #include <QLineEdit>
 #include <QMenu>
+#include <QMouseEvent>
 #include <QPainter>
 #include <QPointer>
 #include <QProgressBar>
@@ -30,6 +33,7 @@
 #include <QResizeEvent>
 #include <QScopeGuard>
 #include <QSet>
+#include <QShortcut>
 #include <QSignalBlocker>
 #include <QTimer>
 #include <QTreeWidget>
@@ -117,6 +121,38 @@ QString resolveSftpStartPath(const QString &reported, const QString &home)
     if (path.startsWith(QLatin1Char('/')))
         return normalizedRemotePath(path);
     return home;
+}
+
+QString resolveEnteredRemotePath(const QString &input, const QString &basePath,
+                                 const QString &homePath)
+{
+    QString path = input.trimmed();
+    if (path.isEmpty())
+        return normalizedRemotePath(homePath.isEmpty() ? QStringLiteral("/") : homePath);
+    path.replace(QLatin1Char('\\'), QLatin1Char('/'));
+    if (path == QLatin1String("~"))
+        path = homePath;
+    else if (path.startsWith(QLatin1String("~/")))
+        path = homePath + path.mid(1);
+    else if (!path.startsWith(QLatin1Char('/')))
+        path = joinRemotePath(basePath, path);
+    path = normalizedRemotePath(path);
+
+    QStringList parts = path.split(QLatin1Char('/'), ZERMINAL_SKIP_EMPTY_PARTS);
+    QStringList resolved;
+    for (const QString &part : parts) {
+        if (part == QLatin1String("."))
+            continue;
+        if (part == QLatin1String("..")) {
+            if (!resolved.isEmpty())
+                resolved.removeLast();
+            continue;
+        }
+        resolved.append(part);
+    }
+    if (resolved.isEmpty())
+        return QStringLiteral("/");
+    return QLatin1Char('/') + resolved.join(QLatin1Char('/'));
 }
 
 QString formatSize(quint64 size)
@@ -219,6 +255,21 @@ SftpPanel::SftpPanel(const SftpLaunchSpec &spec, SftpPromptHandler promptHandler
     initialDirectory_ = spec.initialDirectory;
     buildUi(spec.profile.host);
     applyTheme();
+    qApp->installEventFilter(this);
+    connect(qApp, &QApplication::focusChanged, this,
+            [this](QWidget *oldWidget, QWidget *now) {
+                if (!editingPath_ || !pathEditBar_ || !pathEdit_ || oldWidget != pathEdit_)
+                    return;
+                if (now
+                    && (now == pathEdit_ || pathEditBar_->isAncestorOf(now))) {
+                    return;
+                }
+                if (QApplication::activeModalWidget()
+                    || QApplication::activePopupWidget()) {
+                    return;
+                }
+                finishPathEdit();
+            });
 
     client_ = SftpClient::create(spec, std::move(promptHandler), this);
     connect(client_, &SftpClient::ready, this, [this](const QString &home) {
@@ -316,6 +367,8 @@ SftpPanel::SftpPanel(const SftpLaunchSpec &spec, SftpPromptHandler promptHandler
             });
     connect(client_, &SftpClient::operationFinished, this,
             [this](const QString &action, bool success, const QString &path, const QString &error) {
+                const bool moved = moveInProgress_;
+                moveInProgress_ = false;
                 setBusy(false);
                 if (!success) {
                     if (action == QLatin1String("rename") && tree_) {
@@ -340,13 +393,15 @@ SftpPanel::SftpPanel(const SftpLaunchSpec &spec, SftpPromptHandler promptHandler
                     }
                     if (action == QLatin1String("mkdir"))
                         removeNewDirectoryPlaceholder();
-                    showError(QStringLiteral("SFTP 操作失败"), error);
+                    showError(moved ? QStringLiteral("移动失败")
+                                    : QStringLiteral("SFTP 操作失败"),
+                              error);
                     return;
                 }
                 if (action == QLatin1String("mkdir"))
                     setStatus(QStringLiteral("目录已创建"));
                 else if (action == QLatin1String("rename"))
-                    setStatus(QStringLiteral("已重命名"));
+                    setStatus(moved ? QStringLiteral("已移动") : QStringLiteral("已重命名"));
                 else
                     setStatus(QStringLiteral("已删除"));
                 navigate(currentPath_);
@@ -354,6 +409,9 @@ SftpPanel::SftpPanel(const SftpLaunchSpec &spec, SftpPromptHandler promptHandler
     connect(client_, &SftpClient::connectionClosed, this, [this](const QString &message) {
         if (closedByUser_)
             return;
+        if (editingPath_)
+            finishPathEdit();
+        moveInProgress_ = false;
         pendingUploads_.clear();
         if (searchActive_)
             resetSearchState();
@@ -463,11 +521,49 @@ void SftpPanel::buildUi(const QString &host)
 
     crumbBar_ = new QWidget(this);
     crumbBar_->setObjectName(QStringLiteral("sftpPath"));
+    crumbBar_->installEventFilter(this);
     crumbBar_->setFixedHeight(34);
     crumbLayout_ = new QHBoxLayout(crumbBar_);
     crumbLayout_->setContentsMargins(10, 0, 10, 5);
     crumbLayout_->setSpacing(2);
     root->addWidget(crumbBar_);
+
+    pathEditBar_ = new QWidget(this);
+    pathEditBar_->setObjectName(QStringLiteral("sftpPathEditBar"));
+    pathEditBar_->setFixedHeight(34);
+    auto *pathEditLayout = new QHBoxLayout(pathEditBar_);
+    pathEditLayout->setContentsMargins(10, 2, 10, 4);
+    pathEditLayout->setSpacing(6);
+    pathEditPrompt_ = new QLabel(QStringLiteral("路径"), pathEditBar_);
+    pathEditPrompt_->setObjectName(QStringLiteral("sftpPathPrompt"));
+    pathEditPrompt_->setProperty("role", QStringLiteral("hint"));
+    pathEditLayout->addWidget(pathEditPrompt_);
+    pathEdit_ = new QLineEdit(pathEditBar_);
+    pathEdit_->setObjectName(QStringLiteral("sftpPathEdit"));
+    pathEdit_->setClearButtonEnabled(false);
+    pathEdit_->setPlaceholderText(QStringLiteral("输入远程路径，回车跳转，Esc 取消"));
+    pathEdit_->installEventFilter(this);
+    pathEditPrompt_->setBuddy(pathEdit_);
+    pathClearAction_ = pathEdit_->addAction(
+        makeIcon(IconType::Close, theme().textSecondary, 14),
+        QLineEdit::TrailingPosition);
+    pathClearAction_->setToolTip(QStringLiteral("清空路径"));
+    pathClearAction_->setVisible(false);
+    connect(pathClearAction_, &QAction::triggered, this, [this]() {
+        pathEdit_->clear();
+        pathEdit_->setFocus(Qt::OtherFocusReason);
+    });
+    connect(pathEdit_, &QLineEdit::textChanged, this, [this](const QString &text) {
+        if (pathClearAction_)
+            pathClearAction_->setVisible(!text.isEmpty());
+    });
+    pathEditLayout->addWidget(pathEdit_, 1);
+    pathEditBar_->hide();
+    root->addWidget(pathEditBar_);
+
+    pathShortcut_ = new QShortcut(QKeySequence(QStringLiteral("Ctrl+L")), this);
+    pathShortcut_->setContext(Qt::WidgetWithChildrenShortcut);
+    connect(pathShortcut_, &QShortcut::activated, this, [this]() { beginPathEdit(); });
 
     filterEdit_ = new QLineEdit(this);
     filterEdit_->setObjectName(QStringLiteral("sftpFilter"));
@@ -614,6 +710,13 @@ void SftpPanel::buildUi(const QString &host)
                                              QStringLiteral("重命名"));
             connect(rename, &QAction::triggered, this,
                     [this, entry]() { renameItem(entry); });
+            QAction *move = menu->addAction(makeIcon(IconType::Folder, t.textSecondary, 16),
+                                            QStringLiteral("移动到…"));
+            connect(move, &QAction::triggered, this, [this, entry]() {
+                QTimer::singleShot(0, this, [this, entry]() {
+                    beginPathEdit(true, entry.remotePath, entry.directory);
+                });
+            });
         }
         QAction *remove = menu->addAction(makeIcon(IconType::Trash, t.textSecondary, 16),
                                          QStringLiteral("删除"));
@@ -628,6 +731,8 @@ void SftpPanel::applyTheme()
     const QString style = QStringLiteral(
         "QWidget#sftpPanel { background: %1; border-left: 1px solid %2; }\n"
         "QWidget#sftpPath { border-bottom: 1px solid %2; }\n"
+        "QWidget#sftpPathEditBar { border-bottom: 1px solid %2; }\n"
+        "QLineEdit#sftpPathEdit { padding: 2px 6px; min-height: 0; }\n"
         "QWidget#sftpFooter { border-top: 1px solid %2; }\n"
         "QPushButton#sftpCrumb[current=\"true\"] { color: %4; font-weight: 600; }\n"
         "QPushButton#sftpCrumb { background: transparent; border: none; color: %3; padding: 2px 5px;"
@@ -647,6 +752,8 @@ void SftpPanel::applyTheme()
              t.hoverBg.name())
         .arg(t.textMuted.name(), t.activeBg.name(), t.accent.name());
     setStyleSheet(style);
+    if (pathClearAction_)
+        pathClearAction_->setIcon(makeIcon(IconType::Close, t.textSecondary, 14));
     if (!currentPath_.isEmpty())
         updateBreadcrumb();
     for (int i = 0; i < tree_->topLevelItemCount(); ++i) {
@@ -675,6 +782,8 @@ void SftpPanel::navigate(const QString &path)
 {
     if (!canOperate())
         return;
+    if (editingPath_)
+        finishPathEdit();
     if (searchActive_)
         resetSearchState();
     requestedPath_ = normalizedRemotePath(path);
@@ -774,9 +883,21 @@ void SftpPanel::openAdvancedSearch()
 
     auto *edit = new QLineEdit(&dialog);
     edit->setPlaceholderText(QStringLiteral("文件名、*.py 或正则表达式"));
-    edit->setClearButtonEnabled(true);
+    edit->setClearButtonEnabled(false);
     edit->setText(filterText_);
     edit->selectAll();
+    QAction *clearSearch = edit->addAction(
+        makeIcon(IconType::Close, theme().textSecondary, 14),
+        QLineEdit::TrailingPosition);
+    clearSearch->setToolTip(QStringLiteral("清空搜索内容"));
+    clearSearch->setVisible(!filterText_.isEmpty());
+    connect(clearSearch, &QAction::triggered, edit, [edit]() {
+        edit->clear();
+        edit->setFocus(Qt::OtherFocusReason);
+    });
+    connect(edit, &QLineEdit::textChanged, edit, [clearSearch](const QString &text) {
+        clearSearch->setVisible(!text.isEmpty());
+    });
 
     auto *regexBox = new QCheckBox(QStringLiteral("使用正则表达式"), &dialog);
     auto *recursiveBox = new QCheckBox(QStringLiteral("递归搜索子文件夹"), &dialog);
@@ -1107,18 +1228,25 @@ void SftpPanel::updateBreadcrumb()
         }
         delete entry;
     }
-    crumbBar_->setToolTip(currentPath_);
+    crumbBar_->setToolTip(
+        QStringLiteral("双击当前路径或空白处编辑路径（Ctrl+L）\n%1").arg(currentPath_));
     auto addCrumb = [this](const QString &label, const QString &path) {
+        const bool current = path == currentPath_;
         auto *button = new QPushButton(crumbBar_);
         button->setObjectName(QStringLiteral("sftpCrumb"));
-        button->setProperty("current", path == currentPath_);
+        button->setProperty("current", current);
         button->setCursor(Qt::PointingHandCursor);
         button->setFocusPolicy(Qt::NoFocus);
-        button->setToolTip(path);
+        button->setToolTip(current ? QStringLiteral("双击编辑路径\n%1").arg(path) : path);
         const QFontMetrics metrics(uiFont(12, QFont::DemiBold));
         const QString text = metrics.elidedText(label, Qt::ElideMiddle, 72);
         button->setText(QString(text).replace(QLatin1Char('&'), QStringLiteral("&&")));
-        connect(button, &QPushButton::clicked, this, [this, path]() { navigate(path); });
+        connect(button, &QPushButton::clicked, this, [this, path, current]() {
+            if (!current)
+                navigate(path);
+        });
+        if (current)
+            button->installEventFilter(this);
         crumbLayout_->addWidget(button);
     };
     addCrumb(QStringLiteral("/"), QStringLiteral("/"));
@@ -1148,6 +1276,7 @@ void SftpPanel::updateBreadcrumb()
         if (i > 0) {
             auto *chevron = new QLabel(crumbBar_);
             chevron->setPixmap(makeIcon(IconType::ChevronRight, theme().textMuted, 12).pixmap(12));
+            chevron->installEventFilter(this);
             crumbLayout_->addWidget(chevron);
         }
         addCrumb(parts.at(i), prefix);
@@ -1174,6 +1303,8 @@ void SftpPanel::setBusy(bool busy)
     if (tree_)
         tree_->setEnabled(!busy);
     crumbBar_->setEnabled(!busy);
+    if (pathEditBar_)
+        pathEditBar_->setEnabled(!busy);
     if (!busy_ && !pendingUploads_.isEmpty()) {
         QTimer::singleShot(0, this, [this]() { maybeStartPendingUpload(); });
     }
@@ -1414,6 +1545,36 @@ void SftpPanel::dropEvent(QDropEvent *event)
 
 bool SftpPanel::eventFilter(QObject *watched, QEvent *event)
 {
+    if (event->type() == QEvent::MouseButtonPress && editingPath_ && pathEditBar_) {
+        auto *mouseEvent = static_cast<QMouseEvent *>(event);
+        const QPoint global = mouseGlobalPosition(mouseEvent);
+        if (!pathEditBar_->rect().contains(pathEditBar_->mapFromGlobal(global))
+            && !QApplication::activeModalWidget()
+            && !QApplication::activePopupWidget()) {
+            finishPathEdit();
+        }
+    }
+    if (event->type() == QEvent::MouseButtonDblClick) {
+        auto *mouseEvent = static_cast<QMouseEvent *>(event);
+        auto *widget = qobject_cast<QWidget *>(watched);
+        if (mouseEvent->button() == Qt::LeftButton && widget
+            && (widget == crumbBar_
+                || (crumbBar_ && crumbBar_->isAncestorOf(widget)))) {
+            beginPathEdit();
+            return true;
+        }
+    }
+    if (pathEdit_ && watched == pathEdit_ && event->type() == QEvent::KeyPress) {
+        auto *keyEvent = static_cast<QKeyEvent *>(event);
+        if (keyEvent->key() == Qt::Key_Escape) {
+            finishPathEdit();
+            return true;
+        }
+        if (keyEvent->key() == Qt::Key_Return || keyEvent->key() == Qt::Key_Enter) {
+            commitPathEdit();
+            return true;
+        }
+    }
     if (tree_ && watched == tree_ && event->type() == QEvent::KeyPress) {
         auto *keyEvent = static_cast<QKeyEvent *>(event);
         if (keyEvent->key() == Qt::Key_F2 && !searchActive_ && canOperate()) {
@@ -1792,6 +1953,100 @@ void SftpPanel::createDirectory()
     renamingOriginalName_ = name;
     creatingDirectory_ = true;
     beginInlineEdit(item);
+}
+
+void SftpPanel::beginPathEdit(bool moving, const QString &sourcePath,
+                              bool sourceIsDirectory)
+{
+    if (!pathEditBar_ || !pathEdit_ || !canOperate())
+        return;
+    if (moving && (searchActive_ || sourcePath.isEmpty()))
+        return;
+    if (editingPath_) {
+        if (!moving) {
+            pathEdit_->setFocus(Qt::OtherFocusReason);
+            pathEdit_->selectAll();
+            return;
+        }
+        finishPathEdit();
+    }
+
+    editingPath_ = true;
+    moveSourcePath_ = moving ? sourcePath : QString();
+    moveSourceName_ = moving ? QFileInfo(sourcePath).fileName() : QString();
+    moveSourceIsDirectory_ = moving && sourceIsDirectory;
+    pathEditPrompt_->setText(moving ? QStringLiteral("移动到") : QStringLiteral("路径"));
+    pathEdit_->setPlaceholderText(
+        moving ? QStringLiteral("输入目标目录，回车移动，Esc 取消")
+               : QStringLiteral("输入远程路径，回车跳转，Esc 取消"));
+    pathEdit_->setToolTip(moving ? QStringLiteral("移动到的远程目录")
+                                 : QStringLiteral("远程路径，支持 ~ 和相对路径"));
+    pathEdit_->setText(currentPath_.isEmpty() ? homePath_ : currentPath_);
+    crumbBar_->hide();
+    pathEditBar_->show();
+    pathEdit_->setFocus(Qt::OtherFocusReason);
+    pathEdit_->selectAll();
+}
+
+void SftpPanel::finishPathEdit()
+{
+    if (!pathEditBar_)
+        return;
+    const bool hadFocus = pathEdit_ && pathEdit_->hasFocus();
+    editingPath_ = false;
+    moveSourcePath_.clear();
+    moveSourceName_.clear();
+    moveSourceIsDirectory_ = false;
+    pathEditBar_->hide();
+    if (crumbBar_)
+        crumbBar_->show();
+    if (hadFocus && tree_)
+        tree_->setFocus(Qt::OtherFocusReason);
+}
+
+void SftpPanel::commitPathEdit()
+{
+    if (!editingPath_ || !pathEdit_)
+        return;
+    const QString input = pathEdit_->text();
+    const bool moving = !moveSourcePath_.isEmpty();
+    const QString sourcePath = moveSourcePath_;
+    const QString sourceName = moveSourceName_;
+    const bool sourceIsDirectory = moveSourceIsDirectory_;
+    if (moving && input.trimmed().isEmpty()) {
+        finishPathEdit();
+        return;
+    }
+
+    const QString destination =
+        resolveEnteredRemotePath(input, currentPath_, homePath_);
+    if (moving) {
+        if (sourcePath.isEmpty() || sourceName.isEmpty()) {
+            finishPathEdit();
+            return;
+        }
+        if (sourceIsDirectory
+            && (destination == sourcePath
+                || destination.startsWith(sourcePath + QLatin1Char('/')))) {
+            showError(QStringLiteral("移动到"),
+                      QStringLiteral("不能把目录移动到自身或子目录。"));
+            return;
+        }
+        const QString targetPath = joinRemotePath(destination, sourceName);
+        if (targetPath == sourcePath) {
+            finishPathEdit();
+            return;
+        }
+        finishPathEdit();
+        progressBar_->hide();
+        moveInProgress_ = true;
+        setBusy(true);
+        client_->renamePath(sourcePath, targetPath);
+        return;
+    }
+
+    finishPathEdit();
+    navigate(destination);
 }
 
 void SftpPanel::resizeEvent(QResizeEvent *event)
