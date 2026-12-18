@@ -52,6 +52,11 @@ QVector<ShortcutSpec> shortcutSpecs()
          QStringLiteral("仅剩一个窗格时关闭标签页"),
          {QStringLiteral("Ctrl+Shift+W")},
          true);
+    specs << ShortcutSpec(QStringLiteral("reopen-tab"),
+         QStringLiteral("恢复关闭的标签页"),
+         QStringLiteral("重新打开最近关闭的标签页"),
+         {QStringLiteral("Ctrl+Shift+Z")},
+         true);
     specs << ShortcutSpec(QStringLiteral("split-right"),
          QStringLiteral("向右分割窗格"),
          QStringLiteral("左右分屏"),

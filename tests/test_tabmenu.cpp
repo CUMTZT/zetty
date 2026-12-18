@@ -33,6 +33,7 @@ private slots:
     void renameTabFromMenu();
     void restoresCustomTabTitle();
     void duplicateTabCopiesLayout();
+    void reopenLastClosedTab();
 };
 
 static IconButton *tabAddButton(MainWindow &window)
@@ -441,6 +442,7 @@ void TestTabMenu::duplicateTabCopiesLayout()
     QVERIFY(split);
     split->click();
     QTRY_COMPARE(source->panes().size(), 2);
+    source->setActivePane(source->panes().at(1));
     source->setCustomTitle(QStringLiteral("双窗格"));
 
     QVERIFY(triggerTabMenuAction(bar, 0, QStringLiteral("复制标签页")));
@@ -453,9 +455,57 @@ void TestTabMenu::duplicateTabCopiesLayout()
     QCOMPARE(copy->customTitle(), QStringLiteral("双窗格"));
     QVERIFY(copy->layoutState().isSplit);
     QCOMPARE(copy->layoutState().children.size(), 2);
+    QCOMPARE(copy->activePane(), copy->panes().at(1));
     for (Pane *pane : copy->panes())
         QVERIFY(pane->request().isLocal);
     for (Pane *pane : copy->panes())
+        QTRY_VERIFY(pane->view()->isSessionActive());
+    window.close();
+}
+
+void TestTabMenu::reopenLastClosedTab()
+{
+    QTemporaryDir dir;
+    QVERIFY(dir.isValid());
+    AppConfigData config;
+    config.terminal.shell = QStringLiteral("/bin/sh");
+    MainWindow window(dir.path(), config, {}, false);
+    window.show();
+    QVERIFY(QTest::qWaitForWindowExposed(&window));
+    window.activateWindow();
+
+    auto *bar = window.findChild<ZTabBar *>();
+    auto *stack = window.findChild<QStackedWidget *>();
+    IconButton *plus = tabAddButton(window);
+    QVERIFY(bar);
+    QVERIFY(stack);
+    QVERIFY(plus);
+    plus->click();
+    QTRY_COMPARE(bar->count(), 1);
+
+    auto *source = qobject_cast<TabPage *>(stack->currentWidget());
+    QVERIFY(source);
+    IconButton *split = paneButton(source->activePane(), IconType::SplitRight);
+    QVERIFY(split);
+    split->click();
+    QTRY_COMPARE(source->panes().size(), 2);
+    source->setCustomTitle(QStringLiteral("待恢复"));
+    source->setActivePane(source->panes().at(1));
+
+    QVERIFY(triggerTabMenuAction(bar, 0, QStringLiteral("关闭标签页")));
+    QTRY_COMPARE(bar->count(), 0);
+
+    window.activateWindow();
+    QApplication::setActiveWindow(&window);
+    QTest::keyClick(&window, Qt::Key_Z, Qt::ControlModifier | Qt::ShiftModifier);
+    QTRY_COMPARE(bar->count(), 1);
+    auto *reopened = qobject_cast<TabPage *>(stack->currentWidget());
+    QVERIFY(reopened);
+    QCOMPARE(reopened->panes().size(), 2);
+    QCOMPARE(reopened->customTitle(), QStringLiteral("待恢复"));
+    QVERIFY(reopened->layoutState().isSplit);
+    QCOMPARE(reopened->activePane(), reopened->panes().at(1));
+    for (Pane *pane : reopened->panes())
         QTRY_VERIFY(pane->view()->isSessionActive());
     window.close();
 }

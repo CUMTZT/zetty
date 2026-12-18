@@ -70,8 +70,12 @@ private:
     QVector<Pane *> busyPanesInTabs(const QVector<int> &indices) const;
     bool confirmCloseSessions(const QVector<Pane *> &panes, const QString &title);
     void closeCurrentTab();
+    void reopenClosedTab();
     void renameTab(int index);
     void duplicateTab(int index);
+    bool openTabFromLayout(const SessionNodeState &layout, const QString &customTitle,
+                           int activePaneIndex, int insertAfter,
+                           const QString &errorTitle);
     void showTabContextMenu(int index, const QPoint &globalPos);
     void showHomePage();
     int indexOfTab(TabPage *page) const;
@@ -156,6 +160,12 @@ private:
     QMap<QString, QAction *> shortcutMenuActions_;
     QVector<QShortcut *> shortcutObjects_;
     QVector<QPair<QPointer<Pane>, LaunchSpec>> pendingBuiltinStarts_;
+    struct ClosedTab {
+        SessionNodeState layout;
+        QString customTitle;
+        int activePaneIndex = 0;
+    };
+    QVector<ClosedTab> closedTabs_;
     struct AutoReconnectState {
         QPointer<Pane> pane;
         QTimer *timer = nullptr;

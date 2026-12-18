@@ -47,6 +47,8 @@ namespace zerminal {
 
 namespace {
 
+constexpr int kClosedTabLimit = 5;
+
 bool sameSshConnection(const SshProfile &a, const SshProfile &b)
 {
     return a.host == b.host && a.user == b.user && a.port == b.port
@@ -197,6 +199,7 @@ void MainWindow::buildShortcuts()
     } actions[] = {
         {QStringLiteral("new-local"), [this]() { newLocalTab(); }},
         {QStringLiteral("close-pane"), [this]() { closeCurrentPane(); }},
+        {QStringLiteral("reopen-tab"), [this]() { reopenClosedTab(); }},
         {QStringLiteral("split-right"), [this]() { splitCurrentPane(Qt::Horizontal); }},
         {QStringLiteral("split-down"), [this]() { splitCurrentPane(Qt::Vertical); }},
         {QStringLiteral("focus-left"), [this]() { focusPaneDirection(Qt::LeftArrow); }},
@@ -303,6 +306,9 @@ void MainWindow::buildMacMenuBar()
               QKeySequence(Qt::CTRL | Qt::Key_W), [this]() { closeCurrentTab(); });
     addShortcutAction(fileMenu, QStringLiteral("关闭窗格"), QStringLiteral("close-pane"),
                       [this]() { closeCurrentPane(); });
+    addShortcutAction(fileMenu, QStringLiteral("恢复关闭的标签页"),
+                      QStringLiteral("reopen-tab"),
+                      [this]() { reopenClosedTab(); });
 
     QAction *settingsAction = addShortcutAction(
         fileMenu, QStringLiteral("设置…"), QStringLiteral("settings"),
@@ -674,6 +680,15 @@ void MainWindow::closeTab(int index, bool skipConfirmation)
         }
     }
     TabPage *page = tabs_.takeAt(index);
+    if (!closing_ && page && !page->panes().isEmpty()) {
+        ClosedTab closed;
+        closed.layout = page->layoutState();
+        closed.customTitle = page->customTitle();
+        closed.activePaneIndex = page->panes().indexOf(page->activePane());
+        closedTabs_.append(closed);
+        if (closedTabs_.size() > kClosedTabLimit)
+            closedTabs_.removeFirst();
+    }
     const QVector<Pane *> closingPanes = page->panes();
     for (Pane *pane : closingPanes)
         cancelAutoReconnect(pane, false);
@@ -766,6 +781,67 @@ void MainWindow::closeCurrentTab()
     }
 }
 
+void MainWindow::reopenClosedTab()
+{
+    if (closedTabs_.isEmpty())
+        return;
+    const ClosedTab closed = closedTabs_.takeLast();
+    openTabFromLayout(closed.layout, closed.customTitle, closed.activePaneIndex,
+                      currentTab() ? currentTab_ : -1,
+                      QStringLiteral("无法恢复标签页"));
+}
+
+bool MainWindow::openTabFromLayout(const SessionNodeState &layout,
+                                   const QString &customTitle, int activePaneIndex,
+                                   int insertAfter, const QString &errorTitle)
+{
+    QVector<SessionRequest> requests;
+    collectLeafRequests(layout, &requests);
+    if (requests.isEmpty())
+        return false;
+
+    QVector<LaunchSpec> specs;
+    specs.reserve(requests.size());
+    for (const SessionRequest &request : requests) {
+        const LaunchResult launch = SessionLauncher::create(
+            request, launchConfig(), QStringLiteral(ZERMINAL_VERSION_STRING));
+        if (!launch.ok) {
+            showError(errorTitle, launch.error);
+            return false;
+        }
+        specs.append(launch.spec);
+    }
+
+    QVector<Pane *> panes;
+    panes.reserve(requests.size());
+    for (const SessionRequest &request : requests)
+        panes.append(createBlankPane(request));
+
+    auto *page = new TabPage(layout, panes, stack_);
+    page->setCustomTitle(customTitle);
+    addTabPage(page, true);
+    if (activePaneIndex >= 0 && activePaneIndex < panes.size())
+        page->setActivePane(panes.at(activePaneIndex));
+    const int newIndex = tabs_.size() - 1;
+    for (int i = 0; i < panes.size(); ++i) {
+        if (specs.at(i).backend == LaunchBackend::BuiltinSsh) {
+            pendingBuiltinStarts_.append(
+                qMakePair(QPointer<Pane>(panes.at(i)), specs.at(i)));
+        } else {
+            panes.at(i)->startSession(specs.at(i));
+        }
+    }
+    if (!pendingBuiltinStarts_.isEmpty())
+        startNextPendingBuiltin();
+    if (insertAfter >= 0) {
+        const int target = qBound(0, insertAfter + 1, tabs_.size() - 1);
+        if (target != newIndex)
+            moveTab(newIndex, target);
+    }
+    scheduleSave();
+    return true;
+}
+
 void MainWindow::renameTab(int index)
 {
     TabPage *tab = tabs_.value(index);
@@ -788,47 +864,9 @@ void MainWindow::duplicateTab(int index)
     TabPage *source = tabs_.value(index);
     if (!source)
         return;
-    const SessionNodeState layout = source->layoutState();
-    const QString customTitle = source->customTitle();
-    QVector<SessionRequest> requests;
-    collectLeafRequests(layout, &requests);
-    if (requests.isEmpty())
-        return;
-
-    QVector<LaunchSpec> specs;
-    specs.reserve(requests.size());
-    for (const SessionRequest &request : requests) {
-        const LaunchResult launch = SessionLauncher::create(
-            request, launchConfig(), QStringLiteral(ZERMINAL_VERSION_STRING));
-        if (!launch.ok) {
-            showError(QStringLiteral("无法复制标签页"), launch.error);
-            return;
-        }
-        specs.append(launch.spec);
-    }
-
-    QVector<Pane *> panes;
-    panes.reserve(requests.size());
-    for (const SessionRequest &request : requests)
-        panes.append(createBlankPane(request));
-
-    auto *page = new TabPage(layout, panes, stack_);
-    page->setCustomTitle(customTitle);
-    addTabPage(page, true);
-    const int newIndex = tabs_.size() - 1;
-    for (int i = 0; i < panes.size(); ++i) {
-        if (specs.at(i).backend == LaunchBackend::BuiltinSsh) {
-            pendingBuiltinStarts_.append(
-                qMakePair(QPointer<Pane>(panes.at(i)), specs.at(i)));
-        } else {
-            panes.at(i)->startSession(specs.at(i));
-        }
-    }
-    if (!pendingBuiltinStarts_.isEmpty())
-        startNextPendingBuiltin();
-    if (index + 1 != newIndex)
-        moveTab(newIndex, index + 1);
-    scheduleSave();
+    const int activePaneIndex = source->panes().indexOf(source->activePane());
+    openTabFromLayout(source->layoutState(), source->customTitle(), activePaneIndex,
+                      index, QStringLiteral("无法复制标签页"));
 }
 
 void MainWindow::showTabContextMenu(int index, const QPoint &globalPos)
