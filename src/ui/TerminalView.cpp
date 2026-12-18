@@ -197,10 +197,7 @@ void TerminalView::updateFontMetrics()
     baseFont_ = QFont(family);
     baseFont_.setPixelSize(qBound(8, appearance_.fontSize, 48));
     baseFont_.setKerning(true);
-    // Match xterm.js/Tabby's integer cell grid so glyph origins stay crisp.
-    baseFont_.setStyleStrategy(
-        static_cast<QFont::StyleStrategy>(QFont::PreferAntialias
-                                          | QFont::ForceIntegerMetrics));
+    baseFont_.setStyleStrategy(terminalFontStyleStrategy());
     boldFont_ = baseFont_;
     boldFont_.setBold(true);
     italicFont_ = baseFont_;

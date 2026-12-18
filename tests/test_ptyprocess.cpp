@@ -190,7 +190,8 @@ void TestPtyProcess::oversizedWritePreservesQueuedInput()
     spec.program = QStringLiteral("/bin/sh");
     spec.args = QStringList{
         QStringLiteral("-c"),
-        QStringLiteral("stty -echo; printf 'ready\\n'; sleep 10")};
+        // Canonical mode may discard an overlong line instead of blocking.
+        QStringLiteral("stty raw -echo; printf 'ready\\n'; sleep 10")};
     PtyProcess pty;
     QSignalSpy dataSpy(&pty, &PtyProcess::dataReceived);
     QSignalSpy rejectedSpy(&pty, &PtyProcess::writeRejected);
@@ -207,6 +208,7 @@ void TestPtyProcess::oversizedWritePreservesQueuedInput()
     pty.write(QByteArray(5 * 1024 * 1024, 'a'));
     QTest::qWait(50);
     const qint64 pending = pty.pendingWriteBytes();
+    QCOMPARE(rejectedSpy.count(), 0);
     QVERIFY(pending > 0);
 
     const int rejectedSize =

@@ -136,7 +136,7 @@ zerminal 分为核心层与界面层：
   Command。标签切换在 macOS 上使用物理 Control+Tab（以及 ⇧⌘[/]），避开系统保留的 ⌘Tab。
 - 绘制时按行/单元格绘制，支持同属性文本 run、宽字符、下划线/粗体/斜体、反显、256/真彩色；
   光标形状可由 DECSCUSR 覆盖用户设置。
-- 终端单元格使用整数像素度量（`ForceIntegerMetrics`），与 xterm.js/Tabby 的网格保持一致；
+- Qt 5 下终端字体使用整数像素度量（`ForceIntegerMetrics`），Qt 6 下使用原生字形度量；
   CJK 回退字形若高于标称字号，则自动选择较小的回退像素字号，宽字符仍按双格居中绘制。
 - `TerminalLink` 按逻辑行识别终端中的 http/https/ftp URL 以及 `www.` 开头的网址，合并软换行并忽略尾部空白和句末标点；
   鼠标悬停时在下划线范围上绘制提示并显示手型指针，单击发射 `urlActivated`，由 `Pane` 通过

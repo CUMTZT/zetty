@@ -226,11 +226,12 @@ void TestTerminalTab::selectionSurvivesStreamingOutput()
     const QString ready = dir.filePath(QStringLiteral("ready"));
     const QString trigger = dir.filePath(QStringLiteral("trigger"));
     const QString done = dir.filePath(QStringLiteral("done"));
+    // QString::arg also interprets printf's %02d as a positional placeholder.
     const QString script = QStringLiteral(
-        "i=1; while [ $i -le 40 ]; do printf 'row%02d\\n' $i; i=$((i+1)); done; "
+        "i=1; while [ $i -le 40 ]; do printf 'row%d\\n' $i; i=$((i+1)); done; "
         "sleep 0.2; printf ready > '%1'; "
         "while [ ! -f '%2' ]; do sleep 0.02; done; "
-        "i=41; while [ $i -le 43 ]; do printf 'row%02d\\n' $i; i=$((i+1)); done; "
+        "i=41; while [ $i -le 43 ]; do printf 'row%d\\n' $i; i=$((i+1)); done; "
         "sleep 0.2; printf done > '%3'; sleep 30")
         .arg(ready, trigger, done);
 
@@ -289,7 +290,7 @@ void TestTerminalTab::selectionClearsOnAlternateScreen()
     const QString trigger = dir.filePath(QStringLiteral("trigger"));
     const QString altReady = dir.filePath(QStringLiteral("alt-ready"));
     const QString script = QStringLiteral(
-        "i=1; while [ $i -le 40 ]; do printf 'row%02d\\n' $i; i=$((i+1)); done; "
+        "i=1; while [ $i -le 40 ]; do printf 'row%d\\n' $i; i=$((i+1)); done; "
         "sleep 0.2; printf ready > '%1'; "
         "while [ ! -f '%2' ]; do sleep 0.02; done; "
         "printf '\\033[?1049h'; sleep 0.2; printf alt > '%3'; sleep 30")
@@ -503,8 +504,7 @@ void TestTerminalTab::cjkFontMetrics()
 
     QFont base = QFontDatabase::systemFont(QFontDatabase::FixedFont);
     base.setPixelSize(14);
-    base.setStyleStrategy(static_cast<QFont::StyleStrategy>(
-        QFont::PreferAntialias | QFont::ForceIntegerMetrics));
+    base.setStyleStrategy(terminalFontStyleStrategy());
     const int fallback = cjkFallbackPixelSize(base, 14);
     QVERIFY(fallback >= 6);
     QVERIFY(fallback <= 14);

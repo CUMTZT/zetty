@@ -820,8 +820,11 @@ bool MainWindow::openTabFromLayout(const SessionNodeState &layout,
     auto *page = new TabPage(layout, panes, stack_);
     page->setCustomTitle(customTitle);
     addTabPage(page, true);
-    if (activePaneIndex >= 0 && activePaneIndex < panes.size())
+    if (activePaneIndex >= 0 && activePaneIndex < panes.size()) {
         page->setActivePane(panes.at(activePaneIndex));
+        // Remember the restored focus widget even while a menu owns focus.
+        page->focusActivePane();
+    }
     const int newIndex = tabs_.size() - 1;
     for (int i = 0; i < panes.size(); ++i) {
         if (specs.at(i).backend == LaunchBackend::BuiltinSsh) {

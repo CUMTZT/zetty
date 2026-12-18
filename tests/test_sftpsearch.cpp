@@ -291,17 +291,21 @@ static void scheduleTreeMenuAction(QTreeWidget *tree, QTreeWidgetItem *item,
                                    const QString &label, bool *triggered,
                                    bool makeCurrent = true)
 {
-    QTimer::singleShot(0, [label, triggered]() {
+    QTimer::singleShot(0, tree, [label, triggered]() {
         auto *menu = qobject_cast<QMenu *>(QApplication::activePopupWidget());
         if (!menu)
             return;
         for (QAction *action : menu->actions()) {
             if (action->text() != label)
                 continue;
-            if (action->isEnabled())
+            if (action->isEnabled()) {
                 *triggered = true;
-            action->trigger();
-            menu->close();
+                // Activating through the menu can destroy it during a modal dialog.
+                QTest::mouseClick(menu, Qt::LeftButton, Qt::NoModifier,
+                                  menu->actionGeometry(action).center());
+            } else {
+                menu->close();
+            }
             return;
         }
         menu->close();

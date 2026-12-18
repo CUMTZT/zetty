@@ -5,6 +5,17 @@
 
 namespace zerminal {
 
+inline QFont::StyleStrategy terminalFontStyleStrategy()
+{
+#if QT_VERSION < QT_VERSION_CHECK(6, 0, 0)
+    return static_cast<QFont::StyleStrategy>(QFont::PreferAntialias
+                                            | QFont::ForceIntegerMetrics);
+#else
+    // Qt 6 removed ForceIntegerMetrics; use its native glyph advances.
+    return QFont::PreferAntialias;
+#endif
+}
+
 /// True for a glyph that should be drawn with the CJK fallback metrics.
 bool isCjkGlyph(const QString &glyph);
 
