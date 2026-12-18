@@ -37,6 +37,9 @@ private slots:
     void systemCancelDownloadAfterPartialWrite();
     void copyJobCopiesFilesAndDirectories();
     void copyJobReportsUploadFailure();
+    void copyJobRollsBackUploadFailure();
+    void copyJobRollsBackMkdirFailure();
+    void copyJobReportsCleanupFailure();
     void copyNameUsesSuffixes();
 };
 
@@ -62,6 +65,8 @@ static QByteArray fileContents(const QString &path)
 class FakeSftpClient : public SftpClient {
 public:
     QString failUploadPath;
+    QString failDirectoryPath;
+    bool failRemovals = false;
 
     bool start(QString *) override { return true; }
     void stop() override {}
@@ -150,14 +155,45 @@ public:
     void createDirectory(const QString &path) override
     {
         QTimer::singleShot(0, this, [this, path]() {
+            if (path == failDirectoryPath) {
+                emit operationFinished(QStringLiteral("mkdir"), false, path,
+                                       QStringLiteral("模拟创建目录失败"));
+                return;
+            }
             const bool ok = QDir().mkpath(path);
             emit operationFinished(QStringLiteral("mkdir"), ok, path,
                                    ok ? QString() : QStringLiteral("模拟创建目录失败"));
         });
     }
 
-    void removeFile(const QString &) override {}
-    void removeDirectory(const QString &) override {}
+    void removeFile(const QString &path) override
+    {
+        QTimer::singleShot(0, this, [this, path]() {
+            if (failRemovals) {
+                emit operationFinished(QStringLiteral("unlink"), false, path,
+                                       QStringLiteral("模拟删除文件失败"));
+                return;
+            }
+            const bool ok = QFile::remove(path);
+            emit operationFinished(QStringLiteral("unlink"), ok, path,
+                                   ok ? QString() : QStringLiteral("模拟删除文件失败"));
+        });
+    }
+
+    void removeDirectory(const QString &path) override
+    {
+        QTimer::singleShot(0, this, [this, path]() {
+            if (failRemovals) {
+                emit operationFinished(QStringLiteral("rmdir"), false, path,
+                                       QStringLiteral("模拟删除目录失败"));
+                return;
+            }
+            const bool ok = QDir().rmdir(path);
+            emit operationFinished(QStringLiteral("rmdir"), ok, path,
+                                   ok ? QString() : QStringLiteral("模拟删除目录失败"));
+        });
+    }
+
     void renamePath(const QString &, const QString &) override {}
 };
 
@@ -1216,6 +1252,96 @@ void TestSftpClient::copyJobReportsUploadFailure()
     QVERIFY(!finished.at(0).at(0).toBool());
     QVERIFY(finished.at(0).at(1).toString().contains(QStringLiteral("模拟上传失败")));
     QVERIFY(!QFileInfo::exists(target));
+}
+
+void TestSftpClient::copyJobRollsBackUploadFailure()
+{
+    QTemporaryDir dir;
+    QVERIFY(dir.isValid());
+    const QString emptySourceDir = dir.filePath(QStringLiteral("empty-source"));
+    QVERIFY(QDir().mkpath(emptySourceDir));
+    const QString sourceA = dir.filePath(QStringLiteral("a-source.txt"));
+    const QString sourceB = dir.filePath(QStringLiteral("b-source.txt"));
+    QVERIFY(writeTextFile(sourceA, "a"));
+    QVERIFY(writeTextFile(sourceB, "b"));
+
+    const QString targetDir = dir.filePath(QStringLiteral("copied"));
+    const QString targetA = targetDir + QStringLiteral("/a.txt");
+    const QString targetB = targetDir + QStringLiteral("/b.txt");
+    FakeSftpClient client;
+    client.failUploadPath = targetB;
+    QVector<SftpCopyJob::Source> sources;
+    sources.append(SftpCopyJob::Source{sourceA, targetA, false, 1});
+    sources.append(SftpCopyJob::Source{sourceB, targetB, false, 1});
+    sources.append(SftpCopyJob::Source{emptySourceDir, targetDir, true, 0});
+
+    SftpCopyJob job(&client, sources);
+    connectCopyJob(job, client);
+    QSignalSpy finished(&job, &SftpCopyJob::finished);
+    job.start();
+    QTRY_COMPARE_WITH_TIMEOUT(finished.count(), 1, 5000);
+
+    QVERIFY(!finished.at(0).at(0).toBool());
+    QVERIFY(finished.at(0).at(1).toString().contains(QStringLiteral("模拟上传失败")));
+    QVERIFY(!QFileInfo::exists(targetDir));
+    QVERIFY(!QFileInfo::exists(targetA));
+}
+
+void TestSftpClient::copyJobRollsBackMkdirFailure()
+{
+    QTemporaryDir dir;
+    QVERIFY(dir.isValid());
+    const QString sourceDir = dir.filePath(QStringLiteral("source"));
+    QVERIFY(QDir().mkpath(sourceDir + QStringLiteral("/sub")));
+    const QString targetDir = dir.filePath(QStringLiteral("copied"));
+
+    FakeSftpClient client;
+    client.failDirectoryPath = targetDir + QStringLiteral("/sub");
+    QVector<SftpCopyJob::Source> sources;
+    sources.append(SftpCopyJob::Source{sourceDir, targetDir, true, 0});
+
+    SftpCopyJob job(&client, sources);
+    connectCopyJob(job, client);
+    QSignalSpy finished(&job, &SftpCopyJob::finished);
+    job.start();
+    QTRY_COMPARE_WITH_TIMEOUT(finished.count(), 1, 5000);
+
+    QVERIFY(!finished.at(0).at(0).toBool());
+    QVERIFY(finished.at(0).at(1).toString().contains(QStringLiteral("模拟创建目录失败")));
+    QVERIFY(!QFileInfo::exists(targetDir));
+}
+
+void TestSftpClient::copyJobReportsCleanupFailure()
+{
+    QTemporaryDir dir;
+    QVERIFY(dir.isValid());
+    const QString emptySourceDir = dir.filePath(QStringLiteral("empty-source"));
+    QVERIFY(QDir().mkpath(emptySourceDir));
+    const QString sourceA = dir.filePath(QStringLiteral("a-source.txt"));
+    const QString sourceB = dir.filePath(QStringLiteral("b-source.txt"));
+    QVERIFY(writeTextFile(sourceA, "a"));
+    QVERIFY(writeTextFile(sourceB, "b"));
+
+    const QString targetDir = dir.filePath(QStringLiteral("copied"));
+    FakeSftpClient client;
+    client.failUploadPath = targetDir + QStringLiteral("/b.txt");
+    client.failRemovals = true;
+    QVector<SftpCopyJob::Source> sources;
+    sources.append(SftpCopyJob::Source{sourceA, targetDir + QStringLiteral("/a.txt"), false, 1});
+    sources.append(SftpCopyJob::Source{sourceB, targetDir + QStringLiteral("/b.txt"), false, 1});
+    sources.append(SftpCopyJob::Source{emptySourceDir, targetDir, true, 0});
+
+    SftpCopyJob job(&client, sources);
+    connectCopyJob(job, client);
+    QSignalSpy finished(&job, &SftpCopyJob::finished);
+    job.start();
+    QTRY_COMPARE_WITH_TIMEOUT(finished.count(), 1, 5000);
+
+    QVERIFY(!finished.at(0).at(0).toBool());
+    const QString message = finished.at(0).at(1).toString();
+    QVERIFY(message.contains(QStringLiteral("模拟上传失败")));
+    QVERIFY(message.contains(QStringLiteral("未能自动清理")));
+    QVERIFY(QFileInfo::exists(targetDir));
 }
 
 void TestSftpClient::copyNameUsesSuffixes()

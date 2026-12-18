@@ -88,6 +88,13 @@ void SftpCopyJob::start()
         return;
     }
 
+    files_.clear();
+    directories_.clear();
+    pendingDirectories_.clear();
+    createdFiles_.clear();
+    createdDirectories_.clear();
+    cleanupFailed_ = false;
+
     for (const Source &source : sources_) {
         if (source.remotePath.isEmpty() || source.targetPath.isEmpty())
             continue;
@@ -225,18 +232,20 @@ void SftpCopyJob::handleTransferFinished(bool success, const QString &localPath,
         if (--downloadRemaining_ > 0)
             return;
         if (!firstError_.isEmpty()) {
-            finish(false, firstError_);
+            finishFailure();
             return;
         }
         beginCreateDirectories();
     } else if (phase_ == Phase::Uploading) {
-        if (!success && firstError_.isEmpty()) {
+        if (success) {
+            createdFiles_.append(remotePath);
+        } else if (firstError_.isEmpty()) {
             firstError_ = errorOr(error, QStringLiteral("无法写入文件：%1").arg(remotePath));
         }
         if (--uploadRemaining_ > 0)
             return;
         if (!firstError_.isEmpty()) {
-            finish(false, firstError_);
+            beginFailureCleanup();
             return;
         }
         QString message = QStringLiteral("复制完成");
@@ -269,18 +278,63 @@ void SftpCopyJob::beginCreateDirectories()
 void SftpCopyJob::handleOperationFinished(const QString &action, bool success,
                                           const QString &path, const QString &error)
 {
+    if (phase_ == Phase::Cleaning
+        && (action == QLatin1String("unlink") || action == QLatin1String("rmdir"))) {
+        if (!success)
+            cleanupFailed_ = true;
+        if (--cleanupRemaining_ > 0)
+            return;
+        finishFailure();
+        return;
+    }
     if (phase_ != Phase::CreatingDirectories || action != QLatin1String("mkdir"))
         return;
-    if (!success && firstError_.isEmpty()) {
+    if (success) {
+        createdDirectories_.append(path);
+    } else if (firstError_.isEmpty()) {
         firstError_ = errorOr(error, QStringLiteral("无法创建目录：%1").arg(path));
     }
     if (--mkdirRemaining_ > 0)
         return;
     if (!firstError_.isEmpty()) {
-        finish(false, firstError_);
+        beginFailureCleanup();
         return;
     }
     beginUploads();
+}
+
+void SftpCopyJob::beginFailureCleanup()
+{
+    if (phase_ == Phase::Finished)
+        return;
+    cleanupRemaining_ = createdFiles_.size() + createdDirectories_.size();
+    if (cleanupRemaining_ <= 0) {
+        finishFailure();
+        return;
+    }
+
+    phase_ = Phase::Cleaning;
+    cleanupFailed_ = false;
+    emit statusChanged(QStringLiteral("正在清理未完成的复制…"));
+    for (const QString &file : createdFiles_) {
+        client_->removeFile(file);
+        if (phase_ != Phase::Cleaning)
+            return;
+    }
+    for (int i = createdDirectories_.size() - 1; i >= 0; --i) {
+        client_->removeDirectory(createdDirectories_.at(i));
+        if (phase_ != Phase::Cleaning)
+            return;
+    }
+}
+
+void SftpCopyJob::finishFailure()
+{
+    QString message = firstError_.isEmpty() ? QStringLiteral("复制失败") : firstError_;
+    if (cleanupFailed_) {
+        message += QStringLiteral("\n部分已创建的目标未能自动清理，请检查远端目录。");
+    }
+    finish(false, message);
 }
 
 void SftpCopyJob::beginUploads()

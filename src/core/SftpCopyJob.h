@@ -6,6 +6,7 @@
 #include <QObject>
 #include <QSet>
 #include <QString>
+#include <QStringList>
 #include <QVector>
 
 #include <memory>
@@ -63,6 +64,7 @@ private:
         Downloading,
         CreatingDirectories,
         Uploading,
+        Cleaning,
         Finished,
     };
 
@@ -82,6 +84,8 @@ private:
     void beginDownloads();
     void beginCreateDirectories();
     void beginUploads();
+    void beginFailureCleanup();
+    void finishFailure();
     void finish(bool success, const QString &message);
     void cleanup();
     QString nextLocalPath();
@@ -91,6 +95,8 @@ private:
     QVector<Directory> pendingDirectories_;
     QVector<Directory> directories_;
     QVector<File> files_;
+    QStringList createdFiles_;
+    QStringList createdDirectories_;
     QString scanCurrentSource_;
     QString scanCurrentTarget_;
     std::unique_ptr<QTemporaryDir> temp_;
@@ -98,7 +104,9 @@ private:
     int downloadRemaining_ = 0;
     int mkdirRemaining_ = 0;
     int uploadRemaining_ = 0;
+    int cleanupRemaining_ = 0;
     int skipped_ = 0;
+    bool cleanupFailed_ = false;
     QString firstError_;
 };
 
