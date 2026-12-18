@@ -37,6 +37,8 @@ private slots:
     void deleteDirectorySymlinkWithUnlink();
     void deleteSelectedItems();
     void recursiveDeleteNonEmptyDirectory();
+    void copyAndPasteDirectory();
+    void copyAndPasteIntoDifferentDirectory();
 };
 
 static QString writeFakeSftp(const QString &dir)
@@ -139,6 +141,81 @@ esac
     if (!program.setPermissions(QFile::ReadOwner | QFile::WriteOwner | QFile::ExeOwner))
         return QString();
     return path;
+}
+
+static QString writeCopyFakeSftp(const QString &dir, const QString &remoteRoot)
+{
+    const QString path = QDir(dir).filePath(QStringLiteral("fake-sftp-copy"));
+    QFile program(path);
+    if (!program.open(QIODevice::WriteOnly))
+        return QString();
+    QString script = QString::fromUtf8(R"SCRIPT(#!/bin/sh
+export LC_ALL=C
+while IFS= read -r command; do
+    case "$command" in
+        pwd)
+            echo "Remote working directory: @REMOTE@"
+            ;;
+        ls\ -la\ *)
+            path=${command#ls -la }
+            path=${path#\"}
+            path=${path%\"}
+            /bin/ls -la "$path"
+            ;;
+        mkdir\ *)
+            path=$(printf '%s\n' "$command" | sed -E 's/^[^"]*"([^"]*)".*/\1/')
+            mkdir -p "$path" || exit 1
+            ;;
+        put\ -p\ *)
+            first=$(printf '%s\n' "$command" | sed -E 's/^[^"]*"([^"]*)" "([^"]*)"$/\1/')
+            second=$(printf '%s\n' "$command" | sed -E 's/^[^"]*"([^"]*)" "([^"]*)"$/\2/')
+            cp "$first" "$second" || exit 1
+            ;;
+        get\ *)
+            first=$(printf '%s\n' "$command" | sed -E 's/^[^"]*"([^"]*)" "([^"]*)"$/\1/')
+            second=$(printf '%s\n' "$command" | sed -E 's/^[^"]*"([^"]*)" "([^"]*)"$/\2/')
+            cp "$first" "$second" || exit 1
+            ;;
+        chmod\ *)
+            ;;
+        ln\ *)
+            first=$(printf '%s\n' "$command" | sed -E 's/^[^"]*"([^"]*)" "([^"]*)"$/\1/')
+            second=$(printf '%s\n' "$command" | sed -E 's/^[^"]*"([^"]*)" "([^"]*)"$/\2/')
+            ln "$first" "$second" || exit 1
+            ;;
+        rm\ *)
+            path=$(printf '%s\n' "$command" | sed -E 's/^[^"]*"([^"]*)"$/\1/')
+            rm -f "$path"
+            ;;
+        *)
+            ;;
+    esac
+done
+)SCRIPT");
+    script.replace(QStringLiteral("@REMOTE@"), remoteRoot);
+    program.write(script.toUtf8());
+    program.close();
+    if (!program.setPermissions(QFileDevice::ReadOwner | QFileDevice::WriteOwner
+                                    | QFileDevice::ExeOwner)) {
+        return QString();
+    }
+    return path;
+}
+
+static bool writeTestFile(const QString &path, const QByteArray &contents)
+{
+    QFile file(path);
+    if (!file.open(QIODevice::WriteOnly | QIODevice::Truncate))
+        return false;
+    return file.write(contents) == contents.size();
+}
+
+static QByteArray fileContents(const QString &path)
+{
+    QFile file(path);
+    if (!file.open(QIODevice::ReadOnly))
+        return QByteArray();
+    return file.readAll();
 }
 
 static SftpLaunchSpec makeLaunchSpec(const QString &program)
@@ -744,6 +821,99 @@ void TestSftpSearch::recursiveDeleteNonEmptyDirectory()
     QFile log(logPath);
     QVERIFY(log.open(QIODevice::ReadOnly));
     QCOMPARE(log.readAll(), expected);
+    panel->shutdown();
+    QTest::qWait(100);
+    panel->close();
+}
+
+void TestSftpSearch::copyAndPasteDirectory()
+{
+    QTemporaryDir dir;
+    QVERIFY(dir.isValid());
+    const QString remoteRoot = dir.filePath(QStringLiteral("remote"));
+    QVERIFY(QDir().mkpath(remoteRoot + QStringLiteral("/source/sub")));
+    QVERIFY(writeTestFile(remoteRoot + QStringLiteral("/source/alpha.txt"), "alpha"));
+    QVERIFY(writeTestFile(remoteRoot + QStringLiteral("/source/sub/beta.txt"), "beta"));
+    QVERIFY(QFile::link(
+        QFileInfo(remoteRoot + QStringLiteral("/source/alpha.txt")).absoluteFilePath(),
+        remoteRoot + QStringLiteral("/source/link")));
+
+    const QString program = writeCopyFakeSftp(dir.path(), remoteRoot);
+    QVERIFY(!program.isEmpty());
+    auto panel = createPanel(program);
+    QVERIFY(QTest::qWaitForWindowExposed(panel.get()));
+    QTRY_VERIFY(resultNames(*panel).contains(QStringLiteral("source")));
+
+    auto *tree = panel->findChild<QTreeWidget *>(QStringLiteral("sftpList"));
+    QVERIFY(tree);
+    QTreeWidgetItem *source = treeItemNamed(tree, QStringLiteral("source"));
+    QVERIFY(source);
+    tree->clearSelection();
+    source->setSelected(true);
+    tree->setCurrentItem(source);
+
+    bool triggered = false;
+    scheduleTreeMenuAction(tree, source, QStringLiteral("复制"), &triggered);
+    QTRY_VERIFY(triggered);
+
+    panel->activateWindow();
+    tree->setFocus();
+    QTest::keyClick(tree, Qt::Key_V, Qt::ControlModifier);
+    QTRY_VERIFY_WITH_TIMEOUT(
+        resultNames(*panel).contains(QStringLiteral("source (副本)")), 15000);
+
+    const QString copied = remoteRoot + QStringLiteral("/source (副本)");
+    QCOMPARE(fileContents(copied + QStringLiteral("/alpha.txt")), QByteArray("alpha"));
+    QCOMPARE(fileContents(copied + QStringLiteral("/sub/beta.txt")), QByteArray("beta"));
+    QVERIFY(!QFileInfo::exists(copied + QStringLiteral("/link")));
+    panel->shutdown();
+    QTest::qWait(100);
+    panel->close();
+}
+
+void TestSftpSearch::copyAndPasteIntoDifferentDirectory()
+{
+    QTemporaryDir dir;
+    QVERIFY(dir.isValid());
+    const QString remoteRoot = dir.filePath(QStringLiteral("remote"));
+    QVERIFY(QDir().mkpath(remoteRoot + QStringLiteral("/source")));
+    QVERIFY(QDir().mkpath(remoteRoot + QStringLiteral("/dest")));
+    QVERIFY(writeTestFile(remoteRoot + QStringLiteral("/source/alpha.txt"), "alpha"));
+
+    const QString program = writeCopyFakeSftp(dir.path(), remoteRoot);
+    QVERIFY(!program.isEmpty());
+    auto panel = createPanel(program);
+    QVERIFY(QTest::qWaitForWindowExposed(panel.get()));
+    QTRY_VERIFY(resultNames(*panel).contains(QStringLiteral("source")));
+
+    auto *tree = panel->findChild<QTreeWidget *>(QStringLiteral("sftpList"));
+    QVERIFY(tree);
+    QTreeWidgetItem *source = treeItemNamed(tree, QStringLiteral("source"));
+    QVERIFY(source);
+    tree->clearSelection();
+    source->setSelected(true);
+    tree->setCurrentItem(source);
+    bool triggered = false;
+    scheduleTreeMenuAction(tree, source, QStringLiteral("复制"), &triggered);
+    QTRY_VERIFY(triggered);
+
+    QWidget *crumbBar = crumbBarWidget(*panel);
+    QVERIFY(crumbBar);
+    QTest::mouseDClick(crumbBar, Qt::LeftButton, Qt::NoModifier,
+                       QPoint(crumbBar->width() - 12, crumbBar->height() / 2));
+    auto *pathEdit = panel->findChild<QLineEdit *>(QStringLiteral("sftpPathEdit"));
+    QVERIFY(pathEdit && pathEdit->isVisible());
+    pathEdit->setText(remoteRoot + QStringLiteral("/dest"));
+    QTest::keyClick(pathEdit, Qt::Key_Return);
+    QTRY_VERIFY(!resultNames(*panel).contains(QStringLiteral("source")));
+
+    panel->activateWindow();
+    tree->setFocus();
+    QTest::keyClick(tree, Qt::Key_V, Qt::ControlModifier);
+    QTRY_VERIFY_WITH_TIMEOUT(resultNames(*panel).contains(QStringLiteral("source")), 15000);
+    QVERIFY(!resultNames(*panel).contains(QStringLiteral("source (副本)")));
+    QCOMPARE(fileContents(remoteRoot + QStringLiteral("/dest/source/alpha.txt")),
+             QByteArray("alpha"));
     panel->shutdown();
     QTest::qWait(100);
     panel->close();

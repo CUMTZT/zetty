@@ -89,6 +89,8 @@ set(ZERMINAL_CORE_SOURCES
     src/core/SftpTypes.h
     src/core/SftpClient.h
     src/core/SftpClient.cpp
+    src/core/SftpCopyJob.h
+    src/core/SftpCopyJob.cpp
     src/core/SftpTransfer.h
     src/core/BuiltinSshBackend.h
     src/core/BuiltinSshBackend.cpp

@@ -1,4 +1,5 @@
 #include "core/SftpClient.h"
+#include "core/SftpCopyJob.h"
 #include "core/LocalStage.h"
 #include "core/SftpTransfer.h"
 
@@ -6,6 +7,7 @@
 #include <QFile>
 #include <QFileInfo>
 #include <QTemporaryDir>
+#include <QTimer>
 #include <QtTest>
 
 #include <sys/stat.h>
@@ -33,6 +35,9 @@ private slots:
     void systemEnqueueDuringProgressKeepsCurrentJob();
     void systemCompletedDownloadDoesNotDeleteReusedTempPath();
     void systemCancelDownloadAfterPartialWrite();
+    void copyJobCopiesFilesAndDirectories();
+    void copyJobReportsUploadFailure();
+    void copyNameUsesSuffixes();
 };
 
 static bool hasTransferTempFiles(const QString &path)
@@ -52,6 +57,128 @@ static QByteArray fileContents(const QString &path)
     if (!file.open(QIODevice::ReadOnly))
         return QByteArray();
     return file.readAll();
+}
+
+class FakeSftpClient : public SftpClient {
+public:
+    QString failUploadPath;
+
+    bool start(QString *) override { return true; }
+    void stop() override {}
+
+    void listDirectory(const QString &path) override
+    {
+        QTimer::singleShot(0, this, [this, path]() {
+            const QDir directory(path);
+            if (!directory.exists()) {
+                emit directoryListed(path, {}, QStringLiteral("源目录不存在"));
+                return;
+            }
+            QVector<SftpEntry> entries;
+            const QFileInfoList infos = directory.entryInfoList(
+                QDir::AllEntries | QDir::NoDotAndDotDot | QDir::Hidden | QDir::System);
+            for (const QFileInfo &info : infos) {
+                SftpEntry entry;
+                entry.name = info.fileName();
+                entry.size = static_cast<quint64>(qMax<qint64>(0, info.size()));
+                entry.isSymlink = info.isSymLink();
+                entry.isDirectory = info.isDir();
+                entry.isRegularFile = info.isFile() && !info.isSymLink();
+                entries.append(entry);
+            }
+            emit directoryListed(path, entries, QString());
+        });
+    }
+
+    void downloadFile(const QString &remotePath, const QString &localPath,
+                      qint64, bool allowOverwrite) override
+    {
+        QTimer::singleShot(0, this, [this, remotePath, localPath, allowOverwrite]() {
+            if (!QFileInfo::exists(remotePath)) {
+                emit transferFinished(false, localPath, remotePath,
+                                      QStringLiteral("源文件不存在"));
+                return;
+            }
+            if (!allowOverwrite && QFileInfo::exists(localPath)) {
+                emit transferFinished(false, localPath, remotePath,
+                                      QStringLiteral("本地文件已存在"));
+                return;
+            }
+            QFile::remove(localPath);
+            if (!QFile::copy(remotePath, localPath)) {
+                emit transferFinished(false, localPath, remotePath,
+                                      QStringLiteral("模拟下载失败"));
+                return;
+            }
+            const qint64 size = QFileInfo(localPath).size();
+            emit transferProgress(localPath, remotePath, size, size);
+            emit transferFinished(true, localPath, remotePath, QString());
+        });
+    }
+
+    void uploadFile(const QString &localPath, const QString &remotePath,
+                    bool allowOverwrite) override
+    {
+        QTimer::singleShot(0, this, [this, localPath, remotePath, allowOverwrite]() {
+            if (remotePath == failUploadPath) {
+                emit transferFinished(false, localPath, remotePath,
+                                      QStringLiteral("模拟上传失败"));
+                return;
+            }
+            if (!allowOverwrite && QFileInfo::exists(remotePath)) {
+                emit transferFinished(false, localPath, remotePath,
+                                      QStringLiteral("远端文件已存在"));
+                return;
+            }
+            if (!QFileInfo(remotePath).dir().exists()) {
+                emit transferFinished(false, localPath, remotePath,
+                                      QStringLiteral("目标目录不存在"));
+                return;
+            }
+            QFile::remove(remotePath);
+            if (!QFile::copy(localPath, remotePath)) {
+                emit transferFinished(false, localPath, remotePath,
+                                      QStringLiteral("模拟写入失败"));
+                return;
+            }
+            const qint64 size = QFileInfo(localPath).size();
+            emit transferProgress(localPath, remotePath, size, size);
+            emit transferFinished(true, localPath, remotePath, QString());
+        });
+    }
+
+    void createDirectory(const QString &path) override
+    {
+        QTimer::singleShot(0, this, [this, path]() {
+            const bool ok = QDir().mkpath(path);
+            emit operationFinished(QStringLiteral("mkdir"), ok, path,
+                                   ok ? QString() : QStringLiteral("模拟创建目录失败"));
+        });
+    }
+
+    void removeFile(const QString &) override {}
+    void removeDirectory(const QString &) override {}
+    void renamePath(const QString &, const QString &) override {}
+};
+
+static void connectCopyJob(SftpCopyJob &job, SftpClient &client)
+{
+    QObject::connect(&client, &SftpClient::directoryListed,
+                     &job, &SftpCopyJob::handleDirectoryListed);
+    QObject::connect(&client, &SftpClient::transferProgress,
+                     &job, &SftpCopyJob::handleTransferProgress);
+    QObject::connect(&client, &SftpClient::transferFinished,
+                     &job, &SftpCopyJob::handleTransferFinished);
+    QObject::connect(&client, &SftpClient::operationFinished,
+                     &job, &SftpCopyJob::handleOperationFinished);
+}
+
+static bool writeTextFile(const QString &path, const QByteArray &contents)
+{
+    QFile file(path);
+    if (!file.open(QIODevice::WriteOnly | QIODevice::Truncate))
+        return false;
+    return file.write(contents) == contents.size();
 }
 
 void TestSftpClient::systemDirectoryListing()
@@ -1029,6 +1156,85 @@ done
     client.reset();
     QTRY_VERIFY_WITH_TIMEOUT(!QFileInfo::exists(tempLocal), 5000);
     QCOMPARE(fileContents(target), QByteArray("original"));
+}
+
+void TestSftpClient::copyJobCopiesFilesAndDirectories()
+{
+    QTemporaryDir dir;
+    QVERIFY(dir.isValid());
+    const QString sourceDir = dir.filePath(QStringLiteral("source"));
+    QVERIFY(QDir().mkpath(sourceDir + QStringLiteral("/sub")));
+    QVERIFY(QDir().mkpath(sourceDir + QStringLiteral("/empty")));
+    QVERIFY(writeTextFile(sourceDir + QStringLiteral("/alpha.txt"), "alpha"));
+    QVERIFY(writeTextFile(sourceDir + QStringLiteral("/sub/beta.txt"), "beta"));
+    QVERIFY(QFile::link(QFileInfo(sourceDir + QStringLiteral("/alpha.txt")).absoluteFilePath(),
+                        sourceDir + QStringLiteral("/link")));
+    const QString topFile = dir.filePath(QStringLiteral("top.txt"));
+    QVERIFY(writeTextFile(topFile, "top"));
+
+    const QString targetDir = dir.filePath(QStringLiteral("copied"));
+    const QString targetFile = dir.filePath(QStringLiteral("top-copy.txt"));
+    QVector<SftpCopyJob::Source> sources;
+    sources.append(SftpCopyJob::Source{sourceDir, targetDir, true, 0});
+    sources.append(SftpCopyJob::Source{topFile, targetFile, false, 3});
+
+    FakeSftpClient client;
+    SftpCopyJob job(&client, sources);
+    connectCopyJob(job, client);
+    QSignalSpy finished(&job, &SftpCopyJob::finished);
+    job.start();
+    QTRY_COMPARE_WITH_TIMEOUT(finished.count(), 1, 5000);
+
+    QVERIFY(finished.at(0).at(0).toBool());
+    QVERIFY(finished.at(0).at(1).toString().contains(QStringLiteral("跳过 1")));
+    QCOMPARE(finished.at(0).at(2).toInt(), 1);
+    QCOMPARE(fileContents(targetDir + QStringLiteral("/alpha.txt")), QByteArray("alpha"));
+    QCOMPARE(fileContents(targetDir + QStringLiteral("/sub/beta.txt")), QByteArray("beta"));
+    QVERIFY(QFileInfo(targetDir + QStringLiteral("/empty")).isDir());
+    QVERIFY(!QFileInfo::exists(targetDir + QStringLiteral("/link")));
+    QCOMPARE(fileContents(targetFile), QByteArray("top"));
+}
+
+void TestSftpClient::copyJobReportsUploadFailure()
+{
+    QTemporaryDir dir;
+    QVERIFY(dir.isValid());
+    const QString source = dir.filePath(QStringLiteral("source.txt"));
+    const QString target = dir.filePath(QStringLiteral("target.txt"));
+    QVERIFY(writeTextFile(source, "content"));
+
+    FakeSftpClient client;
+    client.failUploadPath = target;
+    QVector<SftpCopyJob::Source> sources;
+    sources.append(SftpCopyJob::Source{source, target, false, 7});
+    SftpCopyJob job(&client, sources);
+    connectCopyJob(job, client);
+    QSignalSpy finished(&job, &SftpCopyJob::finished);
+    job.start();
+    QTRY_COMPARE_WITH_TIMEOUT(finished.count(), 1, 5000);
+
+    QVERIFY(!finished.at(0).at(0).toBool());
+    QVERIFY(finished.at(0).at(1).toString().contains(QStringLiteral("模拟上传失败")));
+    QVERIFY(!QFileInfo::exists(target));
+}
+
+void TestSftpClient::copyNameUsesSuffixes()
+{
+    QSet<QString> used;
+    QCOMPARE(SftpCopyJob::availableCopyName(QStringLiteral("report.tar.gz"), false, &used),
+             QStringLiteral("report.tar.gz"));
+    QCOMPARE(SftpCopyJob::availableCopyName(QStringLiteral("report.tar.gz"), false, &used),
+             QStringLiteral("report.tar (副本).gz"));
+    QCOMPARE(SftpCopyJob::availableCopyName(QStringLiteral("report.tar.gz"), false, &used),
+             QStringLiteral("report.tar (副本 2).gz"));
+    QCOMPARE(SftpCopyJob::availableCopyName(QStringLiteral("folder.name"), true, &used),
+             QStringLiteral("folder.name"));
+    QCOMPARE(SftpCopyJob::availableCopyName(QStringLiteral("folder.name"), true, &used),
+             QStringLiteral("folder.name (副本)"));
+    QCOMPARE(SftpCopyJob::availableCopyName(QStringLiteral(".bashrc"), false, &used),
+             QStringLiteral(".bashrc"));
+    QCOMPARE(SftpCopyJob::availableCopyName(QStringLiteral(".bashrc"), false, &used),
+             QStringLiteral(".bashrc (副本)"));
 }
 
 QTEST_GUILESS_MAIN(TestSftpClient)

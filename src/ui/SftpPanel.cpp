@@ -1,4 +1,5 @@
 #include "core/QtCompat.h"
+#include "core/SftpCopyJob.h"
 #include "ui/SftpPanel.h"
 
 #include "ui/IconButton.h"
@@ -284,6 +285,10 @@ SftpPanel::SftpPanel(const SftpLaunchSpec &spec, SftpPromptHandler promptHandler
     });
     connect(client_, &SftpClient::directoryListed, this,
             [this](const QString &path, const QVector<SftpEntry> &entries, const QString &error) {
+                if (copyJob_) {
+                    copyJob_->handleDirectoryListed(path, entries, error);
+                    return;
+                }
                 if (deleteScanActive_ && path == deleteScanCurrentDir_) {
                     handleDeleteDirectoryListing(path, entries, error);
                     return;
@@ -301,6 +306,7 @@ SftpPanel::SftpPanel(const SftpLaunchSpec &spec, SftpPromptHandler promptHandler
                     return;
                 requestedPath_.clear();
                 if (!error.isEmpty()) {
+                    pendingNavigationStatus_.clear();
                     if (!pendingUploads_.isEmpty()) {
                         const PendingUpload &pending = pendingUploads_.first();
                         const QString target = pending.directory.isEmpty()
@@ -324,11 +330,20 @@ SftpPanel::SftpPanel(const SftpLaunchSpec &spec, SftpPromptHandler promptHandler
                 currentPath_ = normalizedRemotePath(path);
                 populate(path, entries);
                 updateBreadcrumb();
-                setStatus(QStringLiteral("已连接 · %1 项").arg(entries.size()));
+                if (pendingNavigationStatus_.isEmpty())
+                    setStatus(QStringLiteral("已连接 · %1 项").arg(entries.size()));
+                else {
+                    setStatus(pendingNavigationStatus_);
+                    pendingNavigationStatus_.clear();
+                }
                 setBusy(false);
             });
     connect(client_, &SftpClient::transferProgress, this,
             [this](const QString &local, const QString &remote, qint64 done, qint64 total) {
+                if (copyJob_) {
+                    copyJob_->handleTransferProgress(local, remote, done, total);
+                    return;
+                }
                 Q_UNUSED(local);
                 const QString name = QFileInfo(remote).fileName();
                 const QString direction = transfersAreUploads_
@@ -353,6 +368,10 @@ SftpPanel::SftpPanel(const SftpLaunchSpec &spec, SftpPromptHandler promptHandler
             });
     connect(client_, &SftpClient::transferFinished, this,
             [this](bool success, const QString &local, const QString &remote, const QString &error) {
+                if (copyJob_) {
+                    copyJob_->handleTransferFinished(success, local, remote, error);
+                    return;
+                }
                 Q_UNUSED(local);
                 Q_UNUSED(remote);
                 if (success)
@@ -404,6 +423,10 @@ SftpPanel::SftpPanel(const SftpLaunchSpec &spec, SftpPromptHandler promptHandler
             });
     connect(client_, &SftpClient::operationFinished, this,
             [this](const QString &action, bool success, const QString &path, const QString &error) {
+                if (copyJob_) {
+                    copyJob_->handleOperationFinished(action, success, path, error);
+                    return;
+                }
                 if (deleteBatchActive_
                     && (action == QLatin1String("unlink")
                         || action == QLatin1String("rmdir"))) {
@@ -476,6 +499,14 @@ SftpPanel::SftpPanel(const SftpLaunchSpec &spec, SftpPromptHandler promptHandler
     connect(client_, &SftpClient::connectionClosed, this, [this](const QString &message) {
         if (closedByUser_)
             return;
+        if (copyJob_) {
+            copyJob_->abort();
+            copyJob_->deleteLater();
+            copyJob_ = nullptr;
+            progressBar_->hide();
+        }
+        clipboardEntries_.clear();
+        pendingNavigationStatus_.clear();
         if (editingPath_)
             finishPathEdit();
         moveInProgress_ = false;
@@ -526,6 +557,13 @@ void SftpPanel::shutdown()
         return;
     shutdownRequested_ = true;
     closedByUser_ = true;
+    if (copyJob_) {
+        copyJob_->abort();
+        copyJob_->deleteLater();
+        copyJob_ = nullptr;
+    }
+    clipboardEntries_.clear();
+    pendingNavigationStatus_.clear();
     pendingUploads_.clear();
     if (client_) {
         client_->disconnect(this);
@@ -780,63 +818,78 @@ void SftpPanel::buildUi(const QString &host)
         if (!canOperate())
             return;
         QTreeWidgetItem *item = tree_->itemAt(pos);
-        if (!item || item->data(0, IsParentRole).toBool()
-            || item->data(0, IsNewDirectoryRole).toBool())
+        const bool validItem =
+            item && !item->data(0, IsParentRole).toBool()
+            && !item->data(0, IsNewDirectoryRole).toBool();
+        const bool canPaste = !clipboardEntries_.isEmpty() && !searchActive_;
+        if (!validItem && !canPaste)
             return;
-        if (!tree_->selectedItems().contains(item)) {
+        if (validItem && !tree_->selectedItems().contains(item)) {
             tree_->clearSelection();
             item->setSelected(true);
             tree_->setCurrentItem(item);
         }
         QList<EntrySelection> selectedEntries;
-        for (QTreeWidgetItem *selected : tree_->selectedItems()) {
-            if (!selected || selected->data(0, IsParentRole).toBool()
-                || selected->data(0, IsNewDirectoryRole).toBool()) {
-                continue;
-            }
-            selectedEntries.append(entrySelection(*selected));
-        }
-        const EntrySelection entry = entrySelection(*item);
+        if (validItem)
+            selectedEntries = this->selectedEntries();
+        const EntrySelection entry = validItem ? entrySelection(*item) : EntrySelection();
         const bool multipleSelected = selectedEntries.size() > 1;
         auto *menu = new QMenu(this);
         connect(menu, &QMenu::aboutToHide, menu, &QObject::deleteLater);
         const Theme &t = theme();
-        QAction *download = menu->addAction(
-            makeIcon(IconType::Download, t.textSecondary, 16),
-            multipleSelected
-                ? QStringLiteral("下载所选 (%1)").arg(selectedEntries.size())
-                : (entry.directory ? QStringLiteral("下载目录…") : QStringLiteral("下载")));
-        if (multipleSelected) {
-            connect(download, &QAction::triggered, this,
-                    [this, selectedEntries]() { downloadItems(selectedEntries); });
-        } else {
-            connect(download, &QAction::triggered, this,
-                    [this, entry]() { downloadItems({entry}); });
-        }
-        if (!searchActive_ && !multipleSelected) {
-            QAction *rename = menu->addAction(makeIcon(IconType::Edit, t.textSecondary, 16),
-                                             QStringLiteral("重命名"));
-            connect(rename, &QAction::triggered, this,
-                    [this, entry]() { renameItem(entry); });
-            QAction *move = menu->addAction(makeIcon(IconType::Folder, t.textSecondary, 16),
-                                            QStringLiteral("移动到…"));
-            connect(move, &QAction::triggered, this, [this, entry]() {
-                QTimer::singleShot(0, this, [this, entry]() {
-                    beginPathEdit(true, entry.remotePath, entry.directory);
+        if (validItem) {
+            QAction *download = menu->addAction(
+                makeIcon(IconType::Download, t.textSecondary, 16),
+                multipleSelected
+                    ? QStringLiteral("下载所选 (%1)").arg(selectedEntries.size())
+                    : (entry.directory ? QStringLiteral("下载目录…") : QStringLiteral("下载")));
+            if (multipleSelected) {
+                connect(download, &QAction::triggered, this,
+                        [this, selectedEntries]() { downloadItems(selectedEntries); });
+            } else {
+                connect(download, &QAction::triggered, this,
+                        [this, entry]() { downloadItems({entry}); });
+            }
+            if (!searchActive_ && !multipleSelected) {
+                QAction *rename = menu->addAction(makeIcon(IconType::Edit, t.textSecondary, 16),
+                                                 QStringLiteral("重命名"));
+                connect(rename, &QAction::triggered, this,
+                        [this, entry]() { renameItem(entry); });
+                QAction *move = menu->addAction(makeIcon(IconType::Folder, t.textSecondary, 16),
+                                                QStringLiteral("移动到…"));
+                connect(move, &QAction::triggered, this, [this, entry]() {
+                    QTimer::singleShot(0, this, [this, entry]() {
+                        beginPathEdit(true, entry.remotePath, entry.directory);
+                    });
                 });
+            }
+            QAction *copy = menu->addAction(
+                makeIcon(IconType::Copy, t.textSecondary, 16),
+                multipleSelected ? QStringLiteral("复制所选 (%1)").arg(selectedEntries.size())
+                                 : QStringLiteral("复制"));
+            connect(copy, &QAction::triggered, this,
+                    [this, selectedEntries]() { copyEntries(selectedEntries); });
+        }
+        if (canPaste) {
+            QAction *paste = menu->addAction(makeIcon(IconType::Paste, t.textSecondary, 16),
+                                             QStringLiteral("粘贴"));
+            connect(paste, &QAction::triggered, this, [this]() {
+                QTimer::singleShot(0, this, [this]() { pasteClipboard(); });
             });
         }
-        QAction *remove = menu->addAction(makeIcon(IconType::Trash, t.textSecondary, 16),
-                                         multipleSelected
-                                             ? QStringLiteral("删除所选 (%1)")
-                                                   .arg(selectedEntries.size())
-                                             : QStringLiteral("删除"));
-        if (multipleSelected) {
-            connect(remove, &QAction::triggered, this,
-                    [this, selectedEntries]() { deleteItems(selectedEntries); });
-        } else {
-            connect(remove, &QAction::triggered, this,
-                    [this, entry]() { deleteItems({entry}); });
+        if (validItem) {
+            QAction *remove = menu->addAction(
+                makeIcon(IconType::Trash, t.textSecondary, 16),
+                multipleSelected
+                    ? QStringLiteral("删除所选 (%1)").arg(selectedEntries.size())
+                    : QStringLiteral("删除"));
+            if (multipleSelected) {
+                connect(remove, &QAction::triggered, this,
+                        [this, selectedEntries]() { deleteItems(selectedEntries); });
+            } else {
+                connect(remove, &QAction::triggered, this,
+                        [this, entry]() { deleteItems({entry}); });
+            }
         }
         menu->popup(tree_->viewport()->mapToGlobal(pos));
     });
@@ -2062,6 +2115,15 @@ bool SftpPanel::eventFilter(QObject *watched, QEvent *event)
     }
     if (tree_ && watched == tree_ && event->type() == QEvent::KeyPress) {
         auto *keyEvent = static_cast<QKeyEvent *>(event);
+        if (keyEvent->matches(QKeySequence::Copy) && canOperate()) {
+            copySelectedEntries();
+            return true;
+        }
+        if (keyEvent->matches(QKeySequence::Paste) && !clipboardEntries_.isEmpty()
+            && canOperate()) {
+            pasteClipboard();
+            return true;
+        }
         if (keyEvent->key() == Qt::Key_F2 && !searchActive_ && canOperate()) {
             QTreeWidgetItem *item = tree_->currentItem();
             if (item && !item->data(0, IsParentRole).toBool()
@@ -2087,6 +2149,149 @@ bool SftpPanel::eventFilter(QObject *watched, QEvent *event)
         }
     }
     return QWidget::eventFilter(watched, event);
+}
+
+QList<SftpPanel::EntrySelection> SftpPanel::selectedEntries() const
+{
+    QList<EntrySelection> entries;
+    if (!tree_)
+        return entries;
+    for (QTreeWidgetItem *item : tree_->selectedItems()) {
+        if (!item || item->data(0, IsParentRole).toBool()
+            || item->data(0, IsNewDirectoryRole).toBool()) {
+            continue;
+        }
+        entries.append(entrySelection(*item));
+    }
+    return entries;
+}
+
+void SftpPanel::copyEntries(const QList<EntrySelection> &entries)
+{
+    if (entries.isEmpty())
+        return;
+    clipboardEntries_ = entries;
+    const QString pasteShortcut =
+        QKeySequence(QKeySequence::Paste).toString(QKeySequence::NativeText);
+    setStatus(QStringLiteral("已复制 %1 项，%2 粘贴")
+                  .arg(entries.size())
+                  .arg(pasteShortcut));
+}
+
+void SftpPanel::copySelectedEntries()
+{
+    if (!canOperate())
+        return;
+    copyEntries(selectedEntries());
+}
+
+void SftpPanel::pasteClipboard()
+{
+    if (!canOperate() || clipboardEntries_.isEmpty())
+        return;
+    if (searchActive_) {
+        ZDialog::information(
+            this, QStringLiteral("复制"),
+            QStringLiteral("当前显示为搜索结果，请先返回目录后再粘贴。"));
+        return;
+    }
+
+    QSet<QString> usedNames;
+    for (int i = 0; i < tree_->topLevelItemCount(); ++i) {
+        const QTreeWidgetItem *item = tree_->topLevelItem(i);
+        if (!item || item->data(0, IsParentRole).toBool()
+            || item->data(0, IsNewDirectoryRole).toBool()) {
+            continue;
+        }
+        usedNames.insert(item->text(0));
+    }
+
+    QVector<SftpCopyJob::Source> sources;
+    int skipped = 0;
+    for (const EntrySelection &entry : clipboardEntries_) {
+        if (entry.isSymlink || entry.remotePath.isEmpty() || entry.name.isEmpty()) {
+            ++skipped;
+            continue;
+        }
+        if (entry.directory) {
+            const QString prefix = entry.remotePath.endsWith(QLatin1Char('/'))
+                ? entry.remotePath
+                : entry.remotePath + QLatin1Char('/');
+            if (currentPath_ == entry.remotePath || currentPath_.startsWith(prefix)) {
+                showError(QStringLiteral("复制"),
+                          QStringLiteral("不能把目录复制到自身或子目录：\n%1")
+                              .arg(entry.remotePath));
+                return;
+            }
+        }
+        SftpCopyJob::Source source;
+        source.remotePath = entry.remotePath;
+        source.targetPath = joinRemotePath(
+            currentPath_,
+            SftpCopyJob::availableCopyName(entry.name, entry.directory, &usedNames));
+        source.directory = entry.directory;
+        source.size = entry.size;
+        sources.append(source);
+    }
+    if (sources.isEmpty()) {
+        ZDialog::information(
+            this, QStringLiteral("复制"),
+            skipped > 0
+                ? QStringLiteral("所选项目均为符号链接或特殊文件，暂不支持复制。")
+                : QStringLiteral("所选项目中没有可复制的普通文件或目录。"));
+        return;
+    }
+
+    auto *job = new SftpCopyJob(client_, sources, skipped, this);
+    copyJob_ = job;
+    connect(job, &SftpCopyJob::statusChanged, this,
+            [this](const QString &status) { setStatus(status); });
+    connect(job, &SftpCopyJob::progress, this,
+            [this](const QString &name, qint64 done, qint64 total) {
+                if (total > 0) {
+                    const qint64 bounded = qBound<qint64>(0, done, total);
+                    const int percent = static_cast<int>(100.0 * bounded / total);
+                    progressBar_->setRange(0, 100);
+                    progressBar_->setValue(percent);
+                    QString label = QStringLiteral("正在复制");
+                    if (!name.isEmpty())
+                        label += QLatin1Char(' ') + name;
+                    setStatus(QStringLiteral("%1 · %2% · %3 / %4")
+                                  .arg(label, QString::number(percent),
+                                       formatSize(static_cast<quint64>(qMax<qint64>(0, done))),
+                                       formatSize(static_cast<quint64>(total))));
+                } else {
+                    progressBar_->setRange(0, 0);
+                    setStatus(name.isEmpty() ? QStringLiteral("正在复制")
+                                             : QStringLiteral("正在复制 %1").arg(name));
+                }
+            });
+    connect(job, &SftpCopyJob::finished, this,
+            [this, job](bool success, const QString &message, int skippedCount) {
+                Q_UNUSED(skippedCount);
+                if (copyJob_ == job) {
+                    copyJob_ = nullptr;
+                    job->deleteLater();
+                }
+                progressBar_->hide();
+                setBusy(false);
+                if (!success) {
+                    setStatus(QStringLiteral("复制失败"), true);
+                    showError(QStringLiteral("复制"), message);
+                    return;
+                }
+                pendingNavigationStatus_ = message;
+                if (!currentPath_.isEmpty())
+                    navigate(currentPath_);
+                else
+                    setStatus(message);
+            });
+
+    progressBar_->setRange(0, 0);
+    progressBar_->show();
+    setBusy(true);
+    setStatus(QStringLiteral("正在复制…"));
+    job->start();
 }
 
 void SftpPanel::downloadItems(QList<EntrySelection> entries)

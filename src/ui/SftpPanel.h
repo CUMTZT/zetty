@@ -2,6 +2,7 @@
 
 #include "core/SftpClient.h"
 
+#include <QList>
 #include <QSet>
 #include <QStringList>
 #include <QWidget>
@@ -24,6 +25,7 @@ class QDropEvent;
 namespace zerminal {
 
 class IconButton;
+class SftpCopyJob;
 
 /// Remote file browser for both SFTP backends, embedded beside the terminal.
 class SftpPanel : public QWidget {
@@ -64,9 +66,9 @@ private:
     struct EntrySelection {
         QString name;
         QString remotePath;
-        qint64 size;
-        bool directory;
-        bool isSymlink;
+        qint64 size = 0;
+        bool directory = false;
+        bool isSymlink = false;
     };
 
     struct SearchHit {
@@ -128,6 +130,10 @@ private:
     void setStatus(const QString &text, bool error = false);
     void showError(const QString &title, const QString &message);
     void downloadItems(QList<EntrySelection> entries);
+    QList<EntrySelection> selectedEntries() const;
+    void copyEntries(const QList<EntrySelection> &entries);
+    void copySelectedEntries();
+    void pasteClipboard();
     void downloadDirectory(const EntrySelection &entry);
     void requestNextDirectoryDownload();
     void handleDirectoryDownloadListing(const QString &path,
@@ -255,6 +261,9 @@ private:
     QString moveSourceName_;
     bool moveSourceIsDirectory_ = false;
     bool moveInProgress_ = false;
+    QList<EntrySelection> clipboardEntries_;
+    SftpCopyJob *copyJob_ = nullptr;
+    QString pendingNavigationStatus_;
 
     bool searchActive_ = false;
     bool searchRunning_ = false;
