@@ -110,9 +110,10 @@ void TestHomePage::quickConnectCreatesEphemeralTab()
     MainWindow window(dir.path(), config, {}, false);
     window.show();
 
-    QPushButton *connections =
-        window.findChild<QPushButton *>(QStringLiteral("connections"));
+    IconButton *connections =
+        window.findChild<IconButton *>(QStringLiteral("connections"));
     QVERIFY(connections);
+    QCOMPARE(connections->iconType(), IconType::Connections);
 
     QTimer poll;
     poll.setInterval(20);
@@ -358,7 +359,7 @@ void TestHomePage::tunnelManagerOpensModeless()
     MainWindow window(dir.path(), config, {}, false);
     window.show();
     auto *connections =
-        window.findChild<QPushButton *>(QStringLiteral("connections"));
+        window.findChild<IconButton *>(QStringLiteral("connections"));
     QVERIFY(connections);
 
     QTimer poll;

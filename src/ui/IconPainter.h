@@ -25,6 +25,7 @@ enum class IconType {
     Restore,
     WindowClose,
     Reconnect,
+    History,
     Copy,
     Paste,
     Trash,

@@ -14,6 +14,7 @@ private slots:
     void defaultsOnFirstRun();
     void roundTrip();
     void normalizeInvalidEntries();
+    void recentProfilesAreTracked();
     void corruptFileReportsError();
     void invalidRootReportsError();
     void saveIsPrivate();
@@ -107,6 +108,7 @@ void TestConfigStore::roundTrip()
     p.backend = QStringLiteral("builtin");
     p.authMethod = QStringLiteral("password");
     data.profiles.append(p);
+    data.recentProfileIds = QStringList{p.id, QStringLiteral("missing-profile")};
 
     QString error;
     QVERIFY2(ConfigStore::save(dir.path(), data, &error), qPrintable(error));
@@ -146,7 +148,46 @@ void TestConfigStore::roundTrip()
     QCOMPARE(loaded.profiles.first().port, 5432);
     QCOMPARE(loaded.profiles.first().backend, QStringLiteral("builtin"));
     QCOMPARE(loaded.profiles.first().authMethod, QStringLiteral("password"));
+    QCOMPARE(loaded.recentProfileIds, QStringList{p.id});
     QVERIFY(QFile::exists(ConfigStore::configFilePath(dir.path())));
+}
+
+void TestConfigStore::recentProfilesAreTracked()
+{
+    AppConfigData data;
+    const QStringList ids = {QStringLiteral("p1"), QStringLiteral("p2"),
+                             QStringLiteral("p3"), QStringLiteral("p4")};
+    for (const QString &id : ids) {
+        SshProfile profile;
+        profile.id = id;
+        profile.name = id;
+        profile.host = id + QStringLiteral(".example.com");
+        data.profiles.append(profile);
+    }
+    data.recentProfileIds = QStringList{
+        QStringLiteral("missing"), QStringLiteral("p2"), QStringLiteral("p1"),
+        QStringLiteral("p2"), QStringLiteral("p3"), QStringLiteral("p4")};
+
+    ConfigStore::normalize(&data);
+    QCOMPARE(data.recentProfileIds,
+             QStringList({QStringLiteral("p2"), QStringLiteral("p1"),
+                          QStringLiteral("p3")}));
+
+    ConfigStore::rememberRecentProfile(&data, QStringLiteral("p4"));
+    QCOMPARE(data.recentProfileIds,
+             QStringList({QStringLiteral("p4"), QStringLiteral("p2"),
+                          QStringLiteral("p1")}));
+    ConfigStore::rememberRecentProfile(&data, QStringLiteral("p1"));
+    QCOMPARE(data.recentProfileIds,
+             QStringList({QStringLiteral("p1"), QStringLiteral("p4"),
+                          QStringLiteral("p2")}));
+    ConfigStore::rememberRecentProfile(&data, QStringLiteral("missing"));
+    QCOMPARE(data.recentProfileIds,
+             QStringList({QStringLiteral("p1"), QStringLiteral("p4"),
+                          QStringLiteral("p2")}));
+
+    const AppConfigData loaded = ConfigStore::fromJson(ConfigStore::toJson(data));
+    QCOMPARE(loaded.recentProfileIds, data.recentProfileIds);
 }
 
 void TestConfigStore::normalizeInvalidEntries()

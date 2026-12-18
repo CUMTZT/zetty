@@ -23,6 +23,17 @@
 
 using namespace zerminal;
 
+static SshProfile selectorProfile(const QString &id, const QString &name,
+                                  const QString &group)
+{
+    SshProfile profile;
+    profile.id = id;
+    profile.name = name;
+    profile.host = name.toLower() + QStringLiteral(".example.com");
+    profile.group = group;
+    return profile;
+}
+
 class TestProfileEditor : public QObject {
     Q_OBJECT
 
@@ -35,6 +46,9 @@ private slots:
     void sshConfigImportDialogChecksAliases();
     void profileSelectorOffersQuickConnect();
     void profileSelectorOffersTunnels();
+    void profileSelectorShowsRecentConnections();
+    void profileSelectorClearsRecentConnections();
+    void profileSelectorPanelSettlesCentered();
     void importsSshConfigAliases();
     void tunnelEditorBuildsLocalAndDynamicTunnels();
     void tunnelEditorAcceptsBuiltinProfiles();
@@ -304,6 +318,80 @@ void TestProfileEditor::profileSelectorOffersTunnels()
     QTest::mouseClick(list->viewport(), Qt::LeftButton, Qt::NoModifier, itemRect.center());
     QCOMPARE(static_cast<int>(dialog.choice()),
              static_cast<int>(ProfileSelectorDialog::Choice::Tunnels));
+}
+
+void TestProfileEditor::profileSelectorShowsRecentConnections()
+{
+    const SshProfile one = selectorProfile(QStringLiteral("p1"), QStringLiteral("One"),
+                                           QStringLiteral("Home"));
+    const SshProfile two = selectorProfile(QStringLiteral("p2"), QStringLiteral("Two"),
+                                           QStringLiteral("Home"));
+    const SshProfile three = selectorProfile(QStringLiteral("p3"), QStringLiteral("Three"),
+                                             QStringLiteral("Home"));
+    ProfileSelectorDialog dialog({one, two, three},
+                                 {QStringLiteral("p3"), QStringLiteral("p1")});
+    dialog.resize(800, 600);
+    dialog.show();
+    QVERIFY(QTest::qWaitForWindowExposed(&dialog));
+
+    auto *list = dialog.findChild<QListWidget *>(QStringLiteral("profileSelectorList"));
+    QVERIFY(list);
+    QVERIFY(list->count() >= 8);
+    QCOMPARE(list->item(0)->text(), QStringLiteral("最近连接"));
+    QCOMPARE(list->item(1)->text(), QStringLiteral("Three"));
+    QCOMPARE(list->item(2)->text(), QStringLiteral("One"));
+    QCOMPARE(list->item(3)->text(), QStringLiteral("清除最近连接"));
+    QCOMPARE(list->item(4)->text(), QStringLiteral("Home"));
+    QCOMPARE(list->item(5)->text(), QStringLiteral("One"));
+    QCOMPARE(list->item(6)->text(), QStringLiteral("Two"));
+    QCOMPARE(list->item(7)->text(), QStringLiteral("Three"));
+    QCOMPARE(list->currentRow(), 1);
+
+    const QRect itemRect = list->visualItemRect(list->item(1));
+    QTest::mouseClick(list->viewport(), Qt::LeftButton, Qt::NoModifier, itemRect.center());
+    QCOMPARE(static_cast<int>(dialog.choice()),
+             static_cast<int>(ProfileSelectorDialog::Choice::Profile));
+    QCOMPARE(dialog.profileId(), QStringLiteral("p3"));
+}
+
+void TestProfileEditor::profileSelectorClearsRecentConnections()
+{
+    ProfileSelectorDialog dialog(
+        {selectorProfile(QStringLiteral("p1"), QStringLiteral("One"),
+                         QStringLiteral("Home"))},
+        {QStringLiteral("p1")});
+    dialog.resize(800, 600);
+    dialog.show();
+    QVERIFY(QTest::qWaitForWindowExposed(&dialog));
+
+    auto *list = dialog.findChild<QListWidget *>(QStringLiteral("profileSelectorList"));
+    QVERIFY(list);
+    int clearRow = -1;
+    for (int i = 0; i < list->count(); ++i) {
+        if (list->item(i)->text() == QStringLiteral("清除最近连接")) {
+            clearRow = i;
+            break;
+        }
+    }
+    QVERIFY(clearRow >= 0);
+    const QRect itemRect = list->visualItemRect(list->item(clearRow));
+    QTest::mouseClick(list->viewport(), Qt::LeftButton, Qt::NoModifier, itemRect.center());
+    QCOMPARE(static_cast<int>(dialog.choice()),
+             static_cast<int>(ProfileSelectorDialog::Choice::ClearRecent));
+}
+
+void TestProfileEditor::profileSelectorPanelSettlesCentered()
+{
+    ProfileSelectorDialog dialog({});
+    dialog.resize(800, 600);
+    dialog.show();
+    QVERIFY(QTest::qWaitForWindowExposed(&dialog));
+
+    auto *panel = dialog.findChild<QWidget *>(QStringLiteral("profileSelectorPanel"));
+    QVERIFY(panel);
+    const QPoint target((dialog.width() - panel->width()) / 2,
+                        (dialog.height() - panel->height()) / 2);
+    QTRY_COMPARE_WITH_TIMEOUT(panel->pos(), target, 2000);
 }
 
 void TestProfileEditor::importsSshConfigAliases()

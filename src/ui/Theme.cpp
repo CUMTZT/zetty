@@ -495,17 +495,15 @@ QString styleSheetFor(const Theme &t)
         .arg(secondary, hoverBg, primary);
 
     qss += QStringLiteral(
-        "QPushButton#connections { background: transparent; color: %1; border: none; padding: 4px 9px; }\n"
-        "QPushButton#connections:hover { background: %2; color: %3; }\n"
-        "QPushButton#paneSftpButton[panelOpen=\"true\"] { background: %4; color: %5; }\n"
-        "QWidget#dialogFooter { border-top: 1px solid %6; }\n"
+        "QPushButton#paneSftpButton[panelOpen=\"true\"] { background: %3; color: %4; }\n"
+        "QWidget#dialogFooter { border-top: 1px solid %5; }\n"
         "QComboBox QLineEdit { padding: 0; border: none; background: transparent; }\n"
-        "QFileDialog QTreeView, QFileDialog QListView { border: 1px solid %6; border-radius: 6px; padding: 5px; }\n"
+        "QFileDialog QTreeView, QFileDialog QListView { border: 1px solid %5; border-radius: 6px; padding: 5px; }\n"
         "QFileDialog QTreeView::item, QFileDialog QListView::item { padding: 4px; }\n"
         "QFileDialog QHeaderView::section { background: %2; color: %1; border: none; padding: 6px; }\n"
         "QFileDialog QToolButton { background: transparent; border: none; border-radius: 5px; padding: 4px; }\n"
         "QFileDialog QToolButton:hover { background: %2; }\n")
-        .arg(secondary, hoverBg, primary, accentSoft, accent, border);
+        .arg(secondary, hoverBg, accentSoft, accent, border);
 
     qss += QStringLiteral(
         "QWidget#homePage { background: %1; }\n"

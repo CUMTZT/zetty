@@ -12,6 +12,8 @@
 
 namespace zerminal {
 
+constexpr int kRecentProfileLimit = 3;
+
 struct ShortcutState {
     QStringList keys;
 };
@@ -198,6 +200,7 @@ struct AppConfigData {
     SessionLayoutState savedSession;
     QVector<JumpHost> jumpHosts;
     QVector<SshProfile> profiles;
+    QStringList recentProfileIds;
     QVector<SshTunnel> tunnels;
     QMap<QString, ShortcutState> shortcuts;
 };

@@ -6,11 +6,13 @@
 
 #include <QApplication>
 #include <QContextMenuEvent>
+#include <QEasingCurve>
 #include <QMouseEvent>
 #include <QPainter>
 #include <QPainterPath>
 #include <QPixmap>
 #include <QTimer>
+#include <QVariantAnimation>
 #include <QWheelEvent>
 
 #include <cmath>
@@ -19,8 +21,8 @@ namespace zerminal {
 
 namespace {
 
-constexpr qreal kTabHeight = 32.0;
-constexpr qreal kTabGap = 4.0;
+constexpr qreal kTabHeight = 38.0;
+constexpr qreal kTabGap = 0.0;
 constexpr qreal kCloseSize = 22.0;
 
 class TabDragGhost : public QWidget {
@@ -59,7 +61,23 @@ ZTabBar::ZTabBar(QWidget *parent)
     setMouseTracking(true);
     setFocusPolicy(Qt::NoFocus);
     setSizePolicy(QSizePolicy::Preferred, QSizePolicy::Fixed);
-    setFixedHeight(46);
+    setFixedHeight(38);
+    tabMoveAnimation_ = new QVariantAnimation(this);
+    tabMoveAnimation_->setDuration(180);
+    tabMoveAnimation_->setEasingCurve(QEasingCurve::OutCubic);
+    connect(tabMoveAnimation_, &QVariantAnimation::valueChanged, this,
+            [this](const QVariant &value) {
+                const qreal progress = value.toReal();
+                const int count = qMin(entries_.size(), tabMoveTargets_.size());
+                for (int i = 0; i < count; ++i) {
+                    const qreal start = i < tabMoveStarts_.size()
+                        ? tabMoveStarts_.at(i)
+                        : entries_.at(i).visualOffset;
+                    entries_[i].visualOffset =
+                        start + (tabMoveTargets_.at(i) - start) * progress;
+                }
+                update();
+            });
     tabDragScrollTimer_ = new QTimer(this);
     tabDragScrollTimer_->setInterval(40);
     connect(tabDragScrollTimer_, &QTimer::timeout, this, [this]() {
@@ -78,6 +96,7 @@ ZTabBar::ZTabBar(QWidget *parent)
         }
         scrollOffset_ = next;
         tabDropIndex_ = dropIndexAt(tabDragLocalPos_);
+        updateTabDragOffsets();
         update();
     });
     connect(&ThemeManager::instance(), &ThemeManager::themeChanged, this,
@@ -86,7 +105,7 @@ ZTabBar::ZTabBar(QWidget *parent)
 
 QRectF ZTabBar::tabVisualRect(const Entry &entry) const
 {
-    return entry.rect.translated(-scrollOffset_, 0);
+    return entry.rect.translated(entry.visualOffset - scrollOffset_, 0);
 }
 
 void ZTabBar::setTabs(const QVector<TabInfo> &tabs, int current)
@@ -143,7 +162,7 @@ void ZTabBar::relayout()
     qreal tabWidth = 132.0;
     for (const Entry &entry : entries_) {
         const qreal textWidth = metrics.horizontalAdvance(entry.info.title);
-        tabWidth = qMax(tabWidth, qBound<qreal>(132.0, std::ceil(textWidth) + 72.0, 242.0));
+        tabWidth = qMax(tabWidth, qBound<qreal>(132.0, std::ceil(textWidth) + 50.0, 242.0));
     }
     qreal x = 0;
     for (Entry &entry : entries_) {
@@ -155,6 +174,8 @@ void ZTabBar::relayout()
     }
     totalWidth_ = entries_.isEmpty() ? 0 : x - kTabGap;
     clampScroll();
+    if (tabDragging_)
+        updateTabDragOffsets();
 }
 
 QSize ZTabBar::sizeHint() const
@@ -222,69 +243,47 @@ void ZTabBar::paintEvent(QPaintEvent *)
         if (tabDragging_ && i == tabPressIndex_)
             continue;
         const Entry &entry = entries_[i];
-        if (!entry.rect.intersects(QRectF(scrollOffset_ - 2, 0, width() + 4, height())))
+        const QRectF tabRect = entry.rect.translated(entry.visualOffset, 0);
+        if (!tabRect.intersects(QRectF(scrollOffset_ - 2, 0, width() + 4, height())))
             continue;
+        const QRectF closeRect =
+            entry.closeRect.translated(entry.visualOffset, 0);
         const bool active = (i == current_);
         const bool hovered = (i == hover_);
-        const QRectF tabRect = entry.rect;
 
-        if (active || hovered) {
-            painter.setPen(active ? QPen(t.borderStrong, 1) : QPen(Qt::NoPen));
-            painter.setBrush(active ? t.activeBg : t.hoverBg);
-            painter.drawRoundedRect(tabRect.adjusted(0.5, 0.5, -0.5, -0.5), 7, 7);
+        if (active) {
+            painter.fillRect(tabRect, t.terminalBg);
+            painter.fillRect(QRectF(tabRect.left(), tabRect.top(),
+                                    tabRect.width(), 2.0),
+                             t.textMuted);
         }
 
-        QColor iconColor = active ? t.accent : t.textMuted;
-        if (entry.info.status == TabInfo::Starting)
-            iconColor = t.warning;
-        else if (entry.info.status == TabInfo::Unknown)
-            iconColor = t.textMuted;
-        else if (entry.info.status == TabInfo::Exited)
-            iconColor = t.danger;
-        const auto icon = entry.info.kind == TabInfo::Local ? IconType::Terminal : IconType::Server;
-        paintIcon(painter, QRectF(tabRect.left() + 10, tabRect.center().y() - 9, 18, 18),
-                  icon, iconColor);
         if (entry.info.attention && !active) {
             painter.setPen(Qt::NoPen);
             painter.setBrush(t.accent);
-            painter.drawEllipse(QPointF(tabRect.left() + 25.0,
-                                        tabRect.center().y() - 8.0),
-                                3.0, 3.0);
+            painter.drawEllipse(QPointF(tabRect.left() + 6.5, tabRect.center().y()),
+                                2.6, 2.6);
             painter.setBrush(Qt::NoBrush);
         }
         painter.setFont(titleFont);
-        painter.setPen(active ? t.textPrimary : t.textSecondary);
-        const qreal titleLeft = tabRect.left() + 35;
-        const qreal titleRight = entry.closeRect.left() - 4.0;
+        painter.setPen(active ? t.terminalFg : t.textMuted);
+        const qreal titleLeft = tabRect.left() + 12;
+        const qreal titleRight = closeRect.left() - 4.0;
         const qreal available = qMax<qreal>(10.0, titleRight - titleLeft);
         const QString elided = titleMetrics.elidedText(entry.info.title, Qt::ElideRight, available);
         const QRectF textRect(titleLeft, tabRect.top(), available, kTabHeight);
         painter.drawText(textRect, Qt::AlignVCenter | Qt::AlignLeft, elided);
 
-        if (active || hovered) {
-            if (hovered && closeHover_) {
+        if (hovered) {
+            if (closeHover_) {
                 painter.setPen(Qt::NoPen);
                 painter.setBrush(t.activeBg);
-                painter.drawRoundedRect(entry.closeRect.adjusted(1, 1, -1, -1), 4.0, 4.0);
+                painter.drawRoundedRect(closeRect.adjusted(1, 1, -1, -1), 4.0, 4.0);
             }
-            const QColor closeColor = hovered && closeHover_ ? t.textPrimary
-                                                  : (active ? t.textSecondary : t.textMuted);
-            paintIcon(painter, entry.closeRect.adjusted(3, 3, -3, -3), IconType::Close,
+            const QColor closeColor = closeHover_ ? t.textPrimary : t.textMuted;
+            paintIcon(painter, closeRect.adjusted(3, 3, -3, -3), IconType::Close,
                       closeColor, 1.9);
         }
-    }
-    if (tabDragging_ && tabDropIndex_ >= 0 && !entries_.isEmpty()) {
-        const int drop = qBound(0, tabDropIndex_, entries_.size());
-        qreal x = 0;
-        if (drop <= 0)
-            x = entries_.first().rect.left();
-        else if (drop >= entries_.size())
-            x = entries_.last().rect.right();
-        else
-            x = (entries_.at(drop - 1).rect.right()
-                 + entries_.at(drop).rect.left()) / 2.0;
-        painter.setPen(QPen(t.accent, 2.0));
-        painter.drawLine(QPointF(x, 7.0), QPointF(x, height() - 7.0));
     }
 }
 
@@ -310,6 +309,7 @@ void ZTabBar::beginTabDrag(const QPoint &globalPos)
         return;
     tabDragging_ = true;
     dragging_ = false;
+    updateTabDragOffsets();
     tabDragOffset_ = globalPos - mapToGlobal(visualRect.topLeft().toPoint());
     tabDragGhost_ = new TabDragGhost(pixmap, this);
     tabDragGhost_->move(globalPos - tabDragOffset_);
@@ -337,11 +337,75 @@ void ZTabBar::updateTabDragAutoScroll(const QPointF &pos)
     }
 }
 
+void ZTabBar::updateTabDragOffsets()
+{
+    if (!tabMoveAnimation_)
+        return;
+    if (!tabDragging_ || tabPressIndex_ < 0 || tabPressIndex_ >= entries_.size()) {
+        tabMoveAnimation_->stop();
+        tabMoveTargets_.clear();
+        tabMoveStarts_.clear();
+        return;
+    }
+
+    QVector<qreal> targets(entries_.size(), 0.0);
+    const int from = tabPressIndex_;
+    const int drop = qBound(0, tabDropIndex_, entries_.size());
+    const qreal distance = entries_.at(from).rect.width() + kTabGap;
+    if (drop > from) {
+        for (int i = from + 1; i < drop; ++i)
+            targets[i] = -distance;
+    } else if (drop < from) {
+        for (int i = drop; i < from; ++i)
+            targets[i] = distance;
+    }
+
+    bool unchanged = targets.size() == tabMoveTargets_.size();
+    if (unchanged) {
+        for (int i = 0; i < targets.size(); ++i) {
+            if (!qFuzzyCompare(targets.at(i) + 1.0, tabMoveTargets_.at(i) + 1.0)) {
+                unchanged = false;
+                break;
+            }
+        }
+    }
+    if (unchanged)
+        return;
+
+    tabMoveTargets_ = targets;
+    tabMoveStarts_.resize(entries_.size());
+    bool needsAnimation = false;
+    for (int i = 0; i < entries_.size(); ++i) {
+        tabMoveStarts_[i] = entries_.at(i).visualOffset;
+        if (!qFuzzyCompare(tabMoveStarts_.at(i) + 1.0,
+                           tabMoveTargets_.at(i) + 1.0)) {
+            needsAnimation = true;
+        }
+    }
+    if (!needsAnimation) {
+        tabMoveAnimation_->stop();
+        for (int i = 0; i < entries_.size(); ++i)
+            entries_[i].visualOffset = tabMoveTargets_.at(i);
+        update();
+        return;
+    }
+    tabMoveAnimation_->stop();
+    tabMoveAnimation_->setStartValue(0.0);
+    tabMoveAnimation_->setEndValue(1.0);
+    tabMoveAnimation_->start();
+}
+
 void ZTabBar::clearTabDrag()
 {
     if (tabDragScrollTimer_)
         tabDragScrollTimer_->stop();
+    if (tabMoveAnimation_)
+        tabMoveAnimation_->stop();
     tabDragScrollDirection_ = 0;
+    tabMoveTargets_.clear();
+    tabMoveStarts_.clear();
+    for (Entry &entry : entries_)
+        entry.visualOffset = 0.0;
     if (tabDragGhost_) {
         tabDragGhost_->hide();
         tabDragGhost_->deleteLater();
@@ -407,6 +471,7 @@ void ZTabBar::mouseMoveEvent(QMouseEvent *event)
             if (tabDragGhost_)
                 tabDragGhost_->move(mouseGlobalPosition(event) - tabDragOffset_);
             tabDropIndex_ = dropIndexAt(mouseLocalPosition(event));
+            updateTabDragOffsets();
             updateTabDragAutoScroll(mouseLocalPosition(event));
             update();
             event->accept();

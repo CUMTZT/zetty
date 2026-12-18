@@ -5,6 +5,7 @@
 
 class QContextMenuEvent;
 class QTimer;
+class QVariantAnimation;
 
 namespace zerminal {
 
@@ -45,7 +46,7 @@ public:
     QSize sizeHint() const override;
     QSize minimumSizeHint() const override
     {
-        return entries_.isEmpty() ? QSize(0, 46) : QSize(120, 46);
+        return entries_.isEmpty() ? QSize(0, 38) : QSize(120, 38);
     }
 
 signals:
@@ -70,6 +71,7 @@ private:
         TabInfo info;
         QRectF rect;
         QRectF closeRect;
+        qreal visualOffset = 0.0;
     };
     QRectF tabVisualRect(const Entry &entry) const;
     int indexAt(const QPointF &pos, bool *onClose = nullptr) const;
@@ -81,6 +83,7 @@ private:
     void beginTabDrag(const QPoint &globalPos);
     void clearTabDrag();
     void updateTabDragAutoScroll(const QPointF &pos);
+    void updateTabDragOffsets();
 
     QVector<Entry> entries_;
     int current_ = -1;
@@ -96,6 +99,9 @@ private:
     QWidget *tabDragGhost_ = nullptr;
     QPoint tabDragOffset_;
     QTimer *tabDragScrollTimer_ = nullptr;
+    QVariantAnimation *tabMoveAnimation_ = nullptr;
+    QVector<qreal> tabMoveTargets_;
+    QVector<qreal> tabMoveStarts_;
     int tabDragScrollDirection_ = 0;
     QPointF tabDragLocalPos_;
     bool wasMaximized_ = false;

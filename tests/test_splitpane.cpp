@@ -38,9 +38,10 @@ class TestSplitPane : public QObject {
 private slots:
     void alternatingSplitAndClose();
     void closeDuringDrag();
-    void statusBarAboveTerminal();
+    void statusBarBelowTerminal();
     void dragHandleUsesMoveCursor();
     void dropZoneUsesTwoFifths();
+    void sftpButtonTogglesPanel();
     void reconnectClosesSftpPanel();
     void reconnectStopsInFlightSftp();
     void closeWaitsForPendingSftpCleanup();
@@ -290,7 +291,7 @@ void TestSplitPane::closeDuringDrag()
     QCOMPARE(tree.children.size(), 2);
 }
 
-void TestSplitPane::statusBarAboveTerminal()
+void TestSplitPane::statusBarBelowTerminal()
 {
     Pane pane(SessionRequest::local());
     pane.resize(600, 400);
@@ -301,7 +302,7 @@ void TestSplitPane::statusBarAboveTerminal()
     QVERIFY(split);
     const int controlY = split->mapTo(&pane, QPoint(0, 0)).y();
     const int viewY = pane.view()->mapTo(&pane, QPoint(0, 0)).y();
-    QVERIFY(controlY < viewY);
+    QVERIFY(controlY > viewY);
     pane.close();
 }
 
@@ -339,6 +340,32 @@ void TestSplitPane::dropZoneUsesTwoFifths()
     const SessionNodeState tree = page.layoutState();
     QVERIFY(tree.isSplit);
     QCOMPARE(tree.orientation, Qt::Vertical);
+}
+
+void TestSplitPane::sftpButtonTogglesPanel()
+{
+    Pane pane(SessionRequest::ssh(QStringLiteral("unused")));
+    SftpLaunchSpec sftp;
+    sftp.useSystemSftp = true;
+    sftp.profile.host = QStringLiteral("localhost");
+    pane.openSftpPanel(sftp);
+    QPointer<SftpPanel> panel = pane.findChild<SftpPanel *>();
+    QVERIFY(panel);
+
+    QPushButton *button =
+        pane.findChild<QPushButton *>(QStringLiteral("paneSftpButton"));
+    QVERIFY(button);
+    QVERIFY(button->property("panelOpen").toBool());
+
+    QSignalSpy requests(&pane, &Pane::sftpRequested);
+    button->click();
+    QCOMPARE(requests.count(), 0);
+    QVERIFY(!button->property("panelOpen").toBool());
+    QCoreApplication::sendPostedEvents(nullptr, QEvent::DeferredDelete);
+    QVERIFY(panel.isNull());
+
+    button->click();
+    QCOMPARE(requests.count(), 1);
 }
 
 void TestSplitPane::reconnectClosesSftpPanel()

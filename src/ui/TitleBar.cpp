@@ -9,19 +9,18 @@
 #include <QHBoxLayout>
 #include <QMouseEvent>
 #include <QPainter>
-#include <QPushButton>
 
 namespace zerminal {
 
 TitleBar::TitleBar(QWidget *parent)
     : QWidget(parent)
 {
-    setFixedHeight(46);
+    setFixedHeight(38);
     setAttribute(Qt::WA_StyledBackground, false);
 
     auto *layout = new QHBoxLayout(this);
-    layout->setContentsMargins(10, 0, 10, 0);
-    layout->setSpacing(4);
+    layout->setContentsMargins(0, 0, 0, 0);
+    layout->setSpacing(0);
 
     tabBar_ = new ZTabBar(this);
     layout->addWidget(tabBar_);
@@ -34,13 +33,9 @@ TitleBar::TitleBar(QWidget *parent)
     connect(addTabButton_, &QAbstractButton::clicked, this, &TitleBar::newTabRequested);
     layout->addWidget(addTabButton_);
 
-    profilesButton_ = new QPushButton(QStringLiteral("连接"), this);
+    profilesButton_ = new IconButton(IconType::Connections, IconButton::Variant::TitleBar,
+                                     QSize(30, 30), this);
     profilesButton_->setObjectName(QStringLiteral("connections"));
-    profilesButton_->setCursor(Qt::PointingHandCursor);
-    profilesButton_->setFocusPolicy(Qt::NoFocus);
-    profilesButton_->setIconSize(QSize(17, 17));
-    profilesButton_->setFixedHeight(30);
-    profilesButton_->setIcon(makeIcon(IconType::Server, theme().textSecondary));
     profilesButton_->setToolTip(QStringLiteral("配置与连接"));
     profilesButton_->setAccessibleName(QStringLiteral("配置与连接"));
     connect(profilesButton_, &QAbstractButton::clicked, this, &TitleBar::profilesRequested);
@@ -90,7 +85,6 @@ TitleBar::TitleBar(QWidget *parent)
 
     connect(&ThemeManager::instance(), &ThemeManager::themeChanged, this,
             [this]() {
-                profilesButton_->setIcon(makeIcon(IconType::Server, theme().textSecondary));
                 update();
             });
 }

@@ -998,8 +998,12 @@ void MainWindow::openProfileTab(const QString &profileId)
         return;
     }
     QString error;
-    if (!openNewTab(SessionRequest::ssh(profileId), &error))
+    if (!openNewTab(SessionRequest::ssh(profileId), &error)) {
         showError(QStringLiteral("无法打开 SSH 主机"), error);
+        return;
+    }
+    ConfigStore::rememberRecentProfile(&data_, profileId);
+    scheduleSave();
 }
 
 void MainWindow::closeCurrentPane()
@@ -1301,7 +1305,7 @@ void MainWindow::showSettings(const QString &page)
 
 void MainWindow::showProfilesMenu()
 {
-    ProfileSelectorDialog dialog(data_.profiles, this);
+    ProfileSelectorDialog dialog(data_.profiles, data_.recentProfileIds, this);
     dialog.exec();
     switch (dialog.choice()) {
     case ProfileSelectorDialog::Choice::Profile:
@@ -1318,6 +1322,10 @@ void MainWindow::showProfilesMenu()
         break;
     case ProfileSelectorDialog::Choice::ManageProfiles:
         showSettings(QStringLiteral("hosts"));
+        break;
+    case ProfileSelectorDialog::Choice::ClearRecent:
+        data_.recentProfileIds.clear();
+        scheduleSave();
         break;
     case ProfileSelectorDialog::Choice::None:
         break;

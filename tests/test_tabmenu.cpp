@@ -8,9 +8,11 @@
 #include <QApplication>
 #include <QContextMenuEvent>
 #include <QDialog>
+#include <QImage>
 #include <QLineEdit>
 #include <QMenu>
 #include <QMouseEvent>
+#include <QPalette>
 #include <QSignalSpy>
 #include <QStackedWidget>
 #include <QTemporaryDir>
@@ -28,6 +30,7 @@ private slots:
     void tabWidthsAreUniform();
     void tabDragRequestsMove();
     void tabDragAutoScrolls();
+    void tabDragReflowMovesNeighbors();
     void mainWindowReordersTabs();
     void backgroundBellMarksTab();
     void renameTabFromMenu();
@@ -97,7 +100,7 @@ static bool triggerTabMenuAction(ZTabBar *bar, int index, const QString &label)
 void TestTabMenu::contextMenuRequestsTab()
 {
     ZTabBar bar;
-    bar.resize(600, 46);
+    bar.resize(600, 38);
     TabInfo info;
     info.title = QStringLiteral("tab");
     QVector<TabInfo> tabs;
@@ -106,7 +109,7 @@ void TestTabMenu::contextMenuRequestsTab()
     bar.setTabs(tabs, 0);
 
     QSignalSpy spy(&bar, &ZTabBar::tabContextMenuRequested);
-    const QPoint pos(140, 22);
+    const QPoint pos(140, 19);
     QContextMenuEvent event(QContextMenuEvent::Mouse, pos, bar.mapToGlobal(pos));
     QApplication::sendEvent(&bar, &event);
 
@@ -158,7 +161,7 @@ void TestTabMenu::menuClosesTabRanges()
 void TestTabMenu::tabWidthsAreUniform()
 {
     ZTabBar bar;
-    bar.resize(800, 46);
+    bar.resize(800, 38);
     TabInfo shortTab;
     shortTab.title = QStringLiteral("a");
     TabInfo longTab;
@@ -167,9 +170,10 @@ void TestTabMenu::tabWidthsAreUniform()
     bar.setTabs(tabs, 0);
     bar.show();
     QVERIFY(QTest::qWaitForWindowExposed(&bar));
+    QCOMPARE(bar.height(), 38);
 
     QSignalSpy spy(&bar, &ZTabBar::tabSelected);
-    const QPoint pos(150, 23);
+    const QPoint pos(150, 19);
     QTest::mouseClick(&bar, Qt::LeftButton, Qt::NoModifier, pos);
     QCOMPARE(spy.count(), 1);
     QCOMPARE(spy.takeFirst().at(0).toInt(), 0);
@@ -178,7 +182,7 @@ void TestTabMenu::tabWidthsAreUniform()
 void TestTabMenu::tabDragRequestsMove()
 {
     ZTabBar bar;
-    bar.resize(800, 46);
+    bar.resize(800, 38);
     QVector<TabInfo> tabs;
     for (int i = 0; i < 3; ++i) {
         TabInfo info;
@@ -190,8 +194,8 @@ void TestTabMenu::tabDragRequestsMove()
     QVERIFY(QTest::qWaitForWindowExposed(&bar));
 
     QSignalSpy spy(&bar, &ZTabBar::tabMoveRequested);
-    const QPoint press(66, 23);
-    const QPoint movePos(700, 23);
+    const QPoint press(66, 19);
+    const QPoint movePos(700, 19);
     QTest::mousePress(&bar, Qt::LeftButton, Qt::NoModifier, press);
     QMouseEvent moveEvent(QEvent::MouseMove, QPointF(movePos),
                           QPointF(bar.mapToGlobal(movePos)), Qt::NoButton,
@@ -201,7 +205,7 @@ void TestTabMenu::tabDragRequestsMove()
     QVERIFY(ghost);
     QVERIFY(ghost->isVisible());
     const QPoint ghostBefore = ghost->pos();
-    const QPoint secondMove(500, 23);
+    const QPoint secondMove(500, 19);
     QMouseEvent secondMoveEvent(QEvent::MouseMove, QPointF(secondMove),
                                 QPointF(bar.mapToGlobal(secondMove)),
                                 Qt::NoButton, Qt::LeftButton, Qt::NoModifier);
@@ -219,7 +223,7 @@ void TestTabMenu::tabDragRequestsMove()
 void TestTabMenu::tabDragAutoScrolls()
 {
     ZTabBar bar;
-    bar.resize(320, 46);
+    bar.resize(320, 38);
     QVector<TabInfo> tabs;
     for (int i = 0; i < 8; ++i) {
         TabInfo info;
@@ -231,8 +235,8 @@ void TestTabMenu::tabDragAutoScrolls()
     QVERIFY(QTest::qWaitForWindowExposed(&bar));
 
     QSignalSpy spy(&bar, &ZTabBar::tabMoveRequested);
-    QTest::mousePress(&bar, Qt::LeftButton, Qt::NoModifier, QPoint(66, 23));
-    const QPoint edge(318, 23);
+    QTest::mousePress(&bar, Qt::LeftButton, Qt::NoModifier, QPoint(66, 19));
+    const QPoint edge(318, 19);
     QMouseEvent moveEvent(QEvent::MouseMove, QPointF(edge),
                           QPointF(bar.mapToGlobal(edge)), Qt::NoButton,
                           Qt::LeftButton, Qt::NoModifier);
@@ -243,6 +247,43 @@ void TestTabMenu::tabDragAutoScrolls()
     QCOMPARE(spy.count(), 1);
     QCOMPARE(spy.at(0).at(0).toInt(), 0);
     QVERIFY(spy.at(0).at(1).toInt() >= 2);
+    bar.close();
+}
+
+void TestTabMenu::tabDragReflowMovesNeighbors()
+{
+    ZTabBar bar;
+    bar.resize(800, 38);
+    QVector<TabInfo> tabs;
+    for (int i = 0; i < 3; ++i) {
+        TabInfo info;
+        info.title = QStringLiteral("a");
+        tabs.append(info);
+    }
+    bar.setTabs(tabs, 2);
+    QPalette palette = bar.palette();
+    palette.setColor(QPalette::Window, QColor(255, 0, 255));
+    bar.setPalette(palette);
+    bar.setAutoFillBackground(true);
+    bar.show();
+    QVERIFY(QTest::qWaitForWindowExposed(&bar));
+
+    const QImage before = bar.grab().toImage();
+    const QColor activeColor = before.pixelColor(380, 33);
+
+    QTest::mousePress(&bar, Qt::LeftButton, Qt::NoModifier, QPoint(66, 19));
+    const QPoint movePos(500, 19);
+    QMouseEvent moveEvent(QEvent::MouseMove, QPointF(movePos),
+                          QPointF(bar.mapToGlobal(movePos)), Qt::NoButton,
+                          Qt::LeftButton, Qt::NoModifier);
+    QApplication::sendEvent(&bar, &moveEvent);
+    QTest::qWait(260);
+
+    const QImage during = bar.grab().toImage();
+    QCOMPARE(during.pixelColor(232, 33), activeColor);
+    QVERIFY(during.pixelColor(380, 33) != activeColor);
+
+    QTest::mouseRelease(&bar, Qt::LeftButton, Qt::NoModifier, movePos);
     bar.close();
 }
 

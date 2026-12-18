@@ -154,7 +154,7 @@ private:
     QPoint pressPos_;
 };
 
-/// Compact pane header with connection status/label and reconnect/SFTP/split/close
+/// Compact pane footer with connection status/label and reconnect/SFTP/split/close
 /// controls. The connection label is painted, while the controls are real buttons.
 class PaneStatusBar : public QWidget {
     Q_OBJECT
@@ -328,7 +328,7 @@ protected:
         painter.setRenderHint(QPainter::Antialiasing, true);
 
         painter.fillRect(rect(), t.headerBg);
-        painter.fillRect(0, height() - 1, width(), 1, t.border);
+        painter.fillRect(0, 0, width(), 1, t.border);
         const qreal dotX = dragHandle_->isVisible() ? dragHandle_->geometry().right() + 12 : 19;
         QColor dotColor = t.textMuted;
         if (status_ == TabInfo::Running)
@@ -483,9 +483,9 @@ Pane::Pane(const SessionRequest &request, QWidget *parent)
     contentSplitter_->addWidget(view_);
     connect(contentSplitter_, &QSplitter::splitterMoved, this,
             [this]() { layoutBanner(); });
-    layout->addWidget(statusBar_);
     layout->addWidget(searchBar_);
     layout->addWidget(contentSplitter_, 1);
+    layout->addWidget(statusBar_);
     connect(view_, &TerminalView::gridResized, statusBar_, &PaneStatusBar::setGridSize);
 
     banner_ = new PaneBanner(this);
@@ -500,8 +500,12 @@ Pane::Pane(const SessionRequest &request, QWidget *parent)
             [this](const QPoint &globalPos) { emit paneDragMoved(this, globalPos); });
     connect(statusBar_, &PaneStatusBar::dragFinished, this,
             [this](const QPoint &globalPos) { emit paneDragFinished(this, globalPos); });
-    connect(statusBar_, &PaneStatusBar::sftpRequested, this,
-            [this]() { emit sftpRequested(this); });
+    connect(statusBar_, &PaneStatusBar::sftpRequested, this, [this]() {
+        if (sftpPanel_)
+            closeSftpPanel();
+        else
+            emit sftpRequested(this);
+    });
     connect(statusBar_, &PaneStatusBar::splitRightRequested, this, [this]() {
         emit splitRequested(this, Qt::Horizontal, request_);
     });

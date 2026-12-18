@@ -62,6 +62,7 @@ QString tabbyBitmapPath(IconType type)
     case IconType::Maximize: return QStringLiteral(":/icons/tabby/window-maximize.png");
     case IconType::Restore: return QStringLiteral(":/icons/tabby/window-restore.png");
     case IconType::WindowClose: return QStringLiteral(":/icons/tabby/window-close.png");
+    case IconType::Connections: return QStringLiteral(":/icons/tabby/profiles.png");
     default: return QString();
     }
 }
@@ -269,6 +270,13 @@ static void paintVectorIcon(QPainter &painter, const QRectF &rect, IconType type
     case IconType::Reconnect: {
         painter.drawArc(QRectF(4, 4, 16, 16), 35 * 16, 290 * 16);
         painter.drawPolyline(QPolygonF({QPointF(19, 3), QPointF(19, 8), QPointF(14, 8)}));
+        break;
+    }
+    case IconType::History: {
+        painter.drawArc(QRectF(4, 4, 16, 16), 35 * 16, 290 * 16);
+        painter.drawPolyline(QPolygonF({QPointF(19, 3), QPointF(19, 8), QPointF(14, 8)}));
+        painter.drawLine(QPointF(12.0, 7.8), QPointF(12.0, 12.4));
+        painter.drawLine(QPointF(12.0, 12.4), QPointF(15.2, 14.3));
         break;
     }
     case IconType::Upload:

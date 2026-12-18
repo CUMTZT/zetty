@@ -32,6 +32,9 @@ bool save(const QString &configDir, const AppConfigData &data, QString *error);
 /// Clamps values, generates missing identifiers and drops invalid entries.
 void normalize(AppConfigData *data);
 
+/// Moves a valid SSH profile to the front of the recent-connections list.
+void rememberRecentProfile(AppConfigData *data, const QString &profileId);
+
 QJsonObject toJson(const AppConfigData &data);
 AppConfigData fromJson(const QJsonObject &object, QStringList *warnings = nullptr);
 

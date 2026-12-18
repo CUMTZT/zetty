@@ -9,9 +9,11 @@ class QFrame;
 class QLineEdit;
 class QListWidget;
 class QShowEvent;
+class QResizeEvent;
 class QMouseEvent;
 class QKeyEvent;
 class QEvent;
+class QVariantAnimation;
 
 namespace zerminal {
 
@@ -28,9 +30,11 @@ public:
         ManageProfiles,
         QuickConnect,
         Tunnels,
+        ClearRecent,
     };
 
     explicit ProfileSelectorDialog(const QVector<SshProfile> &profiles,
+                                   const QStringList &recentProfileIds = QStringList(),
                                    QWidget *parent = nullptr);
 
     Choice choice() const { return choice_; }
@@ -39,6 +43,7 @@ public:
 protected:
     void paintEvent(QPaintEvent *event) override;
     void showEvent(QShowEvent *event) override;
+    void resizeEvent(QResizeEvent *event) override;
     void keyPressEvent(QKeyEvent *event) override;
     bool eventFilter(QObject *watched, QEvent *event) override;
     void mousePressEvent(QMouseEvent *event) override;
@@ -53,19 +58,23 @@ private:
         EmptyRow,
         QuickConnectRow,
         TunnelRow,
+        RecentProfileRow,
+        ClearRecentRow,
     };
 
     void rebuild(const QString &filter);
     void addGroup(const QString &title, const QVector<SshProfile> &profiles,
-                  const QString &filter);
+                  const QString &filter, ItemKind rowKind = ProfileRow);
     void addAction(ItemKind kind, const QString &title, const QString &searchText);
     void activateRow(int row);
     void activateCurrent();
     void moveSelection(int delta);
     void updatePanelSize();
+    void positionPanel();
     int firstSelectableRow(int start = 0, int step = 1) const;
 
     QVector<SshProfile> profiles_;
+    QStringList recentProfileIds_;
     QStringList groups_;
     QFrame *panel_ = nullptr;
     QLineEdit *search_ = nullptr;
@@ -74,6 +83,8 @@ private:
     Choice choice_ = Choice::None;
     QPixmap backdrop_;
     QString profileId_;
+    QVariantAnimation *revealAnimation_ = nullptr;
+    qreal revealProgress_ = 1.0;
     bool sized_ = false;
 };
 

@@ -14,8 +14,11 @@
 #include <QListWidget>
 #include <QMouseEvent>
 #include <QPainter>
+#include <QEasingCurve>
+#include <QResizeEvent>
 #include <QStyledItemDelegate>
 #include <QTimer>
+#include <QVariantAnimation>
 #include <QVBoxLayout>
 
 #include <algorithm>
@@ -23,6 +26,8 @@
 namespace zerminal {
 
 namespace {
+
+constexpr qreal kSelectorRevealOffset = 50.0;
 
 enum Role {
     KindRole = Qt::UserRole,
@@ -73,6 +78,8 @@ public:
         case 5: return QSize(0, 48);
         case 6: return QSize(0, 42);
         case 7: return QSize(0, 42);
+        case 8: return QSize(0, 56);
+        case 9: return QSize(0, 42);
         default: return QSize(0, 40);
         }
     }
@@ -132,10 +139,16 @@ public:
 
         const QString title = index.data(Qt::DisplayRole).toString();
         const QString description = index.data(Role::DescriptionRole).toString();
-        const auto icon = kind == 1 ? IconType::Server
-            : (kind == 2 ? IconType::Plus
-                         : (kind == 6 ? IconType::Connections
-                                      : (kind == 7 ? IconType::Link : IconType::Settings)));
+        IconType icon = IconType::Settings;
+        switch (kind) {
+        case 1: icon = IconType::Server; break;
+        case 2: icon = IconType::Plus; break;
+        case 6: icon = IconType::Connections; break;
+        case 7: icon = IconType::Link; break;
+        case 8: icon = IconType::History; break;
+        case 9: icon = IconType::Trash; break;
+        default: break;
+        }
         paintIcon(*painter, QRectF(row.left() + 12, row.center().y() - 10, 20, 20),
                   icon, selected ? t.accent : t.textSecondary);
         const int left = int(row.left()) + 44;
@@ -168,24 +181,18 @@ public:
 
 } // namespace
 
-ProfileSelectorDialog::ProfileSelectorDialog(const QVector<SshProfile> &profiles, QWidget *parent)
+ProfileSelectorDialog::ProfileSelectorDialog(const QVector<SshProfile> &profiles,
+                                             const QStringList &recentProfileIds,
+                                             QWidget *parent)
     : QDialog(parent)
     , profiles_(profiles)
+    , recentProfileIds_(recentProfileIds)
     , groups_(ConfigStore::profileGroupNames(profiles))
 {
     setObjectName(QStringLiteral("profileSelectorDialog"));
     setWindowTitle(QStringLiteral("配置与连接"));
     setWindowFlags(Qt::Dialog | Qt::FramelessWindowHint);
     setModal(true);
-
-    auto *outer = new QVBoxLayout(this);
-    outer->setContentsMargins(0, 0, 0, 0);
-    outer->setSpacing(0);
-    outer->addStretch(1);
-
-    auto *center = new QHBoxLayout;
-    center->setContentsMargins(0, 0, 0, 0);
-    center->addStretch(1);
 
     panel_ = new QFrame(this);
     panel_->setObjectName(QStringLiteral("profileSelectorPanel"));
@@ -227,11 +234,6 @@ ProfileSelectorDialog::ProfileSelectorDialog(const QVector<SshProfile> &profiles
     list_->setItemDelegate(new ProfileSelectorDelegate(list_));
     panelLayout->addWidget(list_);
 
-    center->addWidget(panel_);
-    center->addStretch(1);
-    outer->addLayout(center);
-    outer->addStretch(1);
-
     const Theme &t = theme();
     const QString style = QStringLiteral(
         "QDialog#profileSelectorDialog { background: transparent; }\n"
@@ -256,6 +258,19 @@ ProfileSelectorDialog::ProfileSelectorDialog(const QVector<SshProfile> &profiles
             });
 
     search_->installEventFilter(this);
+
+    revealAnimation_ = new QVariantAnimation(this);
+    revealAnimation_->setDuration(300);
+    revealAnimation_->setEasingCurve(QEasingCurve::OutCubic);
+    revealAnimation_->setStartValue(0.0);
+    revealAnimation_->setEndValue(1.0);
+    connect(revealAnimation_, &QVariantAnimation::valueChanged, this,
+            [this](const QVariant &value) {
+                revealProgress_ = value.toReal();
+                positionPanel();
+                update();
+            });
+
     rebuild(QString());
 }
 
@@ -266,7 +281,8 @@ void ProfileSelectorDialog::paintEvent(QPaintEvent *)
     if (!backdrop_.isNull()) {
         painter.drawPixmap(rect(), backdrop_, backdrop_.rect());
     }
-    painter.fillRect(rect(), QColor(0, 0, 0, t.light ? 70 : 120));
+    const int dim = t.light ? 70 : 120;
+    painter.fillRect(rect(), QColor(0, 0, 0, qRound(dim * revealProgress_)));
 }
 
 void ProfileSelectorDialog::showEvent(QShowEvent *event)
@@ -282,6 +298,16 @@ void ProfileSelectorDialog::showEvent(QShowEvent *event)
         updatePanelSize();
         QTimer::singleShot(0, search_, [this]() { search_->setFocus(); });
     }
+    revealProgress_ = 0.0;
+    positionPanel();
+    if (revealAnimation_)
+        revealAnimation_->start();
+}
+
+void ProfileSelectorDialog::resizeEvent(QResizeEvent *event)
+{
+    QDialog::resizeEvent(event);
+    positionPanel();
 }
 
 void ProfileSelectorDialog::mousePressEvent(QMouseEvent *event)
@@ -357,7 +383,7 @@ int ProfileSelectorDialog::firstSelectableRow(int start, int step) const
 }
 
 void ProfileSelectorDialog::addGroup(const QString &title, const QVector<SshProfile> &profiles,
-                                     const QString &filter)
+                                     const QString &filter, ItemKind rowKind)
 {
     if (profiles.isEmpty())
         return;
@@ -371,7 +397,7 @@ void ProfileSelectorDialog::addGroup(const QString &title, const QVector<SshProf
         if (!profileMatches(profile, filter))
             continue;
         auto *item = new QListWidgetItem(profile.name, list_);
-        item->setData(Role::KindRole, ProfileRow);
+        item->setData(Role::KindRole, rowKind);
         item->setData(Role::ProfileIdRole, profile.id);
         item->setData(Role::DescriptionRole, profileDescription(profile));
         item->setData(Role::SearchTextRole,
@@ -405,6 +431,22 @@ void ProfileSelectorDialog::rebuild(const QString &filter)
         addGroup(title, matches, needle);
     };
 
+    QVector<SshProfile> recentMatches;
+    for (const QString &id : recentProfileIds_) {
+        const auto it = std::find_if(
+            profiles_.cbegin(), profiles_.cend(),
+            [&id](const SshProfile &profile) { return profile.id == id; });
+        if (it != profiles_.cend() && profileMatches(*it, needle))
+            recentMatches.append(*it);
+    }
+    if (!recentMatches.isEmpty()) {
+        addGroup(QStringLiteral("最近连接"), recentMatches, needle, RecentProfileRow);
+        if (needle.isEmpty()) {
+            addAction(ClearRecentRow, QStringLiteral("清除最近连接"),
+                      QStringLiteral("清除最近连接 clear recent"));
+        }
+    }
+
     if (groups_.isEmpty()) {
         addMatches(QString(), profiles_);
     } else {
@@ -427,7 +469,8 @@ void ProfileSelectorDialog::rebuild(const QString &filter)
 
     int profileRows = 0;
     for (int i = 0; i < list_->count(); ++i) {
-        if (list_->item(i)->data(Role::KindRole).toInt() == ProfileRow)
+        const int kind = list_->item(i)->data(Role::KindRole).toInt();
+        if (kind == ProfileRow || kind == RecentProfileRow)
             ++profileRows;
     }
 
@@ -497,6 +540,17 @@ void ProfileSelectorDialog::updatePanelSize()
     const int width = parentWidget() ? qBound(360, parentWidget()->width() - 60, 560) : 560;
     panel_->setFixedWidth(width);
     panel_->setFixedHeight(listHeight + 56 + 10);
+    positionPanel();
+}
+
+void ProfileSelectorDialog::positionPanel()
+{
+    if (!panel_)
+        return;
+    const qreal offset = -kSelectorRevealOffset * (1.0 - revealProgress_);
+    const int x = (width() - panel_->width()) / 2;
+    const int y = qRound((height() - panel_->height()) / 2.0 + offset);
+    panel_->move(x, y);
 }
 
 void ProfileSelectorDialog::moveSelection(int delta)
@@ -532,7 +586,7 @@ void ProfileSelectorDialog::activateRow(int row)
     if (!item || !(item->flags() & Qt::ItemIsSelectable))
         return;
     const int kind = item->data(Role::KindRole).toInt();
-    if (kind == ProfileRow) {
+    if (kind == ProfileRow || kind == RecentProfileRow) {
         choice_ = Choice::Profile;
         profileId_ = item->data(Role::ProfileIdRole).toString();
         accept();
@@ -547,6 +601,9 @@ void ProfileSelectorDialog::activateRow(int row)
         accept();
     } else if (kind == TunnelRow) {
         choice_ = Choice::Tunnels;
+        accept();
+    } else if (kind == ClearRecentRow) {
+        choice_ = Choice::ClearRecent;
         accept();
     }
 }

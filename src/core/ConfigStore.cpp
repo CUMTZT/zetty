@@ -511,6 +511,17 @@ void normalize(AppConfigData *data)
             canonicalGroups.insert(key, p.group);
     }
 
+    QStringList recentProfiles;
+    for (const QString &rawId : data->recentProfileIds) {
+        const QString id = rawId.trimmed();
+        if (id.isEmpty() || !profileIds.contains(id) || recentProfiles.contains(id))
+            continue;
+        recentProfiles.append(id);
+        if (recentProfiles.size() >= kRecentProfileLimit)
+            break;
+    }
+    data->recentProfileIds = recentProfiles;
+
     // Validate the saved tab/split layout against current profiles.
     QSet<QString> validProfileIds;
     for (const SshProfile &p : data->profiles)
@@ -547,6 +558,28 @@ void normalize(AppConfigData *data)
             shortcuts.insert(id, state);
     }
     data->shortcuts = shortcuts;
+}
+
+void rememberRecentProfile(AppConfigData *data, const QString &profileId)
+{
+    if (!data)
+        return;
+    const QString id = profileId.trimmed();
+    if (id.isEmpty())
+        return;
+    bool exists = false;
+    for (const SshProfile &profile : data->profiles) {
+        if (profile.id == id) {
+            exists = true;
+            break;
+        }
+    }
+    if (!exists)
+        return;
+    data->recentProfileIds.removeAll(id);
+    data->recentProfileIds.prepend(id);
+    while (data->recentProfileIds.size() > kRecentProfileLimit)
+        data->recentProfileIds.removeLast();
 }
 
 QJsonObject toJson(const AppConfigData &data)
@@ -635,6 +668,8 @@ QJsonObject toJson(const AppConfigData &data)
         profilesArray.append(o);
     }
     root.insert(QStringLiteral("profiles"), profilesArray);
+    root.insert(QStringLiteral("recentProfiles"),
+                stringListToJson(data.recentProfileIds));
 
     QJsonArray tunnelsArray;
     for (const SshTunnel &t : data.tunnels) {
@@ -770,6 +805,8 @@ AppConfigData fromJson(const QJsonObject &object, QStringList *warnings)
             data.profiles.append(p);
         }
     }
+
+    data.recentProfileIds = readStringList(object.value(QStringLiteral("recentProfiles")));
 
     const QJsonValue tunnelsValue = object.value(QStringLiteral("tunnels"));
     if (tunnelsValue.isArray()) {

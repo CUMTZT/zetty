@@ -82,18 +82,19 @@ zerminal 分为核心层与界面层：
     终端查找状态由 `TerminalView` 维护（匹配列表、当前项、滚动定位和绘制高亮），内容变化后经短定时器
     防抖刷新；`TerminalSearchBar` 通过其信号更新匹配计数、正则错误和显示下一个/上一个。
   - `Pane` 是终端 + 精简控制条 + 连接状态横幅；`TabPage` 使用 `QSplitter` 维护分屏树。
-    搜索栏作为独立布局行放在状态栏和终端/SFTP 分隔器之间，不覆盖终端文字；通过窗格右键或
+    搜索栏作为独立布局行放在终端/SFTP 分隔器上方，状态栏固定在窗格底部，两者都不覆盖终端文字；通过窗格右键或
     `find` 快捷键打开，关闭后焦点回到终端。
     连接建立期间状态栏显示连接进度文本而不是覆盖终端，避免遮挡认证提示；退出或断线后由横幅提供重连/关闭。
-    顶部状态栏显示连接标签（SSH 为 `user@host:port`，本地终端为本机 `user@host`）、状态点，
+    底部状态栏显示连接标签（SSH 为 `user@host:port`，本地终端为本机 `user@host`）、状态点，
     可用空间足够时显示终端列数与行数。每个窗格都有重连按钮，点击后由 `MainWindow::onReconnectRequested()` 重建当前会话，运行中点击
     会先释放旧会话再启动新会话。分屏时 `TabPage` 为各窗格启用细边框，当前焦点窗格以主题色细边框标示；
-    窗格顶部状态栏左侧显示六点拖动手柄（悬停时显示四向移动箭头）。拖动时 `TabPage` 覆盖一层落点提示，
+    窗格底部状态栏左侧显示六点拖动手柄（悬停时显示四向移动箭头）。拖动时 `TabPage` 覆盖一层落点提示，
     四个方向的落点分别占对应边长的 2/5（中间 1/5 为中性区域），把落点解析为“目标窗格的上/下/左/右”，
     再在 splitter 树中移除并插入该窗格；`TerminalView::setLayoutFrozen()` 会在重排期间冻结终端网格，
     避免临时几何尺寸改写回滚内容。重排完成后布局会随 `stateChanged` 自动保存。
     SSH 窗格的控制条还提供 SFTP 入口；`SftpPanel` 作为可调整宽度的右侧栏放入窗格的 `QSplitter`，
-    与 `TerminalView` 并排，点击终端不会关闭侧栏。打开侧栏不会夺走终端焦点，关闭侧栏后焦点回到终端。
+    与 `TerminalView` 并排，再次点击状态栏 SFTP 按钮会关闭侧栏，点击终端不会关闭侧栏。打开侧栏不会夺走终端焦点，
+    关闭侧栏后焦点回到终端。
   - `ZDialog` 是所有现代对话框的基类：Linux 使用无边框自定义标题栏；macOS 使用原生标题栏并隐藏自定义标题栏。
     静态表单由 `.ui` 文件生成。
     `ZDialog::confirm/information/warning/about` 统一提供确认、提示和关于对话框，
@@ -103,7 +104,7 @@ zerminal 分为核心层与界面层：
     优先，缺失或无法解析时回退到默认值。`MainWindow` 依据清单重建 `QShortcut`，同时刷新标题栏、窗格
     按钮提示和 macOS 原生菜单；`TerminalView` 在终端获得焦点时直接匹配复制/粘贴组合，
     因此终端按键不必等到窗口级快捷键分发。
-  - `ProfileSelectorDialog` 是 Tabby 风格的搜索选择器：暗色遮罩、搜索框、分组标题、主机地址和键盘选择；
+  - `ProfileSelectorDialog` 是 Tabby 风格的搜索选择器：300ms 滑入与遮罩渐显、搜索框、最近连接、分组标题、主机地址和键盘选择；
     `SftpPanel` 是 SSH 窗格右侧的 SFTP 浏览器（面包屑、列表、上传/下载、新建目录、删除、筛选和进度条）；
     窄侧栏会按宽度自动隐藏修改时间/权限列。
   - `TunnelDialogs` 提供 `TunnelEditorDialog` 与 `TunnelManagerDialog`：前者编辑隧道类型、绑定主机、
@@ -150,15 +151,20 @@ zerminal 分为核心层与界面层：
 
 `TabPage::layoutState()` 递归序列化分屏树（方向、相对尺寸、叶子请求），标签页自定义标题随
 `SessionTabState` 保存并在恢复时写回 `TabPage`。配置保存时会裁剪已不存在的
-SSH 主机引用，并限制深度、窗格数量和标签数量。分屏后也可以在当前标签页内拖动窗格顶部状态栏左侧的六点手柄，
+SSH 主机引用，并限制深度、窗格数量和标签数量。分屏后也可以在当前标签页内拖动窗格底部状态栏左侧的六点手柄，
 把窗格移到其他窗格的上/下/左/右边缘；`TabPage` 会更新 splitter 树并重新聚焦被拖动的窗格。
 
 ## 配置与连接选择器
 
-顶栏“配置与连接”按钮不再弹出传统 `QMenu`，而是打开 `ProfileSelectorDialog`。它覆盖在主窗口上，
-使用窗口内容区快照作为暗化背景，顶部为搜索输入，下面按主机分组列出 SSH 主机（图标、名称、地址与
-内置/跳板标记），底部提供快速连接、SSH 隧道、新建和管理入口。选择器支持输入过滤、上下键/PageUp/PageDown/Enter、
-Esc 和点击空白关闭；点击主机行会立即返回并打开对应标签。选择器不修改会话状态，只负责返回选择结果。
+顶栏连接图标不再弹出传统 `QMenu`，而是打开 `ProfileSelectorDialog`。它覆盖在主窗口上，
+使用窗口内容区快照作为暗化背景；打开时面板从上方 50px 处滑入（300ms ease-out），遮罩同步淡入。
+顶部为搜索输入，下面先显示“最近连接”分组（最多 3 个，末尾提供“清除最近连接”），再按主机分组列出
+全部 SSH 主机（图标、名称、地址与内置/跳板标记），底部提供快速连接、SSH 隧道、新建和管理入口。
+选择器支持输入过滤、上下键/PageUp/PageDown/Enter、Esc 和点击空白关闭；点击主机行会立即返回并打开对应标签。
+选择器不修改会话状态，只负责返回选择结果。
+
+最近连接的 ID 按使用顺序保存在 `config.json` 的 `recentProfiles` 字段，最多 3 个；打开 SSH 主机成功后
+由 `ConfigStore::rememberRecentProfile()` 移到队首，配置裁剪时丢弃已删除主机的引用。选择“清除最近连接”会清空该列表并关闭选择器。
 
 快速连接由 `QuickConnectDialog` 收集 `ssh ...` 命令或 `ssh://` 地址，`SshQuickConnect` 解析出主机、用户、
 端口、私钥、需要保留的交互选项以及目标后的可选远端命令；目标后的参数会合并为远端命令字符串并由系统 ssh 传递。
@@ -196,9 +202,10 @@ OpenSSH 隧道进程因认证失败退出时，`SshTunnelManager` 会标记该�
 
 ## SFTP
 
-SSH 窗格顶部状态栏中的 SFTP 入口通过 `Pane::openSftpPanel()` 创建 `SftpPanel`，作为右侧栏加入窗格内的
+SSH 窗格底部状态栏中的 SFTP 入口通过 `Pane::openSftpPanel()` 创建 `SftpPanel`，作为右侧栏加入窗格内的
 横向 `QSplitter`，与终端并排显示并可拖动调整宽度；打开侧栏不关闭终端、不抢走终端焦点，点击终端也不会关闭
-侧栏。`MainWindow` 从当前 `TerminalView` 的 `LaunchSpec` 快照通过 `sftpLaunchSpecForSession()` 构造
+侧栏。再次触发状态栏 SFTP 按钮时，`Pane` 调用 `closeSftpPanel()` 关闭并销毁侧栏。
+`MainWindow` 从当前 `TerminalView` 的 `LaunchSpec` 快照通过 `sftpLaunchSpecForSession()` 构造
 `SftpLaunchSpec`，不重新读取已编辑的配置：OpenSSH 主机使用系统 `sftp`，内置 SSH 主机复用启动时的
 `BuiltinSshPlan`；重连调用 `Pane::startSession()` 时会先关闭旧 SFTP 侧栏。`TerminalEmulator` 解析
 OSC 7 与 OSC 1337;CurrentDir，`MainWindow` 把 `Pane::currentDirectory()` 传入 `SftpLaunchSpec.initialDirectory`；
@@ -368,7 +375,7 @@ OpenSSH 的跳板链诊断按跳依次执行独立的 `BatchMode=yes` 探测：�
 `SshCommandBuilder::effectiveControlSharing()` 解析实际参数（包括附加参数中的 `-o`/`-M`/`-S` 覆盖）后，
 只有确认存在可监控的 ControlMaster 套接字才等待它出现；共享被禁用或无法确认时进入 `Unknown` 状态并显示
 “连接状态未知”，不会无限停在连接中。内置 SSH 终端按 worker 上报的跳板/阶段进度更新状态，直到后端发出
-`connected()`。连接进度显示在窗格顶部状态栏，不覆盖终端文字，避免遮挡密码、OTP 或主机密钥确认提示；
+`connected()`。连接进度显示在窗格底部状态栏，不覆盖终端文字，避免遮挡密码、OTP 或主机密钥确认提示；
 退出或断线后才显示可操作的恢复横幅。
 
 每条测试在 `SshConnectionTester` 中拥有独立超时，OpenSSH 启动的进程和内置 libssh2 会话在结果返回、
@@ -381,12 +388,14 @@ OpenSSH 的跳板链诊断按跳依次执行独立的 `BatchMode=yes` 探测：�
   Linux 自定义窗口控制按钮在 macOS 上不创建，`TitleBar` 继续承载标签栏、新建标签、配置与连接和设置。
 - `ZDialog` 子类使用系统标题栏；`ProfileSelectorDialog` 仍是专门设计的无边框搜索弹层。
 - `TitleBar` 负责标签栏、新建标签、配置与连接、设置和窗口控制；不再显示常驻侧栏或品牌区。
-  `ZTabBar` 使用图标区分本地和远程会话，当前及悬停标签的关闭按钮可见。
+  `TitleBar` 与 `ZTabBar` 高度为 38px，标签从窗口左缘开始；`ZTabBar` 的标签仅显示标题，
+  活动标签铺满高度并使用 `terminalBg` 背景与 2px 顶部细线，不绘制圆角或边框；鼠标悬停标签时显示关闭按钮。
   同一标签栏内所有标签使用相同宽度（取各标签标题所需宽度中的最大值，限制在 132–242px）。
-  支持拖动标签调整顺序，拖动时标签副本跟随鼠标并绘制插入位置，靠近左右边缘时自动滚动标签栏；释放后 `MainWindow::moveTab()` 同步 `tabs_` 顺序、
-  当前标签索引和会话保存状态。
-  后台标签收到终端响铃时设置 `TabInfo::attention` 并在标签图标上绘制提示点，切换到该标签时清除。
-  “连接”按钮紧随标签栏和新建按钮之后，随标签数量向右移动；标签占满宽度后固定在标签区右侧。
+  支持拖动标签调整顺序，拖动时标签副本跟随鼠标，其余标签按插入位置实时计算位移并用 180ms 缓动动画让出空位，
+  靠近左右边缘时自动滚动标签栏；释放后 `MainWindow::moveTab()` 同步 `tabs_` 顺序、当前标签索引和会话保存状态。
+  后台标签收到终端响铃时设置 `TabInfo::attention` 并在标签左侧绘制提示点，切换到该标签时清除。
+  连接入口为仅图标按钮，使用 Tabby 的 profiles 位图图标并保留“配置与连接”提示；
+  它紧随标签栏和新建按钮之后，随标签数量向右移动，标签占满宽度后固定在标签区右侧。
   右键标签会打开上下文菜单，可重命名标签页、复制标签页、关闭当前标签页、关闭其他标签页或关闭左侧/右侧标签页；
   重命名后的标题优先于终端标题，留空可恢复默认标题；
   复制标签页通过 `layoutState()` 重新创建分屏树并重新启动各叶子会话，复制自定义标题并插入原标签之后；
