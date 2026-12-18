@@ -4,16 +4,21 @@
 #include "core/SftpClient.h"
 
 #include <QCoreApplication>
+#include <QApplication>
+#include <QDialog>
 #include <QDir>
 #include <QDragEnterEvent>
 #include <QDragMoveEvent>
 #include <QDropEvent>
 #include <QFile>
 #include <QFileInfo>
+#include <QLabel>
 #include <QMimeData>
+#include <QPushButton>
 #include <QScopeGuard>
 #include <QSignalSpy>
 #include <QTemporaryDir>
+#include <QTimer>
 #include <QTreeWidget>
 #include <QUrl>
 #include <QtTest>
@@ -48,6 +53,14 @@ QByteArray fileContents(const QString &path)
     if (!file.open(QIODevice::ReadOnly))
         return QByteArray();
     return file.readAll();
+}
+
+bool writeFileContents(const QString &path, const QByteArray &contents)
+{
+    QFile file(path);
+    if (!file.open(QIODevice::WriteOnly | QIODevice::Truncate))
+        return false;
+    return file.write(contents) == contents.size();
 }
 
 QString writeFakeSftp(const QString &path, const QString &home)
@@ -96,6 +109,81 @@ done
         return QString();
     }
     return path;
+}
+
+QString writeListingFakeSftp(const QString &path, const QString &home)
+{
+    QFile file(path);
+    if (!file.open(QIODevice::WriteOnly | QIODevice::Truncate))
+        return QString();
+    QString script = QString::fromUtf8(R"SCRIPT(#!/bin/sh
+while IFS= read -r command; do
+    case "$command" in
+        pwd)
+            echo 'Remote working directory: @HOME@'
+            ;;
+        ls\ -la\ *)
+            path=${command#ls -la }
+            path=${path#\"}
+            path=${path%\"}
+            /bin/ls -la "$path" || exit 1
+            ;;
+        put\ -p*)
+            printf '%s\n' "$command" >> "$(dirname "$0")/put.log"
+            first=$(printf '%s\n' "$command" | sed -E 's/^[^"]*"([^"]*)" "([^"]*)"$/\1/')
+            second=$(printf '%s\n' "$command" | sed -E 's/^[^"]*"([^"]*)" "([^"]*)"$/\2/')
+            cp "$first" "$second" || exit 1
+            ;;
+        chmod*)
+            ;;
+        ln*)
+            first=$(printf '%s\n' "$command" | sed -E 's/^[^"]*"([^"]*)" "([^"]*)"$/\1/')
+            second=$(printf '%s\n' "$command" | sed -E 's/^[^"]*"([^"]*)" "([^"]*)"$/\2/')
+            ln "$first" "$second" || exit 1
+            ;;
+        rm*)
+            path=$(printf '%s\n' "$command" | sed -E 's/^[^"]*"([^"]*)"$/\1/')
+            rm -f "$path"
+            ;;
+        *)
+            ;;
+    esac
+done
+)SCRIPT");
+    script.replace(QStringLiteral("@HOME@"), home);
+    file.write(script.toUtf8());
+    file.close();
+    if (!QFile::setPermissions(path, QFileDevice::ReadOwner | QFileDevice::WriteOwner
+                                      | QFileDevice::ExeOwner)) {
+        return QString();
+    }
+    return path;
+}
+
+void armDialogClose(QTimer &timer, QString *text, int *closedCount)
+{
+    timer.setInterval(10);
+    QObject::connect(&timer, &QTimer::timeout, &timer,
+                     [&timer, text, closedCount]() {
+        auto *dialog = qobject_cast<QDialog *>(QApplication::activeModalWidget());
+        if (!dialog)
+            return;
+        if (text) {
+            QStringList labels;
+            for (QLabel *label : dialog->findChildren<QLabel *>())
+                labels.append(label->text());
+            *text = labels.join(QLatin1Char('\n'));
+        }
+        for (QPushButton *button : dialog->findChildren<QPushButton *>()) {
+            if (button->text() == QStringLiteral("关闭")) {
+                if (closedCount)
+                    ++*closedCount;
+                button->click();
+                return;
+            }
+        }
+    });
+    timer.start();
 }
 
 bool sendDropAfterAcceptedEnter(QWidget *target, const QStringList &files,
@@ -193,6 +281,8 @@ private slots:
     void paneDropUploadsToTerminalDirectory();
     void paneDropUploadsDirectoryToTerminalDirectory();
     void sftpPanelUploadsDirectoryRecursively();
+    void pendingUploadShowsWaitingForConnection();
+    void paneDropToMissingDirectoryFailsBatch();
 };
 
 void TestSftpDragDrop::terminalDropOnlyForSsh()
@@ -529,6 +619,82 @@ void TestSftpDragDrop::sftpPanelUploadsDirectoryRecursively()
     QCOMPARE(fileContents(targetRoot + QStringLiteral("/sub/b.txt")), QByteArray("dir-b"));
     QVERIFY(!QFileInfo::exists(targetRoot + QStringLiteral("/link")));
     panel.shutdown();
+    QTest::qWait(100);
+}
+
+void TestSftpDragDrop::pendingUploadShowsWaitingForConnection()
+{
+    QTemporaryDir dir;
+    QVERIFY(dir.isValid());
+    const QString source = dir.filePath(QStringLiteral("source.txt"));
+    QVERIFY(writeFileContents(source, "drop-content"));
+    const QString remoteDir = dir.filePath(QStringLiteral("remote"));
+    QVERIFY(QDir().mkpath(remoteDir));
+    const QString programPath =
+        writeFakeSftp(dir.filePath(QStringLiteral("fake-sftp")), dir.path());
+    QVERIFY(!programPath.isEmpty());
+
+    SftpLaunchSpec spec;
+    spec.useSystemSftp = true;
+    spec.profile = testProfile();
+    spec.sftpProgram = programPath;
+    spec.initialDirectory = remoteDir;
+    SftpPanel panel(spec, {});
+    panel.uploadLocalFilesToDirectory(QStringList{source}, remoteDir);
+
+    auto *status = panel.findChild<QLabel *>(QStringLiteral("sftpStatus"));
+    QVERIFY(status);
+    QCOMPARE(status->text(), QStringLiteral("等待 SFTP 连接后上传 1 项…"));
+    panel.shutdown();
+    QTest::qWait(100);
+}
+
+void TestSftpDragDrop::paneDropToMissingDirectoryFailsBatch()
+{
+    QTemporaryDir dir;
+    QVERIFY(dir.isValid());
+    const QString source = dir.filePath(QStringLiteral("source.txt"));
+    QVERIFY(writeFileContents(source, "drop-content"));
+    const QString homeDir = dir.filePath(QStringLiteral("home"));
+    QVERIFY(QDir().mkpath(homeDir));
+    const QString binDir = dir.filePath(QStringLiteral("bin"));
+    QVERIFY(QDir().mkpath(binDir));
+    const QString sftpPath =
+        writeListingFakeSftp(QDir(binDir).filePath(QStringLiteral("sftp")), homeDir);
+    QVERIFY(!sftpPath.isEmpty());
+
+    const QByteArray oldPath = qgetenv("PATH");
+    const auto restorePath = qScopeGuard([oldPath]() { qputenv("PATH", oldPath); });
+    qputenv("PATH", binDir.toUtf8() + ':' + oldPath);
+
+    Pane pane(SessionRequest::ssh(QStringLiteral("drag-target")));
+    LaunchSpec launch;
+    launch.isLocal = false;
+    launch.hasSshSnapshot = true;
+    launch.sshProfile = testProfile();
+    pane.showDisconnected(launch, QStringLiteral("test"));
+    const QByteArray osc = QByteArrayLiteral("\x1b]1337;CurrentDir=~/missing-project\x07");
+    QVERIFY(QMetaObject::invokeMethod(pane.view(), "onBackendData",
+                                      Q_ARG(QByteArray, osc)));
+    QCOMPARE(pane.view()->currentDirectory(), QStringLiteral("~/missing-project"));
+
+    QString dialogText;
+    int dialogCount = 0;
+    QTimer dialogTimer;
+    armDialogClose(dialogTimer, &dialogText, &dialogCount);
+    QVERIFY(sendDrop(pane.view(), {source}));
+    QTRY_VERIFY_WITH_TIMEOUT(!dialogText.isEmpty(), 10000);
+    QVERIFY2(dialogText.contains(QStringLiteral("无法打开上传目标目录")),
+             qPrintable(dialogText));
+    QVERIFY2(dialogText.contains(QStringLiteral("missing-project")),
+             qPrintable(dialogText));
+    QVERIFY2(dialogText.contains(QStringLiteral("不会改投到其它目录")),
+             qPrintable(dialogText));
+    QTRY_VERIFY_WITH_TIMEOUT(!QApplication::activeModalWidget(), 2000);
+    QCOMPARE(dialogCount, 1);
+    QVERIFY(!QFileInfo::exists(QDir(homeDir).filePath(QStringLiteral("source.txt"))));
+    QVERIFY(!QFileInfo::exists(QDir(binDir).filePath(QStringLiteral("put.log"))));
+    pane.shutdownSftpPanel();
     QTest::qWait(100);
 }
 

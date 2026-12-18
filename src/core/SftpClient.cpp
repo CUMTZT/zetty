@@ -369,6 +369,7 @@ public:
 
     bool start(QString *error) override { return backend_->startSftp(plan_, error); }
     void stop() override { backend_->stop(); }
+    void cancelTransfers() override { backend_->cancelSftpTransfers(); }
     void listDirectory(const QString &path) override { backend_->listSftpDirectory(path); }
     void uploadFile(const QString &localPath, const QString &remotePath,
                     bool allowOverwrite) override
@@ -563,6 +564,66 @@ public:
         configFile_.reset();
     }
 
+    void cancelTransfers() override
+    {
+        if (stopping_)
+            return;
+        transferCancelUpTo_ = nextTransferId_;
+        const quint64 currentTransferId =
+            (jobActive_ && currentJob_.transferId != 0
+             && currentJob_.transferId <= transferCancelUpTo_)
+            ? currentJob_.transferId : 0;
+        QQueue<Job> remaining;
+        QSet<quint64> canceledQueuedIds;
+        QStringList canceledRemoteTemps;
+        while (!queue_.isEmpty()) {
+            Job job = queue_.dequeue();
+            if (job.transferId == 0 || job.transferId > transferCancelUpTo_) {
+                remaining.enqueue(job);
+                continue;
+            }
+            if (job.transferId == currentTransferId)
+                continue;
+            if (!job.stagedLocalPath.isEmpty()
+                && localUploadStages_.contains(job.stagedLocalPath)) {
+                QFile::remove(job.stagedLocalPath);
+                localUploadStages_.remove(job.stagedLocalPath);
+            }
+            if ((job.type == JobType::UploadCheck || job.type == JobType::UploadRename)
+                && !job.tempRemotePath.isEmpty()
+                && !canceledRemoteTemps.contains(job.tempRemotePath)) {
+                canceledRemoteTemps.append(job.tempRemotePath);
+            }
+            if (!canceledQueuedIds.contains(job.transferId)) {
+                canceledQueuedIds.insert(job.transferId);
+                const QString localPath = job.localPath;
+                const QString remotePath = job.remotePath;
+                QTimer::singleShot(0, this, [this, localPath, remotePath]() {
+                    emit transferFinished(false, localPath, remotePath,
+                                          QStringLiteral("传输已取消"));
+                });
+            }
+        }
+        queue_ = remaining;
+        if (!canceledRemoteTemps.isEmpty())
+            scheduleRemoteCleanup(canceledRemoteTemps);
+
+        if (jobActive_ && currentJob_.transferId != 0
+            && currentJob_.transferId <= transferCancelUpTo_) {
+            if (currentJob_.type == JobType::UploadStage) {
+                if (stageState_) {
+                    int expected = static_cast<int>(LocalStagePhase::Running);
+                    stageState_->phase.compare_exchange_strong(
+                        expected, static_cast<int>(LocalStagePhase::Cancelled));
+                }
+            } else if (process_) {
+                process_->kill();
+            }
+        }
+        if (!jobActive_ && !process_ && !stageInProgress_)
+            runNext();
+    }
+
     void scheduleRemoteCleanup(const QStringList &paths)
     {
         if (paths.isEmpty() || program_.isEmpty())
@@ -609,6 +670,7 @@ public:
                     bool allowOverwrite) override
     {
         Job job;
+        job.transferId = ++nextTransferId_;
         job.localPath = localPath;
         job.remotePath = remotePath;
         job.allowOverwrite = allowOverwrite;
@@ -622,6 +684,7 @@ public:
                       bool allowOverwrite) override
     {
         Job job;
+        job.transferId = ++nextTransferId_;
         job.type = JobType::Download;
         job.localPath = localPath;
         job.remotePath = remotePath;
@@ -690,6 +753,7 @@ private:
         QStringList symlinkPaths;
         QVector<int> symlinkEntryIndexes;
         int symlinkIndex = 0;
+        quint64 transferId = 0;
     };
 
     void enqueue(const Job &job)
@@ -877,6 +941,11 @@ private:
         connect(process_, &QProcess::started, this, [this, batch]() {
             if (!process_)
                 return;
+            if (currentJob_.transferId != 0
+                && currentJob_.transferId <= transferCancelUpTo_) {
+                process_->kill();
+                return;
+            }
             if (currentJob_.type == JobType::Download)
                 currentJob_.downloadCommandSent = true;
             process_->write(batch);
@@ -907,7 +976,10 @@ private:
         proc->deleteLater();
         if (stopping_)
             return;
-        const bool ok = (status == QProcess::NormalExit && exitCode == 0);
+        const bool transferCanceled = currentJob_.transferId != 0
+            && currentJob_.transferId <= transferCancelUpTo_;
+        const bool ok = !transferCanceled
+            && (status == QProcess::NormalExit && exitCode == 0);
         if (currentJob_.type == JobType::UploadPut || currentJob_.type == JobType::Download) {
             if (ok)
                 emit transferProgress(currentJob_.localPath, currentJob_.remotePath,
@@ -1027,6 +1099,18 @@ private:
     void finishJob(bool success, const QByteArray &out, const QByteArray &err, int exitCode)
     {
         QString error = success ? QString() : sftpFailureText(out, err, exitCode);
+        const bool transferCanceled = currentJob_.transferId != 0
+            && currentJob_.transferId <= transferCancelUpTo_;
+        if (transferCanceled) {
+            success = false;
+            error = QStringLiteral("传输已取消");
+            if (currentJob_.type == JobType::UploadStage
+                && !currentJob_.stagedLocalPath.isEmpty()
+                && localUploadStages_.contains(currentJob_.stagedLocalPath)) {
+                QFile::remove(currentJob_.stagedLocalPath);
+                localUploadStages_.remove(currentJob_.stagedLocalPath);
+            }
+        }
         if (currentJob_.type == JobType::Download) {
             const QString downloadTemp = currentJob_.tempLocalPath;
             currentJob_.tempLocalPath.clear();
@@ -1275,6 +1359,8 @@ private:
     bool stopping_ = false;
     bool jobActive_ = false;
     bool stageInProgress_ = false;
+    quint64 nextTransferId_ = 0;
+    quint64 transferCancelUpTo_ = 0;
     std::shared_ptr<LocalStageState> stageState_;
     QFutureWatcher<void> *stageWatcher_ = nullptr;
     QSet<QString> localUploadStages_;

@@ -1423,6 +1423,61 @@ void TestBuiltinSshIntegration::sftpOperations()
                  | QFileDevice::ReadUser | QFileDevice::WriteUser | QFileDevice::ExeUser
                  | QFileDevice::ReadGroup | QFileDevice::ExeGroup);
     QVERIFY(QFile::remove(chmodFile));
+
+    const QString largeRemote = transferDir.filePath(QStringLiteral("zerminal-cancel-large.bin"));
+    {
+        QFile file(largeRemote);
+        QVERIFY(file.open(QIODevice::WriteOnly | QIODevice::Truncate));
+        QVERIFY(file.resize(32 * 1024 * 1024));
+    }
+    const QString cancelDownload = transferDir.filePath(QStringLiteral("canceled-download.bin"));
+    bool cancelRequested = false;
+    const int transferCountBeforeCancel = transferSpy.count();
+    const QMetaObject::Connection cancelConnection = connect(
+        &backend, &BuiltinSshBackend::sftpTransferProgress, &backend,
+        [&](const QString &, const QString &, qint64, qint64) {
+            if (!cancelRequested) {
+                cancelRequested = true;
+                backend.cancelSftpTransfers();
+            }
+        });
+    backend.downloadSftpFile(largeRemote, cancelDownload, false);
+    QTRY_VERIFY_WITH_TIMEOUT(cancelRequested, 10000);
+    QTRY_VERIFY_WITH_TIMEOUT(transferSpy.count() > transferCountBeforeCancel, 15000);
+    QVERIFY(!transferSpy.last().at(0).toBool());
+    QVERIFY(transferSpy.last().at(3).toString().contains(QStringLiteral("传输已取消")));
+    disconnect(cancelConnection);
+    QVERIFY(QFile::remove(largeRemote));
+    QVERIFY(!QFileInfo::exists(cancelDownload));
+
+    const QString uploadSource = transferDir.filePath(QStringLiteral("zerminal-cancel-upload.bin"));
+    {
+        QFile file(uploadSource);
+        QVERIFY(file.open(QIODevice::WriteOnly | QIODevice::Truncate));
+        QVERIFY(file.resize(32 * 1024 * 1024));
+    }
+    const QString cancelUploadTarget =
+        transferDir.filePath(QStringLiteral("zerminal-cancel-upload-target.bin"));
+    bool uploadCancelRequested = false;
+    const int uploadTransferCountBeforeCancel = transferSpy.count();
+    const QMetaObject::Connection uploadCancelConnection = connect(
+        &backend, &BuiltinSshBackend::sftpTransferProgress, &backend,
+        [&](const QString &, const QString &, qint64, qint64) {
+            if (!uploadCancelRequested) {
+                uploadCancelRequested = true;
+                backend.cancelSftpTransfers();
+            }
+        });
+    backend.uploadSftpFile(uploadSource, cancelUploadTarget);
+    QTRY_VERIFY_WITH_TIMEOUT(uploadCancelRequested, 10000);
+    QTRY_VERIFY_WITH_TIMEOUT(transferSpy.count() > uploadTransferCountBeforeCancel, 15000);
+    QVERIFY(!transferSpy.last().at(0).toBool());
+    QVERIFY(transferSpy.last().at(3).toString().contains(QStringLiteral("传输已取消")));
+    disconnect(uploadCancelConnection);
+    QVERIFY(QFile::remove(uploadSource));
+    QVERIFY(!QFileInfo::exists(cancelUploadTarget));
+    QTRY_VERIFY_WITH_TIMEOUT(!hasTransferTempFiles(transferDir.path()), 10000);
+
     backend.stop();
     QTRY_VERIFY_WITH_TIMEOUT(!backend.isRunning(), 5000);
 }

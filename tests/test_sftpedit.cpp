@@ -52,6 +52,7 @@ public:
     }
 
     void stop() override {}
+    void cancelTransfers() override {}
 
     void listDirectory(const QString &path) override
     {

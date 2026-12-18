@@ -32,6 +32,7 @@ private slots:
     void globWildcardSearch();
     void renameSelectedFile();
     void newDirectoryInlineEdit();
+    void newFileInlineCreate();
     void pathEntryNavigates();
     void moveViaPathEntry();
     void downloadDirectoryRecursively();
@@ -48,6 +49,8 @@ private slots:
     void copyRemotePaths();
     void changePermissions();
     void editActionVisibility();
+    void cancelCopyJob();
+    void cancelFileUploadBatch();
 };
 
 static QString writeFakeSftp(const QString &dir)
@@ -212,6 +215,92 @@ done
     return path;
 }
 
+static QString writeSlowCopyFakeSftp(const QString &dir, const QString &remoteRoot)
+{
+    const QString path = QDir(dir).filePath(QStringLiteral("fake-sftp-slow-copy"));
+    QFile program(path);
+    if (!program.open(QIODevice::WriteOnly))
+        return QString();
+    QString script = QString::fromUtf8(R"SCRIPT(#!/bin/sh
+export LC_ALL=C
+read -r command
+case "$command" in
+    pwd)
+        echo "Remote working directory: @REMOTE@"
+        ;;
+    ls\ -la\ *)
+        path=${command#ls -la }
+        path=${path#\"}
+        path=${path%\"}
+        /bin/ls -la "$path"
+        ;;
+    get\ *)
+        first=$(printf '%s\n' "$command" | sed -E 's/^[^"]*"([^"]*)" "([^"]*)"$/\1/')
+        second=$(printf '%s\n' "$command" | sed -E 's/^[^"]*"([^"]*)" "([^"]*)"$/\2/')
+        sleep 5
+        cp "$first" "$second" || exit 1
+        ;;
+    *)
+        exit 1
+        ;;
+esac
+)SCRIPT");
+    script.replace(QStringLiteral("@REMOTE@"), remoteRoot);
+    program.write(script.toUtf8());
+    program.close();
+    if (!program.setPermissions(QFileDevice::ReadOwner | QFileDevice::WriteOwner
+                                    | QFileDevice::ExeOwner)) {
+        return QString();
+    }
+    return path;
+}
+
+static QString writeSlowPutFakeSftp(const QString &dir, const QString &remoteRoot)
+{
+    const QString path = QDir(dir).filePath(QStringLiteral("fake-sftp-slow-put"));
+    QFile program(path);
+    if (!program.open(QIODevice::WriteOnly))
+        return QString();
+    QString script = QString::fromUtf8(R"SCRIPT(#!/bin/sh
+export LC_ALL=C
+read -r command
+case "$command" in
+    pwd)
+        echo "Remote working directory: @REMOTE@"
+        ;;
+    ls\ -la\ *)
+        path=${command#ls -la }
+        path=${path#\"}
+        path=${path%\"}
+        /bin/ls -la "$path"
+        ;;
+    put\ -p\ *)
+        printf '%s\n' "$command" >> "$(dirname "$0")/put.log"
+        touch "$(dirname "$0")/put-started"
+        sleep 5
+        first=$(printf '%s\n' "$command" | sed -E 's/^[^"]*"([^"]*)" "([^"]*)"$/\1/')
+        second=$(printf '%s\n' "$command" | sed -E 's/^[^"]*"([^"]*)" "([^"]*)"$/\2/')
+        cp "$first" "$second" || exit 1
+        ;;
+    rm\ *)
+        path=$(printf '%s\n' "$command" | sed -E 's/^[^"]*"([^"]*)"$/\1/')
+        rm -f "$path"
+        ;;
+    *)
+        exit 1
+        ;;
+esac
+)SCRIPT");
+    script.replace(QStringLiteral("@REMOTE@"), remoteRoot);
+    program.write(script.toUtf8());
+    program.close();
+    if (!program.setPermissions(QFileDevice::ReadOwner | QFileDevice::WriteOwner
+                                    | QFileDevice::ExeOwner)) {
+        return QString();
+    }
+    return path;
+}
+
 static QString writeSortFakeSftp(const QString &dir)
 {
     const QString path = QDir(dir).filePath(QStringLiteral("fake-sftp-sort"));
@@ -321,6 +410,15 @@ static IconButton *newDirectoryButton(SftpPanel &panel)
 {
     for (IconButton *button : panel.findChildren<IconButton *>()) {
         if (button->accessibleName() == QStringLiteral("新建目录"))
+            return button;
+    }
+    return nullptr;
+}
+
+static IconButton *newFileButton(SftpPanel &panel)
+{
+    for (IconButton *button : panel.findChildren<IconButton *>()) {
+        if (button->accessibleName() == QStringLiteral("新建文件"))
             return button;
     }
     return nullptr;
@@ -736,6 +834,67 @@ void TestSftpSearch::newDirectoryInlineEdit()
     QFile log(logPath);
     QVERIFY(log.open(QIODevice::ReadOnly));
     QVERIFY(log.readAll().contains("/searchroot/created-dir"));
+    panel->close();
+}
+
+void TestSftpSearch::newFileInlineCreate()
+{
+    QTemporaryDir dir;
+    QVERIFY(dir.isValid());
+    const QString remoteRoot = dir.filePath(QStringLiteral("remote"));
+    QVERIFY(QDir().mkpath(remoteRoot));
+    QVERIFY(writeTestFile(remoteRoot + QStringLiteral("/existing.txt"), "existing"));
+    const QString program = writeCopyFakeSftp(dir.path(), remoteRoot);
+    QVERIFY(!program.isEmpty());
+
+    auto panel = createPanel(program);
+    QVERIFY(QTest::qWaitForWindowExposed(panel.get()));
+    QTRY_VERIFY(resultNames(*panel).contains(QStringLiteral("existing.txt")));
+    auto *tree = panel->findChild<QTreeWidget *>(QStringLiteral("sftpList"));
+    auto *status = panel->findChild<QLabel *>(QStringLiteral("sftpStatus"));
+    IconButton *newFile = newFileButton(*panel);
+    QVERIFY(tree);
+    QVERIFY(status);
+    QVERIFY(newFile);
+    QTRY_VERIFY(newFile->isEnabled());
+
+    newFile->click();
+    QTRY_VERIFY(tree->findChild<QLineEdit *>() != nullptr);
+    QTest::keyClick(tree->findChild<QLineEdit *>(), Qt::Key_Escape);
+    QTRY_VERIFY(!tree->findChild<QLineEdit *>());
+    QVERIFY(!resultNames(*panel).contains(QStringLiteral("新建文件")));
+
+    newFile->click();
+    QTRY_VERIFY(tree->findChild<QLineEdit *>() != nullptr);
+    auto *editor = tree->findChild<QLineEdit *>();
+    QVERIFY(editor);
+    QCOMPARE(editor->text(), QStringLiteral("新建文件"));
+    editor->setText(QStringLiteral("created.txt"));
+    QTest::keyClick(editor, Qt::Key_Return);
+
+    const QString createdPath = remoteRoot + QStringLiteral("/created.txt");
+    QTRY_VERIFY_WITH_TIMEOUT(QFileInfo::exists(createdPath), 10000);
+    QCOMPARE(QFileInfo(createdPath).size(), qint64(0));
+    QTRY_VERIFY_WITH_TIMEOUT(resultNames(*panel).contains(QStringLiteral("created.txt")),
+                             10000);
+    QTRY_COMPARE_WITH_TIMEOUT(status->text(), QStringLiteral("文件已创建"), 10000);
+    QTRY_VERIFY(newFile->isEnabled());
+
+    QString promptText;
+    QTimer confirmTimer;
+    armDialogButtonClick(confirmTimer, QStringLiteral("关闭"), &promptText);
+    newFile->click();
+    QTRY_VERIFY(tree->findChild<QLineEdit *>() != nullptr);
+    auto *duplicateEditor = tree->findChild<QLineEdit *>();
+    QVERIFY(duplicateEditor);
+    duplicateEditor->setText(QStringLiteral("created.txt"));
+    QTest::keyClick(duplicateEditor, Qt::Key_Return);
+    QTRY_VERIFY_WITH_TIMEOUT(!promptText.isEmpty(), 5000);
+    QVERIFY(promptText.contains(QStringLiteral("目标名称已存在")));
+    QTRY_VERIFY(!tree->findChild<QLineEdit *>());
+    QVERIFY(!resultNames(*panel).contains(QStringLiteral("新建文件")));
+    panel->shutdown();
+    QTest::qWait(100);
     panel->close();
 }
 
@@ -1369,6 +1528,98 @@ void TestSftpSearch::editActionVisibility()
     QVERIFY(link);
     QVERIFY(treeMenuLabels(tree, file).contains(QStringLiteral("编辑")));
     QVERIFY(!treeMenuLabels(tree, link).contains(QStringLiteral("编辑")));
+    panel->close();
+}
+
+void TestSftpSearch::cancelCopyJob()
+{
+    QTemporaryDir dir;
+    QVERIFY(dir.isValid());
+    const QString remoteRoot = dir.filePath(QStringLiteral("remote"));
+    QVERIFY(QDir().mkpath(remoteRoot));
+    QVERIFY(writeTestFile(remoteRoot + QStringLiteral("/alpha.txt"), "alpha"));
+
+    const QString program = writeSlowCopyFakeSftp(dir.path(), remoteRoot);
+    QVERIFY(!program.isEmpty());
+    auto panel = createPanel(program);
+    QVERIFY(QTest::qWaitForWindowExposed(panel.get()));
+    QTRY_VERIFY(resultNames(*panel).contains(QStringLiteral("alpha.txt")));
+
+    auto *tree = panel->findChild<QTreeWidget *>(QStringLiteral("sftpList"));
+    QVERIFY(tree);
+    QTreeWidgetItem *source = treeItemNamed(tree, QStringLiteral("alpha.txt"));
+    QVERIFY(source);
+    tree->clearSelection();
+    source->setSelected(true);
+    tree->setCurrentItem(source);
+
+    bool triggered = false;
+    scheduleTreeMenuAction(tree, source, QStringLiteral("复制"), &triggered);
+    QTRY_VERIFY(triggered);
+
+    panel->activateWindow();
+    tree->setFocus();
+    QTest::keyClick(tree, Qt::Key_V, Qt::ControlModifier);
+
+    auto *cancel = panel->findChild<QPushButton *>(QStringLiteral("sftpCancelButton"));
+    auto *status = panel->findChild<QLabel *>(QStringLiteral("sftpStatus"));
+    QVERIFY(cancel);
+    QVERIFY(status);
+    QTRY_VERIFY_WITH_TIMEOUT(cancel->isVisible() && cancel->isEnabled(), 5000);
+    cancel->click();
+    QTRY_COMPARE_WITH_TIMEOUT(status->text(), QStringLiteral("复制已取消"), 10000);
+    QVERIFY(!cancel->isVisible());
+    QVERIFY(!QFileInfo::exists(remoteRoot + QStringLiteral("/alpha (副本).txt")));
+    panel->shutdown();
+    QTest::qWait(100);
+    panel->close();
+}
+
+void TestSftpSearch::cancelFileUploadBatch()
+{
+    QTemporaryDir dir;
+    QVERIFY(dir.isValid());
+    const QString remoteRoot = dir.filePath(QStringLiteral("remote"));
+    QVERIFY(QDir().mkpath(remoteRoot));
+    const QString localOne = dir.filePath(QStringLiteral("one.txt"));
+    const QString localTwo = dir.filePath(QStringLiteral("two.txt"));
+    QVERIFY(writeTestFile(localOne, "one"));
+    QVERIFY(writeTestFile(localTwo, "two"));
+
+    const QString program = writeSlowPutFakeSftp(dir.path(), remoteRoot);
+    QVERIFY(!program.isEmpty());
+    auto panel = createPanel(program);
+    QVERIFY(QTest::qWaitForWindowExposed(panel.get()));
+    auto *status = panel->findChild<QLabel *>(QStringLiteral("sftpStatus"));
+    QVERIFY(status);
+    QTRY_VERIFY_WITH_TIMEOUT(status->text().contains(QStringLiteral("已连接")), 10000);
+
+    panel->uploadLocalFilesToDirectory(QStringList{localOne, localTwo}, remoteRoot);
+    const QString startedMarker =
+        QFileInfo(program).absolutePath() + QStringLiteral("/put-started");
+    QTRY_VERIFY_WITH_TIMEOUT(QFileInfo::exists(startedMarker), 10000);
+
+    auto *cancel = panel->findChild<QPushButton *>(QStringLiteral("sftpCancelButton"));
+    QVERIFY(cancel);
+    QTRY_VERIFY_WITH_TIMEOUT(cancel->isVisible() && cancel->isEnabled(), 5000);
+    cancel->click();
+    QTRY_COMPARE_WITH_TIMEOUT(status->text(), QStringLiteral("上传已取消"), 10000);
+    QVERIFY(!cancel->isVisible());
+    QVERIFY(!QFileInfo::exists(remoteRoot + QStringLiteral("/one.txt")));
+    QVERIFY(!QFileInfo::exists(remoteRoot + QStringLiteral("/two.txt")));
+
+    QFile log(QFileInfo(program).absolutePath() + QStringLiteral("/put.log"));
+    QTRY_VERIFY(QFileInfo::exists(log.fileName()));
+    QVERIFY(log.open(QIODevice::ReadOnly));
+    const QList<QByteArray> lines = log.readAll().split('\n');
+    int putCount = 0;
+    for (const QByteArray &line : lines) {
+        if (!line.trimmed().isEmpty())
+            ++putCount;
+    }
+    QCOMPARE(putCount, 1);
+    panel->shutdown();
+    QTest::qWait(100);
     panel->close();
 }
 

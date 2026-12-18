@@ -47,6 +47,7 @@ public:
                         bool allowOverwrite = false);
     void downloadSftpFile(const QString &remotePath, const QString &localPath,
                           bool allowOverwrite = false);
+    void cancelSftpTransfers();
     void createSftpDirectory(const QString &path);
     void removeSftpFile(const QString &path);
     void removeSftpDirectory(const QString &path);
@@ -92,9 +93,9 @@ private:
     Q_SIGNAL void resizeRequested(int cols, int rows);
     Q_SIGNAL void listRequested(const QString &path);
     Q_SIGNAL void uploadRequested(const QString &localPath, const QString &remotePath,
-                                  bool allowOverwrite);
+                                  bool allowOverwrite, quint64 transferId);
     Q_SIGNAL void downloadRequested(const QString &remotePath, const QString &localPath,
-                                    bool allowOverwrite);
+                                    bool allowOverwrite, quint64 transferId);
     Q_SIGNAL void mkdirRequested(const QString &path);
     Q_SIGNAL void unlinkRequested(const QString &path);
     Q_SIGNAL void rmdirRequested(const QString &path);
@@ -103,6 +104,7 @@ private:
 
     PromptHandler promptHandler_;
     std::shared_ptr<BuiltinSshSession> session_;
+    quint64 nextSftpTransferId_ = 0;
 };
 
 } // namespace zerminal

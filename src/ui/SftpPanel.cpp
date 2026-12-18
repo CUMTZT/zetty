@@ -42,6 +42,7 @@
 #include <QTimer>
 #include <QTreeWidget>
 #include <QTreeWidgetItem>
+#include <QTemporaryDir>
 #include <QTemporaryFile>
 #include <QVBoxLayout>
 
@@ -59,7 +60,7 @@ enum Role {
     IsSymlinkRole,
     IsRegularFileRole,
     IsParentRole,
-    IsNewDirectoryRole,
+    IsNewEntryRole,
     EntrySizeRole,
     EntryMtimeRole,
     EntryModeRole,
@@ -305,6 +306,7 @@ SftpPanel::SftpPanel(const SftpLaunchSpec &spec, SftpPromptHandler promptHandler
             });
     connect(client_, &SftpClient::ready, this, [this](const QString &home) {
         ready_ = true;
+        connectionClosed_ = false;
         homePath_ = normalizedRemotePath(home);
         const QString path = normalizedRemotePath(resolveSftpStartPath(initialDirectory_, home));
         initialListingFallbacks_ = QStringList{homePath_, QStringLiteral("/")};
@@ -338,21 +340,42 @@ SftpPanel::SftpPanel(const SftpLaunchSpec &spec, SftpPromptHandler promptHandler
                 if (!error.isEmpty()) {
                     pendingNavigationStatus_.clear();
                     pendingHistoryIndex_ = -1;
-                    if (!pendingUploads_.isEmpty()) {
-                        const PendingUpload &pending = pendingUploads_.first();
-                        const QString target = pending.directory.isEmpty()
-                            ? homePath_
-                            : normalizedRemotePath(resolveSftpStartPath(pending.directory,
-                                                                         homePath_));
-                        if (!target.isEmpty() && normalizedRemotePath(path) == target)
-                            pendingUploads_.removeFirst();
+                    const QString failedPath = normalizedRemotePath(path);
+                    int failedBatches = 0;
+                    int failedItems = 0;
+                    removePendingUploadsForTarget(failedPath, &failedBatches, &failedItems);
+                    QString uploadFailure;
+                    if (failedBatches > 0) {
+                        uploadFailure =
+                            QStringLiteral("无法打开上传目标目录：\n%1\n\n%2")
+                                .arg(failedPath, error);
+                        if (failedBatches > 1) {
+                            uploadFailure +=
+                                QStringLiteral("\n\n已取消 %1 个上传批次（共 %2 项），"
+                                               "不会改投到其它目录。")
+                                    .arg(failedBatches)
+                                    .arg(failedItems);
+                        } else {
+                            uploadFailure +=
+                                QStringLiteral("\n\n已取消该上传批次（共 %1 项），"
+                                               "不会改投到其它目录。")
+                                    .arg(failedItems);
+                        }
+                        setStatus(QStringLiteral("上传目标不可用"), true);
+                        showError(QStringLiteral("上传失败"), uploadFailure);
                     }
                     // Retry each initial fallback at most once.
                     setBusy(false);
                     if (!initialListingFallbacks_.isEmpty()) {
                         navigate(initialListingFallbacks_.takeFirst());
+                        if (!uploadFailure.isEmpty()) {
+                            pendingNavigationStatus_ =
+                                QStringLiteral("上传已取消：目标目录不可用");
+                        }
                         return;
                     }
+                    if (!uploadFailure.isEmpty())
+                        return;
                     setStatus(QStringLiteral("读取目录失败"), true);
                     showError(QStringLiteral("无法读取目录"), error);
                     return;
@@ -427,14 +450,29 @@ SftpPanel::SftpPanel(const SftpLaunchSpec &spec, SftpPromptHandler promptHandler
                 }
                 Q_UNUSED(local);
                 Q_UNUSED(remote);
+                const bool cancelRequested = transferCancelRequested_;
                 if (success)
                     ++transferSucceeded_;
-                else if (!error.isEmpty())
+                else if (!error.isEmpty() && !cancelRequested)
                     transferError_ = error;
                 --transferRemaining_;
-                if (transferRemaining_ > 0)
+                if (transferRemaining_ > 0) {
+                    if (transferCancelRequested_) {
+                        setStatus(QStringLiteral("正在取消传输 · 剩余 %1 / %2")
+                                      .arg(transferRemaining_)
+                                      .arg(transferTotal_));
+                    } else if (transferTotal_ > 1) {
+                        setStatus(QStringLiteral("%1 · 剩余 %2 / %3")
+                                      .arg(transfersAreUploads_ ? QStringLiteral("上传中")
+                                                                : QStringLiteral("下载中"))
+                                      .arg(transferRemaining_)
+                                      .arg(transferTotal_));
+                    }
                     return;
+                }
                 progressBar_->hide();
+                if (cancelButton_)
+                    cancelButton_->hide();
                 const QString errorText = transferError_;
                 const bool directoryDownload = directoryDownloadBatch_;
                 const int skippedEntries = directoryDownloadBatchSkipped_;
@@ -446,33 +484,78 @@ SftpPanel::SftpPanel(const SftpLaunchSpec &spec, SftpPromptHandler promptHandler
                 uploadDirectoryBatchSkipped_ = 0;
                 uploadPlanHasDirectories_ = false;
                 setBusy(false);
-                QString completionStatus =
-                    transfersAreUploads_ ? QStringLiteral("上传完成")
-                                         : QStringLiteral("下载完成");
-                if (directoryUpload) {
-                    completionStatus = QStringLiteral("目录上传完成");
-                    if (skippedUploads > 0) {
-                        completionStatus +=
-                            QStringLiteral("（跳过 %1 个符号链接或特殊文件）")
-                                .arg(skippedUploads);
+                const bool wasCanceled = transferCancelRequested_;
+                const bool customSuccessStatus = !transferSuccessStatus_.isEmpty();
+                const QString customSuccessText = transferSuccessStatus_;
+                transferSuccessStatus_.clear();
+                transferCancelRequested_ = false;
+                transferTotal_ = 0;
+                QString completionStatus;
+                if (wasCanceled) {
+                    if (directoryUpload)
+                        completionStatus = QStringLiteral("目录上传已取消");
+                    else if (directoryDownload)
+                        completionStatus = QStringLiteral("目录下载已取消");
+                    else
+                        completionStatus =
+                            transfersAreUploads_ ? QStringLiteral("上传已取消")
+                                                 : QStringLiteral("下载已取消");
+                    if (transferSucceeded_ > 0) {
+                        completionStatus += QStringLiteral("（已完成 %1 个文件）")
+                                                .arg(transferSucceeded_);
                     }
-                } else if (directoryDownload) {
-                    completionStatus = QStringLiteral("目录下载完成");
-                    if (skippedEntries > 0) {
-                        completionStatus +=
-                            QStringLiteral("（跳过 %1 个符号链接或特殊文件）")
-                                .arg(skippedEntries);
+                } else {
+                    completionStatus =
+                        transfersAreUploads_ ? QStringLiteral("上传完成")
+                                             : QStringLiteral("下载完成");
+                    if (directoryUpload) {
+                        completionStatus = QStringLiteral("目录上传完成");
+                        if (skippedUploads > 0) {
+                            completionStatus +=
+                                QStringLiteral("（跳过 %1 个符号链接或特殊文件）")
+                                    .arg(skippedUploads);
+                        }
+                    } else if (directoryDownload) {
+                        completionStatus = QStringLiteral("目录下载完成");
+                        if (skippedEntries > 0) {
+                            completionStatus +=
+                                QStringLiteral("（跳过 %1 个符号链接或特殊文件）")
+                                    .arg(skippedEntries);
+                        }
+                    }
+                    if (!errorText.isEmpty()) {
+                        if (directoryUpload)
+                            completionStatus = QStringLiteral("目录上传失败");
+                        else if (directoryDownload)
+                            completionStatus = QStringLiteral("目录下载失败");
+                        else
+                            completionStatus =
+                                transfersAreUploads_ ? QStringLiteral("上传失败")
+                                                     : QStringLiteral("下载失败");
+                        if (transferSucceeded_ > 0) {
+                            completionStatus +=
+                                QStringLiteral("（已完成 %1 个文件）")
+                                    .arg(transferSucceeded_);
+                        }
+                    } else if (customSuccessStatus) {
+                        completionStatus = customSuccessText;
                     }
                 }
-                setStatus(completionStatus);
                 const bool refresh =
                     (transfersAreUploads_ && transferSucceeded_ > 0)
                     || directoryUpload;
                 QPointer<SftpPanel> guard(this);
-                if (!errorText.isEmpty())
+                if (!wasCanceled && !errorText.isEmpty())
                     showError(QStringLiteral("传输失败"), errorText);
-                if (guard && refresh)
+                if (guard && refresh
+                    && (wasCanceled || !errorText.isEmpty() || customSuccessStatus)) {
+                    guard->pendingNavigationStatus_ = completionStatus;
+                }
+                if (guard && refresh) {
                     guard->navigate(guard->currentPath_);
+                } else if (guard) {
+                    guard->setStatus(completionStatus);
+                }
             });
     connect(client_, &SftpClient::operationFinished, this,
             [this](const QString &action, bool success, const QString &path, const QString &error) {
@@ -495,6 +578,14 @@ SftpPanel::SftpPanel(const SftpLaunchSpec &spec, SftpPromptHandler promptHandler
                     return;
                 }
                 if (uploadDirectoryActive_ && action == QLatin1String("mkdir")) {
+                    if (uploadDirectoryCancelRequested_) {
+                        clearUploadDirectoryState();
+                        progressBar_->hide();
+                        cancelButton_->hide();
+                        setBusy(false);
+                        setStatus(QStringLiteral("目录上传已取消"));
+                        return;
+                    }
                     if (!success) {
                         const QString message =
                             error.isEmpty()
@@ -502,6 +593,7 @@ SftpPanel::SftpPanel(const SftpLaunchSpec &spec, SftpPromptHandler promptHandler
                                 : error;
                         clearUploadDirectoryState();
                         progressBar_->hide();
+                        cancelButton_->hide();
                         setBusy(false);
                         setStatus(QStringLiteral("目录上传失败"), true);
                         showError(QStringLiteral("上传目录"), message);
@@ -531,11 +623,12 @@ SftpPanel::SftpPanel(const SftpLaunchSpec &spec, SftpPromptHandler promptHandler
                             renamingItem_ = nullptr;
                             renamingSourcePath_.clear();
                             renamingOriginalName_.clear();
-                            creatingDirectory_ = false;
+                            creatingEntry_ = false;
+                            creatingFile_ = false;
                         }
                     }
                     if (action == QLatin1String("mkdir"))
-                        removeNewDirectoryPlaceholder();
+                        removeNewEntryPlaceholder();
                     const QString failureTitle =
                         action == QLatin1String("chmod")
                         ? QStringLiteral("修改权限失败")
@@ -557,12 +650,21 @@ SftpPanel::SftpPanel(const SftpLaunchSpec &spec, SftpPromptHandler promptHandler
     connect(client_, &SftpClient::connectionClosed, this, [this](const QString &message) {
         if (closedByUser_)
             return;
+        connectionClosed_ = true;
+        const int pendingItems = pendingUploadItemCount();
         if (copyJob_) {
             copyJob_->abort();
             copyJob_->deleteLater();
             copyJob_ = nullptr;
-            progressBar_->hide();
         }
+        progressBar_->hide();
+        cancelButton_->hide();
+        transferRemaining_ = 0;
+        transferTotal_ = 0;
+        transferCancelRequested_ = false;
+        transferSuccessStatus_.clear();
+        directoryDownloadCancelRequested_ = false;
+        uploadDirectoryCancelRequested_ = false;
         clipboardEntries_.clear();
         pendingNavigationStatus_.clear();
         if (editingPath_)
@@ -588,15 +690,30 @@ SftpPanel::SftpPanel(const SftpLaunchSpec &spec, SftpPromptHandler promptHandler
         pendingHistoryIndex_ = -1;
         if (searchActive_)
             resetSearchState();
+        const QString pendingNote = pendingItems > 0
+            ? QStringLiteral("等待中的 %1 项上传已取消。").arg(pendingItems)
+            : QString();
         if (!ready_) {
             setBusy(true);
-            setStatus(QStringLiteral("连接失败"), true);
-            if (!message.isEmpty())
-                showError(QStringLiteral("SFTP 连接失败"), message);
+            setStatus(pendingItems > 0
+                          ? QStringLiteral("连接失败，上传已取消")
+                          : QStringLiteral("连接失败"),
+                      true);
+            QString text = message;
+            if (!pendingNote.isEmpty())
+                text = text.isEmpty() ? pendingNote : text + QStringLiteral("\n\n") + pendingNote;
+            if (!text.isEmpty())
+                showError(QStringLiteral("SFTP 连接失败"), text);
         } else {
             ready_ = false;
             setBusy(true);
-            setStatus(QStringLiteral("连接已断开"), true);
+            setStatus(pendingItems > 0
+                          ? QStringLiteral("连接已断开，上传已取消")
+                          : QStringLiteral("连接已断开"),
+                      true);
+            if (!pendingNote.isEmpty())
+                showError(QStringLiteral("上传已取消"),
+                          QStringLiteral("SFTP 连接已断开，%1").arg(pendingNote));
         }
     });
     connect(&ThemeManager::instance(), &ThemeManager::themeChanged, this,
@@ -623,6 +740,8 @@ void SftpPanel::shutdown()
         copyJob_->deleteLater();
         copyJob_ = nullptr;
     }
+    if (cancelButton_)
+        cancelButton_->hide();
     if (editManager_)
         editManager_->shutdown();
     clipboardEntries_.clear();
@@ -691,6 +810,12 @@ void SftpPanel::buildUi(const QString &host)
     newDirButton_->setToolTip(QStringLiteral("新建目录"));
     newDirButton_->setAccessibleName(QStringLiteral("新建目录"));
     headerLayout->addWidget(newDirButton_);
+
+    newFileButton_ = new IconButton(IconType::File, IconButton::Variant::Normal,
+                                    buttonSize, header_);
+    newFileButton_->setToolTip(QStringLiteral("新建文件"));
+    newFileButton_->setAccessibleName(QStringLiteral("新建文件"));
+    headerLayout->addWidget(newFileButton_);
 
     uploadButton_ = new IconButton(IconType::Upload, IconButton::Variant::Normal,
                                    buttonSize, header_);
@@ -851,6 +976,16 @@ void SftpPanel::buildUi(const QString &host)
     progressBar_->setFixedHeight(4);
     progressBar_->hide();
     footerLayout->addWidget(progressBar_);
+    cancelButton_ = new QPushButton(QStringLiteral("取消"), footer);
+    cancelButton_->setObjectName(QStringLiteral("sftpCancelButton"));
+    cancelButton_->setProperty("role", "small");
+    cancelButton_->setFixedHeight(24);
+    cancelButton_->setFocusPolicy(Qt::NoFocus);
+    cancelButton_->setCursor(Qt::PointingHandCursor);
+    cancelButton_->setToolTip(QStringLiteral("取消当前传输"));
+    cancelButton_->setAccessibleName(QStringLiteral("取消当前传输"));
+    cancelButton_->hide();
+    footerLayout->addWidget(cancelButton_);
     root->addWidget(footer);
 
     connect(refreshButton_, &QAbstractButton::clicked, this,
@@ -870,8 +1005,10 @@ void SftpPanel::buildUi(const QString &host)
         applyFilter();
     });
     connect(searchButton_, &QAbstractButton::clicked, this, [this]() { openAdvancedSearch(); });
+    connect(cancelButton_, &QPushButton::clicked, this, [this]() { cancelActiveTransfers(); });
     connect(searchReturnButton_, &QPushButton::clicked, this, [this]() { stopOrLeaveSearch(); });
     connect(newDirButton_, &QAbstractButton::clicked, this, [this]() { createDirectory(); });
+    connect(newFileButton_, &QAbstractButton::clicked, this, [this]() { createFile(); });
     connect(uploadButton_, &QAbstractButton::clicked, this, [this]() { uploadFiles(); });
     connect(uploadDirButton_, &QAbstractButton::clicked, this,
             [this]() { uploadDirectory(); });
@@ -879,7 +1016,7 @@ void SftpPanel::buildUi(const QString &host)
         QList<EntrySelection> entries;
         for (const QTreeWidgetItem *item : tree_->selectedItems()) {
             if (!item->data(0, IsParentRole).toBool()
-                && !item->data(0, IsNewDirectoryRole).toBool())
+                && !item->data(0, IsNewEntryRole).toBool())
                 entries.append(entrySelection(*item));
         }
         downloadItems(std::move(entries));
@@ -894,7 +1031,7 @@ void SftpPanel::buildUi(const QString &host)
             [this](QTreeWidgetItem *item, int) {
                 if (!item)
                     return;
-                if (item->data(0, IsNewDirectoryRole).toBool())
+                if (item->data(0, IsNewEntryRole).toBool())
                     return;
                 if (item->data(0, IsParentRole).toBool()) {
                     navigate(parentRemotePath(currentPath_));
@@ -916,7 +1053,7 @@ void SftpPanel::buildUi(const QString &host)
         QTreeWidgetItem *item = tree_->itemAt(pos);
         const bool validItem =
             item && !item->data(0, IsParentRole).toBool()
-            && !item->data(0, IsNewDirectoryRole).toBool();
+            && !item->data(0, IsNewEntryRole).toBool();
         const bool canPaste = !clipboardEntries_.isEmpty() && !searchActive_;
         if (validItem && !tree_->selectedItems().contains(item)) {
             tree_->clearSelection();
@@ -1077,10 +1214,22 @@ void SftpPanel::startConnection()
         return;
     QString error;
     if (!client_->start(&error)) {
+        connectionClosed_ = true;
+        const int pendingItems = pendingUploadItemCount();
+        pendingUploads_.clear();
         setBusy(true);
-        setStatus(QStringLiteral("连接失败"), true);
-        if (!error.isEmpty())
-            showError(QStringLiteral("SFTP 连接失败"), error);
+        setStatus(pendingItems > 0
+                      ? QStringLiteral("连接失败，上传已取消")
+                      : QStringLiteral("连接失败"),
+                  true);
+        QString message = error;
+        if (pendingItems > 0) {
+            const QString note =
+                QStringLiteral("等待中的 %1 项上传已取消。").arg(pendingItems);
+            message = message.isEmpty() ? note : message + QStringLiteral("\n\n") + note;
+        }
+        if (!message.isEmpty())
+            showError(QStringLiteral("SFTP 连接失败"), message);
     }
 }
 
@@ -1116,7 +1265,8 @@ void SftpPanel::populate(const QString &path, const QVector<SftpEntry> &entries)
     renamingItem_ = nullptr;
     renamingSourcePath_.clear();
     renamingOriginalName_.clear();
-    creatingDirectory_ = false;
+    creatingEntry_ = false;
+    creatingFile_ = false;
     tree_->clear();
     auto *parent = new QTreeWidgetItem(tree_);
     parent->setText(0, QStringLiteral("上一级"));
@@ -1181,7 +1331,7 @@ void SftpPanel::appendSortMenu(QMenu *menu)
 
 void SftpPanel::setSort(SortColumn column, bool ascending)
 {
-    if (!canOperate() || renamingItem_ || creatingDirectory_)
+    if (!canOperate() || renamingItem_ || creatingEntry_)
         return;
     if (sortColumn_ == column && sortAscending_ == ascending)
         return;
@@ -1192,7 +1342,7 @@ void SftpPanel::setSort(SortColumn column, bool ascending)
 
 void SftpPanel::setDirectoriesFirst(bool enabled)
 {
-    if (!canOperate() || renamingItem_ || creatingDirectory_)
+    if (!canOperate() || renamingItem_ || creatingEntry_)
         return;
     if (directoriesFirst_ == enabled)
         return;
@@ -1307,7 +1457,7 @@ void SftpPanel::applyFilter()
             item->setHidden(!needle.isEmpty() || currentPath_ == QLatin1String("/"));
             continue;
         }
-        if (item->data(0, IsNewDirectoryRole).toBool()) {
+        if (item->data(0, IsNewEntryRole).toBool()) {
             item->setHidden(false);
             continue;
         }
@@ -1788,6 +1938,8 @@ void SftpPanel::setBusy(bool busy)
         refreshButton_->setEnabled(!busy && ready_);
     if (newDirButton_)
         newDirButton_->setEnabled(!busy && ready_);
+    if (newFileButton_)
+        newFileButton_->setEnabled(!busy && ready_);
     if (uploadButton_)
         uploadButton_->setEnabled(!busy && ready_);
     if (uploadDirButton_)
@@ -1828,6 +1980,37 @@ void SftpPanel::showError(const QString &title, const QString &message)
     if (message.isEmpty())
         return;
     ZDialog::warning(this, title, message);
+}
+
+void SftpPanel::cancelActiveTransfers()
+{
+    if (!cancelButton_ || !cancelButton_->isEnabled())
+        return;
+    if (copyJob_) {
+        cancelButton_->setEnabled(false);
+        setStatus(QStringLiteral("正在取消复制…"));
+        copyJob_->cancel();
+        return;
+    }
+    if (directoryDownloadActive_ && transferRemaining_ == 0) {
+        cancelButton_->setEnabled(false);
+        directoryDownloadCancelRequested_ = true;
+        setStatus(QStringLiteral("正在取消目录下载…"));
+        return;
+    }
+    if (uploadDirectoryActive_ && transferRemaining_ == 0) {
+        cancelButton_->setEnabled(false);
+        uploadDirectoryCancelRequested_ = true;
+        setStatus(QStringLiteral("正在取消目录上传…"));
+        return;
+    }
+    if (transferRemaining_ > 0) {
+        cancelButton_->setEnabled(false);
+        transferCancelRequested_ = true;
+        setStatus(QStringLiteral("正在取消传输…"));
+        client_->cancelTransfers();
+        return;
+    }
 }
 
 bool SftpPanel::confirmCloseWithPendingEdits()
@@ -1936,7 +2119,7 @@ void SftpPanel::uploadLocalDirectoryTo(const QString &localDirectory,
     for (int i = 0; i < tree_->topLevelItemCount(); ++i) {
         const QTreeWidgetItem *item = tree_->topLevelItem(i);
         if (!item || item->data(0, IsParentRole).toBool()
-            || item->data(0, IsNewDirectoryRole).toBool()) {
+            || item->data(0, IsNewEntryRole).toBool()) {
             continue;
         }
         if (item->text(0) == topName) {
@@ -1965,6 +2148,11 @@ void SftpPanel::uploadLocalDirectoryTo(const QString &localDirectory,
     uploadDirectoryFiles_ = files;
     uploadDirectorySkipped_ = skipped;
     uploadDirectoryActive_ = true;
+    uploadDirectoryCancelRequested_ = false;
+    transferCancelRequested_ = false;
+    transferTotal_ = 0;
+    cancelButton_->setEnabled(true);
+    cancelButton_->show();
     progressBar_->setRange(0, 0);
     progressBar_->show();
     setBusy(true);
@@ -2023,6 +2211,7 @@ void SftpPanel::startUploadDirectoryNext()
             const int skipped = uploadDirectorySkipped_;
             clearUploadDirectoryState();
             progressBar_->hide();
+            cancelButton_->hide();
             QString status = hasDirectories ? QStringLiteral("目录上传完成")
                                             : QStringLiteral("上传完成");
             if (skipped > 0) {
@@ -2057,8 +2246,12 @@ void SftpPanel::startUploadDirectoryFiles()
     uploadDirectoryBatchSkipped_ = skipped;
     transfersAreUploads_ = true;
     transferRemaining_ = files.size();
+    transferTotal_ = files.size();
     transferSucceeded_ = 0;
     transferError_.clear();
+    transferCancelRequested_ = false;
+    cancelButton_->setEnabled(true);
+    cancelButton_->show();
     progressBar_->setRange(0, 0);
     progressBar_->show();
     setStatus(uploadPlanHasDirectories_ ? QStringLiteral("正在上传目录…")
@@ -2074,6 +2267,7 @@ void SftpPanel::startUploadDirectoryFiles()
 void SftpPanel::clearUploadDirectoryState()
 {
     uploadDirectoryActive_ = false;
+    uploadDirectoryCancelRequested_ = false;
     uploadPlanHasDirectories_ = false;
     uploadDirectoryPendingDirs_.clear();
     uploadDirectoryFiles_.clear();
@@ -2164,9 +2358,13 @@ void SftpPanel::startLocalFileUploads(const QStringList &files)
         overwriteNames.insert(name);
 
     transferRemaining_ = files.size();
+    transferTotal_ = files.size();
     transferSucceeded_ = 0;
     transferError_.clear();
     transfersAreUploads_ = true;
+    transferCancelRequested_ = false;
+    cancelButton_->setEnabled(true);
+    cancelButton_->show();
     setBusy(true);
     progressBar_->setRange(0, 0);
     progressBar_->show();
@@ -2325,6 +2523,11 @@ void SftpPanel::startLocalUploads(const QStringList &files,
     uploadDirectoryFiles_ = uploadFiles;
     uploadDirectorySkipped_ = skipped;
     uploadDirectoryActive_ = true;
+    uploadDirectoryCancelRequested_ = false;
+    transferCancelRequested_ = false;
+    transferTotal_ = 0;
+    cancelButton_->setEnabled(true);
+    cancelButton_->show();
     progressBar_->setRange(0, 0);
     progressBar_->show();
     setBusy(true);
@@ -2352,6 +2555,15 @@ void SftpPanel::uploadLocalFilesToDirectory(const QStringList &paths, const QStr
     }
     if (files.isEmpty() && directories.isEmpty())
         return;
+    if (connectionClosed_) {
+        const int items = files.size() + directories.size();
+        setStatus(QStringLiteral("SFTP 连接已断开"), true);
+        showError(QStringLiteral("上传失败"),
+                  QStringLiteral("SFTP 连接已断开，无法上传 %1 项。\n"
+                                 "请先重新连接当前会话。")
+                      .arg(items));
+        return;
+    }
     if (!pendingUploads_.isEmpty()
         && pendingUploads_.last().directory == requestedDirectory) {
         pendingUploads_.last().files.append(files);
@@ -2366,23 +2578,75 @@ void SftpPanel::uploadLocalFilesToDirectory(const QStringList &paths, const QStr
     maybeStartPendingUpload();
 }
 
+QString SftpPanel::pendingUploadTarget(const PendingUpload &pending) const
+{
+    return pending.directory.isEmpty()
+        ? homePath_
+        : normalizedRemotePath(resolveSftpStartPath(pending.directory, homePath_));
+}
+
+int SftpPanel::pendingUploadItemCount() const
+{
+    int total = 0;
+    for (const PendingUpload &pending : pendingUploads_)
+        total += pending.files.size() + pending.directories.size();
+    return total;
+}
+
+void SftpPanel::removePendingUploadsForTarget(const QString &target, int *batches, int *items)
+{
+    if (batches)
+        *batches = 0;
+    if (items)
+        *items = 0;
+    const QString normalizedTarget = normalizedRemotePath(target);
+    for (int i = 0; i < pendingUploads_.size();) {
+        const PendingUpload &pending = pendingUploads_.at(i);
+        if (pendingUploadTarget(pending) == normalizedTarget) {
+            if (batches)
+                ++*batches;
+            if (items)
+                *items += pending.files.size() + pending.directories.size();
+            pendingUploads_.removeAt(i);
+        } else {
+            ++i;
+        }
+    }
+}
+
 void SftpPanel::maybeStartPendingUpload()
 {
-    if (pendingUploads_.isEmpty() || !ready_ || busy_ || closedByUser_
-        || shutdownRequested_ || searchRunning_) {
+    if (pendingUploads_.isEmpty() || closedByUser_ || shutdownRequested_
+        || searchRunning_) {
         return;
     }
+    if (!ready_) {
+        if (!connectionClosed_) {
+            setStatus(QStringLiteral("等待 SFTP 连接后上传 %1 项…")
+                          .arg(pendingUploadItemCount()));
+        }
+        return;
+    }
+    if (busy_)
+        return;
     const bool hadSearch = searchActive_;
     if (hadSearch)
         resetSearchState();
     const PendingUpload &pending = pendingUploads_.first();
-    const QString target = pending.directory.isEmpty()
-        ? homePath_
-        : normalizedRemotePath(resolveSftpStartPath(pending.directory, homePath_));
-    if (target.isEmpty())
+    const QString target = pendingUploadTarget(pending);
+    if (target.isEmpty()) {
+        const PendingUpload failed = pendingUploads_.takeFirst();
+        Q_UNUSED(failed)
+        setStatus(QStringLiteral("上传目标不可用"), true);
+        showError(QStringLiteral("上传失败"),
+                  QStringLiteral("无法确定上传目标目录，上传已取消。"));
+        QTimer::singleShot(0, this, [this]() { maybeStartPendingUpload(); });
         return;
+    }
     if (hadSearch || currentPath_ != target) {
         navigate(target);
+        if (busy_)
+            setStatus(QStringLiteral("正在打开上传目标目录…"));
         return;
     }
     const PendingUpload request = pendingUploads_.takeFirst();
@@ -2490,7 +2754,7 @@ bool SftpPanel::eventFilter(QObject *watched, QEvent *event)
         if (keyEvent->key() == Qt::Key_F2 && !searchActive_ && canOperate()) {
             QTreeWidgetItem *item = tree_->currentItem();
             if (item && !item->data(0, IsParentRole).toBool()
-                && !item->data(0, IsNewDirectoryRole).toBool()) {
+                && !item->data(0, IsNewEntryRole).toBool()) {
                 renameItem(entrySelection(*item));
                 return true;
             }
@@ -2521,7 +2785,7 @@ QList<SftpPanel::EntrySelection> SftpPanel::selectedEntries() const
         return entries;
     for (QTreeWidgetItem *item : tree_->selectedItems()) {
         if (!item || item->data(0, IsParentRole).toBool()
-            || item->data(0, IsNewDirectoryRole).toBool()) {
+            || item->data(0, IsNewEntryRole).toBool()) {
             continue;
         }
         entries.append(entrySelection(*item));
@@ -2576,7 +2840,7 @@ void SftpPanel::pasteClipboard()
     for (int i = 0; i < tree_->topLevelItemCount(); ++i) {
         const QTreeWidgetItem *item = tree_->topLevelItem(i);
         if (!item || item->data(0, IsParentRole).toBool()
-            || item->data(0, IsNewDirectoryRole).toBool()) {
+            || item->data(0, IsNewEntryRole).toBool()) {
             continue;
         }
         usedNames.insert(item->text(0));
@@ -2650,6 +2914,7 @@ void SftpPanel::pasteClipboard()
                     job->deleteLater();
                 }
                 progressBar_->hide();
+                cancelButton_->hide();
                 setBusy(false);
                 if (!success) {
                     setStatus(QStringLiteral("复制失败"), true);
@@ -2662,11 +2927,28 @@ void SftpPanel::pasteClipboard()
                 else
                     setStatus(message);
             });
+    connect(job, &SftpCopyJob::canceled, this,
+            [this, job](const QString &message, int skippedCount) {
+                Q_UNUSED(skippedCount);
+                if (copyJob_ == job) {
+                    copyJob_ = nullptr;
+                    job->deleteLater();
+                }
+                progressBar_->hide();
+                cancelButton_->hide();
+                setBusy(false);
+                setStatus(QStringLiteral("复制已取消"));
+                if (message.contains(QStringLiteral("未能自动清理")))
+                    showError(QStringLiteral("取消复制"), message);
+            });
 
     progressBar_->setRange(0, 0);
     progressBar_->show();
     setBusy(true);
     setStatus(QStringLiteral("正在复制…"));
+    transferCancelRequested_ = false;
+    cancelButton_->setEnabled(true);
+    cancelButton_->show();
     job->start();
 }
 
@@ -2772,9 +3054,13 @@ void SftpPanel::downloadItems(QList<EntrySelection> entries)
     }
 
     transferRemaining_ = entries.size();
+    transferTotal_ = entries.size();
     transferSucceeded_ = 0;
     transferError_.clear();
     transfersAreUploads_ = false;
+    transferCancelRequested_ = false;
+    cancelButton_->setEnabled(true);
+    cancelButton_->show();
     setBusy(true);
     progressBar_->setRange(0, 0);
     progressBar_->show();
@@ -2842,6 +3128,11 @@ void SftpPanel::downloadDirectoryTo(const QString &remotePath, const QString &lo
     root.localPath = target;
     directoryDownloadPending_.append(root);
     directoryDownloadLocalDirs_.append(target);
+    directoryDownloadCancelRequested_ = false;
+    transferCancelRequested_ = false;
+    transferTotal_ = 0;
+    cancelButton_->setEnabled(true);
+    cancelButton_->show();
     progressBar_->setRange(0, 0);
     progressBar_->show();
     setBusy(true);
@@ -2870,6 +3161,14 @@ void SftpPanel::handleDirectoryDownloadListing(
 {
     if (!directoryDownloadActive_)
         return;
+    if (directoryDownloadCancelRequested_) {
+        clearDirectoryDownloadScan();
+        progressBar_->hide();
+        cancelButton_->hide();
+        setBusy(false);
+        setStatus(QStringLiteral("目录下载已取消"));
+        return;
+    }
     if (!error.isEmpty()) {
         abortDirectoryDownload(error);
         return;
@@ -2919,6 +3218,7 @@ void SftpPanel::finishDirectoryDownloadScan()
     clearDirectoryDownloadScan();
     if (files.isEmpty()) {
         progressBar_->hide();
+        cancelButton_->hide();
         QString status = QStringLiteral("目录下载完成");
         if (skipped > 0) {
             status += QStringLiteral("（跳过 %1 个符号链接或特殊文件）").arg(skipped);
@@ -2931,8 +3231,12 @@ void SftpPanel::finishDirectoryDownloadScan()
     directoryDownloadBatchSkipped_ = skipped;
     transfersAreUploads_ = false;
     transferRemaining_ = files.size();
+    transferTotal_ = files.size();
     transferSucceeded_ = 0;
     transferError_.clear();
+    transferCancelRequested_ = false;
+    cancelButton_->setEnabled(true);
+    cancelButton_->show();
     progressBar_->setRange(0, 0);
     progressBar_->show();
     setBusy(true);
@@ -2949,6 +3253,7 @@ void SftpPanel::abortDirectoryDownload(const QString &error)
         return;
     clearDirectoryDownloadScan();
     progressBar_->hide();
+    cancelButton_->hide();
     setBusy(false);
     setStatus(QStringLiteral("目录下载失败"), true);
     showError(QStringLiteral("下载目录"), error);
@@ -2957,6 +3262,7 @@ void SftpPanel::abortDirectoryDownload(const QString &error)
 void SftpPanel::clearDirectoryDownloadScan()
 {
     directoryDownloadActive_ = false;
+    directoryDownloadCancelRequested_ = false;
     directoryDownloadCurrentRemote_.clear();
     directoryDownloadCurrentLocal_.clear();
     directoryDownloadPending_.clear();
@@ -3208,7 +3514,7 @@ void SftpPanel::finishDeleteBatch()
 void SftpPanel::changePermissions(const EntrySelection &entry)
 {
     if (!canOperate() || searchActive_ || entry.isSymlink || entry.remotePath.isEmpty()
-        || renamingItem_ || creatingDirectory_) {
+        || renamingItem_ || creatingEntry_) {
         return;
     }
 
@@ -3310,7 +3616,8 @@ void SftpPanel::renameItem(EntrySelection entry)
     renamingItem_ = item;
     renamingSourcePath_ = entry.remotePath;
     renamingOriginalName_ = entry.name;
-    creatingDirectory_ = false;
+    creatingEntry_ = false;
+    creatingFile_ = false;
     beginInlineEdit(item);
 }
 
@@ -3337,8 +3644,8 @@ void SftpPanel::beginInlineEdit(QTreeWidgetItem *item)
         connect(editor, &QObject::destroyed, this, [this, item]() {
             if (!tree_ || renamingItem_ != item)
                 return;
-            if (creatingDirectory_) {
-                removeNewDirectoryPlaceholder();
+            if (creatingEntry_) {
+                removeNewEntryPlaceholder();
                 return;
             }
             QSignalBlocker blocker(tree_);
@@ -3346,7 +3653,8 @@ void SftpPanel::beginInlineEdit(QTreeWidgetItem *item)
             renamingItem_ = nullptr;
             renamingSourcePath_.clear();
             renamingOriginalName_.clear();
-            creatingDirectory_ = false;
+            creatingEntry_ = false;
+            creatingFile_ = false;
         });
     });
 }
@@ -3355,7 +3663,8 @@ void SftpPanel::commitInlineRename(QTreeWidgetItem *item, int column)
 {
     if (column != 0 || !renamingItem_ || item != renamingItem_)
         return;
-    const bool creatingDirectory = creatingDirectory_;
+    const bool creatingPlaceholder = creatingEntry_;
+    const bool creatingFile = creatingFile_;
     const QString sourcePath = renamingSourcePath_;
     const QString originalName = renamingOriginalName_;
     const QString newName = item->text(0).trimmed();
@@ -3366,11 +3675,12 @@ void SftpPanel::commitInlineRename(QTreeWidgetItem *item, int column)
         renamingItem_ = nullptr;
         renamingSourcePath_.clear();
         renamingOriginalName_.clear();
-        creatingDirectory_ = false;
+        creatingEntry_ = false;
+        creatingFile_ = false;
     };
     auto revertAndFinish = [&]() {
-        if (creatingDirectory) {
-            removeNewDirectoryPlaceholder();
+        if (creatingPlaceholder) {
+            removeNewEntryPlaceholder();
             return;
         }
         QSignalBlocker blocker(tree_);
@@ -3379,10 +3689,11 @@ void SftpPanel::commitInlineRename(QTreeWidgetItem *item, int column)
         renamingItem_ = nullptr;
         renamingSourcePath_.clear();
         renamingOriginalName_.clear();
-        creatingDirectory_ = false;
+        creatingEntry_ = false;
+        creatingFile_ = false;
     };
 
-    if (newName.isEmpty() || (!creatingDirectory && newName == originalName)) {
+    if (newName.isEmpty() || (!creatingPlaceholder && newName == originalName)) {
         revertAndFinish();
         return;
     }
@@ -3394,7 +3705,7 @@ void SftpPanel::commitInlineRename(QTreeWidgetItem *item, int column)
         for (int i = 0; i < tree_->topLevelItemCount(); ++i) {
             QTreeWidgetItem *other = tree_->topLevelItem(i);
             if (!other || other == item || other->data(0, IsParentRole).toBool()
-                || other->data(0, IsNewDirectoryRole).toBool()) {
+                || other->data(0, IsNewEntryRole).toBool()) {
                 continue;
             }
             if (other->text(0) == newName) {
@@ -3404,12 +3715,14 @@ void SftpPanel::commitInlineRename(QTreeWidgetItem *item, int column)
         }
     }
     if (!validationError.isEmpty()) {
-        if (creatingDirectory)
-            removeNewDirectoryPlaceholder();
+        if (creatingPlaceholder)
+            removeNewEntryPlaceholder();
         else
             revertAndFinish();
-        const QString title =
-            creatingDirectory ? QStringLiteral("新建目录") : QStringLiteral("重命名");
+        const QString title = creatingFile
+            ? QStringLiteral("新建文件")
+            : (creatingPlaceholder ? QStringLiteral("新建目录")
+                                   : QStringLiteral("重命名"));
         QTimer::singleShot(0, this, [this, title, validationError]() {
             showError(title, validationError);
         });
@@ -3421,13 +3734,18 @@ void SftpPanel::commitInlineRename(QTreeWidgetItem *item, int column)
             item->setText(0, newName);
     }
     finish();
-    if (creatingDirectory) {
-        const QString directory = joinRemotePath(currentPath_, newName);
-        if (directory.isEmpty())
+    if (creatingPlaceholder) {
+        const QString targetPath = joinRemotePath(currentPath_, newName);
+        if (targetPath.isEmpty())
             return;
+        if (creatingFile) {
+            removeNewEntryPlaceholder();
+            startNewFileUpload(targetPath, newName);
+            return;
+        }
         setBusy(true);
         progressBar_->hide();
-        client_->createDirectory(directory);
+        client_->createDirectory(targetPath);
         return;
     }
     const QString targetPath = joinRemotePath(parentRemotePath(sourcePath), newName);
@@ -3438,12 +3756,12 @@ void SftpPanel::commitInlineRename(QTreeWidgetItem *item, int column)
     client_->renamePath(sourcePath, targetPath);
 }
 
-void SftpPanel::removeNewDirectoryPlaceholder()
+void SftpPanel::removeNewEntryPlaceholder()
 {
     if (tree_) {
         for (int i = 0; i < tree_->topLevelItemCount(); ++i) {
             QTreeWidgetItem *item = tree_->topLevelItem(i);
-            if (!item || !item->data(0, IsNewDirectoryRole).toBool())
+            if (!item || !item->data(0, IsNewEntryRole).toBool())
                 continue;
             QSignalBlocker blocker(tree_);
             delete tree_->takeTopLevelItem(i);
@@ -3453,7 +3771,8 @@ void SftpPanel::removeNewDirectoryPlaceholder()
     renamingItem_ = nullptr;
     renamingSourcePath_.clear();
     renamingOriginalName_.clear();
-    creatingDirectory_ = false;
+    creatingEntry_ = false;
+    creatingFile_ = false;
 }
 
 void SftpPanel::createDirectory()
@@ -3473,7 +3792,7 @@ void SftpPanel::createDirectory()
         for (int i = 0; i < tree_->topLevelItemCount(); ++i) {
             QTreeWidgetItem *item = tree_->topLevelItem(i);
             if (!item || item->data(0, IsParentRole).toBool()
-                || item->data(0, IsNewDirectoryRole).toBool()) {
+                || item->data(0, IsNewEntryRole).toBool()) {
                 continue;
             }
             if (item->text(0) == name)
@@ -3491,7 +3810,7 @@ void SftpPanel::createDirectory()
     item->setText(0, name);
     item->setIcon(0, iconForEntry(true, false));
     item->setData(0, IsDirectoryRole, true);
-    item->setData(0, IsNewDirectoryRole, true);
+    item->setData(0, IsNewEntryRole, true);
     item->setToolTip(0, name);
     int insertIndex = 0;
     if (tree_->topLevelItemCount() > 0
@@ -3505,8 +3824,112 @@ void SftpPanel::createDirectory()
     renamingItem_ = item;
     renamingSourcePath_.clear();
     renamingOriginalName_ = name;
-    creatingDirectory_ = true;
+    creatingEntry_ = true;
+    creatingFile_ = false;
     beginInlineEdit(item);
+}
+
+void SftpPanel::createFile()
+{
+    if (!canOperate() || !tree_)
+        return;
+    if (searchActive_) {
+        ZDialog::information(
+            this, QStringLiteral("新建文件"),
+            QStringLiteral("当前显示为搜索结果，请先点击“返回目录”后再新建文件。"));
+        return;
+    }
+    if (renamingItem_)
+        return;
+
+    auto nameExists = [this](const QString &name) {
+        for (int i = 0; i < tree_->topLevelItemCount(); ++i) {
+            QTreeWidgetItem *item = tree_->topLevelItem(i);
+            if (!item || item->data(0, IsParentRole).toBool()
+                || item->data(0, IsNewEntryRole).toBool()) {
+                continue;
+            }
+            if (item->text(0) == name)
+                return true;
+        }
+        return false;
+    };
+    const QString baseName = QStringLiteral("新建文件");
+    QString name = baseName;
+    int suffix = 2;
+    while (nameExists(name))
+        name = QStringLiteral("%1 %2").arg(baseName).arg(suffix++);
+
+    auto *item = new QTreeWidgetItem;
+    item->setText(0, name);
+    item->setIcon(0, iconForEntry(false, false));
+    item->setData(0, IsDirectoryRole, false);
+    item->setData(0, IsNewEntryRole, true);
+    item->setToolTip(0, name);
+    int insertIndex = 0;
+    if (tree_->topLevelItemCount() > 0
+        && tree_->topLevelItem(0)->data(0, IsParentRole).toBool()) {
+        insertIndex = 1;
+    }
+    {
+        QSignalBlocker blocker(tree_);
+        tree_->insertTopLevelItem(insertIndex, item);
+    }
+    renamingItem_ = item;
+    renamingSourcePath_.clear();
+    renamingOriginalName_ = name;
+    creatingEntry_ = true;
+    creatingFile_ = true;
+    beginInlineEdit(item);
+}
+
+void SftpPanel::startNewFileUpload(const QString &remotePath, const QString &fileName)
+{
+    if (!newFileTempDir_) {
+        newFileTempDir_ = std::make_unique<QTemporaryDir>();
+        if (!newFileTempDir_->isValid()) {
+            newFileTempDir_.reset();
+            setStatus(QStringLiteral("新建文件失败"), true);
+            showError(QStringLiteral("新建文件"),
+                      QStringLiteral("无法创建本地临时目录。"));
+            return;
+        }
+    }
+    const QString directory =
+        QDir(newFileTempDir_->path()).filePath(QString::number(++newFileCounter_));
+    if (!QDir().mkpath(directory)) {
+        setStatus(QStringLiteral("新建文件失败"), true);
+        showError(QStringLiteral("新建文件"),
+                  QStringLiteral("无法创建本地临时文件。"));
+        return;
+    }
+    const QString localPath = QDir(directory).filePath(fileName);
+    QFile file(localPath);
+    if (!file.open(QIODevice::WriteOnly | QIODevice::Truncate)) {
+        setStatus(QStringLiteral("新建文件失败"), true);
+        showError(QStringLiteral("新建文件"),
+                  QStringLiteral("无法创建本地临时文件：%1").arg(file.errorString()));
+        return;
+    }
+    file.close();
+    QFile::setPermissions(localPath,
+                          QFileDevice::ReadOwner | QFileDevice::WriteOwner
+                              | QFileDevice::ReadGroup | QFileDevice::ReadOther);
+
+    transferRemaining_ = 1;
+    transferTotal_ = 1;
+    transferSucceeded_ = 0;
+    transferError_.clear();
+    transfersAreUploads_ = true;
+    transferCancelRequested_ = false;
+    transferSuccessStatus_ = QStringLiteral("文件已创建");
+    cancelButton_->setEnabled(true);
+    cancelButton_->show();
+    setBusy(true);
+    progressBar_->setRange(0, 0);
+    progressBar_->show();
+    setStatus(QStringLiteral("正在创建文件…"));
+    client_->uploadFile(localPath, remotePath, false);
 }
 
 void SftpPanel::beginPathEdit(bool moving, const QString &sourcePath,

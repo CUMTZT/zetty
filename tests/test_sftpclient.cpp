@@ -10,6 +10,8 @@
 #include <QTimer>
 #include <QtTest>
 
+#include <algorithm>
+
 #include <sys/stat.h>
 
 using namespace zerminal;
@@ -34,6 +36,7 @@ private slots:
     void systemCancelDownloadOnFinalProgress();
     void systemDownloadRejectsSymlinkTarget();
     void systemEnqueueDuringProgressKeepsCurrentJob();
+    void systemCancelTransfersKeepsConnection();
     void systemCompletedDownloadDoesNotDeleteReusedTempPath();
     void systemCancelDownloadAfterPartialWrite();
     void copyJobCopiesFilesAndDirectories();
@@ -41,6 +44,8 @@ private slots:
     void copyJobRollsBackUploadFailure();
     void copyJobRollsBackMkdirFailure();
     void copyJobReportsCleanupFailure();
+    void copyJobCancelRollsBackUploads();
+    void copyJobCancelDuringScan();
     void copyNameUsesSuffixes();
 };
 
@@ -71,6 +76,7 @@ public:
 
     bool start(QString *) override { return true; }
     void stop() override {}
+    void cancelTransfers() override {}
 
     void listDirectory(const QString &path) override
     {
@@ -206,6 +212,65 @@ public:
                                    ok ? QString() : QStringLiteral("模拟修改权限失败"));
         });
     }
+};
+
+class CancelableCopySftpClient : public FakeSftpClient {
+public:
+    void uploadFile(const QString &localPath, const QString &remotePath,
+                    bool allowOverwrite) override
+    {
+        pendingUploads_.append(Upload{localPath, remotePath, allowOverwrite});
+        startNextUpload();
+    }
+
+    void cancelTransfers() override
+    {
+        canceled_ = true;
+        while (!pendingUploads_.isEmpty()) {
+            const Upload upload = pendingUploads_.takeFirst();
+            emit transferFinished(false, upload.localPath, upload.remotePath,
+                                  QStringLiteral("传输已取消"));
+        }
+    }
+
+private:
+    struct Upload {
+        QString localPath;
+        QString remotePath;
+        bool allowOverwrite = false;
+    };
+
+    void startNextUpload()
+    {
+        if (canceled_ || uploadTimerRunning_ || pendingUploads_.isEmpty())
+            return;
+        uploadTimerRunning_ = true;
+        QTimer::singleShot(20, this, [this]() {
+            uploadTimerRunning_ = false;
+            if (canceled_ || pendingUploads_.isEmpty())
+                return;
+            const Upload upload = pendingUploads_.takeFirst();
+            if (!upload.allowOverwrite && QFileInfo::exists(upload.remotePath)) {
+                emit transferFinished(false, upload.localPath, upload.remotePath,
+                                      QStringLiteral("远端文件已存在"));
+                startNextUpload();
+                return;
+            }
+            QFile::remove(upload.remotePath);
+            if (!QFile::copy(upload.localPath, upload.remotePath)) {
+                emit transferFinished(false, upload.localPath, upload.remotePath,
+                                      QStringLiteral("模拟写入失败"));
+                startNextUpload();
+                return;
+            }
+            emit transferFinished(true, upload.localPath, upload.remotePath, QString());
+            startNextUpload();
+        });
+    }
+
+    QVector<Upload> pendingUploads_;
+    bool uploadTimerRunning_ = false;
+    bool canceled_ = false;
 };
 
 static void connectCopyJob(SftpCopyJob &job, SftpClient &client)
@@ -1125,6 +1190,69 @@ done
     QCOMPARE(fileContents(secondTarget), QByteArray("downloaded"));
 }
 
+void TestSftpClient::systemCancelTransfersKeepsConnection()
+{
+    QTemporaryDir dir;
+    QVERIFY(dir.isValid());
+    const QString programPath = dir.filePath(QStringLiteral("fake-sftp-cancel"));
+    QFile program(programPath);
+    QVERIFY(program.open(QIODevice::WriteOnly | QIODevice::Truncate));
+    program.write(R"SCRIPT(#!/bin/sh
+read -r command
+case "$command" in
+    pwd) echo 'Remote working directory: /home/user' ;;
+    get*)
+        path=$(printf '%s\n' "$command" | sed -E 's/^[^"]*"[^"]*" "([^"]*)"$/\1/')
+        sleep 2
+        printf 'downloaded' > "$path"
+        ;;
+    ls\ -la*)
+        cat <<'LIST'
+-rw-r--r--    1 user  staff    10 Dec 15 21:56 /home/user/after-cancel.txt
+LIST
+        ;;
+    *) exit 1 ;;
+esac
+)SCRIPT");
+    program.close();
+    QVERIFY(program.setPermissions(QFile::ReadOwner | QFile::ExeOwner));
+
+    const QString firstTarget = dir.filePath(QStringLiteral("first.txt"));
+    const QString secondTarget = dir.filePath(QStringLiteral("second.txt"));
+    SftpLaunchSpec spec;
+    spec.useSystemSftp = true;
+    spec.profile.host = QStringLiteral("localhost");
+    spec.sftpProgram = programPath;
+    std::unique_ptr<SftpClient> client(SftpClient::create(spec, {}));
+    QSignalSpy ready(client.get(), &SftpClient::ready);
+    QSignalSpy transfer(client.get(), &SftpClient::transferFinished);
+    QSignalSpy listed(client.get(), &SftpClient::directoryListed);
+    QString error;
+    QVERIFY2(client->start(&error), qPrintable(error));
+    QTRY_COMPARE(ready.count(), 1);
+
+    client->downloadFile(QStringLiteral("/remote/first"), firstTarget, 10, false);
+    client->downloadFile(QStringLiteral("/remote/second"), secondTarget, 10, false);
+    client->cancelTransfers();
+    QTRY_COMPARE_WITH_TIMEOUT(transfer.count(), 2, 10000);
+    for (const QList<QVariant> &result : transfer) {
+        QVERIFY(!result.at(0).toBool());
+        QVERIFY2(result.at(3).toString().contains(QStringLiteral("传输已取消")),
+                 qPrintable(result.at(3).toString()));
+    }
+    QVERIFY(!QFileInfo::exists(firstTarget));
+    QVERIFY(!QFileInfo::exists(secondTarget));
+
+    client->listDirectory(QStringLiteral("/home/user"));
+    QTRY_COMPARE_WITH_TIMEOUT(listed.count(), 1, 10000);
+    QVERIFY2(listed.at(0).at(2).toString().isEmpty(),
+             qPrintable(listed.at(0).at(2).toString()));
+    const auto entries = listed.at(0).at(1).value<SftpEntryList>();
+    QVERIFY(std::any_of(entries.cbegin(), entries.cend(), [](const SftpEntry &entry) {
+        return entry.name == QStringLiteral("after-cancel.txt");
+    }));
+}
+
 void TestSftpClient::systemCompletedDownloadDoesNotDeleteReusedTempPath()
 {
     QTemporaryDir dir;
@@ -1395,6 +1523,66 @@ void TestSftpClient::copyJobReportsCleanupFailure()
     QVERIFY(message.contains(QStringLiteral("模拟上传失败")));
     QVERIFY(message.contains(QStringLiteral("未能自动清理")));
     QVERIFY(QFileInfo::exists(targetDir));
+}
+
+void TestSftpClient::copyJobCancelRollsBackUploads()
+{
+    QTemporaryDir dir;
+    QVERIFY(dir.isValid());
+    const QString sourceA = dir.filePath(QStringLiteral("a-source.txt"));
+    const QString sourceB = dir.filePath(QStringLiteral("b-source.txt"));
+    QVERIFY(writeTextFile(sourceA, "a"));
+    QVERIFY(writeTextFile(sourceB, "b"));
+    const QString targetA = dir.filePath(QStringLiteral("a-target.txt"));
+    const QString targetB = dir.filePath(QStringLiteral("b-target.txt"));
+
+    CancelableCopySftpClient client;
+    QVector<SftpCopyJob::Source> sources;
+    sources.append(SftpCopyJob::Source{sourceA, targetA, false, 1});
+    sources.append(SftpCopyJob::Source{sourceB, targetB, false, 1});
+    SftpCopyJob job(&client, sources);
+    connectCopyJob(job, client);
+    QSignalSpy canceled(&job, &SftpCopyJob::canceled);
+    QSignalSpy finished(&job, &SftpCopyJob::finished);
+    bool cancelTriggered = false;
+    QObject::connect(&client, &SftpClient::transferFinished,
+                     [&](bool success, const QString &, const QString &remotePath,
+                         const QString &) {
+                         if (!cancelTriggered && success && remotePath == targetA) {
+                             cancelTriggered = true;
+                             job.cancel();
+                         }
+                     });
+    job.start();
+    QTRY_COMPARE_WITH_TIMEOUT(canceled.count(), 1, 5000);
+    QVERIFY(cancelTriggered);
+    QCOMPARE(finished.count(), 0);
+    QVERIFY(!QFileInfo::exists(targetA));
+    QVERIFY(!QFileInfo::exists(targetB));
+}
+
+void TestSftpClient::copyJobCancelDuringScan()
+{
+    QTemporaryDir dir;
+    QVERIFY(dir.isValid());
+    const QString sourceDir = dir.filePath(QStringLiteral("source"));
+    QVERIFY(QDir().mkpath(sourceDir));
+    QVERIFY(writeTextFile(sourceDir + QStringLiteral("/alpha.txt"), "alpha"));
+    const QString targetDir = dir.filePath(QStringLiteral("copied"));
+
+    FakeSftpClient client;
+    QVector<SftpCopyJob::Source> sources;
+    sources.append(SftpCopyJob::Source{sourceDir, targetDir, true, 0});
+    SftpCopyJob job(&client, sources);
+    connectCopyJob(job, client);
+    QSignalSpy canceled(&job, &SftpCopyJob::canceled);
+    QSignalSpy finished(&job, &SftpCopyJob::finished);
+    job.start();
+    job.cancel();
+    QTRY_COMPARE_WITH_TIMEOUT(canceled.count(), 1, 5000);
+    QCOMPARE(finished.count(), 0);
+    QVERIFY(!QFileInfo::exists(targetDir));
+    QVERIFY(canceled.at(0).at(0).toString().contains(QStringLiteral("已取消复制")));
 }
 
 void TestSftpClient::copyNameUsesSuffixes()

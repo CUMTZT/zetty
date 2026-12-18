@@ -7,6 +7,8 @@
 #include <QStringList>
 #include <QWidget>
 
+#include <memory>
+
 class QAction;
 class QLabel;
 class QLineEdit;
@@ -22,6 +24,7 @@ class QResizeEvent;
 class QDragEnterEvent;
 class QDragMoveEvent;
 class QDropEvent;
+class QTemporaryDir;
 
 namespace zerminal {
 
@@ -186,6 +189,9 @@ private:
     void startLocalFileUploads(const QStringList &files);
     void startLocalUploads(const QStringList &files, const QStringList &directories);
     void maybeStartPendingUpload();
+    QString pendingUploadTarget(const PendingUpload &pending) const;
+    int pendingUploadItemCount() const;
+    void removePendingUploadsForTarget(const QString &target, int *batches, int *items);
     bool canAcceptLocalFileDrop() const;
     void deleteItems(QList<EntrySelection> entries);
     void startDeleteScan(const QList<EntrySelection> &entries);
@@ -202,11 +208,14 @@ private:
     void finishDeleteBatch();
     void renameItem(EntrySelection entry);
     void changePermissions(const EntrySelection &entry);
+    void cancelActiveTransfers();
     bool confirmCloseWithPendingEdits();
     void beginInlineEdit(QTreeWidgetItem *item);
     void commitInlineRename(QTreeWidgetItem *item, int column);
-    void removeNewDirectoryPlaceholder();
+    void removeNewEntryPlaceholder();
     void createDirectory();
+    void createFile();
+    void startNewFileUpload(const QString &remotePath, const QString &fileName);
     void beginPathEdit(bool moving = false, const QString &sourcePath = QString(),
                        bool sourceIsDirectory = false);
     void finishPathEdit();
@@ -233,13 +242,16 @@ private:
     QTreeWidgetItem *renamingItem_ = nullptr;
     QString renamingSourcePath_;
     QString renamingOriginalName_;
-    bool creatingDirectory_ = false;
+    bool creatingEntry_ = false;
+    bool creatingFile_ = false;
     QLabel *statusLabel_ = nullptr;
     QProgressBar *progressBar_ = nullptr;
+    QPushButton *cancelButton_ = nullptr;
     IconButton *refreshButton_ = nullptr;
     IconButton *filterButton_ = nullptr;
     IconButton *searchButton_ = nullptr;
     IconButton *newDirButton_ = nullptr;
+    IconButton *newFileButton_ = nullptr;
     IconButton *uploadButton_ = nullptr;
     IconButton *uploadDirButton_ = nullptr;
     IconButton *downloadButton_ = nullptr;
@@ -290,13 +302,21 @@ private:
     int deleteScanNonEmptySelectedDirs_ = 0;
     QList<EntrySelection> deleteRequestedEntries_;
     bool ready_ = false;
+    bool connectionClosed_ = false;
     bool busy_ = false;
     bool closedByUser_ = false;
     bool shutdownRequested_ = false;
+    std::unique_ptr<QTemporaryDir> newFileTempDir_;
+    int newFileCounter_ = 0;
     int transferRemaining_ = 0;
     int transferSucceeded_ = 0;
+    int transferTotal_ = 0;
     QString transferError_;
+    QString transferSuccessStatus_;
     bool transfersAreUploads_ = false;
+    bool transferCancelRequested_ = false;
+    bool directoryDownloadCancelRequested_ = false;
+    bool uploadDirectoryCancelRequested_ = false;
     QString filterText_;
     bool editingPath_ = false;
     QString moveSourcePath_;

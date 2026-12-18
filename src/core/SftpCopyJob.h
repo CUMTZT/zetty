@@ -34,6 +34,7 @@ public:
     ~SftpCopyJob() override;
 
     void start();
+    void cancel();
     void abort();
     bool isActive() const;
 
@@ -56,6 +57,7 @@ signals:
     void statusChanged(const QString &status);
     void progress(const QString &name, qint64 done, qint64 total);
     void finished(bool success, const QString &message, int skipped);
+    void canceled(const QString &message, int skipped);
 
 private:
     enum class Phase {
@@ -81,11 +83,13 @@ private:
     };
 
     void requestNextDirectory();
+    void requestNextMkdir();
     void beginDownloads();
     void beginCreateDirectories();
     void beginUploads();
     void beginFailureCleanup();
     void finishFailure();
+    void finishCanceled();
     void finish(bool success, const QString &message);
     void cleanup();
     QString nextLocalPath();
@@ -97,16 +101,17 @@ private:
     QVector<File> files_;
     QStringList createdFiles_;
     QStringList createdDirectories_;
+    QVector<Directory> pendingMkdirs_;
     QString scanCurrentSource_;
     QString scanCurrentTarget_;
     std::unique_ptr<QTemporaryDir> temp_;
     Phase phase_ = Phase::Idle;
     int downloadRemaining_ = 0;
-    int mkdirRemaining_ = 0;
     int uploadRemaining_ = 0;
     int cleanupRemaining_ = 0;
     int skipped_ = 0;
     bool cleanupFailed_ = false;
+    bool cancelRequested_ = false;
     QString firstError_;
 };
 

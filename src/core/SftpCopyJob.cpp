@@ -121,6 +121,19 @@ void SftpCopyJob::start()
     }
 }
 
+void SftpCopyJob::cancel()
+{
+    if (phase_ == Phase::Idle || phase_ == Phase::Finished)
+        return;
+    cancelRequested_ = true;
+    if (phase_ == Phase::Scanning) {
+        finishCanceled();
+        return;
+    }
+    if (phase_ == Phase::Downloading || phase_ == Phase::Uploading)
+        client_->cancelTransfers();
+}
+
 void SftpCopyJob::abort()
 {
     phase_ = Phase::Idle;
@@ -201,7 +214,8 @@ void SftpCopyJob::beginDownloads()
     phase_ = Phase::Downloading;
     downloadRemaining_ = files_.size();
     firstError_.clear();
-    emit statusChanged(QStringLiteral("正在下载待复制文件…"));
+    emit statusChanged(QStringLiteral("正在下载待复制文件（共 %1 个）")
+                           .arg(files_.size()));
     for (const File &file : files_) {
         client_->downloadFile(file.source, file.localPath, file.size, false);
         if (phase_ != Phase::Downloading)
@@ -229,8 +243,18 @@ void SftpCopyJob::handleTransferFinished(bool success, const QString &localPath,
         if (!success && firstError_.isEmpty()) {
             firstError_ = errorOr(error, QStringLiteral("无法下载文件：%1").arg(remotePath));
         }
-        if (--downloadRemaining_ > 0)
+        if (--downloadRemaining_ > 0) {
+            if (!cancelRequested_) {
+                emit statusChanged(QStringLiteral("正在下载待复制文件 · 剩余 %1 / %2")
+                                       .arg(downloadRemaining_)
+                                       .arg(files_.size()));
+            }
             return;
+        }
+        if (cancelRequested_) {
+            finishCanceled();
+            return;
+        }
         if (!firstError_.isEmpty()) {
             finishFailure();
             return;
@@ -242,9 +266,15 @@ void SftpCopyJob::handleTransferFinished(bool success, const QString &localPath,
         } else if (firstError_.isEmpty()) {
             firstError_ = errorOr(error, QStringLiteral("无法写入文件：%1").arg(remotePath));
         }
-        if (--uploadRemaining_ > 0)
+        if (--uploadRemaining_ > 0) {
+            if (!cancelRequested_) {
+                emit statusChanged(QStringLiteral("正在上传复制文件 · 剩余 %1 / %2")
+                                       .arg(uploadRemaining_)
+                                       .arg(files_.size()));
+            }
             return;
-        if (!firstError_.isEmpty()) {
+        }
+        if (cancelRequested_ || !firstError_.isEmpty()) {
             beginFailureCleanup();
             return;
         }
@@ -265,14 +295,26 @@ void SftpCopyJob::beginCreateDirectories()
         return;
     }
     phase_ = Phase::CreatingDirectories;
-    mkdirRemaining_ = directories_.size();
+    pendingMkdirs_ = directories_;
     firstError_.clear();
     emit statusChanged(QStringLiteral("正在创建目标目录…"));
-    for (const Directory &directory : directories_) {
-        client_->createDirectory(directory.target);
-        if (phase_ != Phase::CreatingDirectories)
-            return;
+    requestNextMkdir();
+}
+
+void SftpCopyJob::requestNextMkdir()
+{
+    if (phase_ != Phase::CreatingDirectories)
+        return;
+    if (cancelRequested_) {
+        beginFailureCleanup();
+        return;
     }
+    if (pendingMkdirs_.isEmpty()) {
+        beginUploads();
+        return;
+    }
+    const Directory directory = pendingMkdirs_.takeFirst();
+    client_->createDirectory(directory.target);
 }
 
 void SftpCopyJob::handleOperationFinished(const QString &action, bool success,
@@ -294,13 +336,11 @@ void SftpCopyJob::handleOperationFinished(const QString &action, bool success,
     } else if (firstError_.isEmpty()) {
         firstError_ = errorOr(error, QStringLiteral("无法创建目录：%1").arg(path));
     }
-    if (--mkdirRemaining_ > 0)
-        return;
-    if (!firstError_.isEmpty()) {
+    if (cancelRequested_ || !firstError_.isEmpty()) {
         beginFailureCleanup();
         return;
     }
-    beginUploads();
+    requestNextMkdir();
 }
 
 void SftpCopyJob::beginFailureCleanup()
@@ -330,11 +370,30 @@ void SftpCopyJob::beginFailureCleanup()
 
 void SftpCopyJob::finishFailure()
 {
+    if (cancelRequested_) {
+        finishCanceled();
+        return;
+    }
     QString message = firstError_.isEmpty() ? QStringLiteral("复制失败") : firstError_;
     if (cleanupFailed_) {
         message += QStringLiteral("\n部分已创建的目标未能自动清理，请检查远端目录。");
     }
     finish(false, message);
+}
+
+void SftpCopyJob::finishCanceled()
+{
+    if (phase_ == Phase::Finished)
+        return;
+    phase_ = Phase::Finished;
+    const int skipped = skipped_;
+    QString message = QStringLiteral("已取消复制");
+    if (cleanupFailed_) {
+        message += QStringLiteral(
+            "\n部分已创建的目标未能自动清理，请检查远端目录。");
+    }
+    cleanup();
+    emit canceled(message, skipped);
 }
 
 void SftpCopyJob::beginUploads()
@@ -352,7 +411,8 @@ void SftpCopyJob::beginUploads()
     phase_ = Phase::Uploading;
     uploadRemaining_ = files_.size();
     firstError_.clear();
-    emit statusChanged(QStringLiteral("正在上传复制文件…"));
+    emit statusChanged(QStringLiteral("正在上传复制文件（共 %1 个）")
+                           .arg(files_.size()));
     for (const File &file : files_) {
         client_->uploadFile(file.localPath, file.target, false);
         if (phase_ != Phase::Uploading)
@@ -374,6 +434,7 @@ void SftpCopyJob::cleanup()
 {
     temp_.reset();
     pendingDirectories_.clear();
+    pendingMkdirs_.clear();
     scanCurrentSource_.clear();
     scanCurrentTarget_.clear();
 }

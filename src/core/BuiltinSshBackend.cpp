@@ -48,6 +48,10 @@ namespace zerminal {
 // still being alive, nor on the worker servicing a queued event.
 struct BuiltinSshSession {
     std::atomic<bool> cancelled{false};
+    // All upload/download requests with an id at or below this value are
+    // cancelled.  New requests receive larger ids, so cancelling a batch does
+    // not poison later transfers on the same connection.
+    std::atomic<quint64> sftpTransferCancelUpTo{0};
     std::atomic<int> queuedOutputBytes{0};
     std::atomic<int> queuedInputBytes{0};
     std::mutex mutex;
@@ -698,9 +702,9 @@ public slots:
     void requestStop();
     void listSftpDirectory(const QString &path);
     void uploadSftpFile(const QString &localPath, const QString &remotePath,
-                        bool allowOverwrite);
+                        bool allowOverwrite, quint64 transferId);
     void downloadSftpFile(const QString &remotePath, const QString &localPath,
-                          bool allowOverwrite);
+                          bool allowOverwrite, quint64 transferId);
     void createSftpDirectory(const QString &path);
     void removeSftpFile(const QString &path);
     void removeSftpDirectory(const QString &path);
@@ -728,6 +732,12 @@ private slots:
     void pump();
 
 private:
+    bool sftpTransferCanceled(quint64 transferId) const
+    {
+        return transferId != 0 && session_
+            && session_->sftpTransferCancelUpTo.load() >= transferId;
+    }
+
     struct Node {
         LIBSSH2_SESSION *session = nullptr;
         int fd = -1;
@@ -1066,15 +1076,25 @@ void BuiltinSshBackend::listSftpDirectory(const QString &path)
 void BuiltinSshBackend::uploadSftpFile(const QString &localPath, const QString &remotePath,
                                        bool allowOverwrite)
 {
-    if (acceptsRequests())
-        emit uploadRequested(localPath, remotePath, allowOverwrite);
+    if (acceptsRequests()) {
+        emit uploadRequested(localPath, remotePath, allowOverwrite,
+                             ++nextSftpTransferId_);
+    }
 }
 
 void BuiltinSshBackend::downloadSftpFile(const QString &remotePath, const QString &localPath,
                                          bool allowOverwrite)
 {
-    if (acceptsRequests())
-        emit downloadRequested(remotePath, localPath, allowOverwrite);
+    if (acceptsRequests()) {
+        emit downloadRequested(remotePath, localPath, allowOverwrite,
+                               ++nextSftpTransferId_);
+    }
+}
+
+void BuiltinSshBackend::cancelSftpTransfers()
+{
+    if (session_)
+        session_->sftpTransferCancelUpTo.store(nextSftpTransferId_);
 }
 
 void BuiltinSshBackend::createSftpDirectory(const QString &path)
@@ -2715,13 +2735,17 @@ void BuiltinSshWorker::listSftpDirectory(const QString &path)
 }
 
 void BuiltinSshWorker::uploadSftpFile(const QString &localPath, const QString &remotePath,
-                                      bool allowOverwrite)
+                                      bool allowOverwrite, quint64 transferId)
 {
     if (finished_ || session_->cancelled.load())
         return;
     auto fail = [this, &localPath, &remotePath](const QString &message) {
         emit sftpTransferFinished(false, localPath, remotePath, message);
     };
+    if (sftpTransferCanceled(transferId)) {
+        fail(QStringLiteral("传输已取消"));
+        return;
+    }
     if (!sftp_) {
         fail(QStringLiteral("SFTP 会话尚未连接"));
         return;
@@ -2818,7 +2842,7 @@ void BuiltinSshWorker::uploadSftpFile(const QString &localPath, const QString &r
     QString error;
     bool success = true;
     char buffer[64 * 1024];
-    while (!session_->cancelled.load()) {
+    while (!session_->cancelled.load() && !sftpTransferCanceled(transferId)) {
         const ssize_t readCount = ::read(sourceFd, buffer, sizeof(buffer));
         if (readCount < 0) {
             if (errno == EINTR)
@@ -2837,6 +2861,11 @@ void BuiltinSshWorker::uploadSftpFile(const QString &localPath, const QString &r
         const char *data = buffer;
         qint64 remaining = readCount;
         while (remaining > 0) {
+            if (session_->cancelled.load() || sftpTransferCanceled(transferId)) {
+                success = false;
+                error = QStringLiteral("传输已取消");
+                break;
+            }
             const ssize_t written = libssh2_sftp_write(handle, data,
                                                         static_cast<size_t>(remaining));
             if (written > 0) {
@@ -2861,7 +2890,7 @@ void BuiltinSshWorker::uploadSftpFile(const QString &localPath, const QString &r
             throttle.restart();
         }
     }
-    if (session_->cancelled.load()) {
+    if (session_->cancelled.load() || sftpTransferCanceled(transferId)) {
         success = false;
         error = QStringLiteral("传输已取消");
     }
@@ -2871,6 +2900,10 @@ void BuiltinSshWorker::uploadSftpFile(const QString &localPath, const QString &r
         success = false;
         error = sftpError(finalSession_, sftp_,
                           QStringLiteral("关闭上传临时文件失败：%1").arg(remotePath));
+    }
+    if (success && (session_->cancelled.load() || sftpTransferCanceled(transferId))) {
+        success = false;
+        error = QStringLiteral("传输已取消");
     }
     if (success) {
         LIBSSH2_SFTP_ATTRIBUTES currentAttrs;
@@ -2937,13 +2970,17 @@ void BuiltinSshWorker::uploadSftpFile(const QString &localPath, const QString &r
 }
 
 void BuiltinSshWorker::downloadSftpFile(const QString &remotePath, const QString &localPath,
-                                        bool allowOverwrite)
+                                        bool allowOverwrite, quint64 transferId)
 {
     if (finished_ || session_->cancelled.load())
         return;
     auto fail = [this, &remotePath, &localPath](const QString &message) {
         emit sftpTransferFinished(false, localPath, remotePath, message);
     };
+    if (sftpTransferCanceled(transferId)) {
+        fail(QStringLiteral("传输已取消"));
+        return;
+    }
     if (!sftp_) {
         fail(QStringLiteral("SFTP 会话尚未连接"));
         return;
@@ -2985,7 +3022,7 @@ void BuiltinSshWorker::downloadSftpFile(const QString &remotePath, const QString
     QString error;
     bool success = true;
     char buffer[64 * 1024];
-    while (!session_->cancelled.load()) {
+    while (!session_->cancelled.load() && !sftpTransferCanceled(transferId)) {
         const ssize_t read = libssh2_sftp_read(handle, buffer, sizeof(buffer));
         if (read > 0) {
             const qint64 written = local.write(buffer, read);
@@ -3012,7 +3049,11 @@ void BuiltinSshWorker::downloadSftpFile(const QString &remotePath, const QString
         success = false;
         break;
     }
-    if (session_->cancelled.load()) {
+    if (session_->cancelled.load() || sftpTransferCanceled(transferId)) {
+        success = false;
+        error = QStringLiteral("传输已取消");
+    }
+    if (success && (session_->cancelled.load() || sftpTransferCanceled(transferId))) {
         success = false;
         error = QStringLiteral("传输已取消");
     }

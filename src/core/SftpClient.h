@@ -43,6 +43,10 @@ public:
 
     virtual bool start(QString *error = nullptr) = 0;
     virtual void stop() = 0;
+    /// Cancels the in-flight and queued upload/download requests without
+    /// closing the SFTP session.  Cancelled requests still finish through
+    /// transferFinished(false, ..., "传输已取消").
+    virtual void cancelTransfers() = 0;
     virtual void listDirectory(const QString &path) = 0;
     virtual void uploadFile(const QString &localPath, const QString &remotePath,
                             bool allowOverwrite = false) = 0;
