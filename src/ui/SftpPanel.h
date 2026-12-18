@@ -10,6 +10,7 @@
 class QAction;
 class QLabel;
 class QLineEdit;
+class QMenu;
 class QProgressBar;
 class QPushButton;
 class QShortcut;
@@ -116,6 +117,12 @@ private:
         Glob,
     };
 
+    enum class SortColumn {
+        Name,
+        Size,
+        Modified,
+    };
+
     void buildUi(const QString &host);
     void applyTheme();
     void startConnection();
@@ -124,6 +131,12 @@ private:
     void populate(const QString &path, const QVector<SftpEntry> &entries);
     QTreeWidgetItem *addEntryItem(const QString &displayName, const SftpEntry &entry,
                                   const QString &remotePath);
+    void appendSortMenu(QMenu *menu);
+    void setSort(SortColumn column, bool ascending);
+    void setDirectoriesFirst(bool enabled);
+    void applySort();
+    bool entryLess(const SftpEntry &a, const SftpEntry &b) const;
+    bool searchHitLess(const SearchHit &a, const SearchHit &b) const;
     void updateBreadcrumb();
     void applyFilter();
     void openAdvancedSearch();
@@ -225,6 +238,10 @@ private:
 
     QString initialDirectory_;
     QString currentPath_;
+    QVector<SftpEntry> currentEntries_;
+    SortColumn sortColumn_ = SortColumn::Name;
+    bool sortAscending_ = true;
+    bool directoriesFirst_ = true;
     QStringList navigationHistory_;
     int navigationIndex_ = -1;
     int pendingHistoryIndex_ = -1;

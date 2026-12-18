@@ -43,6 +43,7 @@ private slots:
     void searchStopsAtDirectoryLimit();
     void searchStopsAtEntryLimit();
     void historyNavigation();
+    void sortEntries();
 };
 
 static QString writeFakeSftp(const QString &dir)
@@ -206,6 +207,35 @@ done
     return path;
 }
 
+static QString writeSortFakeSftp(const QString &dir)
+{
+    const QString path = QDir(dir).filePath(QStringLiteral("fake-sftp-sort"));
+    QFile program(path);
+    if (!program.open(QIODevice::WriteOnly))
+        return QString();
+    program.write(R"SCRIPT(#!/bin/sh
+read -r command
+case "$command" in
+    pwd) echo 'Remote working directory: /sortroot' ;;
+    *sortroot*)
+        cat <<'LIST'
+drwxr-xr-x    2 user  staff    64 Dec 15 20:00 /sortroot/dir
+-rw-r--r--    1 user  staff    10 Dec 15 21:00 /sortroot/a.txt
+-rw-r--r--    1 user  staff    30 Dec 15 19:00 /sortroot/b.txt
+-rw-r--r--    1 user  staff    20 Dec 15 22:00 /sortroot/c.txt
+LIST
+        ;;
+    *) exit 1 ;;
+esac
+)SCRIPT");
+    program.close();
+    if (!program.setPermissions(QFileDevice::ReadOwner | QFileDevice::WriteOwner
+                                    | QFileDevice::ExeOwner)) {
+        return QString();
+    }
+    return path;
+}
+
 static bool writeTestFile(const QString &path, const QByteArray &contents)
 {
     QFile file(path);
@@ -239,6 +269,13 @@ static QStringList resultNames(SftpPanel &panel)
         return names;
     for (int i = 0; i < tree->topLevelItemCount(); ++i)
         names.append(tree->topLevelItem(i)->text(0));
+    return names;
+}
+
+static QStringList visibleEntryNames(SftpPanel &panel)
+{
+    QStringList names = resultNames(panel);
+    names.removeAll(QStringLiteral("上一级"));
     return names;
 }
 
@@ -339,6 +376,61 @@ static void scheduleTreeMenuAction(QTreeWidget *tree, QTreeWidgetItem *item,
         tree->setCurrentItem(item);
     const QPoint pos = tree->visualItemRect(item).center();
     tree->customContextMenuRequested(pos);
+}
+
+static void scheduleTreeSubMenuAction(QTreeWidget *tree, QTreeWidgetItem *item,
+                                      const QString &menuLabel, const QString &label,
+                                      bool *triggered, bool makeCurrent = true)
+{
+    QTimer::singleShot(0, tree, [menuLabel, label, triggered]() {
+        auto *menu = qobject_cast<QMenu *>(QApplication::activePopupWidget());
+        if (!menu)
+            return;
+        QMenu *submenu = nullptr;
+        for (QAction *action : menu->actions()) {
+            if (action->text() == menuLabel) {
+                submenu = action->menu();
+                break;
+            }
+        }
+        if (submenu) {
+            for (QAction *action : submenu->actions()) {
+                if (action->text() != label)
+                    continue;
+                if (action->isEnabled())
+                    *triggered = true;
+                action->trigger();
+                menu->close();
+                return;
+            }
+        }
+        menu->close();
+    });
+    if (makeCurrent)
+        tree->setCurrentItem(item);
+    const QPoint pos = tree->visualItemRect(item).center();
+    tree->customContextMenuRequested(pos);
+}
+
+static bool triggerSortAction(SftpPanel &panel, const QString &label)
+{
+    auto *tree = panel.findChild<QTreeWidget *>(QStringLiteral("sftpList"));
+    if (!tree)
+        return false;
+    QTreeWidgetItem *item = nullptr;
+    for (int i = 0; i < tree->topLevelItemCount(); ++i) {
+        QTreeWidgetItem *candidate = tree->topLevelItem(i);
+        if (candidate->text(0) != QStringLiteral("上一级")) {
+            item = candidate;
+            break;
+        }
+    }
+    if (!item)
+        return false;
+    bool triggered = false;
+    scheduleTreeSubMenuAction(tree, item, QStringLiteral("排序"), label, &triggered,
+                              false);
+    return QTest::qWaitFor([&triggered]() { return triggered; }, 2000);
 }
 
 static void armDialogButtonClick(QTimer &timer, const QString &text,
@@ -1075,6 +1167,66 @@ void TestSftpSearch::historyNavigation()
     QTRY_VERIFY(resultNames(*panel).contains(QStringLiteral("alpha.txt")));
     QVERIFY(!back->isEnabled());
     QVERIFY(forward->isEnabled());
+    panel->close();
+}
+
+void TestSftpSearch::sortEntries()
+{
+    QTemporaryDir dir;
+    QVERIFY(dir.isValid());
+    const QString program = writeSortFakeSftp(dir.path());
+    QVERIFY(!program.isEmpty());
+
+    auto panel = createPanel(program);
+    QVERIFY(QTest::qWaitForWindowExposed(panel.get()));
+    QTRY_VERIFY(resultNames(*panel).contains(QStringLiteral("a.txt")));
+    QCOMPARE(visibleEntryNames(*panel),
+             QStringList({QStringLiteral("dir"), QStringLiteral("a.txt"),
+                          QStringLiteral("b.txt"), QStringLiteral("c.txt")}));
+
+    QVERIFY(triggerSortAction(*panel, QStringLiteral("大小")));
+    QCOMPARE(visibleEntryNames(*panel),
+             QStringList({QStringLiteral("dir"), QStringLiteral("a.txt"),
+                          QStringLiteral("c.txt"), QStringLiteral("b.txt")}));
+    QVERIFY(triggerSortAction(*panel, QStringLiteral("降序")));
+    QCOMPARE(visibleEntryNames(*panel),
+             QStringList({QStringLiteral("dir"), QStringLiteral("b.txt"),
+                          QStringLiteral("c.txt"), QStringLiteral("a.txt")}));
+    QVERIFY(triggerSortAction(*panel, QStringLiteral("修改时间")));
+    QCOMPARE(visibleEntryNames(*panel),
+             QStringList({QStringLiteral("dir"), QStringLiteral("c.txt"),
+                          QStringLiteral("a.txt"), QStringLiteral("b.txt")}));
+    QVERIFY(triggerSortAction(*panel, QStringLiteral("升序")));
+    QCOMPARE(visibleEntryNames(*panel),
+             QStringList({QStringLiteral("dir"), QStringLiteral("b.txt"),
+                          QStringLiteral("a.txt"), QStringLiteral("c.txt")}));
+    QVERIFY(triggerSortAction(*panel, QStringLiteral("名称")));
+    QCOMPARE(visibleEntryNames(*panel),
+             QStringList({QStringLiteral("dir"), QStringLiteral("a.txt"),
+                          QStringLiteral("b.txt"), QStringLiteral("c.txt")}));
+
+    QVERIFY(triggerSortAction(*panel, QStringLiteral("目录优先")));
+    QCOMPARE(visibleEntryNames(*panel),
+             QStringList({QStringLiteral("a.txt"), QStringLiteral("b.txt"),
+                          QStringLiteral("c.txt"), QStringLiteral("dir")}));
+    QVERIFY(triggerSortAction(*panel, QStringLiteral("目录优先")));
+    QCOMPARE(visibleEntryNames(*panel),
+             QStringList({QStringLiteral("dir"), QStringLiteral("a.txt"),
+                          QStringLiteral("b.txt"), QStringLiteral("c.txt")}));
+
+    submitAdvancedSearch(*panel, QStringLiteral(".txt"), false, false);
+    waitForSearchResult(*panel);
+    QCOMPARE(resultNames(*panel),
+             QStringList({QStringLiteral("a.txt"), QStringLiteral("b.txt"),
+                          QStringLiteral("c.txt")}));
+    QVERIFY(triggerSortAction(*panel, QStringLiteral("大小")));
+    QCOMPARE(resultNames(*panel),
+             QStringList({QStringLiteral("a.txt"), QStringLiteral("c.txt"),
+                          QStringLiteral("b.txt")}));
+    QVERIFY(triggerSortAction(*panel, QStringLiteral("降序")));
+    QCOMPARE(resultNames(*panel),
+             QStringList({QStringLiteral("b.txt"), QStringLiteral("c.txt"),
+                          QStringLiteral("a.txt")}));
     panel->close();
 }
 

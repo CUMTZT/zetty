@@ -9,6 +9,7 @@
 #include "ui/ZDialog.h"
 
 #include <QAction>
+#include <QActionGroup>
 #include <QApplication>
 #include <QCheckBox>
 #include <QComboBox>
@@ -880,8 +881,6 @@ void SftpPanel::buildUi(const QString &host)
             item && !item->data(0, IsParentRole).toBool()
             && !item->data(0, IsNewDirectoryRole).toBool();
         const bool canPaste = !clipboardEntries_.isEmpty() && !searchActive_;
-        if (!validItem && !canPaste)
-            return;
         if (validItem && !tree_->selectedItems().contains(item)) {
             tree_->clearSelection();
             item->setSelected(true);
@@ -949,6 +948,9 @@ void SftpPanel::buildUi(const QString &host)
                         [this, entry]() { deleteItems({entry}); });
             }
         }
+        if (!menu->actions().isEmpty())
+            menu->addSeparator();
+        appendSortMenu(menu);
         menu->popup(tree_->viewport()->mapToGlobal(pos));
     });
 }
@@ -1048,18 +1050,147 @@ void SftpPanel::populate(const QString &path, const QVector<SftpEntry> &entries)
     parent->setToolTip(0, QStringLiteral("上一级"));
     parent->setHidden(currentPath_ == QLatin1String("/"));
 
+    currentEntries_ = entries;
     QVector<SftpEntry> sorted = entries;
-    std::sort(sorted.begin(), sorted.end(), [](const SftpEntry &a, const SftpEntry &b) {
-        if (a.isDirectory != b.isDirectory)
-            return a.isDirectory;
-        return a.name.compare(b.name, Qt::CaseInsensitive) < 0;
-    });
+    std::sort(sorted.begin(), sorted.end(),
+              [this](const SftpEntry &a, const SftpEntry &b) {
+                  return entryLess(a, b);
+              });
     for (const SftpEntry &entry : sorted) {
         addEntryItem(entry.name, entry, joinRemotePath(path, entry.name));
     }
     applyFilter();
     if (filterText_.isEmpty())
         tree_->scrollToTop();
+}
+
+void SftpPanel::appendSortMenu(QMenu *menu)
+{
+    QMenu *sortMenu = menu->addMenu(QStringLiteral("排序"));
+    auto *fieldGroup = new QActionGroup(sortMenu);
+    fieldGroup->setExclusive(true);
+    auto addField = [this, sortMenu, fieldGroup](const QString &label, SortColumn column) {
+        QAction *action = sortMenu->addAction(label);
+        action->setCheckable(true);
+        action->setChecked(sortColumn_ == column);
+        fieldGroup->addAction(action);
+        connect(action, &QAction::triggered, this,
+                [this, column]() { setSort(column, sortAscending_); });
+    };
+    addField(QStringLiteral("名称"), SortColumn::Name);
+    addField(QStringLiteral("大小"), SortColumn::Size);
+    addField(QStringLiteral("修改时间"), SortColumn::Modified);
+
+    sortMenu->addSeparator();
+    QAction *directoriesFirst = sortMenu->addAction(QStringLiteral("目录优先"));
+    directoriesFirst->setCheckable(true);
+    directoriesFirst->setChecked(directoriesFirst_);
+    connect(directoriesFirst, &QAction::toggled, this,
+            [this](bool checked) { setDirectoriesFirst(checked); });
+
+    sortMenu->addSeparator();
+    auto *orderGroup = new QActionGroup(sortMenu);
+    orderGroup->setExclusive(true);
+    auto addOrder = [this, sortMenu, orderGroup](const QString &label, bool ascending) {
+        QAction *action = sortMenu->addAction(label);
+        action->setCheckable(true);
+        action->setChecked(sortAscending_ == ascending);
+        orderGroup->addAction(action);
+        connect(action, &QAction::triggered, this,
+                [this, ascending]() { setSort(sortColumn_, ascending); });
+    };
+    addOrder(QStringLiteral("升序"), true);
+    addOrder(QStringLiteral("降序"), false);
+}
+
+void SftpPanel::setSort(SortColumn column, bool ascending)
+{
+    if (!canOperate() || renamingItem_ || creatingDirectory_)
+        return;
+    if (sortColumn_ == column && sortAscending_ == ascending)
+        return;
+    sortColumn_ = column;
+    sortAscending_ = ascending;
+    applySort();
+}
+
+void SftpPanel::setDirectoriesFirst(bool enabled)
+{
+    if (!canOperate() || renamingItem_ || creatingDirectory_)
+        return;
+    if (directoriesFirst_ == enabled)
+        return;
+    directoriesFirst_ = enabled;
+    applySort();
+}
+
+void SftpPanel::applySort()
+{
+    if (!tree_)
+        return;
+    if (searchActive_) {
+        if (searchRunning_)
+            return;
+        std::sort(searchHits_.begin(), searchHits_.end(),
+                  [this](const SearchHit &a, const SearchHit &b) {
+                      return searchHitLess(a, b);
+                  });
+        tree_->clear();
+        for (const SearchHit &hit : searchHits_)
+            addEntryItem(hit.relativePath, hit.entry, hit.remotePath);
+        tree_->scrollToTop();
+        return;
+    }
+    if (!currentPath_.isEmpty())
+        populate(currentPath_, currentEntries_);
+}
+
+bool SftpPanel::entryLess(const SftpEntry &a, const SftpEntry &b) const
+{
+    if (directoriesFirst_ && a.isDirectory != b.isDirectory)
+        return a.isDirectory;
+    int order = 0;
+    switch (sortColumn_) {
+    case SortColumn::Name:
+        order = a.name.compare(b.name, Qt::CaseInsensitive);
+        break;
+    case SortColumn::Size:
+        order = a.size < b.size ? -1 : (a.size > b.size ? 1 : 0);
+        break;
+    case SortColumn::Modified:
+        order = a.mtime < b.mtime ? -1 : (a.mtime > b.mtime ? 1 : 0);
+        break;
+    }
+    if (order == 0)
+        order = a.name.compare(b.name, Qt::CaseInsensitive);
+    return sortAscending_ ? order < 0 : order > 0;
+}
+
+bool SftpPanel::searchHitLess(const SearchHit &a, const SearchHit &b) const
+{
+    if (directoriesFirst_ && a.entry.isDirectory != b.entry.isDirectory)
+        return a.entry.isDirectory;
+    int order = 0;
+    switch (sortColumn_) {
+    case SortColumn::Name:
+        order = a.relativePath.compare(b.relativePath, Qt::CaseInsensitive);
+        break;
+    case SortColumn::Size:
+        order = a.entry.size < b.entry.size
+            ? -1
+            : (a.entry.size > b.entry.size ? 1 : 0);
+        break;
+    case SortColumn::Modified:
+        order = a.entry.mtime < b.entry.mtime
+            ? -1
+            : (a.entry.mtime > b.entry.mtime ? 1 : 0);
+        break;
+    }
+    if (order == 0)
+        order = a.relativePath.compare(b.relativePath, Qt::CaseInsensitive);
+    if (order == 0)
+        order = a.remotePath.compare(b.remotePath, Qt::CaseInsensitive);
+    return sortAscending_ ? order < 0 : order > 0;
 }
 
 QTreeWidgetItem *SftpPanel::addEntryItem(const QString &displayName, const SftpEntry &entry,
@@ -1380,11 +1511,8 @@ void SftpPanel::finishSearch()
     searchQueueIndex_ = 0;
 
     std::sort(searchHits_.begin(), searchHits_.end(),
-              [](const SearchHit &a, const SearchHit &b) {
-                  const int nameOrder = a.relativePath.compare(b.relativePath, Qt::CaseInsensitive);
-                  if (nameOrder != 0)
-                      return nameOrder < 0;
-                  return a.remotePath.compare(b.remotePath, Qt::CaseInsensitive) < 0;
+              [this](const SearchHit &a, const SearchHit &b) {
+                  return searchHitLess(a, b);
               });
 
     tree_->clear();
