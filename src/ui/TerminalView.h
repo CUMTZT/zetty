@@ -7,6 +7,7 @@
 
 #include <QPoint>
 #include <QMap>
+#include <QUrl>
 #include <QVector>
 #include <QWidget>
 
@@ -117,6 +118,7 @@ signals:
     void closePaneRequested();
     void reconnectRequested();
     void bell();
+    void urlActivated(const QUrl &url);
     void localFilesDropped(const QStringList &files);
 
 protected:

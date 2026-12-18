@@ -79,6 +79,8 @@ set(ZERMINAL_CORE_SOURCES
     src/core/TerminalEmulator.cpp
     src/core/TerminalSearch.h
     src/core/TerminalSearch.cpp
+    src/core/TerminalLink.h
+    src/core/TerminalLink.cpp
     src/core/CredentialVault.h
     src/core/CredentialVault.cpp
     src/core/SshPrompt.h

@@ -5,6 +5,7 @@
 #include "core/PtyProcess.h"
 #include "core/SshCommandBuilder.h"
 #include "core/TerminalEmulator.h"
+#include "core/TerminalLink.h"
 #include "ui/IconPainter.h"
 #include "ui/LocalFileDrop.h"
 #include "ui/ShortcutUtils.h"
@@ -1486,6 +1487,17 @@ void TerminalView::mousePressEvent(QMouseEvent *event)
         return;
     }
     const QPointF pos = mouseLocalPosition(event);
+    if (event->button() == Qt::LeftButton
+        && event->modifiers().testFlag(Qt::ControlModifier)) {
+        const QPoint cell = cellAt(pos);
+        const QUrl url =
+            terminalUrlAt(*emulator_, globalRowForViewportRow(cell.y()), cell.x());
+        if (!url.isEmpty()) {
+            emit urlActivated(url);
+            event->accept();
+            return;
+        }
+    }
     if (looksLikeAppMouse(event->modifiers())
         && (event->button() == Qt::LeftButton || event->button() == Qt::MiddleButton)) {
         const QPoint cell = cellAt(pos);
@@ -1733,6 +1745,15 @@ void TerminalView::contextMenuEvent(QContextMenuEvent *event)
 
     const Theme &t = theme();
     QMenu menu(this);
+    const QPoint linkCell = cellAt(QPointF(event->pos()));
+    const QUrl linkUrl =
+        terminalUrlAt(*emulator_, globalRowForViewportRow(linkCell.y()), linkCell.x());
+    QAction *openLink = nullptr;
+    if (!linkUrl.isEmpty()) {
+        openLink = menu.addAction(makeIcon(IconType::Link, t.textSecondary, 16),
+                                  QStringLiteral("打开链接"));
+        menu.addSeparator();
+    }
   QAction *copy = menu.addAction(makeIcon(IconType::Copy, t.textSecondary, 16),
                                     QStringLiteral("复制"));
     copy->setShortcut(QKeySequence(shortcutTexts(QStringLiteral("copy"), shortcuts_).value(0)));
@@ -1768,7 +1789,9 @@ void TerminalView::contextMenuEvent(QContextMenuEvent *event)
     QAction *chosen = menu.exec(event->globalPos());
     if (!chosen)
         return;
-    if (chosen == copy)
+    if (chosen == openLink)
+        emit urlActivated(linkUrl);
+    else if (chosen == copy)
         copySelection();
     else if (chosen == paste)
         pasteClipboard();

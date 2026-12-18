@@ -31,6 +31,7 @@ private slots:
     void searchBarSignals();
     void paneOpensSearchBar();
     void searchFindsOutputAndNavigates();
+    void ctrlClickActivatesUrl();
 };
 
 static QString screenText(TerminalView &view)
@@ -289,6 +290,26 @@ void TestTerminalTab::searchFindsOutputAndNavigates()
     QCOMPARE(view.searchMatchCount(), 0);
     QCOMPARE(view.currentSearchMatchIndex(), -1);
     view.stopSession();
+}
+
+void TestTerminalTab::ctrlClickActivatesUrl()
+{
+    TerminalView view;
+    view.resize(600, 300);
+    view.show();
+    QVERIFY(QTest::qWaitForWindowExposed(&view));
+    auto *emulator = view.findChild<TerminalEmulator *>();
+    QVERIFY(emulator);
+    emulator->feed("http://example.com/path");
+    QTest::qWait(20);
+
+    QSignalSpy activated(&view, &TerminalView::urlActivated);
+    QTest::mouseClick(&view, Qt::LeftButton, Qt::ControlModifier, QPoint(20, 20));
+    QTRY_COMPARE(activated.count(), 1);
+    QCOMPARE(activated.first().at(0).toUrl(), QUrl(QStringLiteral("http://example.com/path")));
+
+    QTest::mouseClick(&view, Qt::LeftButton, Qt::NoModifier, QPoint(20, 20));
+    QCOMPARE(activated.count(), 1);
 }
 
 QTEST_MAIN(TestTerminalTab)

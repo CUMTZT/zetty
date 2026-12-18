@@ -8,6 +8,7 @@
 #include "ui/Theme.h"
 
 #include <QApplication>
+#include <QDesktopServices>
 #include <QDir>
 #include <QEvent>
 #if QT_VERSION >= QT_VERSION_CHECK(6, 0, 0)
@@ -525,6 +526,10 @@ Pane::Pane(const SessionRequest &request, QWidget *parent)
     connect(view_, &TerminalView::reconnectRequested, this,
             [this]() { emit reconnectRequested(this); });
     connect(view_, &TerminalView::localFilesDropped, this, &Pane::uploadLocalFiles);
+    connect(view_, &TerminalView::urlActivated, this, [](const QUrl &url) {
+        if (url.isValid())
+            QDesktopServices::openUrl(url);
+    });
     connect(view_, &TerminalView::focusGainedTerminal, this,
             [this]() { emit activated(this); });
     connect(view_, &TerminalView::searchRequested, this, &Pane::openSearch);

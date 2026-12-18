@@ -1,4 +1,5 @@
 #include "core/TerminalEmulator.h"
+#include "core/TerminalLink.h"
 #include "core/TerminalSearch.h"
 
 #include <QSignalSpy>
@@ -72,6 +73,7 @@ private slots:
     void searchRegexMatchesAndReportsErrors();
     void repeatCharacter();
     void codepointWidths();
+    void urlDetection();
 };
 
 void TestTerminalEmulator::basicTextAndNewline()
@@ -688,6 +690,37 @@ void TestTerminalEmulator::searchRegexMatchesAndReportsErrors()
     QCOMPARE(cross.first().startColumn, 2);
     QCOMPARE(cross.first().endRow, 1);
     QCOMPARE(cross.first().endColumn, 1);
+}
+
+void TestTerminalEmulator::urlDetection()
+{
+    TerminalEmulator emu;
+    emu.resize(40, 5);
+    emu.feed("see (https://example.com/a_(b)?q=1).");
+    const QString text = rowText(emu, 0);
+    const int start = text.indexOf(QStringLiteral("https"));
+    QVERIFY(start >= 0);
+    QCOMPARE(terminalUrlAt(emu, 0, start + 3).toString(),
+             QStringLiteral("https://example.com/a_(b)?q=1"));
+    QVERIFY(terminalUrlAt(emu, 0, start - 1).isEmpty());
+    const int wrapper = text.indexOf(QStringLiteral(")."), start);
+    QVERIFY(wrapper >= 0);
+    QVERIFY(terminalUrlAt(emu, 0, wrapper).isEmpty());
+    QVERIFY(terminalUrlAt(emu, 0, text.size() - 1).isEmpty());
+    QVERIFY(terminalUrlAt(emu, 1, 0).isEmpty());
+
+    TerminalEmulator wrapped;
+    wrapped.resize(14, 3);
+    wrapped.feed("http://example.com/verylongpath");
+    QCOMPARE(terminalUrlAt(wrapped, 0, 2).toString(),
+             QStringLiteral("http://example.com/verylongpath"));
+    QCOMPARE(terminalUrlAt(wrapped, 1, 0).toString(),
+             QStringLiteral("http://example.com/verylongpath"));
+
+    TerminalEmulator plain;
+    plain.resize(60, 3);
+    plain.feed("www.example.com mailto:user@example.com");
+    QVERIFY(terminalUrlAt(plain, 0, 2).isEmpty());
 }
 
 QTEST_GUILESS_MAIN(TestTerminalEmulator)
