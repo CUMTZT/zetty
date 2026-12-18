@@ -53,6 +53,8 @@ zerminal 分为核心层与界面层：
     SFTP 操作与交互式提示；
     `SftpTypes.h` 定义目录项和 SFTP 结果数据类型；`SftpClient` 抽象终端面板使用的 SFTP 后端，
     并包含 libssh2 与系统 `sftp` 两种实现。
+    `SftpCopyJob` 通过本地临时目录编排远端文件/目录复制：扫描源目录、下载到临时文件、创建目标目录、再上传，
+    失败时保留错误信息并跳过符号链接和特殊文件；面板在复制期间屏蔽普通目录刷新并显示分阶段进度。
   - `SshKeyboardInteractive`：把 libssh2 单轮 keyboard-interactive 提示转换为按 `promptIndex`/`promptCount`
     逐个处理的 `SshPromptRequest`，统一校验提示数量、响应长度和取消状态；OTP 响应不进入保险库。
 - `src/ui/` 只处理呈现与用户交互：
@@ -72,6 +74,7 @@ zerminal 分为核心层与界面层：
     和底部快捷键/关于/版本栏。没有标签时 `MainWindow` 切换到该页面；打开标签后切回终端，关闭最后一个标签时
     停留在主界面而不关闭窗口。空标签栏会收缩，不再为标签栏保留最小宽度。
   - `TerminalView` 管理 PTY/SSH 生命周期、键盘编码、选择、剪贴板、鼠标报告和绘制；
+    流式输出时按模拟器累计的回滚裁剪量平移选区与滚动位置，终端重置、备用屏切换或列宽变化时清理选区；
     它禁用 Qt 的 Tab 焦点遍历，确保 Tab/Shift+Tab 作为终端输入交给 shell 完成补全。
     远端 SSH 会话在认证完成前保持 `Starting` 状态：OpenSSH 按生效配置等待终端 ControlMaster 控制套接字，
     内置 SSH 等待后端 `connected()`，期间把内置后端的逐跳进度写入 `connectionStatusText()`。OpenSSH 的
@@ -118,6 +121,8 @@ zerminal 分为核心层与界面层：
 
 `TerminalView` 不直接解析字节流，而是把所有 PTY/SSH 数据交给 `TerminalEmulator`。模拟器维护屏幕、
 回滚历史、光标、模式、选择/鼠标状态以及 UTF-8 增量解码；`TerminalView` 只负责网格度量、绘制与输入编码。
+模拟器同时累计回滚裁剪与内容重置计数，视图据此把选区、滚动锚点绑定到原内容；行被淘汰时平移或清空选区，
+备用屏切换、完整重置与列宽变化时清空选区。
 
 - 每个窗格持有一个模拟器，重连时重置模拟器并保留窗格外观设置。
 - 本地会话通过 `PtyProcess`，内置 SSH 通过 `BuiltinSshBackend`，OpenSSH 通过系统进程启动 ssh。
@@ -214,6 +219,11 @@ OSC 7 与 OSC 1337;CurrentDir，`MainWindow` 把 `Pane::currentDirectory()` 传�
 SFTP 侧栏直接上传到当前显示目录；多个本地文件或目录按队列串行处理，目录递归上传并跳过符号链接和特殊文件，
 顶层同名条目会被拒绝或按既有文件覆盖流程确认。拖拽优先接受复制动作；旧版 Peony 的拖拽载荷只提供
 `Qt::MoveAction`（包含 `peony-qt/encoded-uris`），按兼容例外接受并仍以复制语义上传，其他只提供移动动作的源端拒绝。
+
+SFTP 侧栏内部维护复制剪贴板：右键选中的文件/目录或按复制快捷键后，在目标目录按粘贴快捷键或通过右键
+“粘贴”启动 `SftpCopyJob`。复制先扫描源目录并下载文件到 `QTemporaryDir`，再按父目录优先顺序创建目标目录，
+最后上传文件；同目录复制或目标重名时由 `SftpCopyJob::availableCopyName()` 生成带“ (副本)”后缀且保留文件扩展名
+的唯一名称，不覆盖现有条目。符号链接和特殊文件会跳过，目录复制到自身或子目录会被拒绝；关闭侧栏或连接中断会中止任务。
 
 - **OpenSSH 主机**：`SessionLauncher` 为每个终端会话生成唯一的 `ControlPath`
   （`SshCommandBuilder::sharedControlPath()` 带会话令牌），使终端成为该会话的 OpenSSH 连接共享 master；
