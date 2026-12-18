@@ -32,6 +32,8 @@ public:
     Pane *activePane() const { return activePane_; }
     QString tabTitle() const;
     TabInfo tabInfo() const;
+    bool hasAttention() const { return attention_; }
+    void setAttention(bool attention) { attention_ = attention; }
     QVector<Pane *> panes() const { return panes_; }
     SessionNodeState layoutState() const;
 
@@ -54,6 +56,7 @@ signals:
     void reconnectRequested(Pane *pane);
     void titleChanged(TabPage *tab);
     void stateChanged(TabPage *tab);
+    void bell(TabPage *tab);
 
 protected:
     void paintEvent(QPaintEvent *event) override;
@@ -92,6 +95,7 @@ private:
     QWidget *rootWidget_ = nullptr;
     QVector<Pane *> panes_;
     Pane *activePane_ = nullptr;
+    bool attention_ = false;
     PaneDropOverlay *dropOverlay_ = nullptr;
     Pane *dragSource_ = nullptr;
     std::function<bool(Pane *)> closeConfirmationHandler_;

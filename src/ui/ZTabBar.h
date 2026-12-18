@@ -24,6 +24,7 @@ struct TabInfo {
     QString title;
     Kind kind = Local;
     Status status = Running;
+    bool attention = false;
 };
 
 /// Custom-drawn, horizontally scrollable tab strip shown in the title bar.

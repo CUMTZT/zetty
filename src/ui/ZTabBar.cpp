@@ -244,6 +244,14 @@ void ZTabBar::paintEvent(QPaintEvent *)
         const auto icon = entry.info.kind == TabInfo::Local ? IconType::Terminal : IconType::Server;
         paintIcon(painter, QRectF(tabRect.left() + 10, tabRect.center().y() - 9, 18, 18),
                   icon, iconColor);
+        if (entry.info.attention && !active) {
+            painter.setPen(Qt::NoPen);
+            painter.setBrush(t.accent);
+            painter.drawEllipse(QPointF(tabRect.left() + 25.0,
+                                        tabRect.center().y() - 8.0),
+                                3.0, 3.0);
+            painter.setBrush(Qt::NoBrush);
+        }
         painter.setFont(titleFont);
         painter.setPen(active ? t.textPrimary : t.textSecondary);
         const qreal titleLeft = tabRect.left() + 35;

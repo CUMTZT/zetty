@@ -27,6 +27,7 @@ private slots:
     void tabDragRequestsMove();
     void tabDragAutoScrolls();
     void mainWindowReordersTabs();
+    void backgroundBellMarksTab();
 };
 
 static IconButton *tabAddButton(MainWindow &window)
@@ -268,6 +269,50 @@ void TestTabMenu::mainWindowReordersTabs()
     auto *currentTab = qobject_cast<TabPage *>(stack->currentWidget());
     QVERIFY(currentTab);
     QCOMPARE(currentTab->tabTitle(), QStringLiteral("Tab3"));
+    window.close();
+}
+
+void TestTabMenu::backgroundBellMarksTab()
+{
+    QTemporaryDir dir;
+    QVERIFY(dir.isValid());
+    AppConfigData config;
+    config.terminal.shell = QStringLiteral("/bin/sh");
+    MainWindow window(dir.path(), config, {}, false);
+    window.show();
+
+    auto *bar = window.findChild<ZTabBar *>();
+    auto *stack = window.findChild<QStackedWidget *>();
+    IconButton *plus = tabAddButton(window);
+    QVERIFY(bar);
+    QVERIFY(stack);
+    QVERIFY(plus);
+    plus->click();
+    plus->click();
+    QTRY_COMPARE(bar->count(), 2);
+
+    bar->tabSelected(0);
+    QTRY_COMPARE(bar->currentIndex(), 0);
+    auto *background = qobject_cast<TabPage *>(stack->currentWidget());
+    QVERIFY(background);
+    bar->tabSelected(1);
+    QTRY_COMPARE(bar->currentIndex(), 1);
+
+    TerminalView *view = background->activePane()->view();
+    QVERIFY(view);
+    auto *emulator = view->findChild<TerminalEmulator *>();
+    QVERIFY(emulator);
+    emulator->feed(QByteArrayLiteral("\a"));
+    QTRY_VERIFY(bar->tabInfo(0).attention);
+    QVERIFY(!bar->tabInfo(1).attention);
+
+    bar->tabSelected(0);
+    QTRY_COMPARE(bar->currentIndex(), 0);
+    QTRY_VERIFY(!bar->tabInfo(0).attention);
+
+    emulator->feed(QByteArrayLiteral("\a"));
+    QTest::qWait(50);
+    QVERIFY(!bar->tabInfo(0).attention);
     window.close();
 }
 

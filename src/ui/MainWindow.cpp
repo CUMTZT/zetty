@@ -607,6 +607,12 @@ void MainWindow::connectTab(TabPage *page)
         refreshTab(tab);
         scheduleSave();
     });
+    connect(page, &TabPage::bell, this, [this](TabPage *tab) {
+        if (!tab || tab == currentTab() || tab->hasAttention())
+            return;
+        tab->setAttention(true);
+        refreshTab(tab);
+    });
 }
 
 void MainWindow::addTabPage(TabPage *page, bool select)
@@ -631,6 +637,10 @@ void MainWindow::setCurrentTab(int index)
     stack_->setCurrentWidget(tabs_.at(index));
     titleBar_->tabBar()->setCurrentIndex(index);
     updateWindowTitle();
+    if (tabs_.at(index)->hasAttention()) {
+        tabs_.at(index)->setAttention(false);
+        refreshTab(tabs_.at(index));
+    }
     QPointer<TabPage> guard(tabs_.at(index));
     QTimer::singleShot(0, this, [this, guard]() {
         if (guard && tabs_.value(currentTab_) == guard.data() && guard->isVisible())

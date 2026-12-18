@@ -218,6 +218,8 @@ void TabPage::attachPane(Pane *pane)
         if (changed == activePane_)
             emit stateChanged(this);
     });
+    connect(pane->view(), &TerminalView::bell, this,
+            [this]() { emit bell(this); });
     updatePaneFrames();
 }
 
@@ -293,6 +295,7 @@ TabInfo TabPage::tabInfo() const
     info.title = activePane_->tabTitle();
     info.kind = activePane_->tabKind();
     info.status = activePane_->tabStatus();
+    info.attention = attention_;
     return info;
 }
 
