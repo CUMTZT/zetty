@@ -3,10 +3,16 @@
 #include "core/TerminalEmulator.h"
 
 #include <QRegularExpression>
+#include <QVector>
 
 namespace zerminal {
 
 namespace {
+
+struct TextPosition {
+    int row = 0;
+    int column = 0;
+};
 
 int trimUrlEnd(const QString &text, int start, int end)
 {
@@ -36,16 +42,18 @@ int trimUrlEnd(const QString &text, int start, int end)
 
 } // namespace
 
-QUrl terminalUrlAt(const TerminalEmulator &emulator, int row, int column)
+TerminalLinkMatch terminalLinkAt(const TerminalEmulator &emulator, int row,
+                                 int column)
 {
+    TerminalLinkMatch result;
     if (row < 0 || column < 0 || column >= emulator.cols())
-        return {};
+        return result;
     const bool alternate = emulator.isAlternateScreen();
     const int history = emulator.historySize();
     const int rows = emulator.rows();
     const int totalRows = alternate ? rows : history + rows;
     if (row >= totalRows)
-        return {};
+        return result;
 
     auto rowAt = [&](int index) -> const Row & {
         if (alternate)
@@ -64,6 +72,8 @@ QUrl terminalUrlAt(const TerminalEmulator &emulator, int row, int column)
 
     const int columns = emulator.cols();
     QString text;
+    QVector<TextPosition> positions;
+    TextPosition lineEnd;
     int clickIndex = -1;
     for (int currentRow = startRow; currentRow <= endRow; ++currentRow) {
         const Row &line = rowAt(currentRow);
@@ -79,8 +89,16 @@ QUrl terminalUrlAt(const TerminalEmulator &emulator, int row, int column)
                 && column < currentColumn + width) {
                 clickIndex = text.size();
             }
-            text.append(cell.attrs.hidden ? QStringLiteral(" ") : cell.glyph);
+            if (cell.attrs.hidden) {
+                text.append(QLatin1Char(' '));
+                positions.append(TextPosition{currentRow, currentColumn});
+            } else {
+                for (int i = 0; i < cell.glyph.size(); ++i)
+                    positions.append(TextPosition{currentRow, currentColumn});
+                text.append(cell.glyph);
+            }
             currentColumn += width;
+            lineEnd = TextPosition{currentRow, currentColumn};
         }
     }
 
@@ -88,11 +106,16 @@ QUrl terminalUrlAt(const TerminalEmulator &emulator, int row, int column)
     while (length > 0 && text.at(length - 1) == QLatin1Char(' '))
         --length;
     if (clickIndex < 0 || clickIndex >= length)
-        return {};
+        return result;
+    TextPosition endBoundary = lineEnd;
+    if (length < text.size())
+        endBoundary = positions.at(length);
     text.truncate(length);
+    positions.resize(length);
+    positions.append(endBoundary);
 
     static const QRegularExpression expression(
-        QStringLiteral("\\b(?:https?|ftp)://[^\\s<>\"'`]+"),
+        QStringLiteral("\\b(?:(?:https?|ftp)://|www\\.)[^\\s<>\"'`]+"),
         QRegularExpression::CaseInsensitiveOption);
     QRegularExpressionMatchIterator iterator = expression.globalMatch(text);
     while (iterator.hasNext()) {
@@ -101,12 +124,22 @@ QUrl terminalUrlAt(const TerminalEmulator &emulator, int row, int column)
         const int end = trimUrlEnd(text, start, match.capturedEnd());
         if (clickIndex < start || clickIndex >= end)
             continue;
-        const QUrl url(text.mid(start, end - start), QUrl::TolerantMode);
-        if (url.isValid() && !url.scheme().isEmpty())
-            return url;
-        return {};
+        QString value = text.mid(start, end - start);
+        if (value.startsWith(QStringLiteral("www."), Qt::CaseInsensitive))
+            value.prepend(QStringLiteral("http://"));
+        const QUrl url(value, QUrl::TolerantMode);
+        if (!url.isValid() || url.scheme().isEmpty())
+            return result;
+        const TextPosition startPosition = positions.at(start);
+        const TextPosition endPosition = positions.at(end);
+        result.url = url;
+        result.startRow = startPosition.row;
+        result.startColumn = startPosition.column;
+        result.endRow = endPosition.row;
+        result.endColumn = endPosition.column;
+        return result;
     }
-    return {};
+    return result;
 }
 
 } // namespace zerminal

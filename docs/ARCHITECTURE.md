@@ -127,9 +127,9 @@ zerminal 分为核心层与界面层：
   Command。标签切换在 macOS 上使用物理 Control+Tab（以及 ⇧⌘[/]），避开系统保留的 ⌘Tab。
 - 绘制时按行/单元格绘制，支持同属性文本 run、宽字符、下划线/粗体/斜体、反显、256/真彩色；
   光标形状可由 DECSCUSR 覆盖用户设置。
-- `TerminalLink` 按逻辑行识别终端中的 http/https/ftp URL，合并软换行并忽略尾部空白和句末标点；
-  Ctrl+单击（macOS 为 Command+单击）发射 `urlActivated`，由 `Pane` 通过 `QDesktopServices::openUrl()` 打开；
-  Shift+右键菜单也提供“打开链接”。
+- `TerminalLink` 按逻辑行识别终端中的 http/https/ftp URL 以及 `www.` 开头的网址，合并软换行并忽略尾部空白和句末标点；
+  鼠标悬停时在下划线范围上绘制提示并显示手型指针，单击发射 `urlActivated`，由 `Pane` 通过
+  `QDesktopServices::openUrl()` 打开；Shift+右键菜单也提供“打开链接”。
 
 ## 会话启动与分屏
 
@@ -411,7 +411,7 @@ SFTP 重命名、新建目录、路径输入跳转、移动到目录、多选删
 拖拽测试覆盖终端与侧栏的文件、目录和混合载荷，包括带尾斜杠的目录 URL，以及旧版 Peony 仅提供 MoveAction 的兼容载荷。
 终端查找测试覆盖回滚历史与屏幕匹配、大小写、软换行、正则及错误、宽字符列映射、尾部空白和隐藏字符屏蔽；UI 测试覆盖
 查找栏信号、窗格触发和真实终端输出中的查找/导航。
-终端链接识别测试覆盖软换行、括号路径和句末标点；UI 测试覆盖 Ctrl+单击发射 `urlActivated`。
+终端链接识别测试覆盖 `www.` 网址、软换行、括号路径和句末标点；UI 测试覆盖悬停手型指针和单击发射 `urlActivated`。
 `test_builtinssh_integration` 会在本地启动用户态 sshd，验证公钥认证、known_hosts 复用、
 两级跳板转发，libssh2 SFTP 与系统 sftp 的目录读取、文件上传/下载、创建目录、重命名和删除，以及系统 sftp
 复用已有 OpenSSH ControlMaster 连接，以及系统 SFTP 的上传/下载进度；还验证 OpenSSH 与内置 SSH 的

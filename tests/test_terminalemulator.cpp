@@ -700,8 +700,13 @@ void TestTerminalEmulator::urlDetection()
     const QString text = rowText(emu, 0);
     const int start = text.indexOf(QStringLiteral("https"));
     QVERIFY(start >= 0);
-    QCOMPARE(terminalUrlAt(emu, 0, start + 3).toString(),
-             QStringLiteral("https://example.com/a_(b)?q=1"));
+    const QString expected = QStringLiteral("https://example.com/a_(b)?q=1");
+    const TerminalLinkMatch link = terminalLinkAt(emu, 0, start + 3);
+    QCOMPARE(link.url.toString(), expected);
+    QCOMPARE(link.startRow, 0);
+    QCOMPARE(link.startColumn, start);
+    QCOMPARE(link.endRow, 0);
+    QCOMPARE(link.endColumn, start + expected.size());
     QVERIFY(terminalUrlAt(emu, 0, start - 1).isEmpty());
     const int wrapper = text.indexOf(QStringLiteral(")."), start);
     QVERIFY(wrapper >= 0);
@@ -712,14 +717,29 @@ void TestTerminalEmulator::urlDetection()
     TerminalEmulator wrapped;
     wrapped.resize(14, 3);
     wrapped.feed("http://example.com/verylongpath");
+    const TerminalLinkMatch wrappedLink = terminalLinkAt(wrapped, 1, 0);
+    QCOMPARE(wrappedLink.startRow, 0);
+    QCOMPARE(wrappedLink.startColumn, 0);
+    QVERIFY(wrappedLink.endRow > 0);
     QCOMPARE(terminalUrlAt(wrapped, 0, 2).toString(),
              QStringLiteral("http://example.com/verylongpath"));
     QCOMPARE(terminalUrlAt(wrapped, 1, 0).toString(),
              QStringLiteral("http://example.com/verylongpath"));
 
+    TerminalEmulator www;
+    www.resize(40, 3);
+    www.feed("visit www.baidu.com now");
+    const QString wwwText = rowText(www, 0);
+    const int wwwStart = wwwText.indexOf(QStringLiteral("www."));
+    QVERIFY(wwwStart >= 0);
+    const TerminalLinkMatch wwwLink = terminalLinkAt(www, 0, wwwStart + 4);
+    QCOMPARE(wwwLink.url.toString(), QStringLiteral("http://www.baidu.com"));
+    QCOMPARE(wwwLink.startColumn, wwwStart);
+    QCOMPARE(wwwLink.endColumn, wwwStart + QStringLiteral("www.baidu.com").size());
+
     TerminalEmulator plain;
     plain.resize(60, 3);
-    plain.feed("www.example.com mailto:user@example.com");
+    plain.feed("example.com mailto:user@example.com");
     QVERIFY(terminalUrlAt(plain, 0, 2).isEmpty());
 }
 

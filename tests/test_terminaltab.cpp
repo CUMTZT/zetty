@@ -11,6 +11,7 @@
 #include <QFile>
 #include <QLabel>
 #include <QLineEdit>
+#include <QMouseEvent>
 #include <QScrollBar>
 #include <QSignalSpy>
 #include <QTemporaryDir>
@@ -31,7 +32,7 @@ private slots:
     void searchBarSignals();
     void paneOpensSearchBar();
     void searchFindsOutputAndNavigates();
-    void ctrlClickActivatesUrl();
+    void hoverAndClickActivatesUrl();
 };
 
 static QString screenText(TerminalView &view)
@@ -292,7 +293,7 @@ void TestTerminalTab::searchFindsOutputAndNavigates()
     view.stopSession();
 }
 
-void TestTerminalTab::ctrlClickActivatesUrl()
+void TestTerminalTab::hoverAndClickActivatesUrl()
 {
     TerminalView view;
     view.resize(600, 300);
@@ -300,15 +301,32 @@ void TestTerminalTab::ctrlClickActivatesUrl()
     QVERIFY(QTest::qWaitForWindowExposed(&view));
     auto *emulator = view.findChild<TerminalEmulator *>();
     QVERIFY(emulator);
-    emulator->feed("http://example.com/path");
+    emulator->feed("www.baidu.com");
     QTest::qWait(20);
 
     QSignalSpy activated(&view, &TerminalView::urlActivated);
-    QTest::mouseClick(&view, Qt::LeftButton, Qt::ControlModifier, QPoint(20, 20));
-    QTRY_COMPARE(activated.count(), 1);
-    QCOMPARE(activated.first().at(0).toUrl(), QUrl(QStringLiteral("http://example.com/path")));
+    QMouseEvent press(QEvent::MouseButtonPress, QPointF(20, 20), Qt::LeftButton,
+                      Qt::LeftButton, Qt::NoModifier);
+    QCoreApplication::sendEvent(&view, &press);
+    QMouseEvent drag(QEvent::MouseMove, QPointF(120, 20), Qt::NoButton,
+                     Qt::LeftButton, Qt::NoModifier);
+    QCoreApplication::sendEvent(&view, &drag);
+    QMouseEvent release(QEvent::MouseButtonRelease, QPointF(120, 20), Qt::LeftButton,
+                        Qt::NoButton, Qt::NoModifier);
+    QCoreApplication::sendEvent(&view, &release);
+    QTest::qWait(20);
+    QCOMPARE(activated.count(), 0);
+
+    QTest::mouseMove(&view, QPoint(20, 20));
+    QTRY_COMPARE(view.cursor().shape(), Qt::PointingHandCursor);
+    QTest::mouseMove(&view, QPoint(200, 200));
+    QTRY_COMPARE(view.cursor().shape(), Qt::IBeamCursor);
 
     QTest::mouseClick(&view, Qt::LeftButton, Qt::NoModifier, QPoint(20, 20));
+    QTRY_COMPARE(activated.count(), 1);
+    QCOMPARE(activated.first().at(0).toUrl(), QUrl(QStringLiteral("http://www.baidu.com")));
+
+    QTest::mouseClick(&view, Qt::LeftButton, Qt::NoModifier, QPoint(200, 200));
     QCOMPARE(activated.count(), 1);
 }
 

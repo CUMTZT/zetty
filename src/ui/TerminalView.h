@@ -3,6 +3,7 @@
 #include "core/Models.h"
 #include "core/SshPrompt.h"
 #include "core/TerminalEmulator.h"
+#include "core/TerminalLink.h"
 #include "core/TerminalSearch.h"
 
 #include <QPoint>
@@ -134,6 +135,7 @@ protected:
     void mouseReleaseEvent(QMouseEvent *event) override;
     void wheelEvent(QWheelEvent *event) override;
     void contextMenuEvent(QContextMenuEvent *event) override;
+    void leaveEvent(QEvent *event) override;
     void dragEnterEvent(QDragEnterEvent *event) override;
     void dragMoveEvent(QDragMoveEvent *event) override;
     void dropEvent(QDropEvent *event) override;
@@ -196,6 +198,8 @@ private:
     QByteArray encodeKey(QKeyEvent *event) const;
     int xtermModifierParam(Qt::KeyboardModifiers modifiers) const;
     bool looksLikeAppMouse(Qt::KeyboardModifiers modifiers) const;
+    void updateHoveredLink(const QPointF &pos);
+    void clearHoveredLink();
     void updateAppMouse(const QPointF &pos, Qt::MouseButtons buttons, Qt::MouseButton button,
                         bool press, bool release, Qt::KeyboardModifiers modifiers);
     QByteArray encodeMouse(int button, int col, int row, bool press, bool motion,
@@ -265,6 +269,8 @@ private:
     int currentSearchMatch_ = -1;
     int mouseReportButton_ = -1;
     QPoint lastMouseCell_{0, 0};
+    TerminalLinkMatch hoveredLink_;
+    TerminalLinkMatch pressedLink_;
     QString imePreedit_;
 };
 

@@ -541,6 +541,8 @@ void TerminalView::onEmulatorContentChanged()
     scrollOffset_ = qBound(0, scrollOffset_, maxScrollOffset());
     if (selecting_ || hasSelection_)
         clearSelection();
+    clearHoveredLink();
+    pressedLink_ = TerminalLinkMatch();
     scheduleSearchRefresh();
     updateScrollBar();
     if (scrollOffset_ == 0)
@@ -569,6 +571,8 @@ void TerminalView::onScrollBarValueChanged(int value)
     if (offset == scrollOffset_)
         return;
     scrollOffset_ = offset;
+    clearHoveredLink();
+    pressedLink_ = TerminalLinkMatch();
     resetCursorBlink();
     update();
 }
@@ -584,6 +588,8 @@ void TerminalView::setScrollOffset(int offset)
     if (offset == scrollOffset_)
         return;
     scrollOffset_ = offset;
+    clearHoveredLink();
+    pressedLink_ = TerminalLinkMatch();
     resetCursorBlink();
     updateScrollBar();
     update();
@@ -680,6 +686,8 @@ void TerminalView::recalcGrid()
     scrollOffset_ = qBound(0, scrollOffset_, maxScrollOffset());
     lastHistorySize_ = emulator_->historySize();
     clearSelection();
+    clearHoveredLink();
+    pressedLink_ = TerminalLinkMatch();
     mouseReportButton_ = -1;
     updateScrollBarGeometry();
     updateScrollBar();
@@ -828,6 +836,36 @@ QPoint TerminalView::cellAt(const QPointF &pos) const
     const int col = static_cast<int>(std::floor((pos.x() - kPadLeft) / cellWidth_));
     const int row = static_cast<int>(std::floor((pos.y() - kPadTop) / cellHeight_));
     return QPoint(qBound(0, col, cols_ - 1), qBound(0, row, rows_ - 1));
+}
+
+void TerminalView::updateHoveredLink(const QPointF &pos)
+{
+    TerminalLinkMatch link;
+    if (pos.x() >= kPadLeft && pos.y() >= kPadTop
+        && pos.x() < kPadLeft + cols_ * cellWidth_
+        && pos.y() < kPadTop + rows_ * cellHeight_) {
+        const QPoint cell = cellAt(pos);
+        link = terminalLinkAt(*emulator_, globalRowForViewportRow(cell.y()), cell.x());
+    }
+    const bool same = link.url == hoveredLink_.url
+        && link.startRow == hoveredLink_.startRow
+        && link.startColumn == hoveredLink_.startColumn
+        && link.endRow == hoveredLink_.endRow
+        && link.endColumn == hoveredLink_.endColumn;
+    if (same)
+        return;
+    hoveredLink_ = link;
+    setCursor(link.url.isEmpty() ? Qt::IBeamCursor : Qt::PointingHandCursor);
+    update();
+}
+
+void TerminalView::clearHoveredLink()
+{
+    if (hoveredLink_.url.isEmpty())
+        return;
+    hoveredLink_ = TerminalLinkMatch();
+    setCursor(Qt::IBeamCursor);
+    update();
 }
 
 void TerminalView::updateSelectionTo(const QPoint &cell)
@@ -1482,25 +1520,24 @@ bool TerminalView::looksLikeAppMouse(Qt::KeyboardModifiers modifiers) const
 void TerminalView::mousePressEvent(QMouseEvent *event)
 {
     setFocus(Qt::MouseFocusReason);
+    pressedLink_ = TerminalLinkMatch();
     if (event->button() == Qt::RightButton) {
         event->ignore();
         return;
     }
     const QPointF pos = mouseLocalPosition(event);
-    if (event->button() == Qt::LeftButton
-        && event->modifiers().testFlag(Qt::ControlModifier)) {
-        const QPoint cell = cellAt(pos);
-        const QUrl url =
-            terminalUrlAt(*emulator_, globalRowForViewportRow(cell.y()), cell.x());
-        if (!url.isEmpty()) {
-            emit urlActivated(url);
-            event->accept();
-            return;
-        }
+    const QPoint cell = cellAt(pos);
+    const bool shift = event->modifiers().testFlag(Qt::ShiftModifier);
+    if (event->button() == Qt::LeftButton && !shift
+        && pos.x() >= kPadLeft && pos.y() >= kPadTop
+        && pos.x() < kPadLeft + cols_ * cellWidth_
+        && pos.y() < kPadTop + rows_ * cellHeight_) {
+        pressedLink_ =
+            terminalLinkAt(*emulator_, globalRowForViewportRow(cell.y()), cell.x());
     }
-    if (looksLikeAppMouse(event->modifiers())
+    const bool linkPress = !pressedLink_.url.isEmpty();
+    if (looksLikeAppMouse(event->modifiers()) && !linkPress
         && (event->button() == Qt::LeftButton || event->button() == Qt::MiddleButton)) {
-        const QPoint cell = cellAt(pos);
         lastMouseCell_ = cell;
         updateAppMouse(pos, event->buttons(), event->button(), true, false, event->modifiers());
         event->accept();
@@ -1521,10 +1558,8 @@ void TerminalView::mousePressEvent(QMouseEvent *event)
         return;
     }
 
-    const QPoint cell = cellAt(pos);
     const int selectionRow = globalRowForViewportRow(cell.y());
-    const bool shift = event->modifiers().testFlag(Qt::ShiftModifier);
-    if (terminalSettings_.copyOnSelect && hasSelection_ && !shift
+    if (terminalSettings_.copyOnSelect && hasSelection_ && !shift && !linkPress
         && selectionContains(selectionRow, cell.x())) {
         copySelection();
         clearSelection();
@@ -1652,6 +1687,10 @@ QByteArray TerminalView::encodeMouse(int button, int col, int row, bool press, b
 void TerminalView::mouseMoveEvent(QMouseEvent *event)
 {
     const QPointF pos = mouseLocalPosition(event);
+    if (event->buttons() == Qt::NoButton)
+        updateHoveredLink(pos);
+    else
+        clearHoveredLink();
     const int mode = emulator_->mouseTrackingMode();
     if (looksLikeAppMouse(event->modifiers())) {
         const bool buttonHeld = mouseReportButton_ >= 0;
@@ -1676,6 +1715,8 @@ void TerminalView::mouseMoveEvent(QMouseEvent *event)
 
 void TerminalView::mouseReleaseEvent(QMouseEvent *event)
 {
+    const TerminalLinkMatch pressedLink = pressedLink_;
+    pressedLink_ = TerminalLinkMatch();
     if (mouseReportButton_ >= 0
         && (event->button() == Qt::LeftButton || event->button() == Qt::MiddleButton)) {
         updateAppMouse(mouseLocalPosition(event), event->buttons(), event->button(), false, true,
@@ -1688,6 +1729,12 @@ void TerminalView::mouseReleaseEvent(QMouseEvent *event)
         if (!hasSelection_) {
             selectionAnchor_ = QPoint();
             selectionHead_ = QPoint();
+            if (!pressedLink.url.isEmpty()) {
+                update();
+                emit urlActivated(pressedLink.url);
+                event->accept();
+                return;
+            }
         }
         update();
         event->accept();
@@ -1730,6 +1777,13 @@ void TerminalView::wheelEvent(QWheelEvent *event)
     }
     setScrollOffset(scrollOffset_ + notches * kLinesPerWheelNotch);
     event->accept();
+}
+
+void TerminalView::leaveEvent(QEvent *event)
+{
+    clearHoveredLink();
+    pressedLink_ = TerminalLinkMatch();
+    QWidget::leaveEvent(event);
 }
 
 void TerminalView::contextMenuEvent(QContextMenuEvent *event)
@@ -2063,6 +2117,28 @@ void TerminalView::paintEvent(QPaintEvent *)
                 if (attrs.strikethrough) {
                     const qreal y = baseline - fontAscent_ * 0.35;
                     painter.drawLine(QPointF(x1, y), QPointF(x2, y));
+                }
+            }
+        }
+        if (!hoveredLink_.url.isEmpty()) {
+            const int linkStartViewport =
+                viewportRowForGlobalRow(hoveredLink_.startRow);
+            const int linkEndViewport =
+                viewportRowForGlobalRow(hoveredLink_.endRow);
+            if (row >= linkStartViewport && row <= linkEndViewport) {
+                const int from =
+                    row == linkStartViewport ? hoveredLink_.startColumn : 0;
+                const int to =
+                    row == linkEndViewport ? hoveredLink_.endColumn : cols_;
+                const int clippedFrom = qBound(0, from, cols_);
+                const int clippedTo = qBound(0, to, cols_);
+                if (clippedTo > clippedFrom) {
+                    const qreal y = qMin(top + cellHeight_ - 1.5, baseline + 1.5);
+                    QPen pen(t.terminalFg, 1.0);
+                    painter.setPen(pen);
+                    painter.drawLine(
+                        QPointF(kPadLeft + clippedFrom * cellWidth_, y),
+                        QPointF(kPadLeft + clippedTo * cellWidth_ - 0.5, y));
                 }
             }
         }
