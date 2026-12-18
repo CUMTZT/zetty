@@ -39,6 +39,9 @@ private slots:
     void recursiveDeleteNonEmptyDirectory();
     void copyAndPasteDirectory();
     void copyAndPasteIntoDifferentDirectory();
+    void searchStopsAtResultLimit();
+    void searchStopsAtDirectoryLimit();
+    void searchStopsAtEntryLimit();
 };
 
 static QString writeFakeSftp(const QString &dir)
@@ -404,9 +407,24 @@ static void waitForSearchResult(SftpPanel &panel)
                 && back->text() == QStringLiteral("返回目录"));
 }
 
-static std::unique_ptr<SftpPanel> createPanel(const QString &program)
+static QString statusText(SftpPanel &panel)
 {
-    auto panel = std::make_unique<SftpPanel>(makeLaunchSpec(program), SftpPromptHandler{});
+    auto *label = panel.findChild<QLabel *>(QStringLiteral("sftpStatus"));
+    return label ? label->text() : QString();
+}
+
+static QString searchSummaryText(SftpPanel &panel)
+{
+    auto *label =
+        panel.findChild<QLabel *>(QStringLiteral("sftpSearchSummaryLabel"));
+    return label ? label->text() : QString();
+}
+
+static std::unique_ptr<SftpPanel> createPanel(const QString &program,
+                                              const SftpSearchLimits &limits = SftpSearchLimits())
+{
+    auto panel = std::make_unique<SftpPanel>(makeLaunchSpec(program), SftpPromptHandler{},
+                                             limits);
     panel->resize(700, 520);
     panel->show();
     return panel;
@@ -916,6 +934,69 @@ void TestSftpSearch::copyAndPasteIntoDifferentDirectory()
              QByteArray("alpha"));
     panel->shutdown();
     QTest::qWait(100);
+    panel->close();
+}
+
+void TestSftpSearch::searchStopsAtResultLimit()
+{
+    QTemporaryDir dir;
+    QVERIFY(dir.isValid());
+    const QString program = writeFakeSftp(dir.path());
+    QVERIFY(!program.isEmpty());
+
+    SftpSearchLimits limits;
+    limits.maxResults = 1;
+    auto panel = createPanel(program, limits);
+    QVERIFY(QTest::qWaitForWindowExposed(panel.get()));
+    QTRY_VERIFY(resultNames(*panel).contains(QStringLiteral("alpha.txt")));
+
+    submitAdvancedSearch(*panel, QStringLiteral(".txt"), false, false);
+    waitForSearchResult(*panel);
+    QCOMPARE(resultNames(*panel).size(), 1);
+    QVERIFY(statusText(*panel).contains(QStringLiteral("搜索达到上限")));
+    QVERIFY(searchSummaryText(*panel).contains(QStringLiteral("结果数达到上限（1）")));
+    panel->close();
+}
+
+void TestSftpSearch::searchStopsAtDirectoryLimit()
+{
+    QTemporaryDir dir;
+    QVERIFY(dir.isValid());
+    const QString program = writeFakeSftp(dir.path());
+    QVERIFY(!program.isEmpty());
+
+    SftpSearchLimits limits;
+    limits.maxDirectories = 1;
+    auto panel = createPanel(program, limits);
+    QVERIFY(QTest::qWaitForWindowExposed(panel.get()));
+    QTRY_VERIFY(resultNames(*panel).contains(QStringLiteral("alpha.txt")));
+
+    submitAdvancedSearch(*panel, QStringLiteral("alpha"), false, true);
+    waitForSearchResult(*panel);
+    QCOMPARE(resultNames(*panel), QStringList{QStringLiteral("alpha.txt")});
+    QVERIFY(statusText(*panel).contains(QStringLiteral("搜索达到上限")));
+    QVERIFY(searchSummaryText(*panel).contains(QStringLiteral("目录数达到上限（1）")));
+    panel->close();
+}
+
+void TestSftpSearch::searchStopsAtEntryLimit()
+{
+    QTemporaryDir dir;
+    QVERIFY(dir.isValid());
+    const QString program = writeFakeSftp(dir.path());
+    QVERIFY(!program.isEmpty());
+
+    SftpSearchLimits limits;
+    limits.maxEntries = 2;
+    auto panel = createPanel(program, limits);
+    QVERIFY(QTest::qWaitForWindowExposed(panel.get()));
+    QTRY_VERIFY(resultNames(*panel).contains(QStringLiteral("script.py")));
+
+    submitAdvancedSearch(*panel, QStringLiteral("script.py"), false, false);
+    waitForSearchResult(*panel);
+    QVERIFY(resultNames(*panel).isEmpty());
+    QVERIFY(statusText(*panel).contains(QStringLiteral("搜索达到上限")));
+    QVERIFY(searchSummaryText(*panel).contains(QStringLiteral("已检查条目数达到上限（2）")));
     panel->close();
 }
 

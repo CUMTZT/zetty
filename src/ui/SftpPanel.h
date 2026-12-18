@@ -27,6 +27,14 @@ namespace zerminal {
 class IconButton;
 class SftpCopyJob;
 
+/// Traversal and result budgets for the SFTP advanced search.  Values are
+/// clamped to at least one so every search has a well-defined finite bound.
+struct SftpSearchLimits {
+    int maxDirectories = 2000;
+    int maxEntries = 100000;
+    int maxResults = 2000;
+};
+
 /// Remote file browser for both SFTP backends, embedded beside the terminal.
 class SftpPanel : public QWidget {
     Q_OBJECT
@@ -34,6 +42,8 @@ class SftpPanel : public QWidget {
 public:
     explicit SftpPanel(const SftpLaunchSpec &spec, SftpPromptHandler promptHandler,
                        QWidget *parent = nullptr);
+    SftpPanel(const SftpLaunchSpec &spec, SftpPromptHandler promptHandler,
+              const SftpSearchLimits &searchLimits, QWidget *parent = nullptr);
     ~SftpPanel() override;
 
     /// Stops any in-flight connection/transfer immediately.  The panel may
@@ -277,6 +287,11 @@ private:
     int searchQueueIndex_ = 0;
     QVector<SearchHit> searchHits_;
     int searchFailedDirs_ = 0;
+    SftpSearchLimits searchLimits_;
+    int searchDirectoriesStarted_ = 0;
+    int searchEntriesChecked_ = 0;
+    bool searchTruncated_ = false;
+    QString searchLimitReason_;
 };
 
 } // namespace zerminal

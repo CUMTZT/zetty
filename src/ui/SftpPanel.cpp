@@ -45,6 +45,7 @@
 #include <sys/stat.h>
 
 #include <algorithm>
+#include <utility>
 
 namespace zerminal {
 
@@ -247,12 +248,22 @@ bool directoryIsCaseInsensitive(const QString &directory)
 
 SftpPanel::SftpPanel(const SftpLaunchSpec &spec, SftpPromptHandler promptHandler,
                      QWidget *parent)
+    : SftpPanel(spec, std::move(promptHandler), SftpSearchLimits{}, parent)
+{
+}
+
+SftpPanel::SftpPanel(const SftpLaunchSpec &spec, SftpPromptHandler promptHandler,
+                     const SftpSearchLimits &searchLimits, QWidget *parent)
     : QWidget(parent)
 {
     setObjectName(QStringLiteral("sftpPanel"));
     setAttribute(Qt::WA_StyledBackground, true);
     setAcceptDrops(true);
     setFocusPolicy(Qt::StrongFocus);
+    searchLimits_ = searchLimits;
+    searchLimits_.maxDirectories = qMax(1, searchLimits_.maxDirectories);
+    searchLimits_.maxEntries = qMax(1, searchLimits_.maxEntries);
+    searchLimits_.maxResults = qMax(1, searchLimits_.maxResults);
     initialDirectory_ = spec.initialDirectory;
     buildUi(spec.profile.host);
     applyTheme();
@@ -703,6 +714,7 @@ void SftpPanel::buildUi(const QString &host)
     summaryLayout->setContentsMargins(14, 8, 12, 0);
     summaryLayout->setSpacing(8);
     searchSummaryLabel_ = new QLabel(searchSummaryBar_);
+    searchSummaryLabel_->setObjectName(QStringLiteral("sftpSearchSummaryLabel"));
     searchSummaryLabel_->setTextFormat(Qt::PlainText);
     searchSummaryLabel_->setProperty("role", "hint");
     searchSummaryLabel_->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Preferred);
@@ -1179,6 +1191,10 @@ void SftpPanel::startSearch(const QString &pattern, SearchMode mode, bool recurs
     searchPendingPath_.clear();
     searchHits_.clear();
     searchFailedDirs_ = 0;
+    searchDirectoriesStarted_ = 0;
+    searchEntriesChecked_ = 0;
+    searchTruncated_ = false;
+    searchLimitReason_.clear();
     requestedPath_.clear();
 
     searchSummaryBar_->show();
@@ -1204,6 +1220,14 @@ void SftpPanel::requestNextSearchDirectory()
         const QString path = searchQueue_.at(searchQueueIndex_++);
         if (path.isEmpty())
             continue;
+        if (searchDirectoriesStarted_ >= searchLimits_.maxDirectories) {
+            searchTruncated_ = true;
+            searchLimitReason_ =
+                QStringLiteral("目录数达到上限（%1）").arg(searchLimits_.maxDirectories);
+            finishSearch();
+            return;
+        }
+        ++searchDirectoriesStarted_;
         searchPendingPath_ = path;
         client_->listDirectory(path);
         return;
@@ -1249,6 +1273,14 @@ void SftpPanel::handleSearchDirectoryListed(const QString &path,
         for (const SftpEntry &entry : entries) {
             if (entry.name == QLatin1String(".") || entry.name == QLatin1String(".."))
                 continue;
+            if (searchEntriesChecked_ >= searchLimits_.maxEntries) {
+                searchTruncated_ = true;
+                searchLimitReason_ =
+                    QStringLiteral("已检查条目数达到上限（%1）")
+                        .arg(searchLimits_.maxEntries);
+                break;
+            }
+            ++searchEntriesChecked_;
             const QString remotePath = joinRemotePath(path, entry.name);
             const bool matched = searchMode_ == SearchMode::Substring
                 ? entry.name.contains(searchPattern_, Qt::CaseInsensitive)
@@ -1259,10 +1291,21 @@ void SftpPanel::handleSearchDirectoryListed(const QString &path,
                 hit.relativePath = relativePrefix + entry.name;
                 hit.remotePath = remotePath;
                 searchHits_.append(hit);
+                if (searchHits_.size() >= searchLimits_.maxResults) {
+                    searchTruncated_ = true;
+                    searchLimitReason_ =
+                        QStringLiteral("结果数达到上限（%1）")
+                            .arg(searchLimits_.maxResults);
+                    break;
+                }
             }
             if (searchRecursive_ && entry.isDirectory && !entry.isSymlink)
                 searchQueue_.append(remotePath);
         }
+    }
+    if (searchTruncated_) {
+        finishSearch();
+        return;
     }
     updateSearchSummary();
     setStatus(QStringLiteral("正在搜索… 已找到 %1 项").arg(searchHits_.size()));
@@ -1293,7 +1336,14 @@ void SftpPanel::finishSearch()
     searchReturnButton_->setText(QStringLiteral("返回目录"));
     searchReturnButton_->setEnabled(true);
     updateSearchSummary();
-    if (searchFailedDirs_ > 0) {
+    if (searchTruncated_) {
+        QString status = QStringLiteral("搜索达到上限，结果可能不完整 · %1 项")
+                             .arg(searchHits_.size());
+        if (searchFailedDirs_ > 0) {
+            status += QStringLiteral("，%1 个目录无法访问").arg(searchFailedDirs_);
+        }
+        setStatus(status, true);
+    } else if (searchFailedDirs_ > 0) {
         setStatus(QStringLiteral("搜索完成 · %1 项，%2 个目录无法访问")
                       .arg(searchHits_.size())
                       .arg(searchFailedDirs_));
@@ -1317,6 +1367,10 @@ void SftpPanel::resetSearchState()
     searchQueueIndex_ = 0;
     searchHits_.clear();
     searchFailedDirs_ = 0;
+    searchDirectoriesStarted_ = 0;
+    searchEntriesChecked_ = 0;
+    searchTruncated_ = false;
+    searchLimitReason_.clear();
     if (searchSummaryBar_)
         searchSummaryBar_->hide();
     if (searchReturnButton_) {
@@ -1382,6 +1436,8 @@ void SftpPanel::updateSearchSummary()
             text += QStringLiteral(" · 通配符");
         if (searchRecursive_)
             text += QStringLiteral(" · 递归");
+        if (searchTruncated_ && !searchLimitReason_.isEmpty())
+            text += QStringLiteral(" · %1").arg(searchLimitReason_);
         if (searchFailedDirs_ > 0)
             text += QStringLiteral(" · %1 个目录无法访问").arg(searchFailedDirs_);
     }
