@@ -164,6 +164,7 @@ public:
     explicit PaneStatusBar(QWidget *parent = nullptr)
         : QWidget(parent)
     {
+        setObjectName(QStringLiteral("paneStatusBar"));
         setFixedHeight(34);
         setAttribute(Qt::WA_Hover, false);
         auto *layout = new QHBoxLayout(this);
@@ -208,6 +209,7 @@ public:
         close_->setToolTip(QStringLiteral("关闭窗格 (%1)")
                                .arg(shortcutTextFor(QStringLiteral("close-pane"), shortcuts_)));
         close_->setAccessibleName(QStringLiteral("关闭窗格"));
+        close_->hide();
         layout->addWidget(close_);
 
         connect(dragHandle_, &PaneDragHandle::pressed, this,
@@ -264,6 +266,15 @@ public:
     void setActive(bool active)
     {
         active_ = active;
+        update();
+    }
+
+    void setFramed(bool framed)
+    {
+        if (framed_ == framed)
+            return;
+        framed_ = framed;
+        close_->setVisible(framed);
         update();
     }
 
@@ -328,8 +339,11 @@ protected:
         QPainter painter(this);
         painter.setRenderHint(QPainter::Antialiasing, true);
 
-        painter.fillRect(rect(), t.headerBg);
-        painter.fillRect(0, 0, width(), 1, t.border);
+        QColor background = t.headerBg;
+        if (framed_ && active_)
+            background = blend(t.headerBg, t.textPrimary, t.light ? 0.03 : 0.06);
+        painter.fillRect(rect(), background);
+        painter.fillRect(0, height() - 1, width(), 1, t.border);
         const qreal dotX = dragHandle_->isVisible() ? dragHandle_->geometry().right() + 12 : 19;
         QColor dotColor = t.textMuted;
         if (status_ == TabInfo::Running)
@@ -363,7 +377,8 @@ protected:
         const bool showBadge = !badge_.isEmpty() && right - left > badgeWidth + 105;
         const qreal available = right - left - (showBadge ? badgeWidth + 16 : 0);
         const QString label = metrics.elidedText(label_, Qt::ElideMiddle, available);
-        painter.setPen(active_ ? t.textSecondary : t.textMuted);
+        painter.setPen(active_ ? (framed_ ? t.textPrimary : t.textSecondary)
+                               : t.textMuted);
         painter.drawText(QRectF(left, 0, available, height()), Qt::AlignVCenter | Qt::AlignLeft, label);
         if (showBadge) {
             painter.setFont(uiFont(11));
@@ -386,6 +401,7 @@ private:
     QString label_;
     TabInfo::Status status_ = TabInfo::Running;
     bool active_ = false;
+    bool framed_ = false;
 };
 
 /// Floating reconnect banner shown over the terminal when a session exits.
@@ -484,9 +500,9 @@ Pane::Pane(const SessionRequest &request, QWidget *parent)
     contentSplitter_->addWidget(view_);
     connect(contentSplitter_, &QSplitter::splitterMoved, this,
             [this]() { layoutBanner(); });
+    layout->addWidget(statusBar_);
     layout->addWidget(searchBar_);
     layout->addWidget(contentSplitter_, 1);
-    layout->addWidget(statusBar_);
     connect(view_, &TerminalView::gridResized, statusBar_, &PaneStatusBar::setGridSize);
 
     banner_ = new PaneBanner(this);
@@ -838,6 +854,8 @@ void Pane::setFramed(bool framed)
     if (framed_ == framed)
         return;
     framed_ = framed;
+    if (statusBar_)
+        statusBar_->setFramed(framed);
     update();
 }
 
@@ -915,7 +933,7 @@ void Pane::paintEvent(QPaintEvent *)
         return;
     painter.setRenderHint(QPainter::Antialiasing, true);
     const QRectF outer = QRectF(rect()).adjusted(0.5, 0.5, -0.5, -0.5);
-    QPen pen(active_ ? blend(t.borderStrong, t.accent, 0.52) : t.border);
+    QPen pen(t.border);
     pen.setWidthF(1.0);
     painter.setPen(pen);
     painter.setBrush(Qt::NoBrush);

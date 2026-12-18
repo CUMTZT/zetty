@@ -4,6 +4,7 @@
 #include "ui/SftpPanel.h"
 #include "ui/TerminalSearchBar.h"
 #include "ui/TerminalView.h"
+#include "ui/Theme.h"
 #include "core/SftpClient.h"
 #include "core/SshCommandBuilder.h"
 
@@ -11,6 +12,7 @@
 #include <QElapsedTimer>
 #include <QFile>
 #include <QFileInfo>
+#include <QImage>
 #include <QProcess>
 #include <QPushButton>
 #include <QRegularExpression>
@@ -38,7 +40,8 @@ class TestSplitPane : public QObject {
 private slots:
     void alternatingSplitAndClose();
     void closeDuringDrag();
-    void statusBarBelowTerminal();
+    void statusBarAboveTerminal();
+    void activePaneStatusBarIsBrighter();
     void dragHandleUsesMoveCursor();
     void dropZoneUsesTwoFifths();
     void sftpButtonTogglesPanel();
@@ -209,6 +212,9 @@ void TestSplitPane::alternatingSplitAndClose()
     auto *page = window.findChild<TabPage *>();
     Pane *original = page->activePane();
     QVERIFY(original);
+    auto *originalClose = buttonFor(original, IconType::Close);
+    QVERIFY(originalClose);
+    QVERIFY(!originalClose->isVisible());
     for (int i = 0; i < 16; ++i) {
         auto *split = buttonFor(original, i % 2 ? IconType::SplitDown : IconType::SplitRight);
         QVERIFY(split);
@@ -219,12 +225,14 @@ void TestSplitPane::alternatingSplitAndClose()
         QVERIFY(added->view()->isSessionActive());
         auto *close = buttonFor(added, IconType::Close);
         QVERIFY(close);
+        QVERIFY(close->isVisible());
         close->click();
         QCOMPARE(page->activePane(), original);
         QCOMPARE(original->parentWidget(), static_cast<QWidget *>(page));
         QVERIFY(!page->layoutState().isSplit);
         QTRY_VERIFY(added.isNull());
     }
+    QVERIFY(!originalClose->isVisible());
     QVERIFY(original->view()->isSessionActive());
     window.close();
 }
@@ -291,7 +299,7 @@ void TestSplitPane::closeDuringDrag()
     QCOMPARE(tree.children.size(), 2);
 }
 
-void TestSplitPane::statusBarBelowTerminal()
+void TestSplitPane::statusBarAboveTerminal()
 {
     Pane pane(SessionRequest::local());
     pane.resize(600, 400);
@@ -302,8 +310,43 @@ void TestSplitPane::statusBarBelowTerminal()
     QVERIFY(split);
     const int controlY = split->mapTo(&pane, QPoint(0, 0)).y();
     const int viewY = pane.view()->mapTo(&pane, QPoint(0, 0)).y();
-    QVERIFY(controlY > viewY);
+    QVERIFY(controlY < viewY);
     pane.close();
+}
+
+void TestSplitPane::activePaneStatusBarIsBrighter()
+{
+    Pane active(SessionRequest::local());
+    Pane inactive(SessionRequest::local());
+    active.resize(520, 320);
+    inactive.resize(520, 320);
+    active.setFramed(true);
+    inactive.setFramed(true);
+    active.setActive(true);
+    active.show();
+    inactive.show();
+    QVERIFY(QTest::qWaitForWindowExposed(&active));
+    QVERIFY(QTest::qWaitForWindowExposed(&inactive));
+
+    auto *activeBar = active.findChild<QWidget *>(QStringLiteral("paneStatusBar"));
+    auto *inactiveBar = inactive.findChild<QWidget *>(QStringLiteral("paneStatusBar"));
+    QVERIFY(activeBar);
+    QVERIFY(inactiveBar);
+    auto backgroundAt = [](QWidget *bar) {
+        const QImage image = bar->grab().toImage();
+        const qreal ratio = image.devicePixelRatio();
+        return image.pixelColor(qRound(160.0 * ratio), qRound(5.0 * ratio));
+    };
+    const QColor activeBackground = backgroundAt(activeBar);
+    const QColor inactiveBackground = backgroundAt(inactiveBar);
+    QVERIFY(activeBackground != inactiveBackground);
+    const Theme &t = theme();
+    if (t.light)
+        QVERIFY(activeBackground.lightness() < inactiveBackground.lightness());
+    else
+        QVERIFY(activeBackground.lightness() > inactiveBackground.lightness());
+    active.close();
+    inactive.close();
 }
 
 void TestSplitPane::dragHandleUsesMoveCursor()
