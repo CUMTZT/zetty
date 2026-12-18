@@ -362,7 +362,8 @@ QString styleSheetFor(const Theme &t)
         "QFrame[role=\"card\"], QFrame[role=\"rowCard\"] { background: %1; border: 1px solid %2; border-radius: 9px; }\n"
         "QLabel[role=\"chip\"] { background: %3; color: %4; border-radius: 6px; padding: 3px 8px; font-size: 11px; font-weight: 600; }\n"
         "QLabel[role=\"keycap\"] { background: %1; color: %5; border: 1px solid %6; border-radius: 6px; padding: 3px 7px; font-size: 11px; font-weight: 600; }\n"
-        "QWidget#settingsNav { background: %7; border: none; border-right: 1px solid %2; }\n")
+        "QWidget#settingsNav { background: %7; border: none; border-right: 1px solid %2; }\n"
+        "QWidget#terminalSearchBar { background: %1; border-bottom: 1px solid %2; }\n")
         .arg(panelBg, border, accentSoft, accent, primary, borderStrong, sidebarBg);
 
     qss += QStringLiteral(

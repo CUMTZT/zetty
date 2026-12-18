@@ -1,4 +1,5 @@
 #include "core/TerminalEmulator.h"
+#include "core/TerminalSearch.h"
 
 #include <QSignalSpy>
 #include <QtTest>
@@ -63,6 +64,12 @@ private slots:
     void resizeKeepsContentAndClampsCursor();
     void wideCharacterOverwrite();
     void clearAndReset();
+    void searchFindsScreenAndHistoryMatches();
+    void searchMapsColumnsAndIgnoresTrailingBlanks();
+    void searchAlternateScreenOnly();
+    void searchMasksHiddenText();
+    void searchMatchesAcrossSoftWrap();
+    void searchRegexMatchesAndReportsErrors();
     void repeatCharacter();
     void codepointWidths();
 };
@@ -535,6 +542,152 @@ void TestTerminalEmulator::codepointWidths()
     QCOMPARE(TerminalEmulator::codepointWidth(0x200d), 0);
     QCOMPARE(TerminalEmulator::codepointWidth(0x1f600), 2);
     QCOMPARE(TerminalEmulator::codepointWidth(0x09), 0);
+}
+
+void TestTerminalEmulator::searchFindsScreenAndHistoryMatches()
+{
+    TerminalEmulator emu;
+    emu.resize(20, 2);
+    emu.feed(QByteArrayLiteral("alpha\r\nbeta\r\ngamma\r\n"));
+    QVERIFY(emu.historySize() > 0);
+
+    const QVector<TerminalSearchMatch> history =
+        findTerminalMatches(emu, QStringLiteral("alpha"), false);
+    QCOMPARE(history.size(), 1);
+    QVERIFY(history.first().row < emu.historySize());
+    QCOMPARE(history.first().startColumn, 0);
+    QCOMPARE(history.first().endColumn, 5);
+
+    const QVector<TerminalSearchMatch> screen =
+        findTerminalMatches(emu, QStringLiteral("gamma"), false);
+    QCOMPARE(screen.size(), 1);
+    QVERIFY(screen.first().row >= emu.historySize());
+
+    QCOMPARE(findTerminalMatches(emu, QStringLiteral("GAMMA"), false).size(), 1);
+    QCOMPARE(findTerminalMatches(emu, QStringLiteral("GAMMA"), true).size(), 0);
+    QVERIFY(findTerminalMatches(emu, QString(), false).isEmpty());
+}
+
+void TestTerminalEmulator::searchMapsColumnsAndIgnoresTrailingBlanks()
+{
+    TerminalEmulator emu;
+    emu.resize(20, 4);
+    emu.feed(QStringLiteral("中abc   \r\n").toUtf8());
+
+    const QVector<TerminalSearchMatch> wide =
+        findTerminalMatches(emu, QStringLiteral("中"), false);
+    QCOMPARE(wide.size(), 1);
+    QCOMPARE(wide.first().startColumn, 0);
+    QCOMPARE(wide.first().endColumn, 2);
+
+    const QVector<TerminalSearchMatch> ascii =
+        findTerminalMatches(emu, QStringLiteral("abc"), false);
+    QCOMPARE(ascii.size(), 1);
+    QCOMPARE(ascii.first().startColumn, 2);
+    QCOMPARE(ascii.first().endColumn, 5);
+
+    QVERIFY(findTerminalMatches(emu, QStringLiteral("   "), false).isEmpty());
+}
+
+void TestTerminalEmulator::searchAlternateScreenOnly()
+{
+    TerminalEmulator emu;
+    emu.resize(20, 2);
+    emu.feed(QByteArrayLiteral("primary needle\r\n"));
+    emu.feed(QByteArrayLiteral("\x1b[?1049halt screen target"));
+
+    QVERIFY(emu.isAlternateScreen());
+    QVERIFY(findTerminalMatches(emu, QStringLiteral("primary"), false).isEmpty());
+    const QVector<TerminalSearchMatch> alt =
+        findTerminalMatches(emu, QStringLiteral("target"), false);
+    QCOMPARE(alt.size(), 1);
+    QCOMPARE(alt.first().row, 0);
+}
+
+void TestTerminalEmulator::searchMasksHiddenText()
+{
+    TerminalEmulator emu;
+    emu.resize(30, 2);
+    emu.feed(QByteArrayLiteral("\x1b[8msecret\x1b[28m visible"));
+    QVERIFY(findTerminalMatches(emu, QStringLiteral("secret"), false).isEmpty());
+    const QVector<TerminalSearchMatch> visible =
+        findTerminalMatches(emu, QStringLiteral("visible"), false);
+    QCOMPARE(visible.size(), 1);
+    QCOMPARE(visible.first().startColumn, 7);
+}
+
+void TestTerminalEmulator::searchMatchesAcrossSoftWrap()
+{
+    TerminalEmulator emu;
+    emu.resize(4, 4);
+    emu.feed(QByteArrayLiteral("abcdef"));
+    QVERIFY(emu.screenRow(0).wrapped);
+
+    const QVector<TerminalSearchMatch> spanning =
+        findTerminalMatches(emu, QStringLiteral("cdef"), false);
+    QCOMPARE(spanning.size(), 1);
+    QCOMPARE(spanning.first().row, 0);
+    QCOMPARE(spanning.first().startColumn, 2);
+    QCOMPARE(spanning.first().endRow, 1);
+    QCOMPARE(spanning.first().endColumn, 2);
+
+    const QVector<TerminalSearchMatch> boundary =
+        findTerminalMatches(emu, QStringLiteral("cd"), false);
+    QCOMPARE(boundary.size(), 1);
+    QCOMPARE(boundary.first().row, 0);
+    QCOMPARE(boundary.first().startColumn, 2);
+    QCOMPARE(boundary.first().endRow, 1);
+    QCOMPARE(boundary.first().endColumn, 0);
+
+    TerminalEmulator explicitBreak;
+    explicitBreak.resize(4, 4);
+    explicitBreak.feed(QByteArrayLiteral("abcd\r\nef"));
+    QVERIFY(!explicitBreak.screenRow(0).wrapped);
+    QVERIFY(findTerminalMatches(explicitBreak, QStringLiteral("cdef"), false).isEmpty());
+    const QVector<TerminalSearchMatch> sameRow =
+        findTerminalMatches(explicitBreak, QStringLiteral("cd"), false);
+    QCOMPARE(sameRow.size(), 1);
+    QCOMPARE(sameRow.first().row, 0);
+    QCOMPARE(sameRow.first().endRow, 0);
+    QCOMPARE(sameRow.first().endColumn, 4);
+}
+
+void TestTerminalEmulator::searchRegexMatchesAndReportsErrors()
+{
+    TerminalEmulator emu;
+    emu.resize(20, 4);
+    emu.feed(QByteArrayLiteral("abc123\r\ndef456\r\n"));
+
+    QString error = QStringLiteral("stale");
+    const QVector<TerminalSearchMatch> regex =
+        findTerminalMatches(emu, QStringLiteral("abc\\d+"), false, true, &error);
+    QVERIFY2(error.isEmpty(), qPrintable(error));
+    QCOMPARE(regex.size(), 1);
+    QCOMPARE(regex.first().startColumn, 0);
+    QCOMPARE(regex.first().endColumn, 6);
+
+    const QVector<TerminalSearchMatch> caseMismatch =
+        findTerminalMatches(emu, QStringLiteral("ABC\\d+"), true, true, &error);
+    QVERIFY(error.isEmpty());
+    QCOMPARE(caseMismatch.size(), 0);
+
+    error.clear();
+    const QVector<TerminalSearchMatch> invalid =
+        findTerminalMatches(emu, QStringLiteral("["), false, true, &error);
+    QVERIFY(invalid.isEmpty());
+    QVERIFY(!error.isEmpty());
+    QVERIFY(findTerminalMatches(emu, QStringLiteral("^"), false, true).isEmpty());
+
+    TerminalEmulator wrapped;
+    wrapped.resize(4, 3);
+    wrapped.feed(QByteArrayLiteral("abcdef"));
+    const QVector<TerminalSearchMatch> cross =
+        findTerminalMatches(wrapped, QStringLiteral("c.e"), false, true);
+    QCOMPARE(cross.size(), 1);
+    QCOMPARE(cross.first().row, 0);
+    QCOMPARE(cross.first().startColumn, 2);
+    QCOMPARE(cross.first().endRow, 1);
+    QCOMPARE(cross.first().endColumn, 1);
 }
 
 QTEST_GUILESS_MAIN(TestTerminalEmulator)

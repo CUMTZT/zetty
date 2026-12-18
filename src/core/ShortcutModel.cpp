@@ -146,6 +146,11 @@ QVector<ShortcutSpec> shortcutSpecs()
          QStringLiteral("终端内粘贴系统剪贴板"),
          {QStringLiteral("Ctrl+Shift+V")},
          true);
+    specs << ShortcutSpec(QStringLiteral("find"),
+         QStringLiteral("终端查找"),
+         QStringLiteral("在当前终端回滚缓冲中查找"),
+         {QStringLiteral("Ctrl+Shift+F")},
+         true);
     return specs;
 }
 

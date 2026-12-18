@@ -208,6 +208,11 @@ void MainWindow::buildShortcuts()
         {QStringLiteral("zoom-in"), [this]() { zoomFont(1); }},
         {QStringLiteral("zoom-out"), [this]() { zoomFont(-1); }},
         {QStringLiteral("zoom-reset"), [this]() { resetFontSize(); }},
+        {QStringLiteral("find"), [this]() {
+            TabPage *tab = currentTab();
+            if (Pane *pane = tab ? tab->activePane() : nullptr)
+                pane->openSearch();
+        }},
     };
     for (const Action &action : actions)
         shortcutActions_.insert(action.id, action.callback);
@@ -387,6 +392,12 @@ void MainWindow::buildMacMenuBar()
     addAction(editMenu, QStringLiteral("粘贴"), QKeySequence(QKeySequence::Paste), pasteFocused);
     addAction(editMenu, QStringLiteral("全选"), QKeySequence(QKeySequence::SelectAll),
               selectAllFocused);
+    addShortcutAction(editMenu, QStringLiteral("查找…"), QStringLiteral("find"),
+                      [this]() {
+                          TabPage *tab = currentTab();
+                          if (Pane *pane = tab ? tab->activePane() : nullptr)
+                              pane->openSearch();
+                      });
 
     QMenu *terminalMenu = macMenuBar_->addMenu(QStringLiteral("终端"));
     addShortcutAction(terminalMenu, QStringLiteral("向右分割"), QStringLiteral("split-right"),

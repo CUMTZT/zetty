@@ -3,9 +3,11 @@
 #include "core/Models.h"
 #include "core/SshPrompt.h"
 #include "core/TerminalEmulator.h"
+#include "core/TerminalSearch.h"
 
 #include <QPoint>
 #include <QMap>
+#include <QVector>
 #include <QWidget>
 
 #include <functional>
@@ -50,6 +52,15 @@ public:
     void showDisconnected(const LaunchSpec &spec, const QString &reason);
     void stopSession();
 
+    void setSearchText(const QString &text, bool caseSensitive, bool useRegex = false);
+    void clearSearch();
+    void findNextMatch();
+    void findPreviousMatch();
+    int searchMatchCount() const { return static_cast<int>(searchMatches_.size()); }
+    int currentSearchMatchIndex() const { return currentSearchMatch_; }
+    QString searchText() const { return searchText_; }
+    bool searchRegexEnabled() const { return searchRegex_; }
+
     void applyAppearance(const AppearanceSettings &appearance);
     void applyTerminalSettings(const TerminalSettings &settings);
     void setShortcutConfig(const QMap<QString, ShortcutState> &shortcuts);
@@ -91,6 +102,9 @@ signals:
     void titleChanged(const QString &title);
     void stateChanged();
     void connectionStatusChanged();
+    void searchResultsChanged(int currentMatch, int matchCount);
+    void searchErrorChanged(const QString &error);
+    void searchRequested();
     /// Emitted once when a remote SSH session has authenticated and is usable.
     void sessionEstablished();
     /// Emitted when a remote SSH backend exits non-zero/abnormally, or ends
@@ -150,6 +164,12 @@ private:
     void scrollToBottom();
     void setScrollOffset(int offset);
     int maxScrollOffset() const;
+    void refreshSearchMatches(bool initial, bool reveal);
+    int initialSearchMatchIndex() const;
+    void ensureSearchMatchVisible(int index);
+    void emitSearchResults();
+    void scheduleSearchRefresh();
+    void rebuildSearchSegments();
     int globalRowForViewportRow(int row) const;
     int viewportRowForGlobalRow(int row) const;
     const Row *lineForGlobalRow(int row) const;
@@ -213,6 +233,7 @@ private:
     QScrollBar *scrollBar_ = nullptr;
     QTimer *blinkTimer_ = nullptr;
     QTimer *sshReadyTimer_ = nullptr;
+    QTimer *searchRefreshTimer_ = nullptr;
     bool blinkOn_ = true;
     bool updatingScrollBar_ = false;
     int scrollOffset_ = 0;
@@ -226,6 +247,20 @@ private:
     // selected. Paint and hit-testing translate them to viewport rows.
     QPoint selectionAnchor_;
     QPoint selectionHead_;
+    QString searchText_;
+    bool searchCaseSensitive_ = false;
+    bool searchRegex_ = false;
+    bool searchDirty_ = false;
+    QString searchError_;
+    QVector<TerminalSearchMatch> searchMatches_;
+    struct SearchSegment {
+        int row = 0;
+        int startColumn = 0;
+        int endColumn = 0;
+        int matchIndex = 0;
+    };
+    QVector<SearchSegment> searchSegments_;
+    int currentSearchMatch_ = -1;
     int mouseReportButton_ = -1;
     QPoint lastMouseCell_{0, 0};
     QString imePreedit_;

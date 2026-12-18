@@ -77,6 +77,8 @@ set(ZERMINAL_CORE_SOURCES
     src/core/PtyProcess.cpp
     src/core/TerminalEmulator.h
     src/core/TerminalEmulator.cpp
+    src/core/TerminalSearch.h
+    src/core/TerminalSearch.cpp
     src/core/CredentialVault.h
     src/core/CredentialVault.cpp
     src/core/SshPrompt.h
@@ -134,6 +136,8 @@ set(ZERMINAL_UI_SOURCES
     src/ui/TitleBar.cpp
     src/ui/TerminalView.h
     src/ui/TerminalView.cpp
+    src/ui/TerminalSearchBar.h
+    src/ui/TerminalSearchBar.cpp
     src/ui/Pane.h
     src/ui/Pane.cpp
     src/ui/SftpPanel.h

@@ -13,6 +13,7 @@ namespace zerminal {
 
 class PaneStatusBar;
 class PaneBanner;
+class TerminalSearchBar;
 class SftpPanel;
 struct SftpLaunchSpec;
 
@@ -30,6 +31,7 @@ public:
     QString currentDirectory() const { return view_ ? view_->currentDirectory() : QString(); }
 
     void setPromptHandler(TerminalView::PromptHandler handler);
+    void openSearch();
     void openSftpPanel(const SftpLaunchSpec &spec);
     void shutdownSftpPanel();
     void uploadLocalFiles(const QStringList &files);
@@ -74,6 +76,7 @@ private slots:
     void activatePane();
 
 private:
+    void closeSearch();
     void updateMetadata(const LaunchSpec &spec);
     void updateStatusBar();
     void updateConnectionBanner();
@@ -85,6 +88,7 @@ private:
     QSplitter *contentSplitter_ = nullptr;
     PaneStatusBar *statusBar_ = nullptr;
     PaneBanner *banner_ = nullptr;
+    TerminalSearchBar *searchBar_ = nullptr;
     SftpPanel *sftpPanel_ = nullptr;
     TerminalView::PromptHandler promptHandler_;
     SessionRequest request_;

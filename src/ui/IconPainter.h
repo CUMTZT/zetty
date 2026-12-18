@@ -37,6 +37,7 @@ enum class IconType {
     Keyboard,
     Info,
     Check,
+    ChevronUp,
     ChevronDown,
     ChevronRight,
     Upload,

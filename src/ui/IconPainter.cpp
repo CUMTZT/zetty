@@ -406,6 +406,9 @@ static void paintVectorIcon(QPainter &painter, const QRectF &rect, IconType type
     case IconType::Check:
         painter.drawPolyline(QPolygonF({QPointF(5.0, 12.6), QPointF(9.6, 17.2), QPointF(19.0, 7.2)}));
         break;
+    case IconType::ChevronUp:
+        painter.drawPolyline(QPolygonF({QPointF(6.0, 14.8), QPointF(12.0, 8.8), QPointF(18.0, 14.8)}));
+        break;
     case IconType::ChevronDown:
         painter.drawPolyline(QPolygonF({QPointF(6.0, 9.2), QPointF(12.0, 15.2), QPointF(18.0, 9.2)}));
         break;

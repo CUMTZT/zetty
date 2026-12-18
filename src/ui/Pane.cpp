@@ -4,6 +4,7 @@
 #include "ui/IconButton.h"
 #include "ui/ShortcutUtils.h"
 #include "ui/SftpPanel.h"
+#include "ui/TerminalSearchBar.h"
 #include "ui/Theme.h"
 
 #include <QApplication>
@@ -470,6 +471,8 @@ Pane::Pane(const SessionRequest &request, QWidget *parent)
     layout->setContentsMargins(1, 1, 1, 1);
     layout->setSpacing(0);
     statusBar_ = new PaneStatusBar(this);
+    searchBar_ = new TerminalSearchBar(this);
+    searchBar_->hide();
     contentSplitter_ = new QSplitter(Qt::Horizontal, this);
     contentSplitter_->setObjectName(QStringLiteral("paneContentSplitter"));
     contentSplitter_->setChildrenCollapsible(false);
@@ -480,6 +483,7 @@ Pane::Pane(const SessionRequest &request, QWidget *parent)
     connect(contentSplitter_, &QSplitter::splitterMoved, this,
             [this]() { layoutBanner(); });
     layout->addWidget(statusBar_);
+    layout->addWidget(searchBar_);
     layout->addWidget(contentSplitter_, 1);
     connect(view_, &TerminalView::gridResized, statusBar_, &PaneStatusBar::setGridSize);
 
@@ -523,16 +527,34 @@ Pane::Pane(const SessionRequest &request, QWidget *parent)
     connect(view_, &TerminalView::localFilesDropped, this, &Pane::uploadLocalFiles);
     connect(view_, &TerminalView::focusGainedTerminal, this,
             [this]() { emit activated(this); });
+    connect(view_, &TerminalView::searchRequested, this, &Pane::openSearch);
+    connect(searchBar_, &TerminalSearchBar::searchTextChanged, this,
+            [this](const QString &text, bool caseSensitive, bool regexMode) {
+                view_->setSearchText(text, caseSensitive, regexMode);
+            });
+    connect(searchBar_, &TerminalSearchBar::findNextRequested, view_,
+            &TerminalView::findNextMatch);
+    connect(searchBar_, &TerminalSearchBar::findPreviousRequested, view_,
+            &TerminalView::findPreviousMatch);
+    connect(searchBar_, &TerminalSearchBar::closeRequested, this, &Pane::closeSearch);
+    connect(view_, &TerminalView::searchResultsChanged, searchBar_,
+            &TerminalSearchBar::setSearchStatus);
+    connect(view_, &TerminalView::searchErrorChanged, searchBar_,
+            &TerminalSearchBar::setSearchError);
     connect(banner_->reconnectButton(), &QPushButton::clicked, this,
             [this]() { emit reconnectRequested(this); });
     connect(banner_->closeButton(), &QPushButton::clicked, this,
             [this]() { emit closeRequested(this); });
     connect(qApp, &QApplication::focusChanged, this,
             [this](QWidget *, QWidget *now) {
-                if (!sftpPanel_ || !now)
+                if (!now)
                     return;
-                if (now == sftpPanel_ || sftpPanel_->isAncestorOf(now))
+                if ((sftpPanel_
+                     && (now == sftpPanel_ || sftpPanel_->isAncestorOf(now)))
+                    || (searchBar_
+                        && (now == searchBar_ || searchBar_->isAncestorOf(now)))) {
                     activatePane();
+                }
             });
     connect(&ThemeManager::instance(), &ThemeManager::themeChanged, this,
             [this]() { update(); });
@@ -551,6 +573,30 @@ void Pane::setPromptHandler(TerminalView::PromptHandler handler)
 {
     promptHandler_ = handler;
     view_->setPromptHandler(std::move(handler));
+}
+
+void Pane::openSearch()
+{
+    if (!searchBar_)
+        return;
+    activatePane();
+    searchBar_->show();
+    if (!searchBar_->searchText().isEmpty()) {
+        view_->setSearchText(searchBar_->searchText(), searchBar_->caseSensitive(),
+                             searchBar_->regexMode());
+    }
+    searchBar_->focusSearch();
+    QTimer::singleShot(0, this, [this]() { layoutBanner(); });
+}
+
+void Pane::closeSearch()
+{
+    if (!searchBar_)
+        return;
+    searchBar_->hide();
+    view_->clearSearch();
+    view_->focusTerminal();
+    QTimer::singleShot(0, this, [this]() { layoutBanner(); });
 }
 
 void Pane::openSftpPanel(const SftpLaunchSpec &spec)
@@ -596,7 +642,7 @@ void Pane::closeSftpPanel()
     view_->setMinimumWidth(120);
     layoutBanner();
     QTimer::singleShot(0, this, [this]() { layoutBanner(); });
-    if (view_ && isVisible())
+    if (view_ && isVisible() && (!searchBar_ || !searchBar_->isVisible()))
         view_->focusTerminal();
 }
 

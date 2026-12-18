@@ -1,12 +1,18 @@
 #include "core/Models.h"
+#include "ui/Pane.h"
+#include "ui/TerminalSearchBar.h"
 #include "ui/TerminalView.h"
 
 #include <QApplication>
+#include <QCheckBox>
 #include <QClipboard>
 #include <QContextMenuEvent>
 #include <QDir>
 #include <QFile>
+#include <QLabel>
+#include <QLineEdit>
 #include <QScrollBar>
+#include <QSignalSpy>
 #include <QTemporaryDir>
 #include <QTimer>
 #include <QWheelEvent>
@@ -22,6 +28,9 @@ private slots:
     void rightClickPastesClipboard();
     void copyOnSelectByDefault();
     void selectionSurvivesWheelScroll();
+    void searchBarSignals();
+    void paneOpensSearchBar();
+    void searchFindsOutputAndNavigates();
 };
 
 static QString screenText(TerminalView &view)
@@ -161,6 +170,124 @@ void TestTerminalTab::selectionSurvivesWheelScroll()
     QApplication::clipboard()->clear();
     view.copySelection();
     QCOMPARE(QApplication::clipboard()->text(), selected);
+    view.stopSession();
+}
+
+void TestTerminalTab::searchBarSignals()
+{
+    TerminalSearchBar bar;
+    bar.show();
+    QVERIFY(QTest::qWaitForWindowExposed(&bar));
+    auto *edit = bar.findChild<QLineEdit *>(QStringLiteral("terminalSearchEdit"));
+    auto *status = bar.findChild<QLabel *>(QStringLiteral("terminalSearchStatus"));
+    auto *caseCheck =
+        bar.findChild<QCheckBox *>(QStringLiteral("terminalSearchCaseCheck"));
+    auto *regexCheck =
+        bar.findChild<QCheckBox *>(QStringLiteral("terminalSearchRegexCheck"));
+    QVERIFY(edit && status && caseCheck && regexCheck);
+    QSignalSpy changed(&bar, &TerminalSearchBar::searchTextChanged);
+    QSignalSpy next(&bar, &TerminalSearchBar::findNextRequested);
+    QSignalSpy previous(&bar, &TerminalSearchBar::findPreviousRequested);
+    QSignalSpy closed(&bar, &TerminalSearchBar::closeRequested);
+
+    edit->setText(QStringLiteral("abc"));
+    QCOMPARE(changed.count(), 1);
+    caseCheck->setChecked(true);
+    QVERIFY(changed.count() >= 2);
+    regexCheck->setChecked(true);
+    QVERIFY(changed.count() >= 3);
+    QVERIFY(bar.regexMode());
+    QTest::keyClick(edit, Qt::Key_Return);
+    QCOMPARE(next.count(), 1);
+    QTest::keyClick(edit, Qt::Key_Return, Qt::ShiftModifier);
+    QCOMPARE(previous.count(), 1);
+    QTest::keyClick(edit, Qt::Key_Escape);
+    QCOMPARE(closed.count(), 1);
+
+    bar.setSearchStatus(2, 5);
+    QCOMPARE(status->text(), QStringLiteral("2/5"));
+    bar.setSearchError(QStringLiteral("bad pattern"));
+    QCOMPARE(status->text(), QStringLiteral("正则错误"));
+    QVERIFY(status->toolTip().contains(QStringLiteral("bad pattern")));
+    bar.setSearchError(QString());
+    QCOMPARE(status->text(), QStringLiteral("2/5"));
+    bar.setSearchStatus(0, 0);
+    QCOMPARE(status->text(), QStringLiteral("0/0"));
+    bar.close();
+}
+
+void TestTerminalTab::paneOpensSearchBar()
+{
+    Pane pane(SessionRequest::local());
+    pane.resize(640, 400);
+    pane.show();
+    QVERIFY(QTest::qWaitForWindowExposed(&pane));
+    pane.openSearch();
+    auto *bar = pane.findChild<TerminalSearchBar *>();
+    auto *edit = bar ? bar->findChild<QLineEdit *>(QStringLiteral("terminalSearchEdit"))
+                     : nullptr;
+    QVERIFY(bar && edit);
+    QVERIFY(bar->isVisible());
+    QTest::keyClick(edit, Qt::Key_Escape);
+    QTRY_VERIFY(!bar->isVisible());
+    pane.close();
+}
+
+void TestTerminalTab::searchFindsOutputAndNavigates()
+{
+    LaunchSpec spec;
+    spec.program = QStringLiteral("/bin/bash");
+    spec.args = QStringList{QStringLiteral("--noprofile"), QStringLiteral("--norc"),
+                            QStringLiteral("-i")};
+    spec.displayName = QStringLiteral("search probe");
+    spec.isLocal = true;
+
+    TerminalView view;
+    view.resize(900, 500);
+    view.show();
+    QVERIFY(QTest::qWaitForWindowExposed(&view));
+    QVERIFY(view.startSession(spec));
+    QTRY_VERIFY(!screenText(view).trimmed().isEmpty());
+    view.setFocus();
+    QTest::keyClicks(
+        &view,
+        QStringLiteral("echo SEARCH_$(echo TOKEN)_MARKER SEARCH_$(echo TOKEN)_MARKER"));
+    QTest::keyClick(&view, Qt::Key_Return);
+    QTRY_VERIFY_WITH_TIMEOUT(
+        screenText(view).count(QStringLiteral("SEARCH_TOKEN_MARKER")) >= 2, 10000);
+
+    view.setSearchText(QStringLiteral("SEARCH_TOKEN_MARKER"), false);
+    const int count = view.searchMatchCount();
+    QVERIFY(count >= 2);
+    const int initial = view.currentSearchMatchIndex();
+    QVERIFY(initial >= 0);
+    view.findNextMatch();
+    QCOMPARE(view.currentSearchMatchIndex(), (initial + 1) % count);
+    view.findPreviousMatch();
+    QCOMPARE(view.currentSearchMatchIndex(), initial);
+
+    const int beforeRefresh = view.searchMatchCount();
+    QTest::keyClicks(
+        &view,
+        QStringLiteral("echo SEARCH_$(echo TOKEN)_MARKER SEARCH_$(echo TOKEN)_MARKER"));
+    QTest::keyClick(&view, Qt::Key_Return);
+    QTRY_VERIFY_WITH_TIMEOUT(view.searchMatchCount() >= beforeRefresh + 2, 10000);
+
+    QSignalSpy searchErrors(&view, &TerminalView::searchErrorChanged);
+    view.setSearchText(QStringLiteral("SEARCH_[A-Z]+_MARKER"), false, true);
+    QVERIFY(view.searchMatchCount() >= 2);
+    view.setSearchText(QStringLiteral("["), false, true);
+    QCOMPARE(view.searchMatchCount(), 0);
+    QVERIFY(!searchErrors.isEmpty());
+    QVERIFY(!searchErrors.last().at(0).toString().isEmpty());
+
+    view.setSearchText(QStringLiteral("search_token_marker"), true);
+    QCOMPARE(view.searchMatchCount(), 0);
+    view.setSearchText(QStringLiteral("SEARCH_TOKEN_MARKER"), false);
+    QVERIFY(view.searchMatchCount() >= 2);
+    view.clearSearch();
+    QCOMPARE(view.searchMatchCount(), 0);
+    QCOMPARE(view.currentSearchMatchIndex(), -1);
     view.stopSession();
 }
 

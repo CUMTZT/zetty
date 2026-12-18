@@ -2,6 +2,7 @@
 #include "ui/HomePage.h"
 #include "ui/IconButton.h"
 #include "ui/SftpPanel.h"
+#include "ui/TerminalSearchBar.h"
 #include "ui/TerminalView.h"
 #include "core/SftpClient.h"
 #include "core/SshCommandBuilder.h"
@@ -14,6 +15,7 @@
 #include <QPushButton>
 #include <QRegularExpression>
 #include <QScopeGuard>
+#include <QShortcut>
 #include <QSplitter>
 #include <QStandardPaths>
 #include <QTemporaryDir>
@@ -50,6 +52,7 @@ private slots:
     void autoReconnectsSshAfterUnexpectedExit();
     void autoReconnectStopsAtAttemptLimit();
     void disabledAutoReconnectDoesNotRetry();
+    void findShortcutOpensSearchBar();
 };
 
 static IconButton *buttonFor(Pane *pane, IconType type)
@@ -222,6 +225,45 @@ void TestSplitPane::alternatingSplitAndClose()
         QTRY_VERIFY(added.isNull());
     }
     QVERIFY(original->view()->isSessionActive());
+    window.close();
+}
+
+void TestSplitPane::findShortcutOpensSearchBar()
+{
+    QTemporaryDir dir;
+    QVERIFY(dir.isValid());
+    AppConfigData config;
+    config.terminal.shell = QStringLiteral("/bin/sh");
+    MainWindow window(dir.path(), config, {}, false);
+    window.show();
+    auto *home = window.findChild<HomePage *>();
+    QVERIFY(home);
+    QPushButton *newTerminal = nullptr;
+    for (QPushButton *button : home->findChildren<QPushButton *>()) {
+        if (button->text() == QStringLiteral("新建本地终端")) {
+            newTerminal = button;
+            break;
+        }
+    }
+    QVERIFY(newTerminal);
+    newTerminal->click();
+    QTRY_VERIFY(window.findChild<TabPage *>());
+    auto *page = window.findChild<TabPage *>();
+    Pane *pane = page->activePane();
+    QVERIFY(pane);
+
+    QShortcut *findShortcut = nullptr;
+    for (QShortcut *shortcut : window.findChildren<QShortcut *>()) {
+        if (shortcut->key() == QKeySequence(QStringLiteral("Ctrl+Shift+F"))) {
+            findShortcut = shortcut;
+            break;
+        }
+    }
+    QVERIFY(findShortcut);
+    QVERIFY(QMetaObject::invokeMethod(findShortcut, "activated", Qt::DirectConnection));
+    auto *bar = pane->findChild<TerminalSearchBar *>();
+    QVERIFY(bar);
+    QTRY_VERIFY(bar->isVisible());
     window.close();
 }
 

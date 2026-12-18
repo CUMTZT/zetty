@@ -37,6 +37,8 @@ void TestShortcuts::defaultUsedWhenUnset()
 {
     const QStringList keys = effectiveShortcutKeys(QStringLiteral("split-right"), ShortcutState());
     QVERIFY(keys.contains(QStringLiteral("Ctrl+Shift+E")));
+    QVERIFY(effectiveShortcutKeys(QStringLiteral("find"), ShortcutState())
+                .contains(QStringLiteral("Ctrl+Shift+F")));
     QVERIFY(effectiveShortcutKeys(QStringLiteral("no-such-action"), ShortcutState()).isEmpty());
 }
 

@@ -44,6 +44,9 @@ zerminal 分为核心层与界面层：
     供关闭会话前确认。
   - `TerminalEmulator`：自研 VT 引擎（包括 OSC 7 / OSC 1337 工作目录上报）；Qt 5 使用 `QTextCodec`，Qt 6 使用
     可保持跨块状态的 `QStringDecoder` 做 UTF-8 增量解码。
+  - `TerminalSearch`：按软换行边界组织逻辑行，扫描回滚历史与当前屏幕，提取可搜索文本并保留字符的
+    (行, 列) 映射（兼容宽字符、忽略逻辑行尾部空白、屏蔽隐藏单元格），支持字面量和正则表达式并返回
+    跨行的起止行与列范围；无效正则通过错误字符串返回。
   - `QtCompat.h`：集中封装 Qt 5/Qt 6 差异（split 空段枚举、`QFontDatabase` 静态/实例 API、鼠标事件坐标 API 等）。
   - `CredentialVault`：PBKDF2 + AES-256-GCM 保险库。
   - `BuiltinSshBackend` / `SshPrompt`：libssh2 后台线程、认证、多级通道转发、用户隧道（本地/远程/SOCKS）、
@@ -76,7 +79,11 @@ zerminal 分为核心层与界面层：
     远端 SSH 首次可用时发出 `sessionEstablished()`；非零/异常退出时发出
     `sessionEndedUnexpectedly(wasEstablished)`。自动重连等待文本通过
     `autoReconnectStatus()` 与 `connectionStatusChanged()` 提供给 Pane 状态栏和恢复横幅。
+    终端查找状态由 `TerminalView` 维护（匹配列表、当前项、滚动定位和绘制高亮），内容变化后经短定时器
+    防抖刷新；`TerminalSearchBar` 通过其信号更新匹配计数、正则错误和显示下一个/上一个。
   - `Pane` 是终端 + 精简控制条 + 连接状态横幅；`TabPage` 使用 `QSplitter` 维护分屏树。
+    搜索栏作为独立布局行放在状态栏和终端/SFTP 分隔器之间，不覆盖终端文字；通过窗格右键或
+    `find` 快捷键打开，关闭后焦点回到终端。
     连接建立期间状态栏显示连接进度文本而不是覆盖终端，避免遮挡认证提示；退出或断线后由横幅提供重连/关闭。
     顶部状态栏显示连接标签（SSH 为 `user@host:port`，本地终端为本机 `user@host`）、状态点，
     可用空间足够时显示终端列数与行数。每个窗格都有重连按钮，点击后由 `MainWindow::onReconnectRequested()` 重建当前会话，运行中点击
@@ -380,6 +387,8 @@ OpenSSH 的跳板链诊断按跳依次执行独立的 `BatchMode=yes` 探测：�
 
 无界面测试覆盖配置、SSH 命令构建、会话启动计划、VT 模拟器、PTY、保险库和 libssh2/SFTP 集成。
 系统 SFTP 列表解析使用固定样本独立测试。macOS arm64 的 Qt 6 构建、集成测试与打包验证结果见 [MACOS.md](MACOS.md)。
+终端查找测试覆盖回滚历史与屏幕匹配、大小写、软换行、正则及错误、宽字符列映射、尾部空白和隐藏字符屏蔽；UI 测试覆盖
+查找栏信号、窗格触发和真实终端输出中的查找/导航。
 `test_builtinssh_integration` 会在本地启动用户态 sshd，验证公钥认证、known_hosts 复用、
 两级跳板转发，libssh2 SFTP 与系统 sftp 的目录读取、文件上传/下载、创建目录和删除，以及系统 sftp
 复用已有 OpenSSH ControlMaster 连接，以及系统 SFTP 的上传/下载进度；还验证 OpenSSH 与内置 SSH 的
