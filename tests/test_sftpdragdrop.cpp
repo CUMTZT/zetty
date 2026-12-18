@@ -100,13 +100,21 @@ bool sendDropAfterAcceptedEnter(QWidget *target, const QStringList &files,
                                 Qt::DropActions enterActions, Qt::DropAction enterProposed,
                                 Qt::DropActions dropActions, Qt::DropAction dropProposed,
                                 Qt::DropAction *enterResult = nullptr,
-                                Qt::DropAction *dropResult = nullptr)
+                                Qt::DropAction *dropResult = nullptr,
+                                bool peonyPayload = false)
 {
     QList<QUrl> urls;
     for (const QString &file : files)
         urls.append(QUrl::fromLocalFile(file));
     QMimeData mime;
     mime.setUrls(urls);
+    if (peonyPayload) {
+        QStringList encoded;
+        for (const QUrl &url : urls)
+            encoded.append(url.toString(QUrl::FullyEncoded));
+        mime.setData(QStringLiteral("peony-qt/encoded-uris"),
+                     encoded.join(QLatin1Char(' ')).toUtf8());
+    }
     TestDragEnterEvent enter(QPoint(10, 10), enterActions, &mime,
                              Qt::LeftButton, Qt::NoModifier);
     enter.setProposedActionForTest(enterProposed);
@@ -179,7 +187,9 @@ class TestSftpDragDrop : public QObject {
 private slots:
     void terminalDropOnlyForSsh();
     void sftpPanelDropUploadsToCurrentDirectory();
+    void sftpPanelDropUploadsDirectory();
     void paneDropUploadsToTerminalDirectory();
+    void paneDropUploadsDirectoryToTerminalDirectory();
     void sftpPanelUploadsDirectoryRecursively();
 };
 
@@ -193,7 +203,6 @@ void TestSftpDragDrop::terminalDropOnlyForSsh()
         QVERIFY(file.open(QIODevice::WriteOnly | QIODevice::Truncate));
         file.write("drop-content");
     }
-
     TerminalView view;
     QSignalSpy dropped(&view, &TerminalView::localFilesDropped);
     QVERIFY(!sendDrop(&view, {source}));
@@ -283,6 +292,77 @@ void TestSftpDragDrop::sftpPanelDropUploadsToCurrentDirectory()
     QTest::qWait(100);
 }
 
+void TestSftpDragDrop::sftpPanelDropUploadsDirectory()
+{
+    QTemporaryDir dir;
+    QVERIFY(dir.isValid());
+    const QString sourceDir = dir.filePath(QStringLiteral("drop-folder"));
+    QVERIFY(QDir().mkpath(sourceDir + QStringLiteral("/sub")));
+    {
+        QFile file(sourceDir + QStringLiteral("/a.txt"));
+        QVERIFY(file.open(QIODevice::WriteOnly | QIODevice::Truncate));
+        file.write("folder-a");
+    }
+    {
+        QFile file(sourceDir + QStringLiteral("/sub/b.txt"));
+        QVERIFY(file.open(QIODevice::WriteOnly | QIODevice::Truncate));
+        file.write("folder-b");
+    }
+    const QString sourceLink = sourceDir + QStringLiteral("/link");
+    QVERIFY(QFile::link(QFileInfo(sourceDir + QStringLiteral("/a.txt")).absoluteFilePath(),
+                        sourceLink));
+    const QString extraFile = dir.filePath(QStringLiteral("extra.txt"));
+    {
+        QFile file(extraFile);
+        QVERIFY(file.open(QIODevice::WriteOnly | QIODevice::Truncate));
+        file.write("extra-file");
+    }
+
+    const QString remoteDir = dir.filePath(QStringLiteral("remote"));
+    QVERIFY(QDir().mkpath(remoteDir));
+    const QString programPath =
+        writeFakeSftp(dir.filePath(QStringLiteral("fake-sftp")), dir.path());
+    QVERIFY(!programPath.isEmpty());
+
+    SftpLaunchSpec spec;
+    spec.useSystemSftp = true;
+    spec.profile = testProfile();
+    spec.sftpProgram = programPath;
+    spec.initialDirectory = remoteDir;
+    SftpPanel panel(spec, {});
+    panel.show();
+
+    SftpClient *client = panel.findChild<SftpClient *>();
+    QVERIFY(client);
+    QSignalSpy ready(client, &SftpClient::ready);
+    QSignalSpy listed(client, &SftpClient::directoryListed);
+    QTRY_COMPARE_WITH_TIMEOUT(ready.count(), 1, 10000);
+    QTRY_VERIFY_WITH_TIMEOUT(listed.count() >= 1, 10000);
+    QTreeWidget *tree = panel.findChild<QTreeWidget *>();
+    QVERIFY(tree);
+
+    Qt::DropAction peonyDrop = Qt::IgnoreAction;
+    QVERIFY(sendDropAfterAcceptedEnter(
+        tree->viewport(), {sourceDir + QStringLiteral("/"), extraFile},
+        Qt::MoveAction, Qt::MoveAction, Qt::MoveAction, Qt::MoveAction,
+        nullptr, &peonyDrop, true));
+    QCOMPARE(peonyDrop, Qt::MoveAction);
+    const QString targetRoot = QDir(remoteDir).filePath(QStringLiteral("drop-folder"));
+    const QString targetExtra = QDir(remoteDir).filePath(QStringLiteral("extra.txt"));
+    QTRY_VERIFY_WITH_TIMEOUT(
+        QFileInfo::exists(targetRoot + QStringLiteral("/a.txt")), 15000);
+    QTRY_VERIFY_WITH_TIMEOUT(
+        QFileInfo::exists(targetRoot + QStringLiteral("/sub/b.txt")), 15000);
+    QTRY_VERIFY_WITH_TIMEOUT(QFileInfo::exists(targetExtra), 15000);
+    QCOMPARE(fileContents(targetRoot + QStringLiteral("/a.txt")), QByteArray("folder-a"));
+    QCOMPARE(fileContents(targetRoot + QStringLiteral("/sub/b.txt")),
+             QByteArray("folder-b"));
+    QCOMPARE(fileContents(targetExtra), QByteArray("extra-file"));
+    QVERIFY(!QFileInfo::exists(targetRoot + QStringLiteral("/link")));
+    panel.shutdown();
+    QTest::qWait(100);
+}
+
 void TestSftpDragDrop::paneDropUploadsToTerminalDirectory()
 {
     QTemporaryDir dir;
@@ -323,6 +403,69 @@ void TestSftpDragDrop::paneDropUploadsToTerminalDirectory()
     const QString target = QDir(remoteDir).filePath(QStringLiteral("source.txt"));
     QTRY_VERIFY_WITH_TIMEOUT(QFileInfo::exists(target), 15000);
     QCOMPARE(fileContents(target), QByteArray("drop-content"));
+    pane.shutdownSftpPanel();
+    QTest::qWait(100);
+}
+
+void TestSftpDragDrop::paneDropUploadsDirectoryToTerminalDirectory()
+{
+    QTemporaryDir dir;
+    QVERIFY(dir.isValid());
+    const QString sourceDir = dir.filePath(QStringLiteral("terminal-folder"));
+    QVERIFY(QDir().mkpath(sourceDir + QStringLiteral("/nested")));
+    {
+        QFile file(sourceDir + QStringLiteral("/x.txt"));
+        QVERIFY(file.open(QIODevice::WriteOnly | QIODevice::Truncate));
+        file.write("terminal-folder-x");
+    }
+    {
+        QFile file(sourceDir + QStringLiteral("/nested/y.txt"));
+        QVERIFY(file.open(QIODevice::WriteOnly | QIODevice::Truncate));
+        file.write("terminal-folder-y");
+    }
+
+    const QString homeDir = dir.filePath(QStringLiteral("home"));
+    QVERIFY(QDir().mkpath(homeDir));
+    const QString remoteDir = QDir(homeDir).filePath(QStringLiteral("project"));
+    QVERIFY(QDir().mkpath(remoteDir));
+    const QString binDir = dir.filePath(QStringLiteral("bin"));
+    QVERIFY(QDir().mkpath(binDir));
+    const QString sftpPath =
+        writeFakeSftp(QDir(binDir).filePath(QStringLiteral("sftp")), homeDir);
+    QVERIFY(!sftpPath.isEmpty());
+
+    const QByteArray oldPath = qgetenv("PATH");
+    const auto restorePath = qScopeGuard([oldPath]() { qputenv("PATH", oldPath); });
+    qputenv("PATH", binDir.toUtf8() + ':' + oldPath);
+
+    Pane pane(SessionRequest::ssh(QStringLiteral("drag-target")));
+    LaunchSpec launch;
+    launch.isLocal = false;
+    launch.hasSshSnapshot = true;
+    launch.sshProfile = testProfile();
+    pane.showDisconnected(launch, QStringLiteral("test"));
+
+    const QByteArray osc = QByteArrayLiteral("\x1b]1337;CurrentDir=~/project\x07");
+    QVERIFY(QMetaObject::invokeMethod(pane.view(), "onBackendData",
+                                      Q_ARG(QByteArray, osc)));
+    QCOMPARE(pane.view()->currentDirectory(), QStringLiteral("~/project"));
+    Qt::DropAction peonyDrop = Qt::IgnoreAction;
+    QVERIFY(sendDropAfterAcceptedEnter(
+        pane.view(), {sourceDir + QStringLiteral("/")},
+        Qt::MoveAction, Qt::MoveAction, Qt::MoveAction, Qt::MoveAction,
+        nullptr, &peonyDrop, true));
+    QCOMPARE(peonyDrop, Qt::MoveAction);
+
+    const QString targetRoot =
+        QDir(remoteDir).filePath(QStringLiteral("terminal-folder"));
+    QTRY_VERIFY_WITH_TIMEOUT(
+        QFileInfo::exists(targetRoot + QStringLiteral("/x.txt")), 15000);
+    QTRY_VERIFY_WITH_TIMEOUT(
+        QFileInfo::exists(targetRoot + QStringLiteral("/nested/y.txt")), 15000);
+    QCOMPARE(fileContents(targetRoot + QStringLiteral("/x.txt")),
+             QByteArray("terminal-folder-x"));
+    QCOMPARE(fileContents(targetRoot + QStringLiteral("/nested/y.txt")),
+             QByteArray("terminal-folder-y"));
     pane.shutdownSftpPanel();
     QTest::qWait(100);
 }
@@ -374,7 +517,7 @@ void TestSftpDragDrop::sftpPanelUploadsDirectoryRecursively()
     QVERIFY(uploadDirButton);
     QCOMPARE(uploadDirButton->accessibleName(), QStringLiteral("上传目录"));
 
-    panel.uploadLocalDirectoryTo(localRoot, remoteDir);
+    panel.uploadLocalDirectoryTo(localRoot + QStringLiteral("/"), remoteDir);
     const QString targetRoot = QDir(remoteDir).filePath(QStringLiteral("upload-source"));
     QTRY_VERIFY_WITH_TIMEOUT(
         QFileInfo::exists(targetRoot + QStringLiteral("/a.txt")), 15000);

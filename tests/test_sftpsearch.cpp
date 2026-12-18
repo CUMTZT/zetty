@@ -34,6 +34,9 @@ private slots:
     void pathEntryNavigates();
     void moveViaPathEntry();
     void downloadDirectoryRecursively();
+    void deleteDirectorySymlinkWithUnlink();
+    void deleteSelectedItems();
+    void recursiveDeleteNonEmptyDirectory();
 };
 
 static QString writeFakeSftp(const QString &dir)
@@ -48,6 +51,8 @@ case "$command" in
     pwd) echo 'Remote working directory: /searchroot' ;;
     rename\ *) echo "$command" >> "$(dirname "$0")/rename.log" ;;
     mkdir\ *) echo "$command" >> "$(dirname "$0")/mkdir.log" ;;
+    rm\ *) echo "$command" >> "$(dirname "$0")/delete.log" ;;
+    rmdir\ *) echo "$command" >> "$(dirname "$0")/delete.log" ;;
     *searchroot/sub/deep*) cat <<'LIST'
 -rw-r--r--    1 user  staff    26 Dec 15 21:56 /searchroot/sub/deep/alpha.md
 LIST
@@ -203,7 +208,8 @@ static QTreeWidgetItem *treeItemNamed(QTreeWidget *tree, const QString &name)
 }
 
 static void scheduleTreeMenuAction(QTreeWidget *tree, QTreeWidgetItem *item,
-                                   const QString &label, bool *triggered)
+                                   const QString &label, bool *triggered,
+                                   bool makeCurrent = true)
 {
     QTimer::singleShot(0, [label, triggered]() {
         auto *menu = qobject_cast<QMenu *>(QApplication::activePopupWidget());
@@ -220,9 +226,36 @@ static void scheduleTreeMenuAction(QTreeWidget *tree, QTreeWidgetItem *item,
         }
         menu->close();
     });
-    tree->setCurrentItem(item);
+    if (makeCurrent)
+        tree->setCurrentItem(item);
     const QPoint pos = tree->visualItemRect(item).center();
     tree->customContextMenuRequested(pos);
+}
+
+static void armDialogButtonClick(QTimer &timer, const QString &text,
+                                 QString *labelText = nullptr)
+{
+    timer.setInterval(10);
+    QObject::connect(&timer, &QTimer::timeout, &timer,
+                     [&timer, text, labelText]() {
+        auto *dialog = qobject_cast<QDialog *>(QApplication::activeModalWidget());
+        if (!dialog)
+            return;
+        if (labelText) {
+            QStringList labels;
+            for (QLabel *label : dialog->findChildren<QLabel *>())
+                labels.append(label->text());
+            *labelText = labels.join(QLatin1Char('\n'));
+        }
+        for (QPushButton *button : dialog->findChildren<QPushButton *>()) {
+            if (button->text() != text)
+                continue;
+            timer.stop();
+            button->click();
+            return;
+        }
+    });
+    timer.start();
 }
 
 static QPushButton *searchReturnButton(SftpPanel &panel)
@@ -594,6 +627,125 @@ void TestSftpSearch::downloadDirectoryRecursively()
     QTRY_VERIFY_WITH_TIMEOUT(
         status->text().contains(QStringLiteral("目录下载完成")), 10000);
     QVERIFY(status->text().contains(QStringLiteral("跳过 1")));
+    panel->close();
+}
+
+void TestSftpSearch::deleteDirectorySymlinkWithUnlink()
+{
+    QTemporaryDir dir;
+    QVERIFY(dir.isValid());
+    const QString program = writeFakeSftp(dir.path());
+    QVERIFY(!program.isEmpty());
+
+    auto panel = createPanel(program);
+    QVERIFY(QTest::qWaitForWindowExposed(panel.get()));
+    QTRY_VERIFY(resultNames(*panel).contains(QStringLiteral("loop")));
+    auto *tree = panel->findChild<QTreeWidget *>(QStringLiteral("sftpList"));
+    QVERIFY(tree);
+    QTreeWidgetItem *loop = treeItemNamed(tree, QStringLiteral("loop"));
+    QVERIFY(loop);
+
+    QTimer confirmTimer;
+    armDialogButtonClick(confirmTimer, QStringLiteral("删除"));
+    bool triggered = false;
+    scheduleTreeMenuAction(tree, loop, QStringLiteral("删除"), &triggered);
+    QTRY_VERIFY(triggered);
+    confirmTimer.stop();
+
+    const QString logPath = QFileInfo(program).absolutePath() + QStringLiteral("/delete.log");
+    QTRY_VERIFY_WITH_TIMEOUT(QFileInfo::exists(logPath), 5000);
+    QFile log(logPath);
+    QVERIFY(log.open(QIODevice::ReadOnly));
+    const QByteArray commands = log.readAll();
+    QVERIFY(commands.contains("rm \"/searchroot/loop\""));
+    QVERIFY(!commands.contains("rmdir \"/searchroot/loop\""));
+    panel->close();
+}
+
+void TestSftpSearch::deleteSelectedItems()
+{
+    QTemporaryDir dir;
+    QVERIFY(dir.isValid());
+    const QString program = writeFakeSftp(dir.path());
+    QVERIFY(!program.isEmpty());
+
+    auto panel = createPanel(program);
+    QVERIFY(QTest::qWaitForWindowExposed(panel.get()));
+    QTRY_VERIFY(resultNames(*panel).contains(QStringLiteral("alpha.txt")));
+    auto *tree = panel->findChild<QTreeWidget *>(QStringLiteral("sftpList"));
+    QVERIFY(tree);
+    QTreeWidgetItem *alpha = treeItemNamed(tree, QStringLiteral("alpha.txt"));
+    QTreeWidgetItem *beta = treeItemNamed(tree, QStringLiteral("beta.log"));
+    QVERIFY(alpha);
+    QVERIFY(beta);
+    tree->clearSelection();
+    alpha->setSelected(true);
+    beta->setSelected(true);
+    QCOMPARE(tree->selectedItems().size(), 2);
+
+    QTimer confirmTimer;
+    armDialogButtonClick(confirmTimer, QStringLiteral("删除"));
+    bool triggered = false;
+    scheduleTreeMenuAction(tree, alpha, QStringLiteral("删除所选 (2)"), &triggered, false);
+    QTRY_VERIFY(triggered);
+    confirmTimer.stop();
+
+    const QString logPath = QFileInfo(program).absolutePath() + QStringLiteral("/delete.log");
+    QTRY_VERIFY_WITH_TIMEOUT(QFileInfo::exists(logPath), 5000);
+    QTRY_VERIFY_WITH_TIMEOUT(
+        QFileInfo(logPath).size()
+            >= QByteArray("rm \"/searchroot/alpha.txt\"\n"
+                          "rm \"/searchroot/beta.log\"\n").size(),
+        5000);
+    QFile log(logPath);
+    QVERIFY(log.open(QIODevice::ReadOnly));
+    const QByteArray commands = log.readAll();
+    QVERIFY(commands.contains("rm \"/searchroot/alpha.txt\""));
+    QVERIFY(commands.contains("rm \"/searchroot/beta.log\""));
+    panel->close();
+}
+
+void TestSftpSearch::recursiveDeleteNonEmptyDirectory()
+{
+    QTemporaryDir dir;
+    QVERIFY(dir.isValid());
+    const QString program = writeFakeSftp(dir.path());
+    QVERIFY(!program.isEmpty());
+
+    auto panel = createPanel(program);
+    QVERIFY(QTest::qWaitForWindowExposed(panel.get()));
+    QTRY_VERIFY(resultNames(*panel).contains(QStringLiteral("sub")));
+    auto *tree = panel->findChild<QTreeWidget *>(QStringLiteral("sftpList"));
+    QVERIFY(tree);
+    QTreeWidgetItem *sub = treeItemNamed(tree, QStringLiteral("sub"));
+    QVERIFY(sub);
+
+    QString promptText;
+    QTimer confirmTimer;
+    armDialogButtonClick(confirmTimer, QStringLiteral("删除"), &promptText);
+    bool triggered = false;
+    scheduleTreeMenuAction(tree, sub, QStringLiteral("删除"), &triggered);
+    QTRY_VERIFY(triggered);
+    QTRY_VERIFY_WITH_TIMEOUT(!promptText.isEmpty(), 5000);
+    QVERIFY(promptText.contains(QStringLiteral("目录非空")));
+    QVERIFY(promptText.contains(QStringLiteral("递归删除")));
+
+    const QString logPath = QFileInfo(program).absolutePath() + QStringLiteral("/delete.log");
+    const QByteArray expected =
+        "rm \"/searchroot/sub/alpha.log\"\n"
+        "rm \"/searchroot/sub/gamma.txt\"\n"
+        "rm \"/searchroot/sub/tool.py\"\n"
+        "rm \"/searchroot/sub/deep/alpha.md\"\n"
+        "rmdir \"/searchroot/sub/deep\"\n"
+        "rmdir \"/searchroot/sub\"\n";
+    QTRY_VERIFY_WITH_TIMEOUT(QFileInfo(logPath).isFile()
+                                 && QFileInfo(logPath).size() >= expected.size(),
+                             5000);
+    QFile log(logPath);
+    QVERIFY(log.open(QIODevice::ReadOnly));
+    QCOMPARE(log.readAll(), expected);
+    panel->shutdown();
+    QTest::qWait(100);
     panel->close();
 }
 

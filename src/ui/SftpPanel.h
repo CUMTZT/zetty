@@ -2,6 +2,7 @@
 
 #include "core/SftpClient.h"
 
+#include <QSet>
 #include <QStringList>
 #include <QWidget>
 
@@ -38,9 +39,9 @@ public:
     /// for the destructor.
     void shutdown();
     bool isShuttingDown() const { return shutdownRequested_; }
-    /// Queues local file uploads to a remote directory.  An empty directory
-    /// resolves to the SFTP home once the connection is ready.
-    void uploadLocalFilesToDirectory(const QStringList &files, const QString &directory);
+    /// Queues local file or directory uploads to a remote directory.  An empty
+    /// directory resolves to the SFTP home once the connection is ready.
+    void uploadLocalFilesToDirectory(const QStringList &paths, const QString &directory);
     /// Recursively downloads a remote directory into a new local directory.
     /// The local target must not exist; symlinks and special entries are skipped.
     void downloadDirectoryTo(const QString &remotePath, const QString &localPath);
@@ -65,6 +66,7 @@ private:
         QString remotePath;
         qint64 size;
         bool directory;
+        bool isSymlink;
     };
 
     struct SearchHit {
@@ -75,6 +77,7 @@ private:
 
     struct PendingUpload {
         QStringList files;
+        QStringList directories;
         QString directory;
     };
 
@@ -92,6 +95,7 @@ private:
     struct LocalUploadFile {
         QString localPath;
         QString remotePath;
+        bool allowOverwrite = false;
     };
 
     enum class SearchMode {
@@ -142,10 +146,23 @@ private:
                                      int *skipped, QString *error);
     void clearUploadDirectoryState();
     void uploadFiles();
-    void startLocalUploads(const QStringList &files);
+    void startLocalFileUploads(const QStringList &files);
+    void startLocalUploads(const QStringList &files, const QStringList &directories);
     void maybeStartPendingUpload();
     bool canAcceptLocalFileDrop() const;
-    void deleteItem(EntrySelection entry);
+    void deleteItems(QList<EntrySelection> entries);
+    void startDeleteScan(const QList<EntrySelection> &entries);
+    void requestNextDeleteScanDirectory();
+    void handleDeleteDirectoryListing(const QString &path,
+                                      const QVector<SftpEntry> &entries,
+                                      const QString &error);
+    void finishDeleteScan();
+    void clearDeleteScanState();
+    bool confirmDeleteEntries(const QList<EntrySelection> &entries,
+                              int nonEmptyDirectories);
+    void beginDeletePlan(const QStringList &files, QStringList directories,
+                         int selectedCount, bool showProgress);
+    void finishDeleteBatch();
     void renameItem(EntrySelection entry);
     void beginInlineEdit(QTreeWidgetItem *item);
     void commitInlineRename(QTreeWidgetItem *item, int column);
@@ -204,10 +221,26 @@ private:
     int directoryDownloadBatchSkipped_ = 0;
     bool uploadDirectoryActive_ = false;
     bool uploadDirectoryBatch_ = false;
+    bool uploadPlanHasDirectories_ = false;
     QStringList uploadDirectoryPendingDirs_;
     QVector<LocalUploadFile> uploadDirectoryFiles_;
     int uploadDirectorySkipped_ = 0;
     int uploadDirectoryBatchSkipped_ = 0;
+    bool deleteBatchActive_ = false;
+    bool deleteSetupComplete_ = false;
+    int deleteRemaining_ = 0;
+    int deleteTotalCount_ = 0;
+    QStringList deleteErrors_;
+    bool deleteScanActive_ = false;
+    QString deleteScanCurrentDir_;
+    QStringList deleteScanPendingDirs_;
+    QStringList deletePlanFiles_;
+    QStringList deleteScanDirectories_;
+    QSet<QString> deleteScanSeenDirs_;
+    QSet<QString> deletePlanFileSet_;
+    QSet<QString> deleteScanTopLevelDirs_;
+    int deleteScanNonEmptySelectedDirs_ = 0;
+    QList<EntrySelection> deleteRequestedEntries_;
     bool ready_ = false;
     bool busy_ = false;
     bool closedByUser_ = false;
