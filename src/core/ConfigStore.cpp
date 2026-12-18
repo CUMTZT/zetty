@@ -378,6 +378,19 @@ void normalize(AppConfigData *data)
     t.workingDirectory = t.workingDirectory.trimmed();
     t.scrollbackLines = qBound(100, t.scrollbackLines, 200000);
 
+    SftpSettings &sftp = data->sftp;
+    sftp.sortField = sftp.sortField.trimmed().toLower();
+    if (sftp.sortField != QLatin1String("size")
+        && sftp.sortField != QLatin1String("modified")) {
+        sftp.sortField = QStringLiteral("name");
+    }
+    sftp.searchMaxDirectories =
+        qBound(1, sftp.searchMaxDirectories, kSftpSearchDirectoriesLimit);
+    sftp.searchMaxEntries =
+        qBound(1, sftp.searchMaxEntries, kSftpSearchEntriesLimit);
+    sftp.searchMaxResults =
+        qBound(1, sftp.searchMaxResults, kSftpSearchResultsLimit);
+
     data->ssh.connectTimeout = qBound(3, data->ssh.connectTimeout, 120);
     data->session.reconnectAttempts = qBound(1, data->session.reconnectAttempts, 10);
     data->session.reconnectInterval = qBound(1, data->session.reconnectInterval, 60);
@@ -605,6 +618,15 @@ QJsonObject toJson(const AppConfigData &data)
     terminal.insert(QStringLiteral("rightClickPaste"), data.terminal.rightClickPaste);
     root.insert(QStringLiteral("terminal"), terminal);
 
+    QJsonObject sftp;
+    sftp.insert(QStringLiteral("sortField"), data.sftp.sortField);
+    sftp.insert(QStringLiteral("sortAscending"), data.sftp.sortAscending);
+    sftp.insert(QStringLiteral("directoriesFirst"), data.sftp.directoriesFirst);
+    sftp.insert(QStringLiteral("searchMaxDirectories"), data.sftp.searchMaxDirectories);
+    sftp.insert(QStringLiteral("searchMaxEntries"), data.sftp.searchMaxEntries);
+    sftp.insert(QStringLiteral("searchMaxResults"), data.sftp.searchMaxResults);
+    root.insert(QStringLiteral("sftp"), sftp);
+
     QJsonObject ssh;
     ssh.insert(QStringLiteral("connectTimeout"), data.ssh.connectTimeout);
     ssh.insert(QStringLiteral("keepAlive"), data.ssh.keepAlive);
@@ -721,6 +743,20 @@ AppConfigData fromJson(const QJsonObject &object, QStringList *warnings)
     data.terminal.rightClickPaste = readBool(terminal, "rightClickPaste", true);
     if (sourceVersion < 2)
         data.terminal.copyOnSelect = true;
+
+    const QJsonObject sftp = object.value(QStringLiteral("sftp")).toObject();
+    data.sftp.sortField =
+        readString(sftp, "sortField", data.sftp.sortField);
+    data.sftp.sortAscending =
+        readBool(sftp, "sortAscending", data.sftp.sortAscending);
+    data.sftp.directoriesFirst =
+        readBool(sftp, "directoriesFirst", data.sftp.directoriesFirst);
+    data.sftp.searchMaxDirectories =
+        readInt(sftp, "searchMaxDirectories", data.sftp.searchMaxDirectories);
+    data.sftp.searchMaxEntries =
+        readInt(sftp, "searchMaxEntries", data.sftp.searchMaxEntries);
+    data.sftp.searchMaxResults =
+        readInt(sftp, "searchMaxResults", data.sftp.searchMaxResults);
 
     const QJsonObject ssh = object.value(QStringLiteral("ssh")).toObject();
     data.ssh.connectTimeout = readInt(ssh, "connectTimeout", data.ssh.connectTimeout);

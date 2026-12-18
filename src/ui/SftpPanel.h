@@ -67,9 +67,12 @@ public:
     /// Recursively uploads a local directory into the current remote directory.
     void uploadLocalDirectoryTo(const QString &localDirectory,
                                 const QString &remoteDirectory);
+    /// Applies the persisted SFTP preferences without emitting settingsChanged.
+    void applySftpSettings(const SftpSettings &settings);
 
 signals:
     void closed();
+    void settingsChanged(const SftpSettings &settings);
 
 protected:
     void keyPressEvent(QKeyEvent *event) override;
@@ -144,6 +147,7 @@ private:
     void setSort(SortColumn column, bool ascending);
     void setDirectoriesFirst(bool enabled);
     void applySort();
+    SftpSettings currentSettings() const;
     bool entryLess(const SftpEntry &a, const SftpEntry &b) const;
     bool searchHitLess(const SearchHit &a, const SearchHit &b) const;
     void updateBreadcrumb();
@@ -263,6 +267,7 @@ private:
     SortColumn sortColumn_ = SortColumn::Name;
     bool sortAscending_ = true;
     bool directoriesFirst_ = true;
+    bool applyingSftpSettings_ = false;
     QStringList navigationHistory_;
     int navigationIndex_ = -1;
     int pendingHistoryIndex_ = -1;

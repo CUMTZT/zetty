@@ -47,6 +47,12 @@ void TestConfigStore::defaultsOnFirstRun()
     QCOMPARE(data.appearance.cursorStyle, CursorStyle::Block);
     QVERIFY(data.terminal.copyOnSelect);
     QVERIFY(data.terminal.rightClickPaste);
+    QCOMPARE(data.sftp.sortField, QStringLiteral("name"));
+    QVERIFY(data.sftp.sortAscending);
+    QVERIFY(data.sftp.directoriesFirst);
+    QCOMPARE(data.sftp.searchMaxDirectories, 2000);
+    QCOMPARE(data.sftp.searchMaxEntries, 100000);
+    QCOMPARE(data.sftp.searchMaxResults, 2000);
     QVERIFY(data.session.autoReconnectOnDisconnect);
     QCOMPARE(data.session.reconnectAttempts, 3);
     QCOMPARE(data.session.reconnectInterval, 2);
@@ -71,6 +77,12 @@ void TestConfigStore::roundTrip()
     data.terminal.scrollbackLines = 9000;
     data.terminal.copyOnSelect = true;
     data.terminal.rightClickPaste = false;
+    data.sftp.sortField = QStringLiteral("modified");
+    data.sftp.sortAscending = false;
+    data.sftp.directoriesFirst = false;
+    data.sftp.searchMaxDirectories = 42;
+    data.sftp.searchMaxEntries = 4200;
+    data.sftp.searchMaxResults = 84;
     data.ssh.connectTimeout = 25;
     data.ssh.keepAlive = false;
     data.session.restoreOnStartup = false;
@@ -126,6 +138,12 @@ void TestConfigStore::roundTrip()
     QCOMPARE(loaded.terminal.scrollbackLines, 9000);
     QCOMPARE(loaded.terminal.copyOnSelect, true);
     QCOMPARE(loaded.terminal.rightClickPaste, false);
+    QCOMPARE(loaded.sftp.sortField, QStringLiteral("modified"));
+    QCOMPARE(loaded.sftp.sortAscending, false);
+    QCOMPARE(loaded.sftp.directoriesFirst, false);
+    QCOMPARE(loaded.sftp.searchMaxDirectories, 42);
+    QCOMPARE(loaded.sftp.searchMaxEntries, 4200);
+    QCOMPARE(loaded.sftp.searchMaxResults, 84);
     QCOMPARE(loaded.ssh.connectTimeout, 25);
     QCOMPARE(loaded.ssh.keepAlive, false);
     QCOMPARE(loaded.window.hasGeometry, true);
@@ -200,6 +218,11 @@ void TestConfigStore::normalizeInvalidEntries()
                             {QStringLiteral("cursorStyle"), QStringLiteral("bogus")}});
     root.insert(QStringLiteral("terminal"),
                 QJsonObject{{QStringLiteral("scrollback"), 5}});
+    root.insert(QStringLiteral("sftp"),
+                QJsonObject{{QStringLiteral("sortField"), QStringLiteral("bogus")},
+                            {QStringLiteral("searchMaxDirectories"), 0},
+                            {QStringLiteral("searchMaxEntries"), 100000000},
+                            {QStringLiteral("searchMaxResults"), -5}});
     root.insert(QStringLiteral("jumpHosts"),
                 QJsonArray{
                     QJsonObject{{QStringLiteral("id"), QStringLiteral("dup")},
@@ -233,6 +256,10 @@ void TestConfigStore::normalizeInvalidEntries()
     QVERIFY(data.appearance.lineHeight <= 2.0);
     QCOMPARE(data.appearance.cursorStyle, CursorStyle::Block);
     QCOMPARE(data.terminal.scrollbackLines, 100);
+    QCOMPARE(data.sftp.sortField, QStringLiteral("name"));
+    QCOMPARE(data.sftp.searchMaxDirectories, 1);
+    QCOMPARE(data.sftp.searchMaxEntries, kSftpSearchEntriesLimit);
+    QCOMPARE(data.sftp.searchMaxResults, 1);
 
     QCOMPARE(data.jumpHosts.size(), 2);
     const QString firstId = data.jumpHosts.at(0).id;

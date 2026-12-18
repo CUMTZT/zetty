@@ -41,6 +41,19 @@ struct TerminalSettings {
     bool rightClickPaste = true;
 };
 
+struct SftpSettings {
+    QString sortField = QStringLiteral("name");  // name | size | modified
+    bool sortAscending = true;
+    bool directoriesFirst = true;
+    int searchMaxDirectories = 2000;
+    int searchMaxEntries = 100000;
+    int searchMaxResults = 2000;
+};
+
+constexpr int kSftpSearchDirectoriesLimit = 100000;
+constexpr int kSftpSearchEntriesLimit = 1000000;
+constexpr int kSftpSearchResultsLimit = 100000;
+
 struct SshSettings {
     int connectTimeout = 10;
     bool keepAlive = true;
@@ -194,6 +207,7 @@ struct AppConfigData {
     int version = 2;
     AppearanceSettings appearance;
     TerminalSettings terminal;
+    SftpSettings sftp;
     SshSettings ssh;
     SessionSettings session;
     WindowSettings window;

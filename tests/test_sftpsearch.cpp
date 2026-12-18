@@ -46,6 +46,7 @@ private slots:
     void searchStopsAtEntryLimit();
     void historyNavigation();
     void sortEntries();
+    void applySftpPreferences();
     void copyRemotePaths();
     void changePermissions();
     void editActionVisibility();
@@ -1411,6 +1412,62 @@ void TestSftpSearch::sortEntries()
     QCOMPARE(resultNames(*panel),
              QStringList({QStringLiteral("b.txt"), QStringLiteral("c.txt"),
                           QStringLiteral("a.txt")}));
+    panel->close();
+}
+
+void TestSftpSearch::applySftpPreferences()
+{
+    QTemporaryDir dir;
+    QVERIFY(dir.isValid());
+    const QString program = writeSortFakeSftp(dir.path());
+    QVERIFY(!program.isEmpty());
+
+    auto panel = createPanel(program);
+    QVERIFY(QTest::qWaitForWindowExposed(panel.get()));
+    QTRY_VERIFY(resultNames(*panel).contains(QStringLiteral("a.txt")));
+
+    SftpSettings last;
+    int changes = 0;
+    QObject::connect(panel.get(), &SftpPanel::settingsChanged, this,
+                     [&](const SftpSettings &settings) {
+                         last = settings;
+                         ++changes;
+                     });
+
+    SftpSettings preferences;
+    preferences.sortField = QStringLiteral("size");
+    preferences.sortAscending = false;
+    preferences.directoriesFirst = false;
+    preferences.searchMaxDirectories = 17;
+    preferences.searchMaxEntries = 170;
+    preferences.searchMaxResults = 7;
+    panel->applySftpSettings(preferences);
+    QCOMPARE(changes, 0);
+    QCOMPARE(visibleEntryNames(*panel),
+             QStringList({QStringLiteral("dir"), QStringLiteral("b.txt"),
+                          QStringLiteral("c.txt"), QStringLiteral("a.txt")}));
+
+    QVERIFY(triggerSortAction(*panel, QStringLiteral("名称")));
+    QCOMPARE(changes, 1);
+    QCOMPARE(last.sortField, QStringLiteral("name"));
+    QCOMPARE(last.sortAscending, false);
+    QCOMPARE(last.directoriesFirst, false);
+    QCOMPARE(last.searchMaxDirectories, 17);
+    QCOMPARE(last.searchMaxEntries, 170);
+    QCOMPARE(last.searchMaxResults, 7);
+
+    QVERIFY(triggerSortAction(*panel, QStringLiteral("目录优先")));
+    QCOMPARE(changes, 2);
+    QCOMPARE(last.directoriesFirst, true);
+
+    SftpSettings limited;
+    limited.searchMaxResults = 1;
+    panel->applySftpSettings(limited);
+    QCOMPARE(changes, 2);
+    submitAdvancedSearch(*panel, QStringLiteral(".txt"), false, false);
+    waitForSearchResult(*panel);
+    QCOMPARE(resultNames(*panel).size(), 1);
+    QVERIFY(statusText(*panel).contains(QStringLiteral("搜索达到上限")));
     panel->close();
 }
 

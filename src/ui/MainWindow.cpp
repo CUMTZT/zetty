@@ -988,6 +988,15 @@ Pane *MainWindow::createBlankPane(const SessionRequest &request)
         return handleSshPrompt(prompt);
     });
     connect(pane, &Pane::sftpRequested, this, &MainWindow::openSftpPanel);
+    connect(pane, &Pane::sftpSettingsChanged, this,
+            [this](const SftpSettings &settings) {
+                data_.sftp = settings;
+                for (TabPage *tab : tabs_) {
+                    for (Pane *pane : tab->panes())
+                        pane->applySftpSettings(settings);
+                }
+                scheduleSave();
+            });
     connect(pane, &Pane::closeRequested, this,
             [this, pane](Pane *) { cancelAutoReconnect(pane, false); });
     connect(pane->view(), &TerminalView::sessionEstablished, this,
@@ -998,6 +1007,7 @@ Pane *MainWindow::createBlankPane(const SessionRequest &request)
             });
     pane->applySettings(data_.appearance, data_.terminal);
     pane->applyShortcutSettings(data_.shortcuts);
+    pane->applySftpSettings(data_.sftp);
     return pane;
 }
 
@@ -1605,6 +1615,7 @@ void MainWindow::applySettingsData(const AppConfigData &data)
 {
     data_.appearance = data.appearance;
     data_.terminal = data.terminal;
+    data_.sftp = data.sftp;
     data_.ssh = data.ssh;
     data_.session = data.session;
     data_.profiles = data.profiles;
@@ -1632,8 +1643,11 @@ void MainWindow::applySettingsData(const AppConfigData &data)
         dialog->refresh();
     }
     ThemeManager::instance().setTheme(data_.appearance.themeId);
-    for (TabPage *tab : tabs_)
+    for (TabPage *tab : tabs_) {
         tab->applySettings(data_.appearance, data_.terminal);
+        for (Pane *pane : tab->panes())
+            pane->applySftpSettings(data_.sftp);
+    }
     refreshShortcutBindings();
     saveNow(true);
 }

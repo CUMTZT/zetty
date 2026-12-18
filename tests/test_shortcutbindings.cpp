@@ -6,7 +6,10 @@
 #include "ui/ZTabBar.h"
 
 #include <QKeySequenceEdit>
+#include <QCheckBox>
+#include <QComboBox>
 #include <QPushButton>
+#include <QSpinBox>
 #include <QTemporaryDir>
 #include <QtTest>
 
@@ -22,6 +25,7 @@ private slots:
     void resetRestoresDefault();
     void everyConfigurableActionHasEditor();
     void shortcutsAndAboutAreSeparatePages();
+    void sftpPreferencesPageUpdatesConfig();
 };
 
 void TestShortcutBindings::customBindingOpensTab()
@@ -150,6 +154,60 @@ void TestShortcutBindings::shortcutsAndAboutAreSeparatePages()
     QVERIFY(aboutNav);
     QVERIFY(!combined);
     QVERIFY(aboutNav->isChecked());
+    dialog.close();
+}
+
+void TestShortcutBindings::sftpPreferencesPageUpdatesConfig()
+{
+    QTemporaryDir dir;
+    QVERIFY(dir.isValid());
+    AppConfigData config;
+    config.sftp.sortField = QStringLiteral("modified");
+    config.sftp.sortAscending = false;
+    config.sftp.directoriesFirst = false;
+    config.sftp.searchMaxDirectories = 123;
+    config.sftp.searchMaxEntries = 4567;
+    config.sftp.searchMaxResults = 89;
+    CredentialVault vault(CredentialVault::vaultFilePath(dir.path()));
+    SettingsDialog dialog(config, &vault, dir.path(), nullptr, QStringLiteral("sftp"));
+
+    auto *sortField =
+        dialog.findChild<QComboBox *>(QStringLiteral("sftpSortFieldCombo"));
+    auto *sortAscending =
+        dialog.findChild<QCheckBox *>(QStringLiteral("sftpSortAscendingCheck"));
+    auto *directoriesFirst =
+        dialog.findChild<QCheckBox *>(QStringLiteral("sftpDirectoriesFirstCheck"));
+    auto *maxDirectories =
+        dialog.findChild<QSpinBox *>(QStringLiteral("sftpSearchMaxDirectoriesSpin"));
+    auto *maxEntries =
+        dialog.findChild<QSpinBox *>(QStringLiteral("sftpSearchMaxEntriesSpin"));
+    auto *maxResults =
+        dialog.findChild<QSpinBox *>(QStringLiteral("sftpSearchMaxResultsSpin"));
+    QVERIFY(sortField);
+    QVERIFY(sortAscending);
+    QVERIFY(directoriesFirst);
+    QVERIFY(maxDirectories);
+    QVERIFY(maxEntries);
+    QVERIFY(maxResults);
+    QCOMPARE(sortField->currentData().toString(), QStringLiteral("modified"));
+    QCOMPARE(sortAscending->isChecked(), false);
+    QCOMPARE(directoriesFirst->isChecked(), false);
+    QCOMPARE(maxDirectories->value(), 123);
+    QCOMPARE(maxEntries->value(), 4567);
+    QCOMPARE(maxResults->value(), 89);
+
+    sortField->setCurrentIndex(sortField->findData(QStringLiteral("size")));
+    sortAscending->setChecked(true);
+    directoriesFirst->setChecked(true);
+    maxDirectories->setValue(22);
+    maxEntries->setValue(2222);
+    maxResults->setValue(33);
+    QCOMPARE(dialog.data().sftp.sortField, QStringLiteral("size"));
+    QCOMPARE(dialog.data().sftp.sortAscending, true);
+    QCOMPARE(dialog.data().sftp.directoriesFirst, true);
+    QCOMPARE(dialog.data().sftp.searchMaxDirectories, 22);
+    QCOMPARE(dialog.data().sftp.searchMaxEntries, 2222);
+    QCOMPARE(dialog.data().sftp.searchMaxResults, 33);
     dialog.close();
 }
 

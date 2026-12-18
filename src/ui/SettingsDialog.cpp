@@ -318,6 +318,7 @@ SettingsDialog::SettingsDialog(const AppConfigData &config, CredentialVault *vau
 
     QWidget *appearanceContent = buildAppearancePage();
     QWidget *terminalContent = buildTerminalPage();
+    QWidget *sftpContent = buildSftpPage();
     QWidget *hostsContent = buildHostsPage();
     QWidget *jumpsContent = buildJumpsPage();
     QWidget *vaultContent = buildVaultPage();
@@ -327,6 +328,7 @@ SettingsDialog::SettingsDialog(const AppConfigData &config, CredentialVault *vau
     const QVector<QPair<QString, QScrollArea *>> builtPages = {
         {QStringLiteral("appearance"), wrapPage(appearanceContent)},
         {QStringLiteral("terminal"), wrapPage(terminalContent)},
+        {QStringLiteral("sftp"), wrapPage(sftpContent)},
         {QStringLiteral("hosts"), wrapPage(hostsContent)},
         {QStringLiteral("jumps"), wrapPage(jumpsContent)},
         {QStringLiteral("vault"), wrapPage(vaultContent)},
@@ -341,6 +343,7 @@ SettingsDialog::SettingsDialog(const AppConfigData &config, CredentialVault *vau
     const QVector<QPair<QString, IconType>> navItems = {
         {QStringLiteral("外观"), IconType::Palette},
         {QStringLiteral("终端与启动"), IconType::Terminal},
+        {QStringLiteral("SFTP"), IconType::FolderOpen},
         {QStringLiteral("SSH 主机"), IconType::Server},
         {QStringLiteral("跳板机"), IconType::Shield},
         {QStringLiteral("密码保险库"), IconType::Vault},
@@ -600,6 +603,91 @@ QWidget *SettingsDialog::buildTerminalPage()
             [this](int value) { data_.ssh.connectTimeout = value; });
     connect(ui.keepAliveCheck, &QCheckBox::toggled, this,
             [this](bool checked) { data_.ssh.keepAlive = checked; });
+    return page;
+}
+
+QWidget *SettingsDialog::buildSftpPage()
+{
+    QVBoxLayout *layout = nullptr;
+    QWidget *page = makePage(QStringLiteral("SFTP"),
+                             QStringLiteral("配置 SFTP 列表默认排序和高级搜索预算。"),
+                             &layout);
+    QFrame *card = makeCard(page);
+    auto *grid = new QGridLayout(card);
+    grid->setContentsMargins(16, 14, 16, 14);
+    grid->setHorizontalSpacing(16);
+    grid->setVerticalSpacing(10);
+    grid->setColumnStretch(1, 1);
+
+    auto *sortLabel = new QLabel(QStringLiteral("列表排序"), card);
+    auto *sortCombo = new QComboBox(card);
+    sortCombo->setObjectName(QStringLiteral("sftpSortFieldCombo"));
+    sortCombo->addItem(QStringLiteral("名称"), QStringLiteral("name"));
+    sortCombo->addItem(QStringLiteral("大小"), QStringLiteral("size"));
+    sortCombo->addItem(QStringLiteral("修改时间"), QStringLiteral("modified"));
+    sortCombo->setCurrentIndex(
+        qMax(0, sortCombo->findData(data_.sftp.sortField)));
+    connect(sortCombo, QOverload<int>::of(&QComboBox::currentIndexChanged), this,
+            [this, sortCombo](int) {
+                data_.sftp.sortField = sortCombo->currentData().toString();
+            });
+    grid->addWidget(sortLabel, 0, 0);
+    grid->addWidget(sortCombo, 0, 1);
+
+    auto *ascending = new QCheckBox(QStringLiteral("按升序排列"), card);
+    ascending->setObjectName(QStringLiteral("sftpSortAscendingCheck"));
+    ascending->setChecked(data_.sftp.sortAscending);
+    connect(ascending, &QCheckBox::toggled, this,
+            [this](bool checked) { data_.sftp.sortAscending = checked; });
+    grid->addWidget(ascending, 1, 1);
+
+    auto *directoriesFirst = new QCheckBox(QStringLiteral("目录优先"), card);
+    directoriesFirst->setObjectName(QStringLiteral("sftpDirectoriesFirstCheck"));
+    directoriesFirst->setChecked(data_.sftp.directoriesFirst);
+    connect(directoriesFirst, &QCheckBox::toggled, this,
+            [this](bool checked) { data_.sftp.directoriesFirst = checked; });
+    grid->addWidget(directoriesFirst, 2, 1);
+
+    auto *searchHint = hintLabel(
+        QStringLiteral("高级搜索在达到任一上限后停止，并提示结果可能不完整。"), card);
+    searchHint->setWordWrap(true);
+    grid->addWidget(searchHint, 3, 0, 1, 2);
+
+    auto *maxDirectoriesLabel = new QLabel(QStringLiteral("最多扫描目录"), card);
+    auto *maxDirectories = new QSpinBox(card);
+    maxDirectories->setObjectName(QStringLiteral("sftpSearchMaxDirectoriesSpin"));
+    maxDirectories->setRange(1, kSftpSearchDirectoriesLimit);
+    maxDirectories->setValue(data_.sftp.searchMaxDirectories);
+    maxDirectories->setSuffix(QStringLiteral(" 个"));
+    connect(maxDirectories, QOverload<int>::of(&QSpinBox::valueChanged), this,
+            [this](int value) { data_.sftp.searchMaxDirectories = value; });
+    grid->addWidget(maxDirectoriesLabel, 4, 0);
+    grid->addWidget(maxDirectories, 4, 1);
+
+    auto *maxEntriesLabel = new QLabel(QStringLiteral("最多检查条目"), card);
+    auto *maxEntries = new QSpinBox(card);
+    maxEntries->setObjectName(QStringLiteral("sftpSearchMaxEntriesSpin"));
+    maxEntries->setRange(1, kSftpSearchEntriesLimit);
+    maxEntries->setValue(data_.sftp.searchMaxEntries);
+    maxEntries->setSuffix(QStringLiteral(" 个"));
+    connect(maxEntries, QOverload<int>::of(&QSpinBox::valueChanged), this,
+            [this](int value) { data_.sftp.searchMaxEntries = value; });
+    grid->addWidget(maxEntriesLabel, 5, 0);
+    grid->addWidget(maxEntries, 5, 1);
+
+    auto *maxResultsLabel = new QLabel(QStringLiteral("最多返回结果"), card);
+    auto *maxResults = new QSpinBox(card);
+    maxResults->setObjectName(QStringLiteral("sftpSearchMaxResultsSpin"));
+    maxResults->setRange(1, kSftpSearchResultsLimit);
+    maxResults->setValue(data_.sftp.searchMaxResults);
+    maxResults->setSuffix(QStringLiteral(" 条"));
+    connect(maxResults, QOverload<int>::of(&QSpinBox::valueChanged), this,
+            [this](int value) { data_.sftp.searchMaxResults = value; });
+    grid->addWidget(maxResultsLabel, 6, 0);
+    grid->addWidget(maxResults, 6, 1);
+
+    layout->addWidget(card);
+    layout->addStretch(1);
     return page;
 }
 

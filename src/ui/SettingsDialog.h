@@ -21,7 +21,7 @@ class FontPreviewWidget;
 class SshConnectionTester;
 class ThemeCard;
 
-/// Full settings window with appearance, terminal, host, jump host, vault,
+/// Full settings window with appearance, terminal, SFTP, host, jump host, vault,
 /// shortcut and about pages. Host/jump edits happen on a working copy which is
 /// returned to MainWindow when the dialog is accepted.
 class SettingsDialog : public ZDialog {
@@ -42,6 +42,7 @@ private:
     QFrame *makeCard(QWidget *parent);
     QWidget *buildAppearancePage();
     QWidget *buildTerminalPage();
+    QWidget *buildSftpPage();
     QWidget *buildHostsPage();
     QWidget *buildJumpsPage();
     QWidget *buildVaultPage();

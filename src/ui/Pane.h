@@ -40,6 +40,7 @@ public:
     void applySettings(const AppearanceSettings &appearance,
                        const TerminalSettings &terminal);
     void applyShortcutSettings(const QMap<QString, ShortcutState> &shortcuts);
+    void applySftpSettings(const SftpSettings &settings);
 
     void setActive(bool active);
     void setFramed(bool framed);
@@ -64,6 +65,7 @@ signals:
     void paneDragMoved(Pane *pane, const QPoint &globalPos);
     void paneDragFinished(Pane *pane, const QPoint &globalPos);
     void sftpRequested(Pane *pane);
+    void sftpSettingsChanged(const SftpSettings &settings);
     void titleChanged(Pane *pane);
     void stateChanged(Pane *pane);
 
@@ -100,6 +102,7 @@ private:
     bool local_ = true;
     bool builtinSsh_ = false;
     QMap<QString, ShortcutState> shortcuts_;
+    SftpSettings sftpSettings_;
     bool active_ = false;
     bool framed_ = false;
 };

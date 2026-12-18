@@ -652,7 +652,13 @@ void Pane::openSftpPanel(const SftpLaunchSpec &spec)
     view_->setLayoutFrozen(true);
     statusBar_->setSftpOpen(true);
     sftpPanel_ = new SftpPanel(spec, promptHandler_, contentSplitter_);
+    sftpPanel_->applySftpSettings(sftpSettings_);
     connect(sftpPanel_, &SftpPanel::closed, this, [this]() { closeSftpPanel(); });
+    connect(sftpPanel_, &SftpPanel::settingsChanged, this,
+            [this](const SftpSettings &settings) {
+                sftpSettings_ = settings;
+                emit sftpSettingsChanged(settings);
+            });
     sftpPanel_->setMinimumWidth(380);
     contentSplitter_->addWidget(sftpPanel_);
     contentSplitter_->setStretchFactor(0, 1);
@@ -853,6 +859,13 @@ void Pane::applyShortcutSettings(const QMap<QString, ShortcutState> &shortcuts)
     view_->setShortcutConfig(shortcuts);
     if (statusBar_)
         statusBar_->setShortcutConfig(shortcuts);
+}
+
+void Pane::applySftpSettings(const SftpSettings &settings)
+{
+    sftpSettings_ = settings;
+    if (sftpPanel_)
+        sftpPanel_->applySftpSettings(settings);
 }
 
 void Pane::setActive(bool active)

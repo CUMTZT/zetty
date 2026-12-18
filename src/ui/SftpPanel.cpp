@@ -1290,6 +1290,46 @@ void SftpPanel::populate(const QString &path, const QVector<SftpEntry> &entries)
         tree_->scrollToTop();
 }
 
+void SftpPanel::applySftpSettings(const SftpSettings &settings)
+{
+    const bool previous = applyingSftpSettings_;
+    applyingSftpSettings_ = true;
+    if (settings.sortField == QLatin1String("size"))
+        sortColumn_ = SortColumn::Size;
+    else if (settings.sortField == QLatin1String("modified"))
+        sortColumn_ = SortColumn::Modified;
+    else
+        sortColumn_ = SortColumn::Name;
+    sortAscending_ = settings.sortAscending;
+    directoriesFirst_ = settings.directoriesFirst;
+    searchLimits_.maxDirectories = qBound(1, settings.searchMaxDirectories,
+                                          kSftpSearchDirectoriesLimit);
+    searchLimits_.maxEntries = qBound(1, settings.searchMaxEntries,
+                                      kSftpSearchEntriesLimit);
+    searchLimits_.maxResults = qBound(1, settings.searchMaxResults,
+                                      kSftpSearchResultsLimit);
+    if (!renamingItem_)
+        applySort();
+    applyingSftpSettings_ = previous;
+}
+
+SftpSettings SftpPanel::currentSettings() const
+{
+    SftpSettings settings;
+    if (sortColumn_ == SortColumn::Size)
+        settings.sortField = QStringLiteral("size");
+    else if (sortColumn_ == SortColumn::Modified)
+        settings.sortField = QStringLiteral("modified");
+    else
+        settings.sortField = QStringLiteral("name");
+    settings.sortAscending = sortAscending_;
+    settings.directoriesFirst = directoriesFirst_;
+    settings.searchMaxDirectories = searchLimits_.maxDirectories;
+    settings.searchMaxEntries = searchLimits_.maxEntries;
+    settings.searchMaxResults = searchLimits_.maxResults;
+    return settings;
+}
+
 void SftpPanel::appendSortMenu(QMenu *menu)
 {
     QMenu *sortMenu = menu->addMenu(QStringLiteral("排序"));
@@ -1338,6 +1378,8 @@ void SftpPanel::setSort(SortColumn column, bool ascending)
     sortColumn_ = column;
     sortAscending_ = ascending;
     applySort();
+    if (!applyingSftpSettings_)
+        emit settingsChanged(currentSettings());
 }
 
 void SftpPanel::setDirectoriesFirst(bool enabled)
@@ -1348,6 +1390,8 @@ void SftpPanel::setDirectoriesFirst(bool enabled)
         return;
     directoriesFirst_ = enabled;
     applySort();
+    if (!applyingSftpSettings_)
+        emit settingsChanged(currentSettings());
 }
 
 void SftpPanel::applySort()
