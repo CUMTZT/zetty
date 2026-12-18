@@ -106,7 +106,9 @@ private:
     bool canAcceptLocalFileDrop() const;
     void deleteItem(EntrySelection entry);
     void renameItem(EntrySelection entry);
+    void beginInlineEdit(QTreeWidgetItem *item);
     void commitInlineRename(QTreeWidgetItem *item, int column);
+    void removeNewDirectoryPlaceholder();
     void createDirectory();
     EntrySelection entrySelection(const QTreeWidgetItem &item) const;
     bool canOperate() const { return ready_ && !busy_ && !closedByUser_; }
@@ -123,6 +125,7 @@ private:
     QTreeWidgetItem *renamingItem_ = nullptr;
     QString renamingSourcePath_;
     QString renamingOriginalName_;
+    bool creatingDirectory_ = false;
     QLabel *statusLabel_ = nullptr;
     QProgressBar *progressBar_ = nullptr;
     IconButton *refreshButton_ = nullptr;

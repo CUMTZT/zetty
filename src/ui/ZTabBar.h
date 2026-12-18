@@ -49,6 +49,7 @@ public:
 signals:
     void tabSelected(int index);
     void tabCloseRequested(int index);
+    void tabMoveRequested(int from, int to);
     void tabContextMenuRequested(int index, const QPoint &globalPos);
 
 protected:
@@ -70,10 +71,13 @@ private:
     };
     QRectF tabVisualRect(const Entry &entry) const;
     int indexAt(const QPointF &pos, bool *onClose = nullptr) const;
+    int dropIndexAt(const QPointF &pos) const;
     void relayout();
     void clampScroll();
     void ensureCurrentVisible();
     void updateHover(const QPointF &pos);
+    void beginTabDrag(const QPoint &globalPos);
+    void clearTabDrag();
 
     QVector<Entry> entries_;
     int current_ = -1;
@@ -82,6 +86,12 @@ private:
     qreal totalWidth_ = 0;
     qreal scrollOffset_ = 0;
     bool dragging_ = false;
+    bool tabDragging_ = false;
+    int tabPressIndex_ = -1;
+    int tabDropIndex_ = -1;
+    QPoint tabPressGlobal_;
+    QWidget *tabDragGhost_ = nullptr;
+    QPoint tabDragOffset_;
     bool wasMaximized_ = false;
     QPoint dragOffset_;
     QPoint pressGlobal_;

@@ -27,6 +27,7 @@ private slots:
     void plainRecursiveSearch();
     void globWildcardSearch();
     void renameSelectedFile();
+    void newDirectoryInlineEdit();
 };
 
 static QString writeFakeSftp(const QString &dir)
@@ -40,6 +41,7 @@ read -r command
 case "$command" in
     pwd) echo 'Remote working directory: /searchroot' ;;
     rename\ *) echo "$command" >> "$(dirname "$0")/rename.log" ;;
+    mkdir\ *) echo "$command" >> "$(dirname "$0")/mkdir.log" ;;
     *searchroot/sub/deep*) cat <<'LIST'
 -rw-r--r--    1 user  staff    26 Dec 15 21:56 /searchroot/sub/deep/alpha.md
 LIST
@@ -98,6 +100,15 @@ static IconButton *advancedSearchButton(SftpPanel &panel)
 {
     for (IconButton *button : panel.findChildren<IconButton *>()) {
         if (button->accessibleName() == QStringLiteral("高级搜索"))
+            return button;
+    }
+    return nullptr;
+}
+
+static IconButton *newDirectoryButton(SftpPanel &panel)
+{
+    for (IconButton *button : panel.findChildren<IconButton *>()) {
+        if (button->accessibleName() == QStringLiteral("新建目录"))
             return button;
     }
     return nullptr;
@@ -301,6 +312,45 @@ void TestSftpSearch::renameSelectedFile()
     const QByteArray command = log.readAll();
     QVERIFY(command.contains("/searchroot/alpha.txt"));
     QVERIFY(command.contains("/searchroot/renamed.txt"));
+    panel->close();
+}
+
+void TestSftpSearch::newDirectoryInlineEdit()
+{
+    QTemporaryDir dir;
+    QVERIFY(dir.isValid());
+    const QString program = writeFakeSftp(dir.path());
+    QVERIFY(!program.isEmpty());
+
+    auto panel = createPanel(program);
+    QVERIFY(QTest::qWaitForWindowExposed(panel.get()));
+    QTRY_VERIFY(resultNames(*panel).contains(QStringLiteral("alpha.txt")));
+    auto *tree = panel->findChild<QTreeWidget *>(QStringLiteral("sftpList"));
+    IconButton *newDir = newDirectoryButton(*panel);
+    QVERIFY(tree);
+    QVERIFY(newDir);
+
+    newDir->click();
+    QVERIFY(!QApplication::activeModalWidget());
+    QTRY_VERIFY(tree->findChild<QLineEdit *>() != nullptr);
+    QTest::keyClick(tree->findChild<QLineEdit *>(), Qt::Key_Escape);
+    QTRY_VERIFY(!tree->findChild<QLineEdit *>());
+    QVERIFY(!resultNames(*panel).contains(QStringLiteral("新建目录")));
+
+    newDir->click();
+    QTRY_VERIFY(tree->findChild<QLineEdit *>() != nullptr);
+    auto *editor = tree->findChild<QLineEdit *>();
+    QVERIFY(editor);
+    QCOMPARE(editor->text(), QStringLiteral("新建目录"));
+    editor->setText(QStringLiteral("created-dir"));
+    QTest::keyClick(editor, Qt::Key_Return);
+
+    const QString logPath =
+        QFileInfo(program).absolutePath() + QStringLiteral("/mkdir.log");
+    QTRY_VERIFY_WITH_TIMEOUT(QFileInfo::exists(logPath), 5000);
+    QFile log(logPath);
+    QVERIFY(log.open(QIODevice::ReadOnly));
+    QVERIFY(log.readAll().contains("/searchroot/created-dir"));
     panel->close();
 }
 

@@ -1,3 +1,4 @@
+#include "core/TerminalEmulator.h"
 #include "ui/IconButton.h"
 #include "ui/MainWindow.h"
 #include "ui/TitleBar.h"
@@ -7,7 +8,9 @@
 #include <QApplication>
 #include <QContextMenuEvent>
 #include <QMenu>
+#include <QMouseEvent>
 #include <QSignalSpy>
+#include <QStackedWidget>
 #include <QTemporaryDir>
 #include <QTimer>
 #include <QtTest>
@@ -21,6 +24,8 @@ private slots:
     void contextMenuRequestsTab();
     void menuClosesTabRanges();
     void tabWidthsAreUniform();
+    void tabDragRequestsMove();
+    void mainWindowReordersTabs();
 };
 
 static IconButton *tabAddButton(MainWindow &window)
@@ -149,6 +154,90 @@ void TestTabMenu::tabWidthsAreUniform()
     QTest::mouseClick(&bar, Qt::LeftButton, Qt::NoModifier, pos);
     QCOMPARE(spy.count(), 1);
     QCOMPARE(spy.takeFirst().at(0).toInt(), 0);
+}
+
+void TestTabMenu::tabDragRequestsMove()
+{
+    ZTabBar bar;
+    bar.resize(800, 46);
+    QVector<TabInfo> tabs;
+    for (int i = 0; i < 3; ++i) {
+        TabInfo info;
+        info.title = QStringLiteral("tab-%1").arg(i);
+        tabs.append(info);
+    }
+    bar.setTabs(tabs, 0);
+    bar.show();
+    QVERIFY(QTest::qWaitForWindowExposed(&bar));
+
+    QSignalSpy spy(&bar, &ZTabBar::tabMoveRequested);
+    const QPoint press(66, 23);
+    const QPoint movePos(700, 23);
+    QTest::mousePress(&bar, Qt::LeftButton, Qt::NoModifier, press);
+    QMouseEvent moveEvent(QEvent::MouseMove, QPointF(movePos),
+                          QPointF(bar.mapToGlobal(movePos)), Qt::NoButton,
+                          Qt::LeftButton, Qt::NoModifier);
+    QApplication::sendEvent(&bar, &moveEvent);
+    auto *ghost = bar.findChild<QWidget *>(QStringLiteral("tabDragGhost"));
+    QVERIFY(ghost);
+    QVERIFY(ghost->isVisible());
+    const QPoint ghostBefore = ghost->pos();
+    const QPoint secondMove(500, 23);
+    QMouseEvent secondMoveEvent(QEvent::MouseMove, QPointF(secondMove),
+                                QPointF(bar.mapToGlobal(secondMove)),
+                                Qt::NoButton, Qt::LeftButton, Qt::NoModifier);
+    QApplication::sendEvent(&bar, &secondMoveEvent);
+    QVERIFY(ghost->pos() != ghostBefore);
+    QTest::mouseRelease(&bar, Qt::LeftButton, Qt::NoModifier, secondMove);
+    QTRY_VERIFY(!bar.findChild<QWidget *>(QStringLiteral("tabDragGhost")));
+
+    QCOMPARE(spy.count(), 1);
+    QCOMPARE(spy.at(0).at(0).toInt(), 0);
+    QCOMPARE(spy.at(0).at(1).toInt(), 2);
+    bar.close();
+}
+
+void TestTabMenu::mainWindowReordersTabs()
+{
+    QTemporaryDir dir;
+    QVERIFY(dir.isValid());
+    AppConfigData config;
+    config.terminal.shell = QStringLiteral("/bin/sh");
+    MainWindow window(dir.path(), config, {}, false);
+    window.show();
+
+    auto *bar = window.findChild<ZTabBar *>();
+    auto *stack = window.findChild<QStackedWidget *>();
+    IconButton *plus = tabAddButton(window);
+    QVERIFY(bar);
+    QVERIFY(stack);
+    QVERIFY(plus);
+    for (int i = 0; i < 3; ++i)
+        plus->click();
+    QTRY_COMPARE(bar->count(), 3);
+
+    for (int i = 0; i < 3; ++i) {
+        bar->tabSelected(i);
+        auto *tab = qobject_cast<TabPage *>(stack->currentWidget());
+        QVERIFY(tab);
+        TerminalView *view = tab->activePane()->view();
+        QTRY_COMPARE(view->state(), TerminalView::State::Running);
+        auto *emulator = view->findChild<TerminalEmulator *>();
+        QVERIFY(emulator);
+        emulator->feed(QByteArrayLiteral("\x1b]0;Tab") + QByteArray::number(i + 1)
+                       + QByteArrayLiteral("\x07"));
+        QTRY_COMPARE(bar->tabInfo(i).title, QStringLiteral("Tab%1").arg(i + 1));
+    }
+
+    bar->tabMoveRequested(0, 2);
+    QCOMPARE(bar->tabInfo(0).title, QStringLiteral("Tab2"));
+    QCOMPARE(bar->tabInfo(1).title, QStringLiteral("Tab3"));
+    QCOMPARE(bar->tabInfo(2).title, QStringLiteral("Tab1"));
+    QCOMPARE(bar->currentIndex(), 1);
+    auto *currentTab = qobject_cast<TabPage *>(stack->currentWidget());
+    QVERIFY(currentTab);
+    QCOMPARE(currentTab->tabTitle(), QStringLiteral("Tab3"));
+    window.close();
 }
 
 QTEST_MAIN(TestTabMenu)

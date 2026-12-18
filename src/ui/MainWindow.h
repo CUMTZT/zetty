@@ -64,6 +64,7 @@ private:
     void addTabPage(TabPage *page, bool select);
     void connectTab(TabPage *page);
     void setCurrentTab(int index);
+    void moveTab(int from, int to);
     void closeTab(int index, bool skipConfirmation = false);
     void closeTabs(const QVector<int> &indices, const QString &title);
     QVector<Pane *> busyPanesInTabs(const QVector<int> &indices) const;

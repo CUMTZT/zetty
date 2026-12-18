@@ -18,7 +18,6 @@
 #include <QFileInfo>
 #include <QHBoxLayout>
 #include <QHeaderView>
-#include <QInputDialog>
 #include <QKeyEvent>
 #include <QLabel>
 #include <QLineEdit>
@@ -50,6 +49,7 @@ enum Role {
     IsDirectoryRole = Qt::UserRole,
     IsSymlinkRole,
     IsParentRole,
+    IsNewDirectoryRole,
     EntrySizeRole,
     EntryMtimeRole,
     EntryModeRole,
@@ -335,8 +335,11 @@ SftpPanel::SftpPanel(const SftpLaunchSpec &spec, SftpPromptHandler promptHandler
                             renamingItem_ = nullptr;
                             renamingSourcePath_.clear();
                             renamingOriginalName_.clear();
+                            creatingDirectory_ = false;
                         }
                     }
+                    if (action == QLatin1String("mkdir"))
+                        removeNewDirectoryPlaceholder();
                     showError(QStringLiteral("SFTP 操作失败"), error);
                     return;
                 }
@@ -557,7 +560,8 @@ void SftpPanel::buildUi(const QString &host)
     connect(downloadButton_, &QAbstractButton::clicked, this, [this]() {
         QList<EntrySelection> entries;
         for (const QTreeWidgetItem *item : tree_->selectedItems()) {
-            if (!item->data(0, IsParentRole).toBool())
+            if (!item->data(0, IsParentRole).toBool()
+                && !item->data(0, IsNewDirectoryRole).toBool())
                 entries.append(entrySelection(*item));
         }
         downloadItems(std::move(entries));
@@ -569,6 +573,8 @@ void SftpPanel::buildUi(const QString &host)
     connect(tree_, &QTreeWidget::itemDoubleClicked, this,
             [this](QTreeWidgetItem *item, int) {
                 if (!item)
+                    return;
+                if (item->data(0, IsNewDirectoryRole).toBool())
                     return;
                 if (item->data(0, IsParentRole).toBool()) {
                     navigate(parentRemotePath(currentPath_));
@@ -588,7 +594,8 @@ void SftpPanel::buildUi(const QString &host)
         if (!canOperate())
             return;
         QTreeWidgetItem *item = tree_->itemAt(pos);
-        if (!item || item->data(0, IsParentRole).toBool())
+        if (!item || item->data(0, IsParentRole).toBool()
+            || item->data(0, IsNewDirectoryRole).toBool())
             return;
         if (!tree_->selectedItems().contains(item))
             tree_->setCurrentItem(item);
@@ -681,6 +688,7 @@ void SftpPanel::populate(const QString &path, const QVector<SftpEntry> &entries)
     renamingItem_ = nullptr;
     renamingSourcePath_.clear();
     renamingOriginalName_.clear();
+    creatingDirectory_ = false;
     tree_->clear();
     auto *parent = new QTreeWidgetItem(tree_);
     parent->setText(0, QStringLiteral("上一级"));
@@ -739,6 +747,10 @@ void SftpPanel::applyFilter()
         QTreeWidgetItem *item = tree_->topLevelItem(i);
         if (item->data(0, IsParentRole).toBool()) {
             item->setHidden(!needle.isEmpty() || currentPath_ == QLatin1String("/"));
+            continue;
+        }
+        if (item->data(0, IsNewDirectoryRole).toBool()) {
+            item->setHidden(false);
             continue;
         }
         item->setHidden(!needle.isEmpty()
@@ -1406,7 +1418,8 @@ bool SftpPanel::eventFilter(QObject *watched, QEvent *event)
         auto *keyEvent = static_cast<QKeyEvent *>(event);
         if (keyEvent->key() == Qt::Key_F2 && !searchActive_ && canOperate()) {
             QTreeWidgetItem *item = tree_->currentItem();
-            if (item && !item->data(0, IsParentRole).toBool()) {
+            if (item && !item->data(0, IsParentRole).toBool()
+                && !item->data(0, IsNewDirectoryRole).toBool()) {
                 renameItem(entrySelection(*item));
                 return true;
             }
@@ -1582,6 +1595,15 @@ void SftpPanel::renameItem(EntrySelection entry)
     renamingItem_ = item;
     renamingSourcePath_ = entry.remotePath;
     renamingOriginalName_ = entry.name;
+    creatingDirectory_ = false;
+    beginInlineEdit(item);
+}
+
+void SftpPanel::beginInlineEdit(QTreeWidgetItem *item)
+{
+    if (!tree_ || !item)
+        return;
+    tree_->clearSelection();
     tree_->setCurrentItem(item);
     tree_->scrollToItem(item);
     tree_->setFocus(Qt::OtherFocusReason);
@@ -1600,11 +1622,16 @@ void SftpPanel::renameItem(EntrySelection entry)
         connect(editor, &QObject::destroyed, this, [this, item]() {
             if (!tree_ || renamingItem_ != item)
                 return;
+            if (creatingDirectory_) {
+                removeNewDirectoryPlaceholder();
+                return;
+            }
             QSignalBlocker blocker(tree_);
             item->setFlags(item->flags() & ~Qt::ItemIsEditable);
             renamingItem_ = nullptr;
             renamingSourcePath_.clear();
             renamingOriginalName_.clear();
+            creatingDirectory_ = false;
         });
     });
 }
@@ -1613,6 +1640,7 @@ void SftpPanel::commitInlineRename(QTreeWidgetItem *item, int column)
 {
     if (column != 0 || !renamingItem_ || item != renamingItem_)
         return;
+    const bool creatingDirectory = creatingDirectory_;
     const QString sourcePath = renamingSourcePath_;
     const QString originalName = renamingOriginalName_;
     const QString newName = item->text(0).trimmed();
@@ -1623,41 +1651,52 @@ void SftpPanel::commitInlineRename(QTreeWidgetItem *item, int column)
         renamingItem_ = nullptr;
         renamingSourcePath_.clear();
         renamingOriginalName_.clear();
+        creatingDirectory_ = false;
     };
     auto revertAndFinish = [&]() {
+        if (creatingDirectory) {
+            removeNewDirectoryPlaceholder();
+            return;
+        }
         QSignalBlocker blocker(tree_);
         item->setText(0, originalName);
         item->setFlags(item->flags() & ~Qt::ItemIsEditable);
         renamingItem_ = nullptr;
         renamingSourcePath_.clear();
         renamingOriginalName_.clear();
+        creatingDirectory_ = false;
     };
 
-    QString validationError;
-    if (newName.isEmpty() || newName == originalName) {
+    if (newName.isEmpty() || (!creatingDirectory && newName == originalName)) {
         revertAndFinish();
         return;
     }
+    QString validationError;
     if (newName.contains(QLatin1Char('/')) || newName == QLatin1String(".")
         || newName == QLatin1String("..")) {
-        revertAndFinish();
         validationError = QStringLiteral("名称不能包含 /，也不能是 . 或 ..");
     } else {
         for (int i = 0; i < tree_->topLevelItemCount(); ++i) {
             QTreeWidgetItem *other = tree_->topLevelItem(i);
-            if (!other || other == item || other->data(0, IsParentRole).toBool())
+            if (!other || other == item || other->data(0, IsParentRole).toBool()
+                || other->data(0, IsNewDirectoryRole).toBool()) {
                 continue;
+            }
             if (other->text(0) == newName) {
                 validationError = QStringLiteral("目标名称已存在，未覆盖。");
                 break;
             }
         }
-        if (!validationError.isEmpty())
-            revertAndFinish();
     }
     if (!validationError.isEmpty()) {
-        QTimer::singleShot(0, this, [this, validationError]() {
-            showError(QStringLiteral("重命名"), validationError);
+        if (creatingDirectory)
+            removeNewDirectoryPlaceholder();
+        else
+            revertAndFinish();
+        const QString title =
+            creatingDirectory ? QStringLiteral("新建目录") : QStringLiteral("重命名");
+        QTimer::singleShot(0, this, [this, title, validationError]() {
+            showError(title, validationError);
         });
         return;
     }
@@ -1667,6 +1706,15 @@ void SftpPanel::commitInlineRename(QTreeWidgetItem *item, int column)
             item->setText(0, newName);
     }
     finish();
+    if (creatingDirectory) {
+        const QString directory = joinRemotePath(currentPath_, newName);
+        if (directory.isEmpty())
+            return;
+        setBusy(true);
+        progressBar_->hide();
+        client_->createDirectory(directory);
+        return;
+    }
     const QString targetPath = joinRemotePath(parentRemotePath(sourcePath), newName);
     if (targetPath == sourcePath)
         return;
@@ -1675,25 +1723,75 @@ void SftpPanel::commitInlineRename(QTreeWidgetItem *item, int column)
     client_->renamePath(sourcePath, targetPath);
 }
 
+void SftpPanel::removeNewDirectoryPlaceholder()
+{
+    if (tree_) {
+        for (int i = 0; i < tree_->topLevelItemCount(); ++i) {
+            QTreeWidgetItem *item = tree_->topLevelItem(i);
+            if (!item || !item->data(0, IsNewDirectoryRole).toBool())
+                continue;
+            QSignalBlocker blocker(tree_);
+            delete tree_->takeTopLevelItem(i);
+            break;
+        }
+    }
+    renamingItem_ = nullptr;
+    renamingSourcePath_.clear();
+    renamingOriginalName_.clear();
+    creatingDirectory_ = false;
+}
+
 void SftpPanel::createDirectory()
 {
-    if (!canOperate())
+    if (!canOperate() || !tree_)
         return;
-    const QString directory = currentPath_;
-    QPointer<SftpPanel> guard(this);
-    bool ok = false;
-    const QString name = QInputDialog::getText(this, QStringLiteral("新建目录"),
-                                               QStringLiteral("目录名称："),
-                                               QLineEdit::Normal, QString(), &ok);
-    if (!guard || !canOperate() || !ok || name.trimmed().isEmpty())
-        return;
-    if (name.contains(QLatin1Char('/'))) {
-        showError(QStringLiteral("新建目录"), QStringLiteral("目录名称不能包含 /"));
+    if (searchActive_) {
+        ZDialog::information(
+            this, QStringLiteral("新建目录"),
+            QStringLiteral("当前显示为搜索结果，请先点击“返回目录”后再新建目录。"));
         return;
     }
-    setBusy(true);
-    progressBar_->hide();
-    client_->createDirectory(joinRemotePath(directory, name.trimmed()));
+    if (renamingItem_)
+        return;
+
+    auto nameExists = [this](const QString &name) {
+        for (int i = 0; i < tree_->topLevelItemCount(); ++i) {
+            QTreeWidgetItem *item = tree_->topLevelItem(i);
+            if (!item || item->data(0, IsParentRole).toBool()
+                || item->data(0, IsNewDirectoryRole).toBool()) {
+                continue;
+            }
+            if (item->text(0) == name)
+                return true;
+        }
+        return false;
+    };
+    const QString baseName = QStringLiteral("新建目录");
+    QString name = baseName;
+    int suffix = 2;
+    while (nameExists(name))
+        name = QStringLiteral("%1 %2").arg(baseName).arg(suffix++);
+
+    auto *item = new QTreeWidgetItem;
+    item->setText(0, name);
+    item->setIcon(0, iconForEntry(true, false));
+    item->setData(0, IsDirectoryRole, true);
+    item->setData(0, IsNewDirectoryRole, true);
+    item->setToolTip(0, name);
+    int insertIndex = 0;
+    if (tree_->topLevelItemCount() > 0
+        && tree_->topLevelItem(0)->data(0, IsParentRole).toBool()) {
+        insertIndex = 1;
+    }
+    {
+        QSignalBlocker blocker(tree_);
+        tree_->insertTopLevelItem(insertIndex, item);
+    }
+    renamingItem_ = item;
+    renamingSourcePath_.clear();
+    renamingOriginalName_ = name;
+    creatingDirectory_ = true;
+    beginInlineEdit(item);
 }
 
 void SftpPanel::resizeEvent(QResizeEvent *event)

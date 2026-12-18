@@ -171,6 +171,7 @@ void MainWindow::buildUi()
     connect(titleBar_, &TitleBar::maximizeToggleRequested, this, &MainWindow::toggleMaximize);
     connect(titleBar_, &TitleBar::closeRequested, this, &QWidget::close);
     connect(titleBar_->tabBar(), &ZTabBar::tabSelected, this, &MainWindow::setCurrentTab);
+    connect(titleBar_->tabBar(), &ZTabBar::tabMoveRequested, this, &MainWindow::moveTab);
     connect(titleBar_->tabBar(), &ZTabBar::tabCloseRequested, this,
             [this](int index) { closeTab(index); });
     connect(titleBar_->tabBar(), &ZTabBar::tabContextMenuRequested, this,
@@ -635,6 +636,20 @@ void MainWindow::setCurrentTab(int index)
         if (guard && tabs_.value(currentTab_) == guard.data() && guard->isVisible())
             guard->focusActivePane();
     });
+}
+
+void MainWindow::moveTab(int from, int to)
+{
+    if (from < 0 || from >= tabs_.size() || to < 0 || to >= tabs_.size()
+        || from == to) {
+        return;
+    }
+    TabPage *current = currentTab();
+    TabPage *page = tabs_.takeAt(from);
+    tabs_.insert(to, page);
+    currentTab_ = current ? tabs_.indexOf(current) : -1;
+    refreshTabBar();
+    scheduleSave();
 }
 
 void MainWindow::closeTab(int index, bool skipConfirmation)
