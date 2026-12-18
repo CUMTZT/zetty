@@ -25,6 +25,7 @@ private slots:
     void menuClosesTabRanges();
     void tabWidthsAreUniform();
     void tabDragRequestsMove();
+    void tabDragAutoScrolls();
     void mainWindowReordersTabs();
 };
 
@@ -194,6 +195,36 @@ void TestTabMenu::tabDragRequestsMove()
     QCOMPARE(spy.count(), 1);
     QCOMPARE(spy.at(0).at(0).toInt(), 0);
     QCOMPARE(spy.at(0).at(1).toInt(), 2);
+    bar.close();
+}
+
+void TestTabMenu::tabDragAutoScrolls()
+{
+    ZTabBar bar;
+    bar.resize(320, 46);
+    QVector<TabInfo> tabs;
+    for (int i = 0; i < 8; ++i) {
+        TabInfo info;
+        info.title = QStringLiteral("tab-%1").arg(i);
+        tabs.append(info);
+    }
+    bar.setTabs(tabs, 0);
+    bar.show();
+    QVERIFY(QTest::qWaitForWindowExposed(&bar));
+
+    QSignalSpy spy(&bar, &ZTabBar::tabMoveRequested);
+    QTest::mousePress(&bar, Qt::LeftButton, Qt::NoModifier, QPoint(66, 23));
+    const QPoint edge(318, 23);
+    QMouseEvent moveEvent(QEvent::MouseMove, QPointF(edge),
+                          QPointF(bar.mapToGlobal(edge)), Qt::NoButton,
+                          Qt::LeftButton, Qt::NoModifier);
+    QApplication::sendEvent(&bar, &moveEvent);
+    QTest::qWait(600);
+    QTest::mouseRelease(&bar, Qt::LeftButton, Qt::NoModifier, edge);
+
+    QCOMPARE(spy.count(), 1);
+    QCOMPARE(spy.at(0).at(0).toInt(), 0);
+    QVERIFY(spy.at(0).at(1).toInt() >= 2);
     bar.close();
 }
 

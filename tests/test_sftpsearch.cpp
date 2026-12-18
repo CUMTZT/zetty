@@ -33,6 +33,7 @@ private slots:
     void newDirectoryInlineEdit();
     void pathEntryNavigates();
     void moveViaPathEntry();
+    void downloadDirectoryRecursively();
 };
 
 static QString writeFakeSftp(const QString &dir)
@@ -41,7 +42,7 @@ static QString writeFakeSftp(const QString &dir)
     QFile program(path);
     if (!program.open(QIODevice::WriteOnly))
         return QString();
-    program.write(R"(#!/bin/sh
+    program.write(R"SCRIPT(#!/bin/sh
 read -r command
 case "$command" in
     pwd) echo 'Remote working directory: /searchroot' ;;
@@ -74,7 +75,61 @@ LIST
         ;;
     *) exit 1 ;;
 esac
-)");
+)SCRIPT");
+    program.close();
+    if (!program.setPermissions(QFile::ReadOwner | QFile::WriteOwner | QFile::ExeOwner))
+        return QString();
+    return path;
+}
+
+static QString writeDownloadFakeSftp(const QString &dir)
+{
+    const QString mirror = QDir(dir).filePath(QStringLiteral("fake-files/downloadroot"));
+    QDir().mkpath(mirror + QStringLiteral("/sub"));
+    {
+        QFile file(mirror + QStringLiteral("/a.txt"));
+        if (!file.open(QIODevice::WriteOnly | QIODevice::Truncate))
+            return QString();
+        file.write("download-a");
+    }
+    {
+        QFile file(mirror + QStringLiteral("/sub/b.txt"));
+        if (!file.open(QIODevice::WriteOnly | QIODevice::Truncate))
+            return QString();
+        file.write("download-b");
+    }
+
+    const QString path = QDir(dir).filePath(QStringLiteral("fake-sftp-download"));
+    QFile program(path);
+    if (!program.open(QIODevice::WriteOnly))
+        return QString();
+    program.write(R"SCRIPT(#!/bin/sh
+read -r command
+case "$command" in
+    pwd) echo 'Remote working directory: /downloadroot' ;;
+    get\ *)
+        src=$(printf '%s\n' "$command" | sed -E 's/^get "([^"]*)" "([^"]*)"$/\1/')
+        dst=$(printf '%s\n' "$command" | sed -E 's/^get "([^"]*)" "([^"]*)"$/\2/')
+        cp "$(dirname "$0")/fake-files$src" "$dst" || exit 1
+        ;;
+    ls\ -la*downloadroot/link*)
+        echo 'lrwxrwxrwx    1 user  staff    10 Dec 15 21:56 /downloadroot/link -> /downloadroot/a.txt'
+        ;;
+    ls\ -la*downloadroot/sub*)
+        cat <<'LIST'
+-rw-r--r--    1 user  staff    10 Dec 15 21:56 /downloadroot/sub/b.txt
+LIST
+        ;;
+    ls\ -la*downloadroot*)
+        cat <<'LIST'
+drwxr-xr-x    2 user  staff    64 Dec 15 21:56 /downloadroot/sub
+-rw-r--r--    1 user  staff    10 Dec 15 21:56 /downloadroot/a.txt
+lrwxrwxrwx    1 user  staff    10 Dec 15 21:56 /downloadroot/link -> /downloadroot/a.txt
+LIST
+        ;;
+    *) exit 1 ;;
+esac
+)SCRIPT");
     program.close();
     if (!program.setPermissions(QFile::ReadOwner | QFile::WriteOwner | QFile::ExeOwner))
         return QString();
@@ -505,6 +560,40 @@ void TestSftpSearch::moveViaPathEntry()
     const QByteArray command = log.readAll();
     QVERIFY(command.contains("/searchroot/alpha.txt"));
     QVERIFY(command.contains("/searchroot/sub/alpha.txt"));
+    panel->close();
+}
+
+void TestSftpSearch::downloadDirectoryRecursively()
+{
+    QTemporaryDir dir;
+    QVERIFY(dir.isValid());
+    const QString program = writeDownloadFakeSftp(dir.path());
+    QVERIFY(!program.isEmpty());
+
+    auto panel = createPanel(program);
+    QVERIFY(QTest::qWaitForWindowExposed(panel.get()));
+    QTRY_VERIFY(resultNames(*panel).contains(QStringLiteral("a.txt")));
+
+    const QString target = QDir(dir.path()).filePath(QStringLiteral("downloaded"));
+    panel->downloadDirectoryTo(QStringLiteral("/downloadroot"), target);
+    QTRY_VERIFY_WITH_TIMEOUT(QFileInfo::exists(target + QStringLiteral("/a.txt")),
+                             10000);
+    QTRY_VERIFY_WITH_TIMEOUT(
+        QFileInfo::exists(target + QStringLiteral("/sub/b.txt")), 10000);
+    QVERIFY(!QFileInfo::exists(target + QStringLiteral("/link")));
+
+    QFile first(target + QStringLiteral("/a.txt"));
+    QVERIFY(first.open(QIODevice::ReadOnly));
+    QCOMPARE(first.readAll(), QByteArray("download-a"));
+    QFile second(target + QStringLiteral("/sub/b.txt"));
+    QVERIFY(second.open(QIODevice::ReadOnly));
+    QCOMPARE(second.readAll(), QByteArray("download-b"));
+
+    auto *status = panel->findChild<QLabel *>(QStringLiteral("sftpStatus"));
+    QVERIFY(status);
+    QTRY_VERIFY_WITH_TIMEOUT(
+        status->text().contains(QStringLiteral("目录下载完成")), 10000);
+    QVERIFY(status->text().contains(QStringLiteral("跳过 1")));
     panel->close();
 }
 

@@ -4,6 +4,7 @@
 #include <QWidget>
 
 class QContextMenuEvent;
+class QTimer;
 
 namespace zerminal {
 
@@ -78,6 +79,7 @@ private:
     void updateHover(const QPointF &pos);
     void beginTabDrag(const QPoint &globalPos);
     void clearTabDrag();
+    void updateTabDragAutoScroll(const QPointF &pos);
 
     QVector<Entry> entries_;
     int current_ = -1;
@@ -92,6 +94,9 @@ private:
     QPoint tabPressGlobal_;
     QWidget *tabDragGhost_ = nullptr;
     QPoint tabDragOffset_;
+    QTimer *tabDragScrollTimer_ = nullptr;
+    int tabDragScrollDirection_ = 0;
+    QPointF tabDragLocalPos_;
     bool wasMaximized_ = false;
     QPoint dragOffset_;
     QPoint pressGlobal_;

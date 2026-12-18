@@ -10,6 +10,7 @@
 #include <QPainter>
 #include <QPainterPath>
 #include <QPixmap>
+#include <QTimer>
 #include <QWheelEvent>
 
 #include <cmath>
@@ -59,6 +60,26 @@ ZTabBar::ZTabBar(QWidget *parent)
     setFocusPolicy(Qt::NoFocus);
     setSizePolicy(QSizePolicy::Preferred, QSizePolicy::Fixed);
     setFixedHeight(46);
+    tabDragScrollTimer_ = new QTimer(this);
+    tabDragScrollTimer_->setInterval(40);
+    connect(tabDragScrollTimer_, &QTimer::timeout, this, [this]() {
+        if (!tabDragging_ || entries_.isEmpty())
+            return;
+        const qreal overflow = qMax<qreal>(0.0, totalWidth_ - width());
+        qreal next = scrollOffset_;
+        if (tabDragScrollDirection_ < 0)
+            next = qMax<qreal>(0.0, scrollOffset_ - 16.0);
+        else if (tabDragScrollDirection_ > 0)
+            next = qMin(overflow, scrollOffset_ + 16.0);
+        if (qFuzzyCompare(next + 1.0, scrollOffset_ + 1.0)) {
+            tabDragScrollTimer_->stop();
+            tabDragScrollDirection_ = 0;
+            return;
+        }
+        scrollOffset_ = next;
+        tabDropIndex_ = dropIndexAt(tabDragLocalPos_);
+        update();
+    });
     connect(&ThemeManager::instance(), &ThemeManager::themeChanged, this,
             [this]() { update(); });
 }
@@ -289,8 +310,30 @@ void ZTabBar::beginTabDrag(const QPoint &globalPos)
     update();
 }
 
+void ZTabBar::updateTabDragAutoScroll(const QPointF &pos)
+{
+    tabDragLocalPos_ = pos;
+    const qreal edge = 28.0;
+    const qreal overflow = qMax<qreal>(0.0, totalWidth_ - width());
+    int direction = 0;
+    if (pos.x() < edge && scrollOffset_ > 0)
+        direction = -1;
+    else if (pos.x() > width() - edge && scrollOffset_ < overflow)
+        direction = 1;
+    tabDragScrollDirection_ = direction;
+    if (direction != 0) {
+        if (!tabDragScrollTimer_->isActive())
+            tabDragScrollTimer_->start();
+    } else {
+        tabDragScrollTimer_->stop();
+    }
+}
+
 void ZTabBar::clearTabDrag()
 {
+    if (tabDragScrollTimer_)
+        tabDragScrollTimer_->stop();
+    tabDragScrollDirection_ = 0;
     if (tabDragGhost_) {
         tabDragGhost_->hide();
         tabDragGhost_->deleteLater();
@@ -356,6 +399,7 @@ void ZTabBar::mouseMoveEvent(QMouseEvent *event)
             if (tabDragGhost_)
                 tabDragGhost_->move(mouseGlobalPosition(event) - tabDragOffset_);
             tabDropIndex_ = dropIndexAt(mouseLocalPosition(event));
+            updateTabDragAutoScroll(mouseLocalPosition(event));
             update();
             event->accept();
             return;

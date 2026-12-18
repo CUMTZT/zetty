@@ -284,6 +284,11 @@ SftpPanel::SftpPanel(const SftpLaunchSpec &spec, SftpPromptHandler promptHandler
     });
     connect(client_, &SftpClient::directoryListed, this,
             [this](const QString &path, const QVector<SftpEntry> &entries, const QString &error) {
+                if (directoryDownloadActive_
+                    && path == directoryDownloadCurrentRemote_) {
+                    handleDirectoryDownloadListing(path, entries, error);
+                    return;
+                }
                 if (!searchPendingPath_.isEmpty() && path == searchPendingPath_) {
                     handleSearchDirectoryListed(path, entries, error);
                     return;
@@ -355,9 +360,23 @@ SftpPanel::SftpPanel(const SftpLaunchSpec &spec, SftpPromptHandler promptHandler
                     return;
                 progressBar_->hide();
                 const QString errorText = transferError_;
+                const bool directoryDownload = directoryDownloadBatch_;
+                const int skippedEntries = directoryDownloadBatchSkipped_;
+                directoryDownloadBatch_ = false;
+                directoryDownloadBatchSkipped_ = 0;
                 setBusy(false);
-                setStatus(transfersAreUploads_ ? QStringLiteral("上传完成")
-                                               : QStringLiteral("下载完成"));
+                QString completionStatus =
+                    transfersAreUploads_ ? QStringLiteral("上传完成")
+                                         : QStringLiteral("下载完成");
+                if (directoryDownload) {
+                    completionStatus = QStringLiteral("目录下载完成");
+                    if (skippedEntries > 0) {
+                        completionStatus +=
+                            QStringLiteral("（跳过 %1 个符号链接或特殊文件）")
+                                .arg(skippedEntries);
+                    }
+                }
+                setStatus(completionStatus);
                 const bool refresh = transfersAreUploads_ && transferSucceeded_ > 0;
                 QPointer<SftpPanel> guard(this);
                 if (!errorText.isEmpty())
@@ -412,6 +431,9 @@ SftpPanel::SftpPanel(const SftpLaunchSpec &spec, SftpPromptHandler promptHandler
         if (editingPath_)
             finishPathEdit();
         moveInProgress_ = false;
+        clearDirectoryDownloadScan();
+        directoryDownloadBatch_ = false;
+        directoryDownloadBatchSkipped_ = 0;
         pendingUploads_.clear();
         if (searchActive_)
             resetSearchState();
@@ -699,12 +721,11 @@ void SftpPanel::buildUi(const QString &host)
         auto *menu = new QMenu(this);
         connect(menu, &QMenu::aboutToHide, menu, &QObject::deleteLater);
         const Theme &t = theme();
-        if (!entry.directory) {
-            QAction *download = menu->addAction(makeIcon(IconType::Download, t.textSecondary, 16),
-                                               QStringLiteral("下载"));
-            connect(download, &QAction::triggered, this,
-                    [this, entry]() { downloadItems({entry}); });
-        }
+        QAction *download = menu->addAction(
+            makeIcon(IconType::Download, t.textSecondary, 16),
+            entry.directory ? QStringLiteral("下载目录…") : QStringLiteral("下载"));
+        connect(download, &QAction::triggered, this,
+                [this, entry]() { downloadItems({entry}); });
         if (!searchActive_) {
             QAction *rename = menu->addAction(makeIcon(IconType::Edit, t.textSecondary, 16),
                                              QStringLiteral("重命名"));
@@ -1609,14 +1630,21 @@ void SftpPanel::downloadItems(QList<EntrySelection> entries)
     if (!canOperate())
         return;
     QPointer<SftpPanel> guard(this);
-    const auto firstDirectory = std::remove_if(entries.begin(), entries.end(),
-                                               [](const EntrySelection &entry) {
-                                                   return entry.directory;
-                                               });
-    if (firstDirectory != entries.end()) {
-        entries.erase(firstDirectory, entries.end());
+    const auto firstDirectory =
+        std::find_if(entries.cbegin(), entries.cend(),
+                     [](const EntrySelection &entry) { return entry.directory; });
+    if (firstDirectory != entries.cend()) {
+        if (entries.size() == 1) {
+            downloadDirectory(*firstDirectory);
+            return;
+        }
+        entries.erase(std::remove_if(entries.begin(), entries.end(),
+                                     [](const EntrySelection &entry) {
+                                         return entry.directory;
+                                     }),
+                      entries.end());
         ZDialog::information(this, QStringLiteral("下载"),
-                             QStringLiteral("暂不支持下载目录，仅支持文件。"));
+                             QStringLiteral("暂不支持混合或批量下载目录，仅支持单独选择一个目录或文件。"));
     }
     if (!guard || !canOperate() || entries.isEmpty())
         return;
@@ -1713,6 +1741,183 @@ void SftpPanel::downloadItems(QList<EntrySelection> entries)
         if (!guard || closedByUser_)
             return;
     }
+}
+
+void SftpPanel::downloadDirectory(const EntrySelection &entry)
+{
+    if (!canOperate() || !entry.directory)
+        return;
+    if (searchActive_) {
+        ZDialog::information(
+            this, QStringLiteral("下载目录"),
+            QStringLiteral("当前显示为搜索结果，请先点击“返回目录”后再下载目录。"));
+        return;
+    }
+    QPointer<SftpPanel> guard(this);
+    const QString parent = QFileDialog::getExistingDirectory(
+        this, QStringLiteral("选择下载目录"), QDir::homePath());
+    if (!guard || !canOperate() || parent.isEmpty())
+        return;
+    const QString target = QDir(parent).filePath(entry.name);
+    if (QFileInfo::exists(target)) {
+        ZDialog::information(
+            this, QStringLiteral("下载目录"),
+            QStringLiteral("本地目标已存在：\n%1\n\n请选择其他位置或先移除现有条目。")
+                .arg(target));
+        return;
+    }
+    downloadDirectoryTo(entry.remotePath, target);
+}
+
+void SftpPanel::downloadDirectoryTo(const QString &remotePath, const QString &localPath)
+{
+    if (!canOperate() || remotePath.isEmpty() || localPath.isEmpty())
+        return;
+    if (searchActive_) {
+        showError(QStringLiteral("下载目录"),
+                  QStringLiteral("当前显示为搜索结果，请先返回目录后再下载目录。"));
+        return;
+    }
+    const QString target = QDir::cleanPath(localPath);
+    const QFileInfo targetInfo(target);
+    if (targetInfo.exists()) {
+        showError(QStringLiteral("下载目录"),
+                  QStringLiteral("本地目标已存在：\n%1").arg(target));
+        return;
+    }
+    if (!targetInfo.dir().exists()) {
+        showError(QStringLiteral("下载目录"),
+                  QStringLiteral("本地目标目录不存在：\n%1").arg(targetInfo.dir().path()));
+        return;
+    }
+    clearDirectoryDownloadScan();
+    directoryDownloadActive_ = true;
+    DirectoryDownloadDirectory root;
+    root.remotePath = normalizedRemotePath(remotePath);
+    root.localPath = target;
+    directoryDownloadPending_.append(root);
+    directoryDownloadLocalDirs_.append(target);
+    progressBar_->setRange(0, 0);
+    progressBar_->show();
+    setBusy(true);
+    setStatus(QStringLiteral("正在扫描目录…"));
+    requestNextDirectoryDownload();
+}
+
+void SftpPanel::requestNextDirectoryDownload()
+{
+    if (!directoryDownloadActive_)
+        return;
+    if (directoryDownloadPending_.isEmpty()) {
+        finishDirectoryDownloadScan();
+        return;
+    }
+    const DirectoryDownloadDirectory directory = directoryDownloadPending_.takeFirst();
+    directoryDownloadCurrentRemote_ = directory.remotePath;
+    directoryDownloadCurrentLocal_ = directory.localPath;
+    setStatus(QStringLiteral("正在扫描目录… 已发现 %1 个文件")
+                  .arg(directoryDownloadFiles_.size()));
+    client_->listDirectory(directory.remotePath);
+}
+
+void SftpPanel::handleDirectoryDownloadListing(
+    const QString &path, const QVector<SftpEntry> &entries, const QString &error)
+{
+    if (!directoryDownloadActive_)
+        return;
+    if (!error.isEmpty()) {
+        abortDirectoryDownload(error);
+        return;
+    }
+    for (const SftpEntry &entry : entries) {
+        if (entry.name.isEmpty() || entry.name == QLatin1String(".")
+            || entry.name == QLatin1String("..")) {
+            continue;
+        }
+        if (entry.isSymlink || (!entry.isDirectory && !entry.isRegularFile)) {
+            ++directoryDownloadSkipped_;
+            continue;
+        }
+        const QString remoteChild = joinRemotePath(path, entry.name);
+        const QString localChild =
+            QDir(directoryDownloadCurrentLocal_).filePath(entry.name);
+        if (entry.isDirectory) {
+            DirectoryDownloadDirectory child;
+            child.remotePath = remoteChild;
+            child.localPath = localChild;
+            directoryDownloadPending_.append(child);
+            directoryDownloadLocalDirs_.append(localChild);
+        } else {
+            DirectoryDownloadFile file;
+            file.remotePath = remoteChild;
+            file.localPath = localChild;
+            file.size = static_cast<qint64>(entry.size);
+            directoryDownloadFiles_.append(file);
+        }
+    }
+    requestNextDirectoryDownload();
+}
+
+void SftpPanel::finishDirectoryDownloadScan()
+{
+    if (!directoryDownloadActive_)
+        return;
+    for (const QString &directory : directoryDownloadLocalDirs_) {
+        if (!QDir().mkpath(directory)) {
+            abortDirectoryDownload(
+                QStringLiteral("无法创建本地目录：%1").arg(directory));
+            return;
+        }
+    }
+    const QVector<DirectoryDownloadFile> files = directoryDownloadFiles_;
+    const int skipped = directoryDownloadSkipped_;
+    clearDirectoryDownloadScan();
+    if (files.isEmpty()) {
+        progressBar_->hide();
+        QString status = QStringLiteral("目录下载完成");
+        if (skipped > 0) {
+            status += QStringLiteral("（跳过 %1 个符号链接或特殊文件）").arg(skipped);
+        }
+        setStatus(status);
+        setBusy(false);
+        return;
+    }
+    directoryDownloadBatch_ = true;
+    directoryDownloadBatchSkipped_ = skipped;
+    transfersAreUploads_ = false;
+    transferRemaining_ = files.size();
+    transferSucceeded_ = 0;
+    transferError_.clear();
+    progressBar_->setRange(0, 0);
+    progressBar_->show();
+    setBusy(true);
+    for (const DirectoryDownloadFile &file : files) {
+        client_->downloadFile(file.remotePath, file.localPath, file.size, false);
+        if (closedByUser_ || shutdownRequested_)
+            return;
+    }
+}
+
+void SftpPanel::abortDirectoryDownload(const QString &error)
+{
+    if (!directoryDownloadActive_)
+        return;
+    clearDirectoryDownloadScan();
+    progressBar_->hide();
+    setBusy(false);
+    setStatus(QStringLiteral("目录下载失败"), true);
+    showError(QStringLiteral("下载目录"), error);
+}
+
+void SftpPanel::clearDirectoryDownloadScan()
+{
+    directoryDownloadActive_ = false;
+    directoryDownloadCurrentRemote_.clear();
+    directoryDownloadCurrentLocal_.clear();
+    directoryDownloadPending_.clear();
+    directoryDownloadFiles_.clear();
+    directoryDownloadLocalDirs_.clear();
+    directoryDownloadSkipped_ = 0;
 }
 
 void SftpPanel::deleteItem(EntrySelection entry)

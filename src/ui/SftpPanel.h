@@ -41,6 +41,9 @@ public:
     /// Queues local file uploads to a remote directory.  An empty directory
     /// resolves to the SFTP home once the connection is ready.
     void uploadLocalFilesToDirectory(const QStringList &files, const QString &directory);
+    /// Recursively downloads a remote directory into a new local directory.
+    /// The local target must not exist; symlinks and special entries are skipped.
+    void downloadDirectoryTo(const QString &remotePath, const QString &localPath);
 
 signals:
     void closed();
@@ -70,6 +73,17 @@ private:
     struct PendingUpload {
         QStringList files;
         QString directory;
+    };
+
+    struct DirectoryDownloadDirectory {
+        QString remotePath;
+        QString localPath;
+    };
+
+    struct DirectoryDownloadFile {
+        QString remotePath;
+        QString localPath;
+        qint64 size = 0;
     };
 
     enum class SearchMode {
@@ -102,6 +116,14 @@ private:
     void setStatus(const QString &text, bool error = false);
     void showError(const QString &title, const QString &message);
     void downloadItems(QList<EntrySelection> entries);
+    void downloadDirectory(const EntrySelection &entry);
+    void requestNextDirectoryDownload();
+    void handleDirectoryDownloadListing(const QString &path,
+                                        const QVector<SftpEntry> &entries,
+                                        const QString &error);
+    void finishDirectoryDownloadScan();
+    void abortDirectoryDownload(const QString &error);
+    void clearDirectoryDownloadScan();
     void uploadFiles();
     void startLocalUploads(const QStringList &files);
     void maybeStartPendingUpload();
@@ -153,6 +175,15 @@ private:
     QString homePath_;
     QStringList initialListingFallbacks_;
     QList<PendingUpload> pendingUploads_;
+    bool directoryDownloadActive_ = false;
+    bool directoryDownloadBatch_ = false;
+    QString directoryDownloadCurrentRemote_;
+    QString directoryDownloadCurrentLocal_;
+    QVector<DirectoryDownloadDirectory> directoryDownloadPending_;
+    QVector<DirectoryDownloadFile> directoryDownloadFiles_;
+    QStringList directoryDownloadLocalDirs_;
+    int directoryDownloadSkipped_ = 0;
+    int directoryDownloadBatchSkipped_ = 0;
     bool ready_ = false;
     bool busy_ = false;
     bool closedByUser_ = false;
