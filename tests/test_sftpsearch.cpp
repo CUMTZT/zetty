@@ -6,6 +6,7 @@
 #include <QCheckBox>
 #include <QDialog>
 #include <QFile>
+#include <QFileInfo>
 #include <QLineEdit>
 #include <QPushButton>
 #include <QTemporaryDir>
@@ -25,6 +26,7 @@ private slots:
     void plainNonRecursiveSearch();
     void plainRecursiveSearch();
     void globWildcardSearch();
+    void renameSelectedFile();
 };
 
 static QString writeFakeSftp(const QString &dir)
@@ -37,6 +39,7 @@ static QString writeFakeSftp(const QString &dir)
 read -r command
 case "$command" in
     pwd) echo 'Remote working directory: /searchroot' ;;
+    rename\ *) echo "$command" >> "$(dirname "$0")/rename.log" ;;
     *searchroot/sub/deep*) cat <<'LIST'
 -rw-r--r--    1 user  staff    26 Dec 15 21:56 /searchroot/sub/deep/alpha.md
 LIST
@@ -251,6 +254,53 @@ void TestSftpSearch::globWildcardSearch()
 
     const QStringList expected = {QStringLiteral("script.py"), QStringLiteral("sub/tool.py")};
     QCOMPARE(resultNames(*panel), expected);
+    panel->close();
+}
+
+void TestSftpSearch::renameSelectedFile()
+{
+    QTemporaryDir dir;
+    QVERIFY(dir.isValid());
+    const QString program = writeFakeSftp(dir.path());
+    QVERIFY(!program.isEmpty());
+
+    auto panel = createPanel(program);
+    QVERIFY(QTest::qWaitForWindowExposed(panel.get()));
+    QTRY_VERIFY(resultNames(*panel).contains(QStringLiteral("alpha.txt")));
+    auto *tree = panel->findChild<QTreeWidget *>(QStringLiteral("sftpList"));
+    QVERIFY(tree);
+    QTreeWidgetItem *target = nullptr;
+    for (int i = 0; i < tree->topLevelItemCount(); ++i) {
+        if (tree->topLevelItem(i)->text(0) == QStringLiteral("alpha.txt")) {
+            target = tree->topLevelItem(i);
+            break;
+        }
+    }
+    QVERIFY(target);
+    tree->setCurrentItem(target);
+
+    bool submitted = false;
+    QTimer::singleShot(0, [&]() {
+        auto *editor = tree->findChild<QLineEdit *>();
+        if (!editor)
+            return;
+        editor->setText(QStringLiteral("renamed.txt"));
+        submitted = true;
+        QTest::keyClick(editor, Qt::Key_Return);
+    });
+    QTest::keyClick(tree, Qt::Key_F2);
+    QVERIFY(!QApplication::activeModalWidget());
+    QVERIFY(tree->findChild<QLineEdit *>());
+    QTRY_VERIFY(submitted);
+
+    const QString logPath =
+        QFileInfo(program).absolutePath() + QStringLiteral("/rename.log");
+    QTRY_VERIFY_WITH_TIMEOUT(QFileInfo::exists(logPath), 5000);
+    QFile log(logPath);
+    QVERIFY(log.open(QIODevice::ReadOnly));
+    const QByteArray command = log.readAll();
+    QVERIFY(command.contains("/searchroot/alpha.txt"));
+    QVERIFY(command.contains("/searchroot/renamed.txt"));
     panel->close();
 }
 

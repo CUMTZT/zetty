@@ -17,6 +17,7 @@ class TestSftpClient : public QObject {
 
 private slots:
     void systemDirectoryListing();
+    void systemRenameChecksTargetAndRenames();
     void systemTransferFailurePreservesTarget();
     void systemStopCleansRemoteTemp();
     void systemCleanupFailureDoesNotUndoCommit();
@@ -108,6 +109,70 @@ esac
     QCOMPARE(entries.at(4).name, QStringLiteral("link"));
     QVERIFY(entries.at(4).isSymlink);
     QVERIFY(entries.at(4).isDirectory);
+}
+
+void TestSftpClient::systemRenameChecksTargetAndRenames()
+{
+    QTemporaryDir dir;
+    QVERIFY(dir.isValid());
+    const QString programPath = dir.filePath(QStringLiteral("fake-sftp-rename"));
+    QFile program(programPath);
+    QVERIFY(program.open(QIODevice::WriteOnly | QIODevice::Truncate));
+    program.write(R"(#!/bin/sh
+read -r command
+case "$command" in
+    pwd) echo 'Remote working directory: /home/user' ;;
+    ls\ -la*)
+        if [ -f "$(dirname "$0")/target-present" ]; then
+            cat <<'LIST'
+-rw-r--r--    1 user  staff    10 Dec 15 21:56 /home/user/source.txt
+-rw-r--r--    1 user  staff    10 Dec 15 21:56 /home/user/renamed.txt
+LIST
+        else
+            cat <<'LIST'
+-rw-r--r--    1 user  staff    10 Dec 15 21:56 /home/user/source.txt
+LIST
+        fi
+        ;;
+    rename\ *) echo "$command" >> "$(dirname "$0")/rename.log" ;;
+    *) exit 1 ;;
+esac
+)");
+    program.close();
+    QVERIFY(program.setPermissions(QFile::ReadOwner | QFile::ExeOwner));
+
+    SftpLaunchSpec spec;
+    spec.useSystemSftp = true;
+    spec.profile.host = QStringLiteral("localhost");
+    spec.sftpProgram = program.fileName();
+    std::unique_ptr<SftpClient> client(SftpClient::create(spec, {}));
+    QSignalSpy ready(client.get(), &SftpClient::ready);
+    QSignalSpy operations(client.get(), &SftpClient::operationFinished);
+    QString error;
+    QVERIFY2(client->start(&error), qPrintable(error));
+    QTRY_COMPARE(ready.count(), 1);
+
+    client->renamePath(QStringLiteral("/home/user/source.txt"),
+                       QStringLiteral("/home/user/renamed.txt"));
+    QTRY_COMPARE(operations.count(), 1);
+    QCOMPARE(operations.at(0).at(0).toString(), QStringLiteral("rename"));
+    QVERIFY2(operations.at(0).at(1).toBool(),
+             qPrintable(operations.at(0).at(3).toString()));
+
+    QFile marker(dir.filePath(QStringLiteral("target-present")));
+    QVERIFY(marker.open(QIODevice::WriteOnly));
+    marker.close();
+    client->renamePath(QStringLiteral("/home/user/source.txt"),
+                       QStringLiteral("/home/user/renamed.txt"));
+    QTRY_COMPARE(operations.count(), 2);
+    QCOMPARE(operations.at(1).at(0).toString(), QStringLiteral("rename"));
+    QVERIFY(!operations.at(1).at(1).toBool());
+    QVERIFY(operations.at(1).at(3).toString().contains(
+        QStringLiteral("目标名称已存在")));
+
+    QFile log(dir.filePath(QStringLiteral("rename.log")));
+    QVERIFY(log.open(QIODevice::ReadOnly));
+    QCOMPARE(log.readAll().count('\n'), 1);
 }
 
 void TestSftpClient::systemTransferFailurePreservesTarget()

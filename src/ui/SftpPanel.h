@@ -105,6 +105,8 @@ private:
     void maybeStartPendingUpload();
     bool canAcceptLocalFileDrop() const;
     void deleteItem(EntrySelection entry);
+    void renameItem(EntrySelection entry);
+    void commitInlineRename(QTreeWidgetItem *item, int column);
     void createDirectory();
     EntrySelection entrySelection(const QTreeWidgetItem &item) const;
     bool canOperate() const { return ready_ && !busy_ && !closedByUser_; }
@@ -118,6 +120,9 @@ private:
     QLabel *searchSummaryLabel_ = nullptr;
     QPushButton *searchReturnButton_ = nullptr;
     QTreeWidget *tree_ = nullptr;
+    QTreeWidgetItem *renamingItem_ = nullptr;
+    QString renamingSourcePath_;
+    QString renamingOriginalName_;
     QLabel *statusLabel_ = nullptr;
     QProgressBar *progressBar_ = nullptr;
     IconButton *refreshButton_ = nullptr;

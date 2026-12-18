@@ -702,6 +702,7 @@ public slots:
     void createSftpDirectory(const QString &path);
     void removeSftpFile(const QString &path);
     void removeSftpDirectory(const QString &path);
+    void renameSftpPath(const QString &sourcePath, const QString &destinationPath);
 
 signals:
     void promptRequested(const zerminal::SshPromptRequest &request);
@@ -1001,6 +1002,8 @@ bool BuiltinSshBackend::startWorker(const BuiltinSshPlan &plan, int cols, int ro
             Qt::QueuedConnection);
     connect(this, &BuiltinSshBackend::rmdirRequested, worker, &BuiltinSshWorker::removeSftpDirectory,
             Qt::QueuedConnection);
+    connect(this, &BuiltinSshBackend::renameRequested, worker,
+            &BuiltinSshWorker::renameSftpPath, Qt::QueuedConnection);
     connect(worker, &BuiltinSshWorker::promptRequested, this,
             [this, session](const SshPromptRequest &request) {
                 if (!session->cancelled.load())
@@ -1077,6 +1080,13 @@ void BuiltinSshBackend::removeSftpDirectory(const QString &path)
 {
     if (acceptsRequests())
         emit rmdirRequested(path);
+}
+
+void BuiltinSshBackend::renameSftpPath(const QString &sourcePath,
+                                       const QString &destinationPath)
+{
+    if (acceptsRequests())
+        emit renameRequested(sourcePath, destinationPath);
 }
 
 void BuiltinSshBackend::write(const QByteArray &data)
@@ -3072,6 +3082,49 @@ void BuiltinSshWorker::removeSftpDirectory(const QString &path)
         emit sftpOperationFinished(QStringLiteral("rmdir"), false, path,
                                    sftpError(finalSession_, sftp_,
                                              QStringLiteral("无法删除目录 %1").arg(path)));
+}
+
+void BuiltinSshWorker::renameSftpPath(const QString &sourcePath,
+                                      const QString &destinationPath)
+{
+    if (finished_ || session_->cancelled.load())
+        return;
+    if (!sftp_) {
+        emit sftpOperationFinished(QStringLiteral("rename"), false, sourcePath,
+                                   QStringLiteral("SFTP 会话尚未连接"));
+        return;
+    }
+    const QByteArray encodedDestination = destinationPath.toUtf8();
+    LIBSSH2_SFTP_ATTRIBUTES attributes;
+    const int statResult = libssh2_sftp_stat_ex(
+        sftp_, encodedDestination.constData(),
+        static_cast<unsigned int>(encodedDestination.size()), LIBSSH2_SFTP_LSTAT,
+        &attributes);
+    if (statResult == 0) {
+        emit sftpOperationFinished(
+            QStringLiteral("rename"), false, sourcePath,
+            QStringLiteral("目标名称已存在，未覆盖：%1").arg(destinationPath));
+        return;
+    }
+    if (libssh2_sftp_last_error(sftp_) != LIBSSH2_FX_NO_SUCH_FILE) {
+        emit sftpOperationFinished(
+            QStringLiteral("rename"), false, sourcePath,
+            sftpError(finalSession_, sftp_,
+                      QStringLiteral("无法检查目标路径 %1").arg(destinationPath)));
+        return;
+    }
+    const QByteArray encodedSource = sourcePath.toUtf8();
+    const int renameResult = libssh2_sftp_rename_ex(
+        sftp_, encodedSource.constData(),
+        static_cast<unsigned int>(encodedSource.size()), encodedDestination.constData(),
+        static_cast<unsigned int>(encodedDestination.size()), 0);
+    if (renameResult == 0)
+        emit sftpOperationFinished(QStringLiteral("rename"), true, sourcePath, QString());
+    else
+        emit sftpOperationFinished(
+            QStringLiteral("rename"), false, sourcePath,
+            sftpError(finalSession_, sftp_,
+                      QStringLiteral("无法重命名 %1").arg(sourcePath)));
 }
 
 void BuiltinSshWorker::writeData(const QByteArray &data)

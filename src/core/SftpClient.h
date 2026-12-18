@@ -51,6 +51,8 @@ public:
     virtual void createDirectory(const QString &path) = 0;
     virtual void removeFile(const QString &path) = 0;
     virtual void removeDirectory(const QString &path) = 0;
+    virtual void renamePath(const QString &sourcePath,
+                            const QString &destinationPath) = 0;
 
     static SftpClient *create(const SftpLaunchSpec &spec, SftpPromptHandler promptHandler,
                               QObject *parent = nullptr);

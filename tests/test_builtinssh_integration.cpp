@@ -1389,14 +1389,23 @@ void TestBuiltinSshIntegration::sftpOperations()
     QTRY_VERIFY_WITH_TIMEOUT(operationSpy.count() == 1, 10000);
     QVERIFY2(operationSpy.at(0).at(1).toBool(),
              qPrintable(operationSpy.at(0).at(3).toString()));
-    backend.removeSftpDirectory(remoteDirectory);
+    const QString renamedDirectory =
+        transferDir.filePath(QStringLiteral("zerminal-sftp-test-dir-renamed"));
+    backend.renameSftpPath(remoteDirectory, renamedDirectory);
     QTRY_VERIFY_WITH_TIMEOUT(operationSpy.count() == 2, 10000);
+    QCOMPARE(operationSpy.at(1).at(0).toString(), QStringLiteral("rename"));
     QVERIFY2(operationSpy.at(1).at(1).toBool(),
              qPrintable(operationSpy.at(1).at(3).toString()));
-    backend.removeSftpFile(remoteFile);
+    QVERIFY(!QFileInfo::exists(remoteDirectory));
+    QVERIFY(QFileInfo(renamedDirectory).isDir());
+    backend.removeSftpDirectory(renamedDirectory);
     QTRY_VERIFY_WITH_TIMEOUT(operationSpy.count() == 3, 10000);
     QVERIFY2(operationSpy.at(2).at(1).toBool(),
              qPrintable(operationSpy.at(2).at(3).toString()));
+    backend.removeSftpFile(remoteFile);
+    QTRY_VERIFY_WITH_TIMEOUT(operationSpy.count() == 4, 10000);
+    QVERIFY2(operationSpy.at(3).at(1).toBool(),
+             qPrintable(operationSpy.at(3).at(3).toString()));
     backend.stop();
     QTRY_VERIFY_WITH_TIMEOUT(!backend.isRunning(), 5000);
 }
@@ -1648,14 +1657,23 @@ void TestBuiltinSshIntegration::systemSftpOperations()
     QTRY_VERIFY_WITH_TIMEOUT(operationSpy.count() == 1, 20000);
     QVERIFY2(operationSpy.at(0).at(1).toBool(),
              qPrintable(operationSpy.at(0).at(3).toString()));
-    client->removeDirectory(remoteDirectory);
+    const QString renamedDirectory =
+        transferDir.filePath(QStringLiteral("zerminal-system-sftp-dir-renamed"));
+    client->renamePath(remoteDirectory, renamedDirectory);
     QTRY_VERIFY_WITH_TIMEOUT(operationSpy.count() == 2, 20000);
+    QCOMPARE(operationSpy.at(1).at(0).toString(), QStringLiteral("rename"));
     QVERIFY2(operationSpy.at(1).at(1).toBool(),
              qPrintable(operationSpy.at(1).at(3).toString()));
-    client->removeFile(remoteFile);
+    QVERIFY(!QFileInfo::exists(remoteDirectory));
+    QVERIFY(QFileInfo(renamedDirectory).isDir());
+    client->removeDirectory(renamedDirectory);
     QTRY_VERIFY_WITH_TIMEOUT(operationSpy.count() == 3, 20000);
     QVERIFY2(operationSpy.at(2).at(1).toBool(),
              qPrintable(operationSpy.at(2).at(3).toString()));
+    client->removeFile(remoteFile);
+    QTRY_VERIFY_WITH_TIMEOUT(operationSpy.count() == 4, 20000);
+    QVERIFY2(operationSpy.at(3).at(1).toBool(),
+             qPrintable(operationSpy.at(3).at(3).toString()));
     client->stop();
 }
 

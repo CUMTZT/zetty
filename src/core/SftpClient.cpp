@@ -384,6 +384,10 @@ public:
     void createDirectory(const QString &path) override { backend_->createSftpDirectory(path); }
     void removeFile(const QString &path) override { backend_->removeSftpFile(path); }
     void removeDirectory(const QString &path) override { backend_->removeSftpDirectory(path); }
+    void renamePath(const QString &sourcePath, const QString &destinationPath) override
+    {
+        backend_->renameSftpPath(sourcePath, destinationPath);
+    }
 
 private:
     BuiltinSshPlan plan_;
@@ -634,6 +638,10 @@ public:
     {
         enqueue(Job{JobType::Rmdir, path, QString(), QString()});
     }
+    void renamePath(const QString &sourcePath, const QString &destinationPath) override
+    {
+        enqueue(Job{JobType::RenameCheck, sourcePath, QString(), destinationPath});
+    }
 
 private:
     enum class JobType {
@@ -648,6 +656,8 @@ private:
         Mkdir,
         Unlink,
         Rmdir,
+        RenameCheck,
+        Rename,
         CleanupTemp,
     };
     struct Job {
@@ -708,6 +718,10 @@ private:
         case JobType::Rmdir:
             emit operationFinished(QStringLiteral("rmdir"), false, job.path, message);
             break;
+        case JobType::RenameCheck:
+        case JobType::Rename:
+            emit operationFinished(QStringLiteral("rename"), false, job.path, message);
+            break;
         case JobType::CleanupTemp:
             break;
         }
@@ -766,6 +780,13 @@ private:
             return QStringLiteral("rm %1\n").arg(quoteSftpArgument(job.path));
         case JobType::Rmdir:
             return QStringLiteral("rmdir %1\n").arg(quoteSftpArgument(job.path));
+        case JobType::RenameCheck:
+            return QStringLiteral("ls -la %1\n")
+                .arg(quoteSftpArgument(remoteParentPath(job.remotePath)));
+        case JobType::Rename:
+            return QStringLiteral("rename %1 %2\n")
+                .arg(quoteSftpArgument(job.path),
+                     quoteSftpArgument(job.remotePath));
         case JobType::CleanupTemp:
             return QStringLiteral("rm %1\n").arg(quoteSftpArgument(job.path));
         }
@@ -1180,6 +1201,35 @@ private:
             break;
         case JobType::Rmdir:
             emit operationFinished(QStringLiteral("rmdir"), success, currentJob_.path, error);
+            break;
+        case JobType::RenameCheck: {
+            if (!success) {
+                emit operationFinished(QStringLiteral("rename"), false, currentJob_.path,
+                                       error);
+                break;
+            }
+            const QString targetName = remoteBaseName(currentJob_.remotePath);
+            bool targetExists = false;
+            for (const SftpEntry &entry : parseListing(out)) {
+                if (entry.name == targetName) {
+                    targetExists = true;
+                    break;
+                }
+            }
+            if (targetExists) {
+                emit operationFinished(
+                    QStringLiteral("rename"), false, currentJob_.path,
+                    QStringLiteral("目标名称已存在，未覆盖：%1").arg(currentJob_.remotePath));
+                break;
+            }
+            Job rename = currentJob_;
+            rename.type = JobType::Rename;
+            queue_.enqueue(rename);
+            break;
+        }
+        case JobType::Rename:
+            emit operationFinished(QStringLiteral("rename"), success, currentJob_.path,
+                                   error);
             break;
         case JobType::CleanupTemp:
             break;
