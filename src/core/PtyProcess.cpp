@@ -32,6 +32,8 @@ namespace zerminal {
 
 namespace {
 
+constexpr qint64 kMaxWriteBufferBytes = 8 * 1024 * 1024;
+
 void ignoreSigpipeOnce()
 {
     static std::once_flag once;
@@ -334,9 +336,9 @@ void PtyProcess::write(const QByteArray &data)
 {
     if (!running_ || data.isEmpty())
         return;
-    if (writeBuffer_.size() > 8 * 1024 * 1024) {
-        // Avoid unbounded growth if the child stops reading input.
-        writeBuffer_.clear();
+    if (static_cast<qint64>(writeBuffer_.size()) + data.size() > kMaxWriteBufferBytes) {
+        emit writeRejected();
+        return;
     }
     writeBuffer_.append(data);
     flushWrites();

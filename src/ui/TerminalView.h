@@ -6,6 +6,7 @@
 #include "core/TerminalLink.h"
 #include "core/TerminalSearch.h"
 
+#include <QElapsedTimer>
 #include <QPoint>
 #include <QMap>
 #include <QUrl>
@@ -121,6 +122,8 @@ signals:
     void bell();
     void urlActivated(const QUrl &url);
     void localFilesDropped(const QStringList &files);
+    /// A paste or backend write was refused instead of silently losing input.
+    void inputRejected(const QString &message);
 
 protected:
     void paintEvent(QPaintEvent *event) override;
@@ -193,6 +196,7 @@ private:
     bool selectionContains(int globalRow, int col) const;
 
     void writeRaw(const QByteArray &data);
+    void notifyBackendInputRejected();
     void sendText(const QString &text);
     void sendPasted(const QString &text);
     void handleKeyPress(QKeyEvent *event);
@@ -253,6 +257,7 @@ private:
     int lastContentReset_ = 0;
     bool lastAltScreen_ = false;
     int wheelRemainder_ = 0;
+    QElapsedTimer inputRejectCooldown_;
 
     bool selecting_ = false;
     bool hasSelection_ = false;

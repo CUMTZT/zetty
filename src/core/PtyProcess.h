@@ -29,6 +29,8 @@ public:
 
     bool isRunning() const { return running_; }
     qint64 processId() const { return pid_; }
+    /// Bytes accepted from the UI but not yet written to the PTY.
+    qint64 pendingWriteBytes() const { return writeBuffer_.size(); }
     /// True when a foreground job (for example vim, top or a suspended shell
     /// command) owns the PTY rather than the shell itself.
     bool hasForegroundJob() const;
@@ -36,6 +38,9 @@ public:
 signals:
     void dataReceived(const QByteArray &data);
     void finished(int exitCode, bool normalExit, const QString &message);
+    /// A write was refused because the queued input already reached its
+    /// safety bound.  Previously accepted bytes are preserved.
+    void writeRejected();
 
 private slots:
     void onReadReady();

@@ -49,6 +49,8 @@ constexpr qreal kPadBottom = 10.0;
 constexpr qreal kScrollGutter = 14.0;
 constexpr qreal kCornerRadius = 0.0;
 constexpr int kLinesPerWheelNotch = 3;
+constexpr qint64 kMaxPasteBytes = 4 * 1024 * 1024;
+constexpr qint64 kMaxQueuedPasteBytes = 8 * 1024 * 1024;
 
 QPair<QPoint, QPoint> normalizedSelection(const QPoint &a, const QPoint &b)
 {
@@ -324,6 +326,7 @@ bool TerminalView::startSession(const LaunchSpec &spec)
     scrollOffset_ = 0;
     lastHistorySize_ = 0;
     wheelRemainder_ = 0;
+    inputRejectCooldown_.invalidate();
     imePreedit_.clear();
     mouseReportButton_ = -1;
     hasSelection_ = false;
@@ -346,6 +349,8 @@ bool TerminalView::startSession(const LaunchSpec &spec)
                 &TerminalView::onBackendConnected);
         connect(builtin_, &BuiltinSshBackend::dataReceived, this, &TerminalView::onBackendData);
         connect(builtin_, &BuiltinSshBackend::finished, this, &TerminalView::onBackendFinished);
+        connect(builtin_, &BuiltinSshBackend::writeRejected, this,
+                &TerminalView::notifyBackendInputRejected);
         connect(builtin_, &BuiltinSshBackend::connectionProgress, this,
                 [this](const SshConnectionDiagnostic &progress) {
                     QString text;
@@ -376,6 +381,8 @@ bool TerminalView::startSession(const LaunchSpec &spec)
         pty_ = new PtyProcess(this);
         connect(pty_, &PtyProcess::dataReceived, this, &TerminalView::onBackendData);
         connect(pty_, &PtyProcess::finished, this, &TerminalView::onBackendFinished);
+        connect(pty_, &PtyProcess::writeRejected, this,
+                &TerminalView::notifyBackendInputRejected);
         started = pty_->start(spec, cols_, rows_, &error);
         const bool remoteOpenSsh = !spec.isLocal && spec.hasSshSnapshot;
         if (started) {
@@ -1267,6 +1274,11 @@ void TerminalView::sendPasted(const QString &text)
     QString normalized = text;
     normalized.replace(QStringLiteral("\r\n"), QStringLiteral("\r"));
     normalized.replace(QLatin1Char('\n'), QLatin1Char('\r'));
+    if (normalized.size() > kMaxPasteBytes) {
+        emit inputRejected(
+            QStringLiteral("粘贴内容超过 4 MiB，已取消本次粘贴。请分块粘贴，或改用文件传输。"));
+        return;
+    }
     QByteArray bytes;
     if (emulator_->bracketedPasteMode()) {
         bytes.append("\x1b[200~");
@@ -1274,6 +1286,18 @@ void TerminalView::sendPasted(const QString &text)
         bytes.append("\x1b[201~");
     } else {
         bytes = normalized.toUtf8();
+    }
+    if (bytes.size() > kMaxPasteBytes) {
+        emit inputRejected(
+            QStringLiteral("粘贴内容超过 4 MiB，已取消本次粘贴。请分块粘贴，或改用文件传输。"));
+        return;
+    }
+    const qint64 pending = pty_ ? pty_->pendingWriteBytes()
+                                : (builtin_ ? builtin_->pendingWriteBytes() : 0);
+    if (pending + bytes.size() > kMaxQueuedPasteBytes) {
+        emit inputRejected(
+            QStringLiteral("终端当前输入积压较多，已取消本次粘贴。请稍后重试。"));
+        return;
     }
     scrollToBottom();
     clearSelection();
@@ -1306,6 +1330,15 @@ void TerminalView::writeRaw(const QByteArray &data)
         pty_->write(data);
     else if (builtin_)
         builtin_->write(data);
+}
+
+void TerminalView::notifyBackendInputRejected()
+{
+    if (inputRejectCooldown_.isValid() && inputRejectCooldown_.elapsed() < 2000)
+        return;
+    inputRejectCooldown_.restart();
+    emit inputRejected(
+        QStringLiteral("终端输入积压过多，新增输入未发送。请等待当前输入处理后再试。"));
 }
 
 int TerminalView::xtermModifierParam(Qt::KeyboardModifiers modifiers) const

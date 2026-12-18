@@ -49,6 +49,7 @@ namespace zerminal {
 struct BuiltinSshSession {
     std::atomic<bool> cancelled{false};
     std::atomic<int> queuedOutputBytes{0};
+    std::atomic<int> queuedInputBytes{0};
     std::mutex mutex;
     std::condition_variable promptReady;
     std::optional<SshPromptResponse> response;
@@ -103,6 +104,7 @@ constexpr int kTunnelPollIntervalMs = 250;
 constexpr int kMaxSocksHandshake = 1024;
 constexpr int kMaxOutputPerPump = 64 * 1024;
 constexpr int kMaxQueuedOutput = 256 * 1024;
+constexpr qint64 kMaxInputBufferBytes = 16 * 1024 * 1024;
 constexpr int kKeepAliveIntervalSeconds = 30;
 #ifdef Q_OS_MACOS
 constexpr int kSendFlags = 0; // SO_NOSIGPIPE is set on the socket.
@@ -710,6 +712,7 @@ signals:
     void connectionProgress(const zerminal::SshConnectionDiagnostic &progress);
     void dataReceived(const QByteArray &data);
     void finished(int exitCode, bool normalExit, const QString &message);
+    void writeRejected();
     void sftpReady(const QString &homePath);
     void sftpDirectoryListed(const QString &path, const zerminal::SftpEntryList &entries,
                              const QString &error);
@@ -924,6 +927,11 @@ BuiltinSshBackend::~BuiltinSshBackend()
     stop();
 }
 
+qint64 BuiltinSshBackend::pendingWriteBytes() const
+{
+    return session_ ? session_->queuedInputBytes.load() : 0;
+}
+
 SshPromptResponse BuiltinSshBackend::promptUser(const SshPromptRequest &request)
 {
     // The handler may enter a modal event loop and the owning pane can close.
@@ -1016,6 +1024,8 @@ bool BuiltinSshBackend::startWorker(const BuiltinSshPlan &plan, int cols, int ro
                 session->queuedOutputBytes.fetch_sub(static_cast<int>(data.size()));
             }, Qt::QueuedConnection);
     connect(worker, &BuiltinSshWorker::connected, this, &BuiltinSshBackend::connected);
+    connect(worker, &BuiltinSshWorker::writeRejected, this,
+            &BuiltinSshBackend::writeRejected);
     connect(worker, &BuiltinSshWorker::connectionProgress, this,
             &BuiltinSshBackend::connectionProgress);
     connect(worker, &BuiltinSshWorker::sftpReady, this, &BuiltinSshBackend::sftpReady);
@@ -3131,8 +3141,12 @@ void BuiltinSshWorker::writeData(const QByteArray &data)
 {
     if (finished_ || data.isEmpty())
         return;
-    if (writeBuffer_.size() < 16 * 1024 * 1024)
-        writeBuffer_.append(data);
+    if (static_cast<qint64>(writeBuffer_.size()) + data.size() > kMaxInputBufferBytes) {
+        emit writeRejected();
+        return;
+    }
+    writeBuffer_.append(data);
+    session_->queuedInputBytes.store(writeBuffer_.size());
 }
 
 void BuiltinSshWorker::resizePty(int cols, int rows)
@@ -3206,6 +3220,7 @@ void BuiltinSshWorker::pump()
                                                 static_cast<size_t>(writeBuffer_.size()));
         if (n > 0) {
             writeBuffer_.remove(0, static_cast<int>(n));
+            session_->queuedInputBytes.store(writeBuffer_.size());
             continue;
         }
         if (n == LIBSSH2_ERROR_EAGAIN)
@@ -3297,6 +3312,8 @@ void BuiltinSshWorker::cleanupChain()
     nodes_.clear();
     finalFd_ = -1;
     writeBuffer_.clear();
+    if (session_)
+        session_->queuedInputBytes.store(0);
 }
 
 } // namespace zerminal

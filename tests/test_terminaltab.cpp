@@ -31,6 +31,7 @@ class TestTerminalTab : public QObject {
 private slots:
     void tabReachesShell();
     void rightClickPastesClipboard();
+    void largePasteIsRejected();
     void copyOnSelectByDefault();
     void selectionSurvivesWheelScroll();
     void selectionSurvivesStreamingOutput();
@@ -114,6 +115,42 @@ void TestTerminalTab::rightClickPastesClipboard()
     guard.stop();
     QVERIFY(event.isAccepted());
     QTRY_VERIFY(screenText(view).contains(pasted));
+    view.stopSession();
+}
+
+void TestTerminalTab::largePasteIsRejected()
+{
+    QTemporaryDir dir;
+    QVERIFY(dir.isValid());
+    const QString ready = dir.filePath(QStringLiteral("ready"));
+    const QString received = dir.filePath(QStringLiteral("received"));
+    const QString script = QStringLiteral(
+        "stty -echo; printf ready > '%1'; head -c 10 > '%2'; sleep 30")
+        .arg(ready, received);
+
+    LaunchSpec spec;
+    spec.program = QStringLiteral("/bin/sh");
+    spec.args = QStringList{QStringLiteral("-c"), script};
+    spec.displayName = QStringLiteral("paste probe");
+    spec.isLocal = true;
+
+    TerminalView view;
+    view.resize(800, 400);
+    view.show();
+    QVERIFY(QTest::qWaitForWindowExposed(&view));
+    QVERIFY(view.startSession(spec));
+    QTRY_VERIFY_WITH_TIMEOUT(QFileInfo::exists(ready), 10000);
+    QTRY_VERIFY_WITH_TIMEOUT(QFileInfo::exists(received), 10000);
+
+    QSignalSpy rejected(&view, &TerminalView::inputRejected);
+    QApplication::clipboard()->setText(QString(4 * 1024 * 1024 + 1, QLatin1Char('a')));
+    view.pasteClipboard();
+    QTRY_COMPARE_WITH_TIMEOUT(rejected.count(), 1, 5000);
+    QVERIFY(rejected.first().at(0).toString().contains(QStringLiteral("4 MiB")));
+    QTest::qWait(100);
+    QCOMPARE(QFileInfo(received).size(), qint64(0));
+
+    QApplication::clipboard()->clear();
     view.stopSession();
 }
 

@@ -6,6 +6,7 @@
 #include "ui/SftpPanel.h"
 #include "ui/TerminalSearchBar.h"
 #include "ui/Theme.h"
+#include "ui/ZDialog.h"
 
 #include <QApplication>
 #include <QDesktopServices>
@@ -515,6 +516,9 @@ Pane::Pane(const SessionRequest &request, QWidget *parent)
     connect(statusBar_, &PaneStatusBar::closeRequested, this,
             [this]() { emit closeRequested(this); });
     connect(view_, &TerminalView::stateChanged, this, &Pane::onViewStateChanged);
+    connect(view_, &TerminalView::inputRejected, this, [this](const QString &message) {
+        ZDialog::warning(this, QStringLiteral("终端输入"), message);
+    });
     connect(view_, &TerminalView::connectionStatusChanged, this,
             [this]() {
                 updateStatusBar();

@@ -36,6 +36,8 @@ public:
     bool startTunnel(const BuiltinSshPlan &plan, const SshTunnel &tunnel,
                      QString *error = nullptr);
     void write(const QByteArray &data);
+    /// Bytes accepted from the UI but not yet written to the remote shell.
+    qint64 pendingWriteBytes() const;
     void resize(int cols, int rows);
     void stop();
 
@@ -57,6 +59,9 @@ signals:
     void connectionProgress(const zerminal::SshConnectionDiagnostic &progress);
     void dataReceived(const QByteArray &data);
     void finished(int exitCode, bool normalExit, const QString &message);
+    /// A write was refused because the queued input already reached its
+    /// safety bound.  Previously accepted bytes are preserved.
+    void writeRejected();
 
     void sftpReady(const QString &homePath);
     void sftpDirectoryListed(const QString &path, const zerminal::SftpEntryList &entries,

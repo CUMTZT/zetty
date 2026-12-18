@@ -21,6 +21,7 @@ private slots:
     void stopAndRestartWhileOldChildIgnoresHangup();
     void largeOutputBeforeExit();
     void foregroundJobDetection();
+    void oversizedWritePreservesQueuedInput();
 };
 
 void TestPtyProcess::runsCommandAndReportsExit()
@@ -180,6 +181,39 @@ void TestPtyProcess::foregroundJobDetection()
 
     pty.write(QByteArrayLiteral("\x03"));
     QTRY_VERIFY_WITH_TIMEOUT(!pty.hasForegroundJob(), 3000);
+    pty.stop();
+}
+
+void TestPtyProcess::oversizedWritePreservesQueuedInput()
+{
+    LaunchSpec spec;
+    spec.program = QStringLiteral("/bin/sh");
+    spec.args = QStringList{
+        QStringLiteral("-c"),
+        QStringLiteral("stty -echo; printf 'ready\\n'; sleep 10")};
+    PtyProcess pty;
+    QSignalSpy dataSpy(&pty, &PtyProcess::dataReceived);
+    QSignalSpy rejectedSpy(&pty, &PtyProcess::writeRejected);
+    QVERIFY(pty.start(spec, 80, 24));
+
+    auto output = [&dataSpy]() {
+        QByteArray bytes;
+        for (const QList<QVariant> &args : dataSpy)
+            bytes.append(args.at(0).toByteArray());
+        return bytes;
+    };
+    QTRY_VERIFY_WITH_TIMEOUT(output().contains("ready"), 3000);
+
+    pty.write(QByteArray(5 * 1024 * 1024, 'a'));
+    QTest::qWait(50);
+    const qint64 pending = pty.pendingWriteBytes();
+    QVERIFY(pending > 0);
+
+    const int rejectedSize =
+        static_cast<int>(8 * 1024 * 1024 - pending + 1);
+    pty.write(QByteArray(rejectedSize, 'b'));
+    QCOMPARE(rejectedSpy.count(), 1);
+    QCOMPARE(pty.pendingWriteBytes(), pending);
     pty.stop();
 }
 
