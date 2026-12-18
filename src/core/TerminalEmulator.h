@@ -113,6 +113,13 @@ public:
     int cols() const { return cols_; }
     int rows() const { return rows_; }
     int historySize() const { return static_cast<int>(history_.size()); }
+    /// Number of history rows removed since construction.  Consumers use the
+    /// delta to keep selections and scroll positions anchored to the same
+    /// terminal content while streaming output trims the scrollback.
+    int historyTrimmedCount() const { return historyTrimmed_; }
+    /// Incremented when the full screen/history content is reset.  A change
+    /// tells views that row coordinates no longer refer to the old content.
+    int contentResetCount() const { return contentReset_; }
 
     const Row &historyRow(int index) const { return history_.at(static_cast<size_t>(index)); }
     const Row &screenRow(int index) const;
@@ -270,6 +277,8 @@ private:
     QVector<Row> primaryLines_;
     QVector<Row> altLines_;
     std::deque<Row> history_;
+    int historyTrimmed_ = 0;
+    int contentReset_ = 0;
     bool altActive_ = false;
     int cols_ = 80;
     int rows_ = 24;

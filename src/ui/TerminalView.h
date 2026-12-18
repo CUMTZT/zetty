@@ -180,6 +180,7 @@ private:
     const Row *lineForViewportRow(int row) const;
 
     void clearSelection();
+    void trimSelection(int rows);
     void updateSelectionTo(const QPoint &cell);
     void selectWordAt(const QPoint &cell);
     QPoint cellAt(const QPointF &pos) const;
@@ -248,6 +249,9 @@ private:
     bool updatingScrollBar_ = false;
     int scrollOffset_ = 0;
     int lastHistorySize_ = 0;
+    int lastHistoryTrimmed_ = 0;
+    int lastContentReset_ = 0;
+    bool lastAltScreen_ = false;
     int wheelRemainder_ = 0;
 
     bool selecting_ = false;

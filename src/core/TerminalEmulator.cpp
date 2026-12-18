@@ -160,8 +160,11 @@ void TerminalEmulator::resetState(bool clearHistory)
     altLines_.resize(rows_);
     ensureLineSize(primaryLines_);
     ensureLineSize(altLines_);
-    if (clearHistory)
+    if (clearHistory) {
+        historyTrimmed_ += static_cast<int>(history_.size());
         history_.clear();
+        ++contentReset_;
+    }
 
     state_ = ParseState::Ground;
     csiParams_.clear();
@@ -229,6 +232,7 @@ void TerminalEmulator::clearAll()
 
 void TerminalEmulator::clearScrollback()
 {
+    historyTrimmed_ += static_cast<int>(history_.size());
     history_.clear();
     emit contentChanged();
 }
@@ -236,8 +240,10 @@ void TerminalEmulator::clearScrollback()
 void TerminalEmulator::setScrollbackLimit(int lines)
 {
     scrollbackLimit_ = qMax(0, lines);
-    while (static_cast<int>(history_.size()) > scrollbackLimit_)
+    while (static_cast<int>(history_.size()) > scrollbackLimit_) {
         history_.pop_front();
+        ++historyTrimmed_;
+    }
     emit contentChanged();
 }
 
@@ -298,11 +304,15 @@ void TerminalEmulator::resize(int cols, int rows)
     cy_ = qBound(0, cy_, rows_ - 1);
     wrapPending_ = false;
 
-    if (scrollbackLimit_ == 0)
+    if (scrollbackLimit_ == 0) {
+        historyTrimmed_ += static_cast<int>(history_.size());
         history_.clear();
-    else
-        while (static_cast<int>(history_.size()) > scrollbackLimit_)
+    } else {
+        while (static_cast<int>(history_.size()) > scrollbackLimit_) {
             history_.pop_front();
+            ++historyTrimmed_;
+        }
+    }
 }
 
 const Row &TerminalEmulator::screenRow(int index) const
@@ -410,8 +420,10 @@ void TerminalEmulator::pushHistory(const Row &row)
     if (scrollbackLimit_ <= 0)
         return;
     history_.push_back(row);
-    while (static_cast<int>(history_.size()) > scrollbackLimit_)
+    while (static_cast<int>(history_.size()) > scrollbackLimit_) {
         history_.pop_front();
+        ++historyTrimmed_;
+    }
 }
 
 void TerminalEmulator::scrollUp(int count)
@@ -1416,6 +1428,7 @@ void TerminalEmulator::eraseDisplay(int mode)
             eraseCells(y, 0, cols_ - 1);
         break;
     case 3:
+        historyTrimmed_ += static_cast<int>(history_.size());
         history_.clear();
         break;
     default:

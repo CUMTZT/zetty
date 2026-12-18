@@ -10,6 +10,7 @@
 #include <QContextMenuEvent>
 #include <QDir>
 #include <QFile>
+#include <QFileInfo>
 #include <QFontDatabase>
 #include <QFontMetricsF>
 #include <QLabel>
@@ -32,6 +33,8 @@ private slots:
     void rightClickPastesClipboard();
     void copyOnSelectByDefault();
     void selectionSurvivesWheelScroll();
+    void selectionSurvivesStreamingOutput();
+    void selectionClearsOnAlternateScreen();
     void searchBarSignals();
     void paneOpensSearchBar();
     void searchFindsOutputAndNavigates();
@@ -176,6 +179,123 @@ void TestTerminalTab::selectionSurvivesWheelScroll()
     QApplication::clipboard()->clear();
     view.copySelection();
     QCOMPARE(QApplication::clipboard()->text(), selected);
+    view.stopSession();
+}
+
+void TestTerminalTab::selectionSurvivesStreamingOutput()
+{
+    QTemporaryDir dir;
+    QVERIFY(dir.isValid());
+    const QString ready = dir.filePath(QStringLiteral("ready"));
+    const QString trigger = dir.filePath(QStringLiteral("trigger"));
+    const QString done = dir.filePath(QStringLiteral("done"));
+    const QString script = QStringLiteral(
+        "i=1; while [ $i -le 40 ]; do printf 'row%02d\\n' $i; i=$((i+1)); done; "
+        "sleep 0.2; printf ready > '%1'; "
+        "while [ ! -f '%2' ]; do sleep 0.02; done; "
+        "i=41; while [ $i -le 43 ]; do printf 'row%02d\\n' $i; i=$((i+1)); done; "
+        "sleep 0.2; printf done > '%3'; sleep 30")
+        .arg(ready, trigger, done);
+
+    LaunchSpec spec;
+    spec.program = QStringLiteral("/bin/sh");
+    spec.args = QStringList{QStringLiteral("-c"), script};
+    spec.displayName = QStringLiteral("stream probe");
+    spec.isLocal = true;
+
+    TerminalView view;
+    view.resize(800, 400);
+    view.show();
+    QVERIFY(QTest::qWaitForWindowExposed(&view));
+    TerminalSettings settings;
+    settings.scrollbackLines = 10;
+    view.applyTerminalSettings(settings);
+    QVERIFY(view.startSession(spec));
+    QTRY_VERIFY_WITH_TIMEOUT(QFileInfo::exists(ready), 10000);
+
+    QScrollBar *bar = view.findChild<QScrollBar *>();
+    QVERIFY(bar);
+    QTRY_COMPARE_WITH_TIMEOUT(bar->maximum(), 10, 5000);
+    QTRY_COMPARE_WITH_TIMEOUT(bar->value(), 10, 5000);
+    QTest::qWait(100);
+    bar->setValue(bar->maximum() - 3);
+    QCOMPARE(bar->value(), 7);
+    QTest::qWait(50);
+
+    QApplication::clipboard()->clear();
+    QTest::mouseDClick(&view, Qt::LeftButton, Qt::NoModifier, QPoint(25, 25));
+    view.copySelection();
+    const QString selected = QApplication::clipboard()->text();
+    QVERIFY(selected.startsWith(QStringLiteral("row")));
+
+    QFile triggerFile(trigger);
+    QVERIFY(triggerFile.open(QIODevice::WriteOnly));
+    triggerFile.write("go");
+    triggerFile.close();
+
+    QTRY_VERIFY_WITH_TIMEOUT(QFileInfo::exists(done), 10000);
+    QTRY_COMPARE_WITH_TIMEOUT(bar->value(), 4, 5000);
+    QApplication::clipboard()->clear();
+    view.copySelection();
+    QCOMPARE(QApplication::clipboard()->text(), selected);
+    // QTest's double-click helper can leave its simulated LeftButton state
+    // pressed; deliver one complete click so later tests start with no buttons.
+    QTest::mouseClick(&view, Qt::LeftButton, Qt::NoModifier, QPoint(25, 25));
+    view.stopSession();
+}
+
+void TestTerminalTab::selectionClearsOnAlternateScreen()
+{
+    QTemporaryDir dir;
+    QVERIFY(dir.isValid());
+    const QString ready = dir.filePath(QStringLiteral("ready"));
+    const QString trigger = dir.filePath(QStringLiteral("trigger"));
+    const QString altReady = dir.filePath(QStringLiteral("alt-ready"));
+    const QString script = QStringLiteral(
+        "i=1; while [ $i -le 40 ]; do printf 'row%02d\\n' $i; i=$((i+1)); done; "
+        "sleep 0.2; printf ready > '%1'; "
+        "while [ ! -f '%2' ]; do sleep 0.02; done; "
+        "printf '\\033[?1049h'; sleep 0.2; printf alt > '%3'; sleep 30")
+        .arg(ready, trigger, altReady);
+
+    LaunchSpec spec;
+    spec.program = QStringLiteral("/bin/sh");
+    spec.args = QStringList{QStringLiteral("-c"), script};
+    spec.displayName = QStringLiteral("alternate screen probe");
+    spec.isLocal = true;
+
+    TerminalView view;
+    view.resize(800, 400);
+    view.show();
+    QVERIFY(QTest::qWaitForWindowExposed(&view));
+    TerminalSettings settings;
+    settings.scrollbackLines = 10;
+    view.applyTerminalSettings(settings);
+    QVERIFY(view.startSession(spec));
+    QTRY_VERIFY_WITH_TIMEOUT(QFileInfo::exists(ready), 10000);
+
+    QScrollBar *bar = view.findChild<QScrollBar *>();
+    QVERIFY(bar);
+    QTRY_COMPARE_WITH_TIMEOUT(bar->maximum(), 10, 5000);
+    QTRY_COMPARE_WITH_TIMEOUT(bar->value(), 10, 5000);
+    QTest::qWait(100);
+
+    QApplication::clipboard()->clear();
+    QTest::mouseDClick(&view, Qt::LeftButton, Qt::NoModifier, QPoint(25, 25));
+    view.copySelection();
+    QVERIFY(QApplication::clipboard()->text().startsWith(QStringLiteral("row")));
+
+    QFile triggerFile(trigger);
+    QVERIFY(triggerFile.open(QIODevice::WriteOnly));
+    triggerFile.write("go");
+    triggerFile.close();
+    QTRY_VERIFY_WITH_TIMEOUT(QFileInfo::exists(altReady), 10000);
+    QTRY_VERIFY_WITH_TIMEOUT(!bar->isVisible(), 5000);
+
+    QApplication::clipboard()->clear();
+    view.copySelection();
+    QVERIFY(QApplication::clipboard()->text().isEmpty());
+    QTest::mouseClick(&view, Qt::LeftButton, Qt::NoModifier, QPoint(25, 25));
     view.stopSession();
 }
 

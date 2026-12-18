@@ -136,6 +136,9 @@ TerminalView::TerminalView(QWidget *parent)
     terminalSettings_ = TerminalSettings();
     updateFontMetrics();
     emulator_->setScrollbackLimit(terminalSettings_.scrollbackLines);
+    lastHistoryTrimmed_ = emulator_->historyTrimmedCount();
+    lastContentReset_ = emulator_->contentResetCount();
+    lastAltScreen_ = emulator_->isAlternateScreen();
 
     scrollBar_ = new QScrollBar(Qt::Vertical, this);
     scrollBar_->setFocusPolicy(Qt::NoFocus);
@@ -249,6 +252,9 @@ void TerminalView::applyTerminalSettings(const TerminalSettings &settings)
     terminalSettings_ = settings;
     emulator_->setScrollbackLimit(settings.scrollbackLines);
     lastHistorySize_ = emulator_->historySize();
+    lastHistoryTrimmed_ = emulator_->historyTrimmedCount();
+    lastContentReset_ = emulator_->contentResetCount();
+    lastAltScreen_ = emulator_->isAlternateScreen();
     scrollOffset_ = qBound(0, scrollOffset_, maxScrollOffset());
     updateScrollBar();
     update();
@@ -324,6 +330,9 @@ bool TerminalView::startSession(const LaunchSpec &spec)
     selecting_ = false;
     emulator_->reset();
     lastHistorySize_ = emulator_->historySize();
+    lastHistoryTrimmed_ = emulator_->historyTrimmedCount();
+    lastContentReset_ = emulator_->contentResetCount();
+    lastAltScreen_ = emulator_->isAlternateScreen();
     updateBlinkState();
     updateScrollBar();
     update();
@@ -420,6 +429,9 @@ void TerminalView::showDisconnected(const LaunchSpec &spec, const QString &reaso
     clearSelection();
     emulator_->reset();
     lastHistorySize_ = emulator_->historySize();
+    lastHistoryTrimmed_ = emulator_->historyTrimmedCount();
+    lastContentReset_ = emulator_->contentResetCount();
+    lastAltScreen_ = emulator_->isAlternateScreen();
     lastExitMessage_ = reason.isEmpty()
         ? QStringLiteral("该 SSH 会话未自动重连，点击重新连接")
         : reason;
@@ -554,15 +566,30 @@ void TerminalView::checkOpenSshConnectionReady()
 void TerminalView::onEmulatorContentChanged()
 {
     const int history = emulator_->historySize();
-    if (emulator_->isAlternateScreen()) {
+    const int trimmed =
+        qMax(0, emulator_->historyTrimmedCount() - lastHistoryTrimmed_);
+    const int contentReset = emulator_->contentResetCount();
+    const bool resetChanged = contentReset != lastContentReset_;
+    const bool altScreen = emulator_->isAlternateScreen();
+    const bool altChanged = altScreen != lastAltScreen_;
+    lastHistoryTrimmed_ = emulator_->historyTrimmedCount();
+    lastContentReset_ = contentReset;
+    lastAltScreen_ = altScreen;
+
+    if (altScreen || resetChanged) {
         scrollOffset_ = 0;
-    } else if (history > lastHistorySize_ && scrollOffset_ > 0) {
-        scrollOffset_ += history - lastHistorySize_;
+        if (resetChanged || altChanged)
+            clearSelection();
+    } else {
+        if (trimmed > 0)
+            trimSelection(trimmed);
+        if (scrollOffset_ > 0) {
+            const int added = qMax(0, history - lastHistorySize_ + trimmed);
+            scrollOffset_ += added;
+        }
     }
     lastHistorySize_ = history;
     scrollOffset_ = qBound(0, scrollOffset_, maxScrollOffset());
-    if (selecting_ || hasSelection_)
-        clearSelection();
     clearHoveredLink();
     pressedLink_ = TerminalLinkMatch();
     scheduleSearchRefresh();
@@ -707,6 +734,9 @@ void TerminalView::recalcGrid()
         builtin_->resize(cols_, rows_);
     scrollOffset_ = qBound(0, scrollOffset_, maxScrollOffset());
     lastHistorySize_ = emulator_->historySize();
+    lastHistoryTrimmed_ = emulator_->historyTrimmedCount();
+    lastContentReset_ = emulator_->contentResetCount();
+    lastAltScreen_ = emulator_->isAlternateScreen();
     clearSelection();
     clearHoveredLink();
     pressedLink_ = TerminalLinkMatch();
@@ -851,6 +881,27 @@ void TerminalView::clearSelection()
         update();
 }
 
+void TerminalView::trimSelection(int rows)
+{
+    if (rows <= 0 || (!hasSelection_ && !selecting_))
+        return;
+    const auto range = normalizedSelection(selectionAnchor_, selectionHead_);
+    QPoint start = range.first;
+    QPoint end = range.second;
+    end.setY(end.y() - rows);
+    if (end.y() < 0) {
+        clearSelection();
+        return;
+    }
+    start.setY(start.y() - rows);
+    if (start.y() < 0)
+        start = QPoint(0, 0);
+    selectionAnchor_ = start;
+    selectionHead_ = end;
+    hasSelection_ = (selectionAnchor_ != selectionHead_);
+    update();
+}
+
 QPoint TerminalView::cellAt(const QPointF &pos) const
 {
     if (cols_ < 1 || rows_ < 1)
@@ -984,6 +1035,7 @@ void TerminalView::clearScrollback()
 {
     emulator_->clearScrollback();
     setScrollOffset(0);
+    clearSelection();
 }
 
 void TerminalView::setSearchText(const QString &text, bool caseSensitive, bool useRegex)

@@ -49,6 +49,7 @@ private slots:
     void basicTextAndNewline();
     void autowrapAndSoftWrapFlag();
     void scrollback();
+    void historyCountersTrackTrimAndReset();
     void cursorPositionAndErase();
     void sgrColorsAndAttributes();
     void sgrColonAndRgb();
@@ -136,6 +137,34 @@ void TestTerminalEmulator::scrollback()
     QCOMPARE(rowText(emu, 0), QStringLiteral("4"));
     QCOMPARE(emu.historySize(), 1);
     QCOMPARE(historyText(emu, 0), QStringLiteral("3"));
+}
+
+void TestTerminalEmulator::historyCountersTrackTrimAndReset()
+{
+    TerminalEmulator emu;
+    emu.resize(8, 3);
+    emu.setScrollbackLimit(2);
+    emu.feed("1\r\n2\r\n3\r\n4\r\n5");
+    QCOMPARE(emu.historySize(), 2);
+    QCOMPARE(emu.historyTrimmedCount(), 0);
+    QCOMPARE(emu.contentResetCount(), 1);
+
+    emu.feed("\x1b[3J");
+    QCOMPARE(emu.historySize(), 0);
+    QCOMPARE(emu.historyTrimmedCount(), 2);
+    QCOMPARE(emu.contentResetCount(), 1);
+
+    emu.feed("\x1b[1S\x1b[1S\x1b[1S");
+    QCOMPARE(emu.historySize(), 2);
+    QCOMPARE(emu.historyTrimmedCount(), 3);
+    emu.setScrollbackLimit(1);
+    QCOMPARE(emu.historySize(), 1);
+    QCOMPARE(emu.historyTrimmedCount(), 4);
+
+    emu.clearAll();
+    QCOMPARE(emu.historySize(), 0);
+    QCOMPARE(emu.historyTrimmedCount(), 5);
+    QCOMPARE(emu.contentResetCount(), 2);
 }
 
 void TestTerminalEmulator::cursorPositionAndErase()
