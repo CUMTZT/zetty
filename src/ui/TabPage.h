@@ -36,6 +36,8 @@ public:
     void setAttention(bool attention) { attention_ = attention; }
     QVector<Pane *> panes() const { return panes_; }
     SessionNodeState layoutState() const;
+    QString customTitle() const { return customTitle_; }
+    void setCustomTitle(const QString &title);
 
     void insertPane(Pane *target, Pane *newPane, Qt::Orientation orientation);
     void closePane(Pane *pane);
@@ -96,6 +98,7 @@ private:
     QVector<Pane *> panes_;
     Pane *activePane_ = nullptr;
     bool attention_ = false;
+    QString customTitle_;
     PaneDropOverlay *dropOverlay_ = nullptr;
     Pane *dragSource_ = nullptr;
     std::function<bool(Pane *)> closeConfirmationHandler_;

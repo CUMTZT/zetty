@@ -211,7 +211,7 @@ void TabPage::attachPane(Pane *pane)
     connect(pane, &Pane::paneDragFinished, this,
             [this](Pane *, const QPoint &globalPos) { endPaneDrag(globalPos); });
     connect(pane, &Pane::titleChanged, this, [this](Pane *changed) {
-        if (changed == activePane_)
+        if (changed == activePane_ && customTitle_.isEmpty())
             emit titleChanged(this);
     });
     connect(pane, &Pane::stateChanged, this, [this](Pane *changed) {
@@ -284,7 +284,18 @@ void TabPage::paintEvent(QPaintEvent *)
 
 QString TabPage::tabTitle() const
 {
+    if (!customTitle_.isEmpty())
+        return customTitle_;
     return activePane_ ? activePane_->tabTitle() : QStringLiteral("终端");
+}
+
+void TabPage::setCustomTitle(const QString &title)
+{
+    const QString normalized = title.simplified().left(80);
+    if (normalized == customTitle_)
+        return;
+    customTitle_ = normalized;
+    emit titleChanged(this);
 }
 
 TabInfo TabPage::tabInfo() const
@@ -292,7 +303,7 @@ TabInfo TabPage::tabInfo() const
     TabInfo info;
     if (!activePane_)
         return info;
-    info.title = activePane_->tabTitle();
+    info.title = tabTitle();
     info.kind = activePane_->tabKind();
     info.status = activePane_->tabStatus();
     info.attention = attention_;
@@ -646,7 +657,8 @@ void TabPage::setActivePane(Pane *pane)
         activePane_->setActive(false);
     activePane_ = pane;
     pane->setActive(true);
-    emit titleChanged(this);
+    if (customTitle_.isEmpty())
+        emit titleChanged(this);
     emit stateChanged(this);
 }
 

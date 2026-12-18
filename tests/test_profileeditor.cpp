@@ -194,12 +194,13 @@ void TestProfileEditor::quickConnectDialogAcceptsInput()
     }
     QVERIFY(connect);
 
-    input->setText(QStringLiteral("ssh -p 2222 deploy@example.com"));
+    input->setText(QStringLiteral("ssh -p 2222 deploy@example.com uname -a"));
     connect->click();
     QCOMPARE(dialog.result(), int(QDialog::Accepted));
     QCOMPARE(dialog.profile().host, QStringLiteral("example.com"));
     QCOMPARE(dialog.profile().user, QStringLiteral("deploy"));
     QCOMPARE(dialog.profile().port, 2222);
+    QCOMPARE(dialog.profile().remoteCommand, QStringLiteral("uname -a"));
 
     QuickConnectDialog invalidDialog;
     auto *invalidInput =

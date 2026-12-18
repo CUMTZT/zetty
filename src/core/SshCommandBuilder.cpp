@@ -278,6 +278,11 @@ SshBuildResult SshCommandBuilder::build(const SshProfile &profile,
         return fail(QStringLiteral("SSH 私钥路径无效"));
     if (!isValidPath(options.controlPath) || !isValidPath(options.knownHostsPath))
         return fail(QStringLiteral("SSH 连接共享或主机密钥文件路径无效"));
+    if (profile.remoteCommand.contains(QLatin1Char('\n'))
+        || profile.remoteCommand.contains(QLatin1Char('\r'))
+        || profile.remoteCommand.contains(QChar(0))) {
+        return fail(QStringLiteral("SSH 远端命令不能包含换行符或空字符"));
+    }
     if (profile.jumpHostIds.size() != jumpHosts.size())
         return fail(QStringLiteral("跳板机配置不完整，无法生成连接链"));
 
@@ -301,6 +306,7 @@ SshBuildResult SshCommandBuilder::build(const SshProfile &profile,
     }
 
     const bool hasJumps = !jumpHosts.isEmpty();
+    const bool hasRemoteCommand = !options.sftp && !profile.remoteCommand.isEmpty();
     result.hasJumpHosts = hasJumps;
     const QString target = profile.user.isEmpty()
         ? profile.host
@@ -357,6 +363,8 @@ SshBuildResult SshCommandBuilder::build(const SshProfile &profile,
         result.args.append(extraArgs);
         appendPathOptions(&result.args);
         result.args.append(target);
+        if (hasRemoteCommand)
+            result.args.append(profile.remoteCommand);
         result.ok = true;
         return result;
     }
@@ -371,6 +379,8 @@ SshBuildResult SshCommandBuilder::build(const SshProfile &profile,
     result.args.append(extraArgs);
     appendPathOptions(&result.args);
     result.args.append(target);
+    if (hasRemoteCommand)
+        result.args.append(profile.remoteCommand);
     result.ok = true;
     return result;
 }

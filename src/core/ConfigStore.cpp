@@ -527,6 +527,7 @@ void normalize(AppConfigData *data)
             continue;
         SessionTabState cleanTab;
         cleanTab.root = clean.node;
+        cleanTab.customTitle = tab.customTitle.simplified().left(80);
         cleanedSession.tabs.append(cleanTab);
     }
     if (cleanedSession.tabs.isEmpty())
@@ -585,8 +586,12 @@ QJsonObject toJson(const AppConfigData &data)
     session.insert(QStringLiteral("reconnectInterval"), data.session.reconnectInterval);
     session.insert(QStringLiteral("activeTab"), data.savedSession.activeTab);
     QJsonArray tabsArray;
-    for (const SessionTabState &tab : data.savedSession.tabs)
-        tabsArray.append(sessionNodeToJson(tab.root));
+    for (const SessionTabState &tab : data.savedSession.tabs) {
+        QJsonObject node = sessionNodeToJson(tab.root);
+        if (!tab.customTitle.isEmpty())
+            node.insert(QStringLiteral("customTitle"), tab.customTitle);
+        tabsArray.append(node);
+    }
     session.insert(QStringLiteral("tabs"), tabsArray);
     root.insert(QStringLiteral("session"), session);
 
@@ -703,6 +708,8 @@ AppConfigData fromJson(const QJsonObject &object, QStringList *warnings)
             if (nodeOk) {
                 SessionTabState tab;
                 tab.root = node;
+                tab.customTitle =
+                    readString(tabValue.toObject(), "customTitle").simplified().left(80);
                 data.savedSession.tabs.append(tab);
             }
         }

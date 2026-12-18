@@ -89,6 +89,7 @@ SshQuickConnectResult parseSshQuickConnect(const QString &input)
     int port = 22;
     bool portSpecified = false;
     QStringList preservedOptions;
+    QString remoteCommand;
 
     if (text.startsWith(QStringLiteral("ssh://"), Qt::CaseInsensitive)) {
         const QUrl url(text);
@@ -211,10 +212,8 @@ SshQuickConnectResult parseSshQuickConnect(const QString &input)
             return result;
         }
         const QString destination = tokens.at(index);
-        if (index + 1 < tokens.size()) {
-            result.error = QStringLiteral("快速连接不支持在目标后附加远端命令");
-            return result;
-        }
+        if (index + 1 < tokens.size())
+            remoteCommand = tokens.mid(index + 1).join(QLatin1Char(' '));
         const int separator = destination.lastIndexOf(QLatin1Char('@'));
         if (separator >= 0) {
             if (user.isEmpty())
@@ -249,6 +248,7 @@ SshQuickConnectResult parseSshQuickConnect(const QString &input)
     result.profile.port = port;
     result.profile.identityFile = identityFile;
     result.profile.extraArgs = quotedOptions.join(QLatin1Char(' '));
+    result.profile.remoteCommand = remoteCommand;
     result.profile.backend = QStringLiteral("openssh");
     result.profile.authMethod = QStringLiteral("auto");
     result.ok = true;

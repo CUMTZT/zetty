@@ -16,6 +16,7 @@ private slots:
     void splitArgumentsErrors();
     void plainCommand();
     void plainCommandWithOptions();
+    void remoteCommandAppended();
     void pathsWithSpaces();
     void jumpChainGeneratesConfig();
     void colonAndTildeIdentityAreQuoted();
@@ -99,6 +100,44 @@ void TestSshCommandBuilder::plainCommandWithOptions()
     p.extraArgs.clear();
     const SshBuildResult r2 = SshCommandBuilder::build(p, {}, settings);
     QCOMPARE(r2.args.last(), QStringLiteral("10.0.0.8"));
+}
+
+void TestSshCommandBuilder::remoteCommandAppended()
+{
+    SshProfile p;
+    p.name = QStringLiteral("prod");
+    p.host = QStringLiteral("example.com");
+    p.user = QStringLiteral("root");
+    p.remoteCommand = QStringLiteral("uname -a");
+    SshSettings settings;
+
+    const SshBuildResult plain = SshCommandBuilder::build(p, {}, settings);
+    QVERIFY2(plain.ok, qPrintable(plain.error));
+    QCOMPARE(plain.args.at(plain.args.size() - 2), QStringLiteral("root@example.com"));
+    QCOMPARE(plain.args.last(), QStringLiteral("uname -a"));
+
+    SshBuildOptions sftpOptions;
+    sftpOptions.sftp = true;
+    const SshBuildResult sftp =
+        SshCommandBuilder::build(p, {}, settings, QStringLiteral("sftp"), sftpOptions);
+    QVERIFY2(sftp.ok, qPrintable(sftp.error));
+    QVERIFY(!sftp.args.contains(QStringLiteral("uname -a")));
+    QCOMPARE(sftp.args.last(), QStringLiteral("root@example.com"));
+
+    JumpHost jump;
+    jump.id = QStringLiteral("jump");
+    jump.name = QStringLiteral("jump");
+    jump.host = QStringLiteral("jump.example.com");
+    jump.user = QStringLiteral("ops");
+    p.jumpHostIds = QStringList{jump.id};
+    const SshBuildResult withJump = SshCommandBuilder::build(p, {jump}, settings);
+    QVERIFY2(withJump.ok, qPrintable(withJump.error));
+    QCOMPARE(withJump.args.at(withJump.args.size() - 2), QStringLiteral("root@example.com"));
+    QCOMPARE(withJump.args.last(), QStringLiteral("uname -a"));
+
+    p.jumpHostIds.clear();
+    p.remoteCommand = QStringLiteral("echo hi\necho bad");
+    QVERIFY(!SshCommandBuilder::build(p, {}, settings).ok);
 }
 
 void TestSshCommandBuilder::pathsWithSpaces()

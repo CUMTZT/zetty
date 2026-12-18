@@ -219,6 +219,60 @@ private:
     QString groupName_;
 };
 
+class TabRenameDialog : public ZDialog {
+public:
+    explicit TabRenameDialog(const QString &currentTitle, QWidget *parent = nullptr)
+        : ZDialog(QStringLiteral("重命名标签页"), parent)
+    {
+        setObjectName(QStringLiteral("tabRenameDialog"));
+        setFixedWidth(420);
+        auto *form = new QWidget(this);
+        auto *layout = new QVBoxLayout(form);
+        layout->setContentsMargins(0, 0, 0, 0);
+        layout->setSpacing(8);
+        QLabel *label = fieldLabel(QStringLiteral("标签页名称"), form);
+        layout->addWidget(label);
+        edit_ = new QLineEdit(form);
+        edit_->setObjectName(QStringLiteral("tabRenameEdit"));
+        edit_->setMaxLength(80);
+        edit_->setClearButtonEnabled(true);
+        edit_->setPlaceholderText(QStringLiteral("留空恢复默认标题"));
+        edit_->setText(currentTitle);
+        edit_->selectAll();
+        label->setBuddy(edit_);
+        layout->addWidget(edit_);
+        layout->addWidget(hintLabel(QStringLiteral("留空并确认可恢复默认标题。"), form));
+        bodyLayout()->addWidget(form);
+
+        QPushButton *rename = addFooterButtons(this, QStringLiteral("重命名"));
+        connect(rename, &QPushButton::clicked, this, &TabRenameDialog::submit);
+        connect(edit_, &QLineEdit::returnPressed, this, &TabRenameDialog::submit);
+        edit_->setFocus();
+    }
+
+    QString title() const { return title_; }
+
+private:
+    void submit()
+    {
+        title_ = edit_->text().trimmed();
+        accept();
+    }
+
+    QLineEdit *edit_ = nullptr;
+    QString title_;
+};
+
+bool requestTabTitle(const QString &currentTitle, QString *title, QWidget *parent)
+{
+    TabRenameDialog dialog(currentTitle, parent);
+    if (dialog.exec() != QDialog::Accepted)
+        return false;
+    if (title)
+        *title = dialog.title();
+    return true;
+}
+
 ProfileEditorDialog::ProfileEditorDialog(const SshProfile &profile,
                                          const QVector<JumpHost> &jumpHosts,
                                          const QStringList &existingGroups, QWidget *parent)
@@ -968,11 +1022,12 @@ QuickConnectDialog::QuickConnectDialog(QWidget *parent)
     setMinimumWidth(480);
     bodyLayout()->addWidget(hintLabel(
         QStringLiteral("输入 ssh 命令或 ssh:// 地址，仅本次连接有效，不会保存为 SSH 主机。"
-                       "例如 ssh user@host 或 ssh://user@host:22。"),
+                       "例如 ssh user@host、ssh user@host 'uname -a' 或 ssh://user@host:22。"),
         this));
     input_ = new QLineEdit(this);
     input_->setObjectName(QStringLiteral("quickConnectInput"));
-    input_->setPlaceholderText(QStringLiteral("ssh user@host 或 ssh://user@host:22"));
+    input_->setPlaceholderText(
+        QStringLiteral("ssh user@host 或 ssh user@host 'uname -a'"));
     bodyLayout()->addWidget(input_);
     error_ = new QLabel(this);
     error_->setObjectName(QStringLiteral("quickConnectError"));

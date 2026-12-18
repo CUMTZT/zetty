@@ -227,6 +227,10 @@ private:
     QFont boldFont_;
     QFont italicFont_;
     QFont boldItalicFont_;
+    QFont cjkFont_;
+    QFont cjkBoldFont_;
+    QFont cjkItalicFont_;
+    QFont cjkBoldItalicFont_;
     qreal cellWidth_ = 8.5;
     qreal cellHeight_ = 18.0;
     qreal fontAscent_ = 12.0;

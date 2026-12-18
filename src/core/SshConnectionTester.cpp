@@ -626,6 +626,7 @@ void SshConnectionTester::startOpenSshProbe()
     if (!knownHostsOverride.isEmpty())
         options.knownHostsPath = QString::fromLocal8Bit(knownHostsOverride);
     SshProfile probeProfile = openSshProfile_;
+    probeProfile.remoteCommand.clear();
     if (openSshProbeAuthOnly_) {
         const QString controlPath = SshCommandBuilder::sharedControlPath(
             openSshProfile_, {}, QUuid::createUuid().toString(QUuid::WithoutBraces));

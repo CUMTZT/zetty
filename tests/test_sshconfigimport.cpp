@@ -131,6 +131,16 @@ void TestSshConfigImport::quickConnectCommandForms()
     QCOMPARE(optionWins.profile.user, QStringLiteral("alice"));
     QCOMPARE(optionWins.profile.host, QStringLiteral("host.example.com"));
 
+    const SshQuickConnectResult commandForm = parseSshQuickConnect(
+        QStringLiteral("ssh deploy@example.com uname -a"));
+    QVERIFY2(commandForm.ok, qPrintable(commandForm.error));
+    QCOMPARE(commandForm.profile.remoteCommand, QStringLiteral("uname -a"));
+
+    const SshQuickConnectResult quotedCommand = parseSshQuickConnect(
+        QStringLiteral("ssh deploy@example.com \"uname -a\""));
+    QVERIFY2(quotedCommand.ok, qPrintable(quotedCommand.error));
+    QCOMPARE(quotedCommand.profile.remoteCommand, QStringLiteral("uname -a"));
+
     const SshQuickConnectResult bare = parseSshQuickConnect(QStringLiteral("prod"));
     QVERIFY2(bare.ok, qPrintable(bare.error));
     QCOMPARE(bare.profile.host, QStringLiteral("prod"));
@@ -173,12 +183,11 @@ void TestSshConfigImport::quickConnectOptionsAndErrors()
 
     const QStringList invalid = {
         QString(),
-        QStringLiteral("ssh user@host uptime"),
         QStringLiteral("ssh -N user@host"),
         QStringLiteral("ssh -p 99999 user@host"),
         QStringLiteral("ssh -o"),
         QStringLiteral("ssh \"unterminated"),
-        QStringLiteral("ssh host1 host2"),
+        QStringLiteral("ssh host1 \"unterminated"),
         QStringLiteral("ssh://user:secret@example.com"),
         QStringLiteral("ssh://example.com/path"),
     };

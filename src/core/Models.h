@@ -82,6 +82,9 @@ struct SshProfile {
     int port = 22;
     QString identityFile;
     QString extraArgs;
+    // In-memory / Quick Connect: optional command passed after the SSH target.
+    // Empty opens the normal interactive shell.
+    QString remoteCommand;
     QStringList jumpHostIds;
     // openssh (system ssh, supports ProxyJump) | builtin (libssh2 + vault).
     QString backend = QStringLiteral("openssh");
@@ -150,6 +153,7 @@ struct SessionNodeState {
 
 struct SessionTabState {
     SessionNodeState root;
+    QString customTitle;
 };
 
 struct SessionLayoutState {

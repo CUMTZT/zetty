@@ -7,6 +7,8 @@
 #include <QAction>
 #include <QApplication>
 #include <QContextMenuEvent>
+#include <QDialog>
+#include <QLineEdit>
 #include <QMenu>
 #include <QMouseEvent>
 #include <QSignalSpy>
@@ -28,6 +30,9 @@ private slots:
     void tabDragAutoScrolls();
     void mainWindowReordersTabs();
     void backgroundBellMarksTab();
+    void renameTabFromMenu();
+    void restoresCustomTabTitle();
+    void duplicateTabCopiesLayout();
 };
 
 static IconButton *tabAddButton(MainWindow &window)
@@ -37,6 +42,17 @@ static IconButton *tabAddButton(MainWindow &window)
         return nullptr;
     for (IconButton *button : titleBar->findChildren<IconButton *>()) {
         if (button->iconType() == IconType::Plus)
+            return button;
+    }
+    return nullptr;
+}
+
+static IconButton *paneButton(Pane *pane, IconType type)
+{
+    if (!pane)
+        return nullptr;
+    for (IconButton *button : pane->findChildren<IconButton *>()) {
+        if (button->iconType() == type)
             return button;
     }
     return nullptr;
@@ -62,8 +78,8 @@ static bool triggerTabMenuAction(ZTabBar *bar, int index, const QString &label)
                 continue;
             if (action->isEnabled()) {
                 triggered = true;
-                action->trigger();
                 menu->close();
+                action->trigger();
             } else {
                 menu->close();
             }
@@ -313,6 +329,134 @@ void TestTabMenu::backgroundBellMarksTab()
     emulator->feed(QByteArrayLiteral("\a"));
     QTest::qWait(50);
     QVERIFY(!bar->tabInfo(0).attention);
+    window.close();
+}
+
+void TestTabMenu::renameTabFromMenu()
+{
+    QTemporaryDir dir;
+    QVERIFY(dir.isValid());
+    AppConfigData config;
+    config.terminal.shell = QStringLiteral("/bin/sh");
+    MainWindow window(dir.path(), config, {}, false);
+    window.show();
+
+    auto *bar = window.findChild<ZTabBar *>();
+    auto *stack = window.findChild<QStackedWidget *>();
+    IconButton *plus = tabAddButton(window);
+    QVERIFY(bar);
+    QVERIFY(stack);
+    QVERIFY(plus);
+    plus->click();
+    QTRY_COMPARE(bar->count(), 1);
+
+    QString requestedTitle = QStringLiteral("自定义标签");
+    bool handled = false;
+    QTimer poll;
+    poll.setInterval(20);
+    QObject::connect(&poll, &QTimer::timeout, [&]() {
+        if (handled)
+            return;
+        auto *dialog = qobject_cast<QDialog *>(QApplication::activeModalWidget());
+        if (!dialog)
+            return;
+        auto *edit = dialog->findChild<QLineEdit *>(QStringLiteral("tabRenameEdit"));
+        if (!edit)
+            return;
+        handled = true;
+        edit->setText(requestedTitle);
+        QTest::keyClick(edit, Qt::Key_Return);
+    });
+    poll.start();
+    QVERIFY(triggerTabMenuAction(bar, 0, QStringLiteral("重命名标签页")));
+    poll.stop();
+    QVERIFY(handled);
+    QTRY_COMPARE(bar->tabInfo(0).title, QStringLiteral("自定义标签"));
+
+    auto *tab = qobject_cast<TabPage *>(stack->currentWidget());
+    QVERIFY(tab);
+    auto *emulator = tab->activePane()->view()->findChild<TerminalEmulator *>();
+    QVERIFY(emulator);
+    emulator->feed(QByteArrayLiteral("\x1b]0;Terminal title\x07"));
+    QTest::qWait(50);
+    QCOMPARE(bar->tabInfo(0).title, QStringLiteral("自定义标签"));
+
+    requestedTitle.clear();
+    handled = false;
+    poll.start();
+    QVERIFY(triggerTabMenuAction(bar, 0, QStringLiteral("重命名标签页")));
+    poll.stop();
+    QVERIFY(handled);
+    QTRY_COMPARE(bar->tabInfo(0).title, QStringLiteral("Terminal title"));
+    window.close();
+}
+
+void TestTabMenu::restoresCustomTabTitle()
+{
+    QTemporaryDir dir;
+    QVERIFY(dir.isValid());
+    AppConfigData config;
+    config.terminal.shell = QStringLiteral("/bin/sh");
+    config.session.restoreOnStartup = true;
+    SessionNodeState pane;
+    pane.request = SessionRequest::local();
+    SessionTabState tab;
+    tab.root = pane;
+    tab.customTitle = QStringLiteral("恢复的标题");
+    config.savedSession.tabs = {tab};
+
+    MainWindow window(dir.path(), config, {}, true);
+    window.show();
+    auto *bar = window.findChild<ZTabBar *>();
+    QVERIFY(bar);
+    QTRY_COMPARE(bar->count(), 1);
+    QCOMPARE(bar->tabInfo(0).title, QStringLiteral("恢复的标题"));
+    window.close();
+}
+
+void TestTabMenu::duplicateTabCopiesLayout()
+{
+    QTemporaryDir dir;
+    QVERIFY(dir.isValid());
+    AppConfigData config;
+    config.terminal.shell = QStringLiteral("/bin/sh");
+    MainWindow window(dir.path(), config, {}, false);
+    window.show();
+
+    auto *bar = window.findChild<ZTabBar *>();
+    auto *stack = window.findChild<QStackedWidget *>();
+    IconButton *plus = tabAddButton(window);
+    QVERIFY(bar);
+    QVERIFY(stack);
+    QVERIFY(plus);
+    plus->click();
+    plus->click();
+    QTRY_COMPARE(bar->count(), 2);
+
+    bar->tabSelected(0);
+    QTRY_COMPARE(bar->currentIndex(), 0);
+    auto *source = qobject_cast<TabPage *>(stack->currentWidget());
+    QVERIFY(source);
+    IconButton *split = paneButton(source->activePane(), IconType::SplitRight);
+    QVERIFY(split);
+    split->click();
+    QTRY_COMPARE(source->panes().size(), 2);
+    source->setCustomTitle(QStringLiteral("双窗格"));
+
+    QVERIFY(triggerTabMenuAction(bar, 0, QStringLiteral("复制标签页")));
+    QTRY_COMPARE(bar->count(), 3);
+    QTRY_COMPARE(bar->currentIndex(), 1);
+    auto *copy = qobject_cast<TabPage *>(stack->currentWidget());
+    QVERIFY(copy);
+    QVERIFY(copy != source);
+    QCOMPARE(copy->panes().size(), 2);
+    QCOMPARE(copy->customTitle(), QStringLiteral("双窗格"));
+    QVERIFY(copy->layoutState().isSplit);
+    QCOMPARE(copy->layoutState().children.size(), 2);
+    for (Pane *pane : copy->panes())
+        QVERIFY(pane->request().isLocal);
+    for (Pane *pane : copy->panes())
+        QTRY_VERIFY(pane->view()->isSessionActive());
     window.close();
 }
 

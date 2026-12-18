@@ -70,6 +70,8 @@ private:
     QVector<Pane *> busyPanesInTabs(const QVector<int> &indices) const;
     bool confirmCloseSessions(const QVector<Pane *> &panes, const QString &title);
     void closeCurrentTab();
+    void renameTab(int index);
+    void duplicateTab(int index);
     void showTabContextMenu(int index, const QPoint &globalPos);
     void showHomePage();
     int indexOfTab(TabPage *page) const;

@@ -20,6 +20,11 @@ namespace zerminal {
 
 class CredentialVault;
 
+/// Prompts for a tab title. Returns true when accepted; an empty title means
+/// "restore the terminal's default title".
+bool requestTabTitle(const QString &currentTitle, QString *title,
+                     QWidget *parent = nullptr);
+
 /// Editor for an SSH host profile (name, host, identity, backend, jump chain).
 class ProfileEditorDialog : public ZDialog {
     Q_OBJECT

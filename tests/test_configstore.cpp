@@ -415,6 +415,7 @@ void TestConfigStore::savedSessionRoundTrip()
     split.children = {sshPane, localPane};
     SessionTabState firstTab;
     firstTab.root = split;
+    firstTab.customTitle = QStringLiteral("  数据库终端  ");
     SessionTabState secondTab;
     secondTab.root = localPane;
     data.savedSession.tabs = {firstTab, secondTab};
@@ -436,6 +437,8 @@ void TestConfigStore::savedSessionRoundTrip()
     QVERIFY(root.children.at(1).request.isLocal);
     QVERIFY(loaded.savedSession.tabs.at(1).root.isSplit == false);
     QVERIFY(loaded.savedSession.tabs.at(1).root.request.isLocal);
+    QCOMPARE(loaded.savedSession.tabs.first().customTitle, QStringLiteral("数据库终端"));
+    QVERIFY(loaded.savedSession.tabs.at(1).customTitle.isEmpty());
 }
 
 void TestConfigStore::savedSessionPrunedAgainstProfiles()
@@ -451,6 +454,8 @@ void TestConfigStore::savedSessionPrunedAgainstProfiles()
     split.children = {localPane, missingPane};
     SessionTabState tab;
     tab.root = split;
+    tab.customTitle = QLatin1Char(' ') + QString(100, QLatin1Char('x'))
+        + QLatin1Char(' ');
     SessionTabState removedTab;
     removedTab.root = missingPane;
     data.savedSession.tabs = {tab, removedTab};
@@ -460,6 +465,8 @@ void TestConfigStore::savedSessionPrunedAgainstProfiles()
     QCOMPARE(data.savedSession.tabs.size(), 1);
     QVERIFY(!data.savedSession.tabs.first().root.isSplit);
     QVERIFY(data.savedSession.tabs.first().root.request.isLocal);
+    QCOMPARE(data.savedSession.tabs.first().customTitle.size(), 80);
+    QVERIFY(data.savedSession.tabs.first().customTitle.startsWith(QStringLiteral("x")));
     QCOMPARE(data.savedSession.activeTab, 0);
 }
 

@@ -1044,6 +1044,24 @@ exit @CODE@
         QCOMPARE(ended.count(), 0);
     }
     {
+        const QString socket = dir.filePath(QStringLiteral("command-ssh.sock"));
+        const QString program = makeScript(QStringLiteral("command-ssh"), true, 255);
+        QVERIFY(!program.isEmpty());
+        TerminalView view;
+        view.resize(640, 400);
+        view.show();
+        QSignalSpy established(&view, &TerminalView::sessionEstablished);
+        QSignalSpy ended(&view, &TerminalView::sessionEndedUnexpectedly);
+        LaunchSpec spec = fakeOpenSshLaunchSpec(program, socket);
+        spec.sshProfile.remoteCommand = QStringLiteral("uname -a");
+        QVERIFY(view.startSession(spec));
+        QTRY_COMPARE_WITH_TIMEOUT(view.state(), TerminalView::State::Running, 5000);
+        QTRY_COMPARE_WITH_TIMEOUT(established.count(), 1, 5000);
+        QTRY_COMPARE_WITH_TIMEOUT(view.state(), TerminalView::State::Exited, 5000);
+        QTest::qWait(100);
+        QCOMPARE(ended.count(), 0);
+    }
+    {
         const QString socket = dir.filePath(QStringLiteral("preauth.sock"));
         const QString program = makeScript(QStringLiteral("preauth-ssh"), false, 255);
         QVERIFY(!program.isEmpty());

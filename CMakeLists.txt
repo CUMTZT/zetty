@@ -138,6 +138,8 @@ set(ZERMINAL_UI_SOURCES
     src/ui/TitleBar.cpp
     src/ui/TerminalView.h
     src/ui/TerminalView.cpp
+    src/ui/TerminalFont.h
+    src/ui/TerminalFont.cpp
     src/ui/TerminalSearchBar.h
     src/ui/TerminalSearchBar.cpp
     src/ui/Pane.h

@@ -9,6 +9,7 @@
 #include "ui/IconPainter.h"
 #include "ui/LocalFileDrop.h"
 #include "ui/ShortcutUtils.h"
+#include "ui/TerminalFont.h"
 #include "ui/Theme.h"
 
 #include <QAction>
@@ -191,7 +192,10 @@ void TerminalView::updateFontMetrics()
     baseFont_ = QFont(family);
     baseFont_.setPixelSize(qBound(8, appearance_.fontSize, 48));
     baseFont_.setKerning(true);
-    baseFont_.setStyleStrategy(QFont::PreferAntialias);
+    // Match xterm.js/Tabby's integer cell grid so glyph origins stay crisp.
+    baseFont_.setStyleStrategy(
+        static_cast<QFont::StyleStrategy>(QFont::PreferAntialias
+                                          | QFont::ForceIntegerMetrics));
     boldFont_ = baseFont_;
     boldFont_.setBold(true);
     italicFont_ = baseFont_;
@@ -199,6 +203,22 @@ void TerminalView::updateFontMetrics()
     boldItalicFont_ = baseFont_;
     boldItalicFont_.setBold(true);
     boldItalicFont_.setItalic(true);
+
+    // Qt's CJK fallback glyphs are rasterized noticeably taller than the same
+    // font in Chromium/xterm.js at the same pixel size.  Use a slightly smaller
+    // fallback for CJK cells so the optical height stays close to Tabby without
+    // changing the Latin glyph size.
+    const int basePixelSize = baseFont_.pixelSize();
+    const int cjkPixelSize = cjkFallbackPixelSize(baseFont_, basePixelSize);
+    auto scaledCjkFont = [cjkPixelSize](const QFont &font) {
+        QFont scaled = font;
+        scaled.setPixelSize(cjkPixelSize);
+        return scaled;
+    };
+    cjkFont_ = scaledCjkFont(baseFont_);
+    cjkBoldFont_ = scaledCjkFont(boldFont_);
+    cjkItalicFont_ = scaledCjkFont(italicFont_);
+    cjkBoldItalicFont_ = scaledCjkFont(boldItalicFont_);
 
     const QFontMetricsF metrics(baseFont_);
     cellWidth_ = metrics.horizontalAdvance(QLatin1Char('M'));
@@ -487,8 +507,10 @@ void TerminalView::onBackendFinished(int exitCode, bool normalExit, const QStrin
     if (state_ == State::Idle)
         return;
     const bool wasEstablished = sessionEstablished_;
-    const bool unexpected =
-        isRemoteSsh() && (!normalExit || exitCode != 0 || !wasEstablished);
+    const bool oneShotRemoteCommand =
+        !currentSpec_.sshProfile.remoteCommand.isEmpty();
+    const bool unexpected = isRemoteSsh() && !oneShotRemoteCommand
+        && (!normalExit || exitCode != 0 || !wasEstablished);
     if (sshReadyTimer_)
         sshReadyTimer_->stop();
     connectionStatusText_.clear();
@@ -2045,9 +2067,14 @@ void TerminalView::paintEvent(QPaintEvent *)
             }
             if (cell.width == 2) {
                 const QColor fg = effectiveForeground(cell);
-                const QFont font = cell.attrs.bold
-                    ? (cell.attrs.italic ? boldItalicFont_ : boldFont_)
-                    : (cell.attrs.italic ? italicFont_ : baseFont_);
+                const bool cjk = isCjkGlyph(cell.glyph);
+                const QFont &font = cjk
+                    ? (cell.attrs.bold
+                           ? (cell.attrs.italic ? cjkBoldItalicFont_ : cjkBoldFont_)
+                           : (cell.attrs.italic ? cjkItalicFont_ : cjkFont_))
+                    : (cell.attrs.bold
+                           ? (cell.attrs.italic ? boldItalicFont_ : boldFont_)
+                           : (cell.attrs.italic ? italicFont_ : baseFont_));
                 painter.setFont(font);
                 painter.setPen(fg);
                 const QFontMetricsF fm(font);

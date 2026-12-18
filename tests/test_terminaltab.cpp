@@ -1,5 +1,6 @@
 #include "core/Models.h"
 #include "ui/Pane.h"
+#include "ui/TerminalFont.h"
 #include "ui/TerminalSearchBar.h"
 #include "ui/TerminalView.h"
 
@@ -9,6 +10,8 @@
 #include <QContextMenuEvent>
 #include <QDir>
 #include <QFile>
+#include <QFontDatabase>
+#include <QFontMetricsF>
 #include <QLabel>
 #include <QLineEdit>
 #include <QMouseEvent>
@@ -33,6 +36,7 @@ private slots:
     void paneOpensSearchBar();
     void searchFindsOutputAndNavigates();
     void hoverAndClickActivatesUrl();
+    void cjkFontMetrics();
 };
 
 static QString screenText(TerminalView &view)
@@ -328,6 +332,31 @@ void TestTerminalTab::hoverAndClickActivatesUrl()
 
     QTest::mouseClick(&view, Qt::LeftButton, Qt::NoModifier, QPoint(200, 200));
     QCOMPARE(activated.count(), 1);
+}
+
+void TestTerminalTab::cjkFontMetrics()
+{
+    QVERIFY(isCjkGlyph(QStringLiteral("中")));
+    QVERIFY(isCjkGlyph(QStringLiteral("あ")));
+    QVERIFY(isCjkGlyph(QStringLiteral("한")));
+    QVERIFY(isCjkGlyph(QStringLiteral("，")));
+    QVERIFY(!isCjkGlyph(QStringLiteral("A")));
+    QVERIFY(!isCjkGlyph(QStringLiteral("😀")));
+    QVERIFY(!isCjkGlyph(QString()));
+
+    QFont base = QFontDatabase::systemFont(QFontDatabase::FixedFont);
+    base.setPixelSize(14);
+    base.setStyleStrategy(static_cast<QFont::StyleStrategy>(
+        QFont::PreferAntialias | QFont::ForceIntegerMetrics));
+    const int fallback = cjkFallbackPixelSize(base, 14);
+    QVERIFY(fallback >= 6);
+    QVERIFY(fallback <= 14);
+    const qreal inkHeight =
+        QFontMetricsF(base).tightBoundingRect(QStringLiteral("中")).height();
+    if (inkHeight > 14.0)
+        QVERIFY(fallback < 14);
+    else
+        QCOMPARE(fallback, 14);
 }
 
 QTEST_MAIN(TestTerminalTab)

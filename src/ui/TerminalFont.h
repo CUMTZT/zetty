@@ -1,0 +1,16 @@
+#pragma once
+
+#include <QFont>
+#include <QString>
+
+namespace zerminal {
+
+/// True for a glyph that should be drawn with the CJK fallback metrics.
+bool isCjkGlyph(const QString &glyph);
+
+/// Picks the CJK fallback pixel size whose ink height does not exceed the
+/// base font's nominal pixel size.  Returns basePixelSize when the fallback is
+/// already compact enough (or when no CJK fallback is available).
+int cjkFallbackPixelSize(const QFont &baseFont, int basePixelSize);
+
+} // namespace zerminal

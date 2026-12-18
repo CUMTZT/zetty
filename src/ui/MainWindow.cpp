@@ -766,6 +766,71 @@ void MainWindow::closeCurrentTab()
     }
 }
 
+void MainWindow::renameTab(int index)
+{
+    TabPage *tab = tabs_.value(index);
+    if (!tab)
+        return;
+    const QString currentTitle =
+        tab->customTitle().isEmpty() ? tab->tabTitle() : tab->customTitle();
+    QString title;
+    if (!requestTabTitle(currentTitle, &title, this))
+        return;
+    if (tab->customTitle().isEmpty() && title == tab->tabTitle())
+        return;
+    tab->setCustomTitle(title);
+    refreshTab(tab);
+    scheduleSave();
+}
+
+void MainWindow::duplicateTab(int index)
+{
+    TabPage *source = tabs_.value(index);
+    if (!source)
+        return;
+    const SessionNodeState layout = source->layoutState();
+    const QString customTitle = source->customTitle();
+    QVector<SessionRequest> requests;
+    collectLeafRequests(layout, &requests);
+    if (requests.isEmpty())
+        return;
+
+    QVector<LaunchSpec> specs;
+    specs.reserve(requests.size());
+    for (const SessionRequest &request : requests) {
+        const LaunchResult launch = SessionLauncher::create(
+            request, launchConfig(), QStringLiteral(ZERMINAL_VERSION_STRING));
+        if (!launch.ok) {
+            showError(QStringLiteral("无法复制标签页"), launch.error);
+            return;
+        }
+        specs.append(launch.spec);
+    }
+
+    QVector<Pane *> panes;
+    panes.reserve(requests.size());
+    for (const SessionRequest &request : requests)
+        panes.append(createBlankPane(request));
+
+    auto *page = new TabPage(layout, panes, stack_);
+    page->setCustomTitle(customTitle);
+    addTabPage(page, true);
+    const int newIndex = tabs_.size() - 1;
+    for (int i = 0; i < panes.size(); ++i) {
+        if (specs.at(i).backend == LaunchBackend::BuiltinSsh) {
+            pendingBuiltinStarts_.append(
+                qMakePair(QPointer<Pane>(panes.at(i)), specs.at(i)));
+        } else {
+            panes.at(i)->startSession(specs.at(i));
+        }
+    }
+    if (!pendingBuiltinStarts_.isEmpty())
+        startNextPendingBuiltin();
+    if (index + 1 != newIndex)
+        moveTab(newIndex, index + 1);
+    scheduleSave();
+}
+
 void MainWindow::showTabContextMenu(int index, const QPoint &globalPos)
 {
     if (index < 0 || index >= tabs_.size())
@@ -778,6 +843,9 @@ void MainWindow::showTabContextMenu(int index, const QPoint &globalPos)
     };
 
     QMenu menu(this);
+    QAction *rename = menu.addAction(QStringLiteral("重命名标签页"));
+    QAction *duplicate = menu.addAction(QStringLiteral("复制标签页"));
+    menu.addSeparator();
     QAction *close = menu.addAction(QStringLiteral("关闭标签页"));
     menu.addSeparator();
     QAction *closeOthers = menu.addAction(QStringLiteral("关闭其他标签页"));
@@ -787,6 +855,16 @@ void MainWindow::showTabContextMenu(int index, const QPoint &globalPos)
     closeRight->setEnabled(index + 1 < tabs_.size());
     closeLeft->setEnabled(index > 0);
 
+    connect(rename, &QAction::triggered, this, [this, targetIndex]() {
+        const int at = targetIndex();
+        if (at >= 0)
+            renameTab(at);
+    });
+    connect(duplicate, &QAction::triggered, this, [this, targetIndex]() {
+        const int at = targetIndex();
+        if (at >= 0)
+            duplicateTab(at);
+    });
     connect(close, &QAction::triggered, this, [this, targetIndex]() {
         const int at = targetIndex();
         if (at >= 0)
@@ -1655,6 +1733,7 @@ void MainWindow::restoreSavedSession()
             launches.append(info);
         }
         auto *page = new TabPage(savedTab.root, orderedPanes, stack_);
+        page->setCustomTitle(savedTab.customTitle);
         addTabPage(page, false);
 
         for (const PaneLaunch &launch : launches) {
@@ -1722,6 +1801,7 @@ void MainWindow::refreshSavedSession()
             continue;
         SessionTabState saved;
         saved.root = tab->layoutState();
+        saved.customTitle = tab->customTitle();
         state.tabs.append(saved);
     }
     state.activeTab = tabs_.isEmpty() || currentTab_ < 0 ? 0
