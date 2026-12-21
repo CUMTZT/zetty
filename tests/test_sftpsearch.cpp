@@ -13,6 +13,7 @@
 #include <QLineEdit>
 #include <QMenu>
 #include <QPushButton>
+#include <QScrollBar>
 #include <QTemporaryDir>
 #include <QTimer>
 #include <QTreeWidget>
@@ -33,6 +34,8 @@ private slots:
     void renameSelectedFile();
     void newDirectoryInlineEdit();
     void newFileInlineCreate();
+    void refreshPreservesSelectionAndScroll();
+    void keyboardSelectAllAndDelete();
     void pathEntryNavigates();
     void moveViaPathEntry();
     void downloadDirectoryRecursively();
@@ -305,6 +308,41 @@ LIST
         ;;
 esac
 )SCRIPT");
+    program.close();
+    if (!program.setPermissions(QFileDevice::ReadOwner | QFileDevice::WriteOwner
+                                    | QFileDevice::ExeOwner)) {
+        return QString();
+    }
+    return path;
+}
+
+static QString writeManyFakeSftp(const QString &dir, int count = 80)
+{
+    const QString path = QDir(dir).filePath(QStringLiteral("fake-sftp-many"));
+    QFile program(path);
+    if (!program.open(QIODevice::WriteOnly))
+        return QString();
+    QString script = QString::fromUtf8(R"SCRIPT(#!/bin/sh
+read -r command
+case "$command" in
+    pwd)
+        echo 'Remote working directory: /manyroot'
+        ;;
+    ls\ -la\ *)
+        i=0
+        while [ "$i" -lt @COUNT@ ]; do
+            name=$(printf 'entry-%03d.txt' "$i")
+            printf '%s\n' "-rw-r--r--    1 user  staff    10 Dec 15 21:00 /manyroot/$name"
+            i=$((i + 1))
+        done
+        ;;
+    *)
+        exit 1
+        ;;
+esac
+)SCRIPT");
+    script.replace(QStringLiteral("@COUNT@"), QString::number(count));
+    program.write(script.toUtf8());
     program.close();
     if (!program.setPermissions(QFileDevice::ReadOwner | QFileDevice::WriteOwner
                                     | QFileDevice::ExeOwner)) {
@@ -953,6 +991,114 @@ void TestSftpSearch::newFileInlineCreate()
     QVERIFY(!resultNames(*panel).contains(QStringLiteral("新建文件")));
     panel->shutdown();
     QTest::qWait(100);
+    panel->close();
+}
+
+void TestSftpSearch::refreshPreservesSelectionAndScroll()
+{
+    QTemporaryDir dir;
+    QVERIFY(dir.isValid());
+    const QString program = writeManyFakeSftp(dir.path());
+    QVERIFY(!program.isEmpty());
+
+    auto panel = createPanel(program);
+    panel->resize(700, 320);
+    QVERIFY(QTest::qWaitForWindowExposed(panel.get()));
+    QTRY_VERIFY(resultNames(*panel).contains(QStringLiteral("entry-000.txt")));
+    auto *tree = panel->findChild<QTreeWidget *>(QStringLiteral("sftpList"));
+    auto *filterEdit = panel->findChild<QLineEdit *>(QStringLiteral("sftpFilter"));
+    QVERIFY(tree);
+    QVERIFY(filterEdit);
+    IconButton *filterButton = nullptr;
+    for (IconButton *button : panel->findChildren<IconButton *>()) {
+        if (button->accessibleName() == QStringLiteral("筛选")) {
+            filterButton = button;
+            break;
+        }
+    }
+    QVERIFY(filterButton);
+    filterButton->click();
+    QVERIFY(filterEdit->isVisible());
+    filterEdit->setText(QStringLiteral("entry"));
+
+    QTreeWidgetItem *first = treeItemNamed(tree, QStringLiteral("entry-005.txt"));
+    QTreeWidgetItem *second = treeItemNamed(tree, QStringLiteral("entry-010.txt"));
+    QVERIFY(first);
+    QVERIFY(second);
+    tree->setCurrentItem(first);
+    tree->clearSelection();
+    first->setSelected(true);
+    second->setSelected(true);
+    QScrollBar *scroll = tree->verticalScrollBar();
+    QVERIFY(scroll);
+    QTRY_VERIFY(scroll->maximum() > 20);
+    const int scrollValue = qMin(40, scroll->maximum());
+    scroll->setValue(scrollValue);
+    QCOMPARE(scroll->value(), scrollValue);
+
+    auto *client = panel->findChild<SftpClient *>();
+    QVERIFY(client);
+    QSignalSpy listed(client, &SftpClient::directoryListed);
+    tree->setFocus();
+    QTest::keyClick(tree, Qt::Key_F5);
+    QTRY_VERIFY_WITH_TIMEOUT(!listed.isEmpty(), 5000);
+    QTest::qWait(100);
+    QCOMPARE(listed.count(), 1);
+
+    QTRY_VERIFY_WITH_TIMEOUT(tree->selectedItems().size() == 2, 5000);
+    QStringList selectedNames;
+    for (QTreeWidgetItem *item : tree->selectedItems())
+        selectedNames.append(item->text(0));
+    QVERIFY(selectedNames.contains(QStringLiteral("entry-005.txt")));
+    QVERIFY(selectedNames.contains(QStringLiteral("entry-010.txt")));
+    QCOMPARE(tree->currentItem()->text(0), QStringLiteral("entry-005.txt"));
+    QCOMPARE(scroll->value(), scrollValue);
+    QCOMPARE(filterEdit->text(), QStringLiteral("entry"));
+    panel->close();
+}
+
+void TestSftpSearch::keyboardSelectAllAndDelete()
+{
+    QTemporaryDir dir;
+    QVERIFY(dir.isValid());
+    const QString program = writeFakeSftp(dir.path());
+    QVERIFY(!program.isEmpty());
+
+    auto panel = createPanel(program);
+    QVERIFY(QTest::qWaitForWindowExposed(panel.get()));
+    QTRY_VERIFY(resultNames(*panel).contains(QStringLiteral("alpha.txt")));
+    auto *tree = panel->findChild<QTreeWidget *>(QStringLiteral("sftpList"));
+    auto *filterEdit = panel->findChild<QLineEdit *>(QStringLiteral("sftpFilter"));
+    QVERIFY(tree);
+    QVERIFY(filterEdit);
+    filterEdit->setText(QStringLiteral("txt"));
+
+    QTreeWidgetItem *parent = treeItemNamed(tree, QStringLiteral("上一级"));
+    QVERIFY(parent);
+    tree->clearSelection();
+    tree->setFocus();
+    QTest::keyClick(tree, Qt::Key_A, Qt::ControlModifier);
+    QCOMPARE(tree->selectedItems().size(), 2);
+    QVERIFY(!parent->isSelected());
+    QStringList selectedNames;
+    for (QTreeWidgetItem *item : tree->selectedItems())
+        selectedNames.append(item->text(0));
+    QVERIFY(selectedNames.contains(QStringLiteral("alpha.txt")));
+    QVERIFY(selectedNames.contains(QStringLiteral(".hidden.txt")));
+
+    QString dialogText;
+    QTimer confirmTimer;
+    armDialogButtonClick(confirmTimer, QStringLiteral("删除"), &dialogText);
+    QTest::keyClick(tree, Qt::Key_Delete);
+    QTRY_VERIFY_WITH_TIMEOUT(!dialogText.isEmpty(), 5000);
+    QVERIFY2(dialogText.contains(QStringLiteral("2 个项目")), qPrintable(dialogText));
+
+    const QString logPath =
+        QFileInfo(program).absolutePath() + QStringLiteral("/delete.log");
+    QTRY_VERIFY_WITH_TIMEOUT(QFileInfo::exists(logPath), 5000);
+    const QByteArray commands = fileContents(logPath);
+    QVERIFY(commands.contains("/searchroot/alpha.txt"));
+    QVERIFY(commands.contains("/searchroot/.hidden.txt"));
     panel->close();
 }
 

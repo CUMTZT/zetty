@@ -141,6 +141,7 @@ private:
     void navigate(const QString &path);
     void navigateHistory(int delta);
     void populate(const QString &path, const QVector<SftpEntry> &entries);
+    void clearPendingViewState();
     QTreeWidgetItem *addEntryItem(const QString &displayName, const SftpEntry &entry,
                                   const QString &remotePath);
     void appendSortMenu(QMenu *menu);
@@ -339,6 +340,11 @@ private:
     SftpCopyJob *copyJob_ = nullptr;
     SftpEditManager *editManager_ = nullptr;
     QString pendingNavigationStatus_;
+    bool pendingViewRestore_ = false;
+    QString pendingViewPath_;
+    QStringList pendingSelectedPaths_;
+    QString pendingCurrentPath_;
+    int pendingScrollValue_ = 0;
 
     bool searchActive_ = false;
     bool searchRunning_ = false;

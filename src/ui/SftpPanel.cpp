@@ -24,6 +24,7 @@
 #include <QFileInfo>
 #include <QHBoxLayout>
 #include <QHeaderView>
+#include <QItemSelectionModel>
 #include <QKeyEvent>
 #include <QLabel>
 #include <QLineEdit>
@@ -35,6 +36,7 @@
 #include <QPushButton>
 #include <QRegularExpression>
 #include <QResizeEvent>
+#include <QScrollBar>
 #include <QScopeGuard>
 #include <QSet>
 #include <QShortcut>
@@ -339,6 +341,7 @@ SftpPanel::SftpPanel(const SftpLaunchSpec &spec, SftpPromptHandler promptHandler
                 requestedPath_.clear();
                 if (!error.isEmpty()) {
                     pendingNavigationStatus_.clear();
+                    clearPendingViewState();
                     pendingHistoryIndex_ = -1;
                     const QString failedPath = normalizedRemotePath(path);
                     int failedBatches = 0;
@@ -679,6 +682,7 @@ SftpPanel::SftpPanel(const SftpLaunchSpec &spec, SftpPromptHandler promptHandler
         uploadDirectoryCancelRequested_ = false;
         clipboardEntries_.clear();
         pendingNavigationStatus_.clear();
+        clearPendingViewState();
         if (editingPath_)
             finishPathEdit();
         moveInProgress_ = false;
@@ -764,6 +768,7 @@ void SftpPanel::shutdown()
         editManager_->shutdown();
     clipboardEntries_.clear();
     pendingNavigationStatus_.clear();
+    clearPendingViewState();
     pendingUploads_.clear();
     if (client_) {
         client_->disconnect(this);
@@ -806,7 +811,7 @@ void SftpPanel::buildUi(const QString &host)
     const QSize buttonSize(28, 28);
     refreshButton_ = new IconButton(IconType::Refresh, IconButton::Variant::Normal,
                                     buttonSize, header_);
-    refreshButton_->setToolTip(QStringLiteral("刷新"));
+    refreshButton_->setToolTip(QStringLiteral("刷新 (F5)"));
     refreshButton_->setAccessibleName(QStringLiteral("刷新"));
     headerLayout->addWidget(refreshButton_);
 
@@ -926,6 +931,12 @@ void SftpPanel::buildUi(const QString &host)
     pathShortcut_ = new QShortcut(QKeySequence(QStringLiteral("Ctrl+L")), this);
     pathShortcut_->setContext(Qt::WidgetWithChildrenShortcut);
     connect(pathShortcut_, &QShortcut::activated, this, [this]() { beginPathEdit(); });
+    auto *refreshShortcut = new QShortcut(QKeySequence(Qt::Key_F5), this);
+    refreshShortcut->setContext(Qt::WidgetWithChildrenShortcut);
+    connect(refreshShortcut, &QShortcut::activated, this, [this]() {
+        if (!QApplication::activeModalWidget() && !renamingItem_ && canOperate())
+            navigate(currentPath_);
+    });
 
     filterEdit_ = new QLineEdit(this);
     filterEdit_->setObjectName(QStringLiteral("sftpFilter"));
@@ -1274,12 +1285,47 @@ void SftpPanel::navigate(const QString &path)
         return;
     if (editingPath_)
         finishPathEdit();
+    const QString target = normalizedRemotePath(path);
+    if (!searchActive_ && !target.isEmpty() && target == currentPath_ && tree_) {
+        pendingViewRestore_ = true;
+        pendingViewPath_ = target;
+        pendingSelectedPaths_.clear();
+        pendingCurrentPath_.clear();
+        pendingScrollValue_ =
+            tree_->verticalScrollBar() ? tree_->verticalScrollBar()->value() : 0;
+        for (QTreeWidgetItem *item : tree_->selectedItems()) {
+            if (!item || item->data(0, IsParentRole).toBool()
+                || item->data(0, IsNewEntryRole).toBool()) {
+                continue;
+            }
+            const QString remotePath = item->data(0, RemotePathRole).toString();
+            if (!remotePath.isEmpty())
+                pendingSelectedPaths_.append(remotePath);
+        }
+        if (QTreeWidgetItem *current = tree_->currentItem()) {
+            if (!current->data(0, IsParentRole).toBool()
+                && !current->data(0, IsNewEntryRole).toBool()) {
+                pendingCurrentPath_ = current->data(0, RemotePathRole).toString();
+            }
+        }
+    } else {
+        clearPendingViewState();
+    }
     if (searchActive_)
         resetSearchState();
-    requestedPath_ = normalizedRemotePath(path);
+    requestedPath_ = target;
     setBusy(true);
     setStatus(QStringLiteral("读取目录…"));
     client_->listDirectory(requestedPath_);
+}
+
+void SftpPanel::clearPendingViewState()
+{
+    pendingViewRestore_ = false;
+    pendingViewPath_.clear();
+    pendingSelectedPaths_.clear();
+    pendingCurrentPath_.clear();
+    pendingScrollValue_ = 0;
 }
 
 void SftpPanel::navigateHistory(int delta)
@@ -1323,6 +1369,35 @@ void SftpPanel::populate(const QString &path, const QVector<SftpEntry> &entries)
     applyFilter();
     if (filterText_.isEmpty())
         tree_->scrollToTop();
+
+    const QString normalized = normalizedRemotePath(path);
+    if (pendingViewRestore_ && pendingViewPath_ == normalized) {
+        QTreeWidgetItem *current = nullptr;
+        QList<QTreeWidgetItem *> selectedItems;
+        for (int i = 0; i < tree_->topLevelItemCount(); ++i) {
+            QTreeWidgetItem *item = tree_->topLevelItem(i);
+            if (!item || item->data(0, IsParentRole).toBool()
+                || item->data(0, IsNewEntryRole).toBool()) {
+                continue;
+            }
+            const QString remotePath = item->data(0, RemotePathRole).toString();
+            if (pendingSelectedPaths_.contains(remotePath))
+                selectedItems.append(item);
+            if (!pendingCurrentPath_.isEmpty() && remotePath == pendingCurrentPath_)
+                current = item;
+        }
+        {
+            QSignalBlocker blocker(tree_);
+            if (current)
+                tree_->setCurrentItem(current, 0, QItemSelectionModel::NoUpdate);
+            for (QTreeWidgetItem *item : selectedItems)
+                item->setSelected(true);
+        }
+        if (QScrollBar *bar = tree_->verticalScrollBar()) {
+            bar->setValue(qBound(bar->minimum(), pendingScrollValue_, bar->maximum()));
+        }
+    }
+    clearPendingViewState();
 }
 
 void SftpPanel::applySftpSettings(const SftpSettings &settings)
@@ -2829,6 +2904,31 @@ bool SftpPanel::eventFilter(QObject *watched, QEvent *event)
             && canOperate()) {
             pasteClipboard();
             return true;
+        }
+        if (keyEvent->matches(QKeySequence::SelectAll) && !renamingItem_
+            && canOperate()) {
+            QSignalBlocker blocker(tree_);
+            tree_->clearSelection();
+            for (int i = 0; i < tree_->topLevelItemCount(); ++i) {
+                QTreeWidgetItem *item = tree_->topLevelItem(i);
+                if (!item || item->data(0, IsParentRole).toBool()
+                    || item->data(0, IsNewEntryRole).toBool() || item->isHidden()) {
+                    continue;
+                }
+                item->setSelected(true);
+            }
+            return true;
+        }
+        if (keyEvent->key() == Qt::Key_F5 && !renamingItem_ && canOperate()) {
+            navigate(currentPath_);
+            return true;
+        }
+        if (keyEvent->key() == Qt::Key_Delete && !renamingItem_ && canOperate()) {
+            const QList<EntrySelection> entries = selectedEntries();
+            if (!entries.isEmpty()) {
+                deleteItems(entries);
+                return true;
+            }
         }
         if (keyEvent->key() == Qt::Key_F2 && !searchActive_ && canOperate()) {
             QTreeWidgetItem *item = tree_->currentItem();
