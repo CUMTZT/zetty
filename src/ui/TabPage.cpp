@@ -6,6 +6,7 @@
 #include <QEvent>
 #include <QList>
 #include <QPainter>
+#include <QPointer>
 #include <QResizeEvent>
 #include <QShowEvent>
 #include <QSplitter>
@@ -725,7 +726,11 @@ void TabPage::closePane(Pane *pane)
 {
     if (!pane || !panes_.contains(pane))
         return;
-    if (closeConfirmationHandler_ && !closeConfirmationHandler_(pane))
+    QPointer<TabPage> self(this);
+    QPointer<Pane> target(pane);
+    if (closeConfirmationHandler_ && !closeConfirmationHandler_(target.data()))
+        return;
+    if (!self || !target || !self->panes_.contains(target.data()))
         return;
     if (maximizedPane_)
         restorePaneMaximize();
@@ -741,17 +746,24 @@ void TabPage::closePane(Pane *pane)
         if (dropOverlay_)
             dropOverlay_->hide();
     }
-    const bool wasActive = (pane == activePane_);
-    Pane *next = wasActive ? nearestPane(pane) : activePane_;
-    disconnect(pane, nullptr, this, nullptr);
-    panes_.removeOne(pane);
+    Pane *closingPane = target.data();
+    const bool wasActive = (closingPane == activePane_);
+    Pane *next = wasActive ? nearestPane(closingPane) : activePane_;
+    disconnect(closingPane, nullptr, this, nullptr);
+    if (closingPane->view()) {
+        closingPane->view()->disconnect(this);
+        closingPane->shutdownSftpPanel();
+    }
+    panes_.removeOne(closingPane);
     updatePaneFrames();
     if (wasActive)
         activePane_ = nullptr;
     // Collapse the split synchronously. Otherwise alternate split/close
     // cycles accumulate one-child splitters and ever deeper layout passes.
-    detachPaneFromTree(pane);
-    pane->deleteLater();
+    detachPaneFromTree(closingPane);
+    if (closingPane->view())
+        closingPane->view()->stopSession();
+    closingPane->deleteLater();
     if (wasActive) {
         activePane_ = next;
         if (next) {

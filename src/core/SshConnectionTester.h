@@ -75,6 +75,8 @@ private:
     bool openSshProbeAuthOnly_ = false;
     QString openSshAuthControlPath_;
     QTimer *authPollTimer_ = nullptr;
+    QByteArray openSshStdout_;
+    QByteArray openSshStderr_;
 };
 
 } // namespace zerminal

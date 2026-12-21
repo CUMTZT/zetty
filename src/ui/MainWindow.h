@@ -139,6 +139,7 @@ private:
     void saveNow(bool showErrors);
     void showError(const QString &title, const QString &message);
     void showAbout();
+    void pruneEphemeralProfiles();
 
     QString configDir_;
     AppConfigData data_;
@@ -148,6 +149,8 @@ private:
     bool closing_ = false;
     bool exitPromptsBlocked_ = false;
     bool sftpExitTimerStarted_ = false;
+    bool promptActive_ = false;
+    QPointer<QWidget> settingsDialog_;
 
     FramedWindow *frame_ = nullptr;
     TitleBar *titleBar_ = nullptr;

@@ -1,5 +1,7 @@
 #pragma once
 
+#include "core/PosixError.h"
+
 #include <QFile>
 #include <QString>
 #include <QUuid>
@@ -64,7 +66,7 @@ inline bool commitLocalTransferFile(const QString &tempPath, const QString &targ
         }
         if (error)
             *error = QStringLiteral("无法保证不覆盖目标文件：%1")
-                         .arg(QString::fromLocal8Bit(std::strerror(errno)));
+                         .arg(posixErrorString(errno));
         return false;
     };
     if (!allowOverwrite)
@@ -83,12 +85,12 @@ inline bool commitLocalTransferFile(const QString &tempPath, const QString &targ
             targetExists = true;
             if (::chmod(from.constData(), targetStat.st_mode & 07777) != 0) {
                 if (error)
-                    *error = QString::fromLocal8Bit(std::strerror(errno));
+                    *error = posixErrorString(errno);
                 return false;
             }
         } else if (errno != ENOENT) {
             if (error)
-                *error = QString::fromLocal8Bit(std::strerror(errno));
+                *error = posixErrorString(errno);
             return false;
         }
     }
@@ -97,7 +99,7 @@ inline bool commitLocalTransferFile(const QString &tempPath, const QString &targ
     if (::rename(from.constData(), to.constData()) == 0)
         return true;
     if (error)
-        *error = QString::fromLocal8Bit(std::strerror(errno));
+        *error = posixErrorString(errno);
     return false;
 #else
     if (!allowOverwrite) {

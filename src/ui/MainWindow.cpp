@@ -2,6 +2,7 @@
 
 #include "Version.h"
 #include "core/ConfigStore.h"
+#include "core/SecureMemory.h"
 #include "core/SessionLauncher.h"
 #include "core/SftpClient.h"
 #include "core/SshTunnelManager.h"
@@ -24,6 +25,7 @@
 #include <QCloseEvent>
 #include <QDir>
 #include <QEvent>
+#include <QScopeGuard>
 #include <QFileInfo>
 #include <QGuiApplication>
 #include <QIcon>
@@ -131,7 +133,29 @@ MainWindow::MainWindow(const QString &configDir, const AppConfigData &config,
 
 MainWindow::~MainWindow()
 {
+    closing_ = true;
+    exitPromptsBlocked_ = true;
+    if (settingsDialog_) {
+        QWidget *dialog = settingsDialog_.data();
+        settingsDialog_.clear();
+        if (dialog)
+            dialog->close();
+    }
     cancelAllAutoReconnects(false);
+    if (tunnelManagerWindow_) {
+        QWidget *dialog = tunnelManagerWindow_.data();
+        tunnelManagerWindow_.clear();
+        if (dialog) {
+            QObject::disconnect(dialog, nullptr, this, nullptr);
+            if (tunnelManager_)
+                QObject::disconnect(tunnelManager_, nullptr, dialog, nullptr);
+            delete dialog;
+        }
+    }
+    if (tunnelManager_) {
+        tunnelManager_->disconnect(this);
+        tunnelManager_->stopAll(false);
+    }
 #ifdef Q_OS_MACOS
     delete macMenuBar_;
     macMenuBar_ = nullptr;
@@ -234,9 +258,8 @@ void MainWindow::refreshShortcutBindings()
 {
     for (QShortcut *shortcut : shortcutObjects_) {
         shortcut->setEnabled(false);
-        // Destroy immediately: a deferred delete would leave the old sequence
-        // registered and make the new binding momentarily ambiguous.
-        delete shortcut;
+        shortcut->setKey(QKeySequence());
+        shortcut->deleteLater();
     }
     shortcutObjects_.clear();
     for (auto it = shortcutActions_.constBegin(); it != shortcutActions_.constEnd(); ++it) {
@@ -525,6 +548,9 @@ void MainWindow::closeEvent(QCloseEvent *event)
             return;
         }
         closing_ = true;
+        exitPromptsBlocked_ = true;
+        if (settingsDialog_)
+            settingsDialog_->close();
         if (saveTimer_)
             saveTimer_->stop();
         saveNow(false);
@@ -534,7 +560,7 @@ void MainWindow::closeEvent(QCloseEvent *event)
             tunnelManagerWindow_->close();
         shutdownSftpForExit();
         if (tunnelManager_)
-            tunnelManager_->stopAll();
+            tunnelManager_->stopAll(false);
     }
     event->accept();
 }
@@ -542,6 +568,9 @@ void MainWindow::closeEvent(QCloseEvent *event)
 void MainWindow::shutdownSftpForExit()
 {
     exitPromptsBlocked_ = true;
+    pendingBuiltinStarts_.clear();
+    pendingSftpOpens_.clear();
+    cancelAllAutoReconnects(false);
     if (!sftpExitTimerStarted_) {
         sftpExitTimerStarted_ = true;
         beginRemoteCleanupShutdown(kSftpExitCleanupWindowMs);
@@ -692,30 +721,47 @@ void MainWindow::closeTab(int index, bool skipConfirmation)
 {
     if (index < 0 || index >= tabs_.size())
         return;
+    QPointer<MainWindow> self(this);
+    QPointer<TabPage> target = tabs_.at(index);
+    if (!target)
+        return;
     if (!skipConfirmation) {
         const QVector<Pane *> busy = busyPanesInTabs(QVector<int>{index});
         if (!busy.isEmpty()
             && !confirmCloseSessions(busy, QStringLiteral("关闭标签页"))) {
             return;
         }
+        if (!self || !target)
+            return;
+        index = self->indexOfTab(target.data());
+        if (index < 0)
+            return;
     }
-    TabPage *page = tabs_.takeAt(index);
-    if (!closing_ && page && !page->panes().isEmpty()) {
+    TabPage *page = self->tabs_.takeAt(index);
+    if (!self->closing_ && page && !page->panes().isEmpty()) {
         ClosedTab closed;
         closed.layout = page->layoutState();
         closed.customTitle = page->customTitle();
         closed.activePaneIndex = page->panes().indexOf(page->activePane());
-        closedTabs_.append(closed);
-        if (closedTabs_.size() > kClosedTabLimit)
-            closedTabs_.removeFirst();
+        self->closedTabs_.append(closed);
+        if (self->closedTabs_.size() > kClosedTabLimit)
+            self->closedTabs_.removeFirst();
     }
     const QVector<Pane *> closingPanes = page->panes();
-    for (Pane *pane : closingPanes)
-        cancelAutoReconnect(pane, false);
-    disconnect(page, nullptr, this, nullptr);
-    stack_->removeWidget(page);
+    for (Pane *pane : closingPanes) {
+        self->cancelAutoReconnect(pane, false);
+        pane->shutdownSftpPanel();
+        if (pane->view()) {
+            pane->view()->disconnect(self.data());
+            pane->view()->stopSession();
+        }
+        QObject::disconnect(pane, nullptr, self.data(), nullptr);
+    }
+    disconnect(page, nullptr, self.data(), nullptr);
+    self->stack_->removeWidget(page);
     page->hide();
     page->deleteLater();
+    self->pruneEphemeralProfiles();
     if (tabs_.isEmpty()) {
         showHomePage();
         scheduleSave();
@@ -807,12 +853,21 @@ void MainWindow::closeTabs(const QVector<int> &indices, const QString &title)
     if (sorted.isEmpty())
         return;
     std::sort(sorted.begin(), sorted.end(), std::greater<int>());
+    QPointer<MainWindow> self(this);
+    QVector<QPointer<TabPage>> targets;
+    for (int index : sorted)
+        targets.append(tabs_.at(index));
     const QVector<Pane *> busy = busyPanesInTabs(sorted);
     if (!busy.isEmpty() && !confirmCloseSessions(busy, title))
         return;
-    for (int index : sorted) {
-        if (index >= 0 && index < tabs_.size())
-            closeTab(index, true);
+    if (!self)
+        return;
+    for (const QPointer<TabPage> &target : targets) {
+        if (!target)
+            continue;
+        const int currentIndex = self->indexOfTab(target.data());
+        if (currentIndex >= 0)
+            self->closeTab(currentIndex, true);
     }
 }
 
@@ -904,19 +959,20 @@ bool MainWindow::openTabFromLayout(const SessionNodeState &layout,
 
 void MainWindow::renameTab(int index)
 {
-    TabPage *tab = tabs_.value(index);
+    QPointer<MainWindow> self(this);
+    QPointer<TabPage> tab = tabs_.value(index);
     if (!tab)
         return;
     const QString currentTitle =
         tab->customTitle().isEmpty() ? tab->tabTitle() : tab->customTitle();
     QString title;
-    if (!requestTabTitle(currentTitle, &title, this))
+    if (!requestTabTitle(currentTitle, &title, this) || !self || !tab)
         return;
     if (tab->customTitle().isEmpty() && title == tab->tabTitle())
         return;
     tab->setCustomTitle(title);
-    refreshTab(tab);
-    scheduleSave();
+    self->refreshTab(tab);
+    self->scheduleSave();
 }
 
 void MainWindow::duplicateTab(int index)
@@ -1134,7 +1190,9 @@ void MainWindow::onReconnectRequested(Pane *pane)
 {
     if (!pane)
         return;
-    if (pane->hasPendingSftpEdits()
+    QPointer<MainWindow> self(this);
+    QPointer<Pane> target(pane);
+    if (target->hasPendingSftpEdits()
         && !ZDialog::confirm(
             this, QStringLiteral("重新连接"),
             QStringLiteral("当前会话仍有尚未上传完成的本地修改。\n"
@@ -1142,31 +1200,33 @@ void MainWindow::onReconnectRequested(Pane *pane)
             QStringLiteral("重新连接"))) {
         return;
     }
-    cancelAutoReconnect(pane, true);
+    if (!self || !target)
+        return;
+    self->cancelAutoReconnect(target.data(), true);
     TabPage *owner = nullptr;
-    for (TabPage *tab : tabs_) {
-        if (tab->panes().contains(pane)) {
+    for (TabPage *tab : self->tabs_) {
+        if (tab && tab->panes().contains(target.data())) {
             owner = tab;
             break;
         }
     }
     if (!owner)
         return;
-    const LaunchResult launch = SessionLauncher::create(pane->request(), launchConfig(),
-                                                        QStringLiteral(ZERMINAL_VERSION_STRING));
+    const LaunchResult launch = SessionLauncher::create(
+        target->request(), self->launchConfig(), QStringLiteral(ZERMINAL_VERSION_STRING));
     if (!launch.ok) {
-        showError(QStringLiteral("无法重新连接"), launch.error);
+        self->showError(QStringLiteral("无法重新连接"), launch.error);
         return;
     }
-    pane->startSession(launch.spec);
-    if (currentTab() == owner)
-        pane->focusTerminal();
-    scheduleSave();
+    target->startSession(launch.spec);
+    if (self->currentTab() == owner)
+        target->focusTerminal();
+    self->scheduleSave();
 }
 
 void MainWindow::onPaneSessionEstablished(Pane *pane)
 {
-    if (!pane)
+    if (!pane || closing_ || exitPromptsBlocked_)
         return;
     cancelAutoReconnect(pane, true);
     retryPendingTunnelsForProfile(pane->request().profileId);
@@ -1210,57 +1270,77 @@ int MainWindow::reconnectDelaySeconds(int attempt) const
 
 void MainWindow::scheduleAutoReconnect(Pane *pane)
 {
-    if (!pane || !pane->view() || closing_
+    if (!pane || !pane->view() || closing_ || exitPromptsBlocked_
         || !data_.session.autoReconnectOnDisconnect) {
         if (pane)
             cancelAutoReconnect(pane, true);
         return;
     }
+    QPointer<Pane> paneGuard(pane);
     auto it = autoReconnectStates_.find(pane);
     if (it == autoReconnectStates_.end()) {
         AutoReconnectState state;
         state.pane = pane;
         it = autoReconnectStates_.insert(pane, state);
+        connect(pane, &QObject::destroyed, this, [this, pane]() {
+            auto found = autoReconnectStates_.find(pane);
+            if (found == autoReconnectStates_.end())
+                return;
+            if (found->timer) {
+                found->timer->stop();
+                found->timer->deleteLater();
+            }
+            autoReconnectStates_.erase(found);
+        });
     }
-    AutoReconnectState &state = *it;
-    if (state.timer) {
-        state.timer->stop();
-        state.timer->deleteLater();
-        state.timer = nullptr;
+    if (it->timer) {
+        it->timer->stop();
+        it->timer->deleteLater();
+        it->timer = nullptr;
     }
     const int maxAttempts = qBound(1, data_.session.reconnectAttempts, 10);
-    if (state.attempts >= maxAttempts) {
+    if (it->attempts >= maxAttempts) {
         if (pane->view()) {
             pane->view()->setAutoReconnectStatus(
                 QStringLiteral("自动重连失败，已停止重试"));
         }
-        autoReconnectStates_.erase(it);
+        if (!paneGuard)
+            return;
+        auto found = autoReconnectStates_.find(pane);
+        if (found != autoReconnectStates_.end())
+            autoReconnectStates_.erase(found);
         return;
     }
-    ++state.attempts;
-    const int attempt = state.attempts;
+    ++it->attempts;
+    const int attempt = it->attempts;
     const int delay = reconnectDelaySeconds(attempt);
     if (pane->view()) {
         pane->view()->setAutoReconnectStatus(
             QStringLiteral("连接中断 · 自动重连中（第 %1/%2 次，%3 秒后）")
                 .arg(attempt).arg(maxAttempts).arg(delay));
     }
+    if (!paneGuard)
+        return;
+    it = autoReconnectStates_.find(pane);
+    if (it == autoReconnectStates_.end())
+        return;
     auto *timer = new QTimer(this);
     timer->setSingleShot(true);
-    state.timer = timer;
+    it->timer = timer;
     connect(timer, &QTimer::timeout, this, [this, pane, timer]() {
-        auto it = autoReconnectStates_.find(pane);
-        if (it == autoReconnectStates_.end() || it->timer != timer) {
+        auto found = autoReconnectStates_.find(pane);
+        if (found == autoReconnectStates_.end() || found->timer != timer) {
             timer->deleteLater();
             return;
         }
-        it->timer = nullptr;
+        found->timer = nullptr;
         timer->deleteLater();
-        if (!it->pane) {
-            autoReconnectStates_.erase(it);
+        if (!found->pane) {
+            autoReconnectStates_.erase(found);
             return;
         }
-        if (closing_ || !data_.session.autoReconnectOnDisconnect) {
+        if (closing_ || exitPromptsBlocked_
+            || !data_.session.autoReconnectOnDisconnect) {
             cancelAutoReconnect(pane, true);
             return;
         }
@@ -1308,14 +1388,19 @@ void MainWindow::cancelAutoReconnect(Pane *pane, bool clearStatus)
 
 void MainWindow::cancelAllAutoReconnects(bool clearStatus)
 {
+    const QList<Pane *> keys = autoReconnectStates_.keys();
     const QHash<Pane *, AutoReconnectState> states = autoReconnectStates_;
-    for (const AutoReconnectState &state : states) {
-        if (state.pane)
-            cancelAutoReconnect(state.pane.data(), clearStatus);
+    for (auto it = states.constBegin(); it != states.constEnd(); ++it) {
+        if (it->timer) {
+            it->timer->stop();
+            it->timer->deleteLater();
+        }
     }
-    const QList<Pane *> remaining = autoReconnectStates_.keys();
-    for (Pane *pane : remaining)
-        cancelAutoReconnect(pane, false);
+    for (Pane *pane : keys) {
+        if (pane && clearStatus && pane->view())
+            pane->view()->clearAutoReconnectStatus();
+    }
+    autoReconnectStates_.clear();
 }
 
 void MainWindow::openSftpPanel(Pane *pane)
@@ -1428,38 +1513,56 @@ void MainWindow::showAbout()
 
 void MainWindow::showSettings(const QString &page)
 {
-    SettingsDialog dialog(data_, &vault_, configDir_, this, page,
-                          [this](const SshPromptRequest &request) {
-                              return handleSshPrompt(request);
+    QPointer<MainWindow> self(this);
+    SettingsDialog dialog(data_, &vault_, configDir_, nullptr, page,
+                          [self](const SshPromptRequest &request) {
+                              return self ? self->handleSshPrompt(request)
+                                          : SshPromptResponse();
                           });
+    dialog.setCenterAnchor(this);
+    settingsDialog_ = &dialog;
     const int result = dialog.exec();
+    if (settingsDialog_.data() == &dialog)
+        settingsDialog_.clear();
+    if (!self)
+        return;
     if (result == QDialog::Accepted)
-        applySettingsData(dialog.data());
+        self->applySettingsData(dialog.data());
 }
 
 void MainWindow::showProfilesMenu()
 {
-    ProfileSelectorDialog dialog(data_.profiles, data_.recentProfileIds, this);
-    dialog.exec();
-    switch (dialog.choice()) {
+    QPointer<MainWindow> self(this);
+    ProfileSelectorDialog *dialog =
+        new ProfileSelectorDialog(data_.profiles, data_.recentProfileIds, nullptr);
+    const int result = dialog->exec();
+    Q_UNUSED(result)
+    if (!self) {
+        delete dialog;
+        return;
+    }
+    const ProfileSelectorDialog::Choice choice = dialog->choice();
+    const QString profileId = dialog->profileId();
+    delete dialog;
+    switch (choice) {
     case ProfileSelectorDialog::Choice::Profile:
-        openProfileTab(dialog.profileId());
+        self->openProfileTab(profileId);
         break;
     case ProfileSelectorDialog::Choice::QuickConnect:
-        quickConnect();
+        self->quickConnect();
         break;
     case ProfileSelectorDialog::Choice::Tunnels:
-        showTunnelManager();
+        self->showTunnelManager();
         break;
     case ProfileSelectorDialog::Choice::CreateProfile:
-        createProfile();
+        self->createProfile();
         break;
     case ProfileSelectorDialog::Choice::ManageProfiles:
-        showSettings(QStringLiteral("hosts"));
+        self->showSettings(QStringLiteral("hosts"));
         break;
     case ProfileSelectorDialog::Choice::ClearRecent:
-        data_.recentProfileIds.clear();
-        scheduleSave();
+        self->data_.recentProfileIds.clear();
+        self->scheduleSave();
         break;
     case ProfileSelectorDialog::Choice::None:
         break;
@@ -1468,17 +1571,19 @@ void MainWindow::showProfilesMenu()
 
 void MainWindow::quickConnect()
 {
-    QuickConnectDialog dialog(this);
-    if (dialog.exec() != QDialog::Accepted)
+    QPointer<MainWindow> self(this);
+    QuickConnectDialog dialog;
+    dialog.setCenterAnchor(this);
+    if (dialog.exec() != QDialog::Accepted || !self)
         return;
     SshProfile profile = dialog.profile();
     if (profile.id.isEmpty())
         profile.id = ConfigStore::newId();
     ephemeralProfiles_.insert(profile.id, profile);
     QString error;
-    if (!openNewTab(SessionRequest::ssh(profile.id), &error)) {
-        ephemeralProfiles_.remove(profile.id);
-        showError(QStringLiteral("无法快速连接"), error);
+    if (!self->openNewTab(SessionRequest::ssh(profile.id), &error)) {
+        self->ephemeralProfiles_.remove(profile.id);
+        self->showError(QStringLiteral("无法快速连接"), error);
     }
 }
 
@@ -1509,8 +1614,15 @@ void MainWindow::showTunnelManager()
         tunnelManagerWindow_->activateWindow();
         return;
     }
+    const QPointer<MainWindow> self(this);
     auto *dialog = new TunnelManagerDialog(
-        &data_, tunnelManager_, [this]() { saveNow(false); }, this);
+        [self]() -> AppConfigData * { return self ? &self->data_ : nullptr; },
+        tunnelManager_,
+        [self]() {
+            if (self && !self->closing_)
+                self->saveNow(false);
+        },
+        this);
     tunnelManagerWindow_ = dialog;
     dialog->setAttribute(Qt::WA_DeleteOnClose);
     dialog->show();
@@ -1520,7 +1632,7 @@ void MainWindow::showTunnelManager()
 
 void MainWindow::startAutoStartTunnels()
 {
-    if (!tunnelManager_ || closing_)
+    if (!tunnelManager_ || closing_ || exitPromptsBlocked_)
         return;
     for (const SshTunnel &tunnel : data_.tunnels) {
         if (!tunnel.autoStart || tunnelManager_->isActive(tunnel.id))
@@ -1591,7 +1703,7 @@ void MainWindow::onTunnelStateChanged(const QString &tunnelId)
 
 void MainWindow::retryPendingTunnelsForProfile(const QString &profileId)
 {
-    if (profileId.isEmpty() || closing_ || !tunnelManager_)
+    if (profileId.isEmpty() || closing_ || exitPromptsBlocked_ || !tunnelManager_)
         return;
     const QSet<QString> pending = pendingTunnelAuthRetries_;
     for (const QString &tunnelId : pending) {
@@ -1736,9 +1848,11 @@ void MainWindow::applySettingsData(const AppConfigData &data)
 void MainWindow::createProfile()
 {
     SshProfile fresh;
+    QPointer<MainWindow> self(this);
     ProfileEditorDialog dialog(fresh, data_.jumpHosts,
-                               ConfigStore::profileGroupNames(data_.profiles), this);
-    if (dialog.exec() != QDialog::Accepted)
+                               ConfigStore::profileGroupNames(data_.profiles));
+    dialog.setCenterAnchor(this);
+    if (dialog.exec() != QDialog::Accepted || !self)
         return;
     SshProfile profile = dialog.profile();
     if (profile.id.isEmpty())
@@ -1748,15 +1862,63 @@ void MainWindow::createProfile()
     scheduleSave();
 }
 
+void MainWindow::pruneEphemeralProfiles()
+{
+    if (ephemeralProfiles_.isEmpty())
+        return;
+    QSet<QString> keep;
+    for (TabPage *tab : tabs_) {
+        if (!tab)
+            continue;
+        for (Pane *pane : tab->panes()) {
+            if (pane && !pane->request().profileId.isEmpty())
+                keep.insert(pane->request().profileId);
+        }
+    }
+    for (const ClosedTab &closed : closedTabs_) {
+        QVector<SessionRequest> requests;
+        collectLeafRequests(closed.layout, &requests);
+        for (const SessionRequest &request : requests) {
+            if (!request.profileId.isEmpty())
+                keep.insert(request.profileId);
+        }
+    }
+    for (auto it = ephemeralProfiles_.begin(); it != ephemeralProfiles_.end();) {
+        if (keep.contains(it.key()))
+            ++it;
+        else
+            it = ephemeralProfiles_.erase(it);
+    }
+}
+
 SshPromptResponse MainWindow::handleSshPrompt(const SshPromptRequest &request)
 {
-    if (exitPromptsBlocked_ || closing_)
+    if (exitPromptsBlocked_ || closing_ || promptActive_)
         return SshPromptResponse();
 
+    QPointer<MainWindow> self(this);
+    if (!self)
+        return SshPromptResponse();
+    promptActive_ = true;
+    const auto finishPrompt = qScopeGuard([self]() {
+        if (self)
+            self->promptActive_ = false;
+    });
+    const auto cancelled = [self]() {
+        return !self || self->exitPromptsBlocked_ || self->closing_;
+    };
+
     if (request.type == SshPromptRequest::HostKeyUnknown) {
-        HostKeyPromptDialog dialog(request, this);
-        if (dialog.exec() == QDialog::Accepted)
-            return dialog.response();
+        HostKeyPromptDialog dialog(request);
+        dialog.setCenterAnchor(this);
+        const bool accepted = dialog.exec() == QDialog::Accepted;
+        if (cancelled())
+            return SshPromptResponse();
+        if (accepted) {
+            SshPromptResponse response = dialog.response();
+            cleanseString(&response.secret);
+            return response;
+        }
         return SshPromptResponse();
     }
 
@@ -1764,43 +1926,64 @@ SshPromptResponse MainWindow::handleSshPrompt(const SshPromptRequest &request)
         || request.type == SshPromptRequest::Passphrase
         || request.type == SshPromptRequest::SocksPassword;
     if (!request.vaultKey.isEmpty()) {
-        if (vault_.exists() && !vault_.isUnlocked()) {
-            VaultPasswordDialog unlock(VaultPasswordDialog::Mode::Unlock, &vault_, this);
+        if (self->vault_.exists() && !self->vault_.isUnlocked()) {
+            VaultPasswordDialog unlock(VaultPasswordDialog::Mode::Unlock, &self->vault_);
+            unlock.setCenterAnchor(this);
             unlock.exec();
+            if (cancelled())
+                return SshPromptResponse();
         }
-        if (vault_.isUnlocked() && vault_.contains(request.vaultKey) && passwordLike) {
+        if (self->vault_.isUnlocked() && self->vault_.contains(request.vaultKey)
+            && passwordLike) {
             SshPromptResponse response;
             response.accepted = true;
-            response.secret = vault_.secret(request.vaultKey);
+            response.secret = self->vault_.secret(request.vaultKey);
             return response;
         }
     }
 
-    SecretPromptDialog dialog(request, this);
-    if (dialog.exec() != QDialog::Accepted)
+    SecretPromptDialog dialog(request);
+    dialog.setCenterAnchor(this);
+    const bool accepted = dialog.exec() == QDialog::Accepted;
+    if (cancelled())
         return SshPromptResponse();
-    SshPromptResponse response = dialog.response();
-    if (response.remember && !request.vaultKey.isEmpty())
-        saveVaultSecret(request.vaultKey, response.secret);
+    if (!accepted)
+        return SshPromptResponse();
+    SshPromptResponse response = dialog.takeResponse();
+    if (response.remember && !request.vaultKey.isEmpty()) {
+        self->saveVaultSecret(request.vaultKey, response.secret);
+        if (cancelled()) {
+            cleanseString(&response.secret);
+            return SshPromptResponse();
+        }
+    }
     return response;
 }
 
 bool MainWindow::saveVaultSecret(const QString &key, const QString &secret)
 {
+    QPointer<MainWindow> self(this);
+    if (!self)
+        return false;
     if (!vault_.exists()) {
-        VaultPasswordDialog create(VaultPasswordDialog::Mode::Create, &vault_, this);
-        if (create.exec() != QDialog::Accepted)
+        VaultPasswordDialog create(VaultPasswordDialog::Mode::Create, &vault_);
+        create.setCenterAnchor(this);
+        const bool accepted = create.exec() == QDialog::Accepted;
+        if (!self || exitPromptsBlocked_ || closing_ || !accepted)
             return false;
     }
     if (!vault_.isUnlocked()) {
-        VaultPasswordDialog unlock(VaultPasswordDialog::Mode::Unlock, &vault_, this);
-        if (unlock.exec() != QDialog::Accepted)
+        VaultPasswordDialog unlock(VaultPasswordDialog::Mode::Unlock, &vault_);
+        unlock.setCenterAnchor(this);
+        const bool accepted = unlock.exec() == QDialog::Accepted;
+        if (!self || exitPromptsBlocked_ || closing_ || !accepted)
             return false;
     }
     QString error;
-    const bool ok = vault_.setSecret(key, secret, &error);
-    if (!ok && !error.isEmpty())
-        showError(QStringLiteral("无法保存到密码保险库"), error);
+    const bool ok = self->vault_.setSecret(key, secret, &error);
+    if (!ok && !error.isEmpty()) {
+        self->showError(QStringLiteral("无法保存到密码保险库"), error);
+    }
     return ok;
 }
 
@@ -1957,7 +2140,7 @@ void MainWindow::restoreSavedSession()
 
 void MainWindow::startNextPendingBuiltin()
 {
-    if (startingBuiltin_)
+    if (startingBuiltin_ || closing_ || exitPromptsBlocked_)
         return;
     while (!pendingBuiltinStarts_.isEmpty()) {
         const auto item = pendingBuiltinStarts_.takeFirst();
@@ -1970,7 +2153,8 @@ void MainWindow::startNextPendingBuiltin()
         auto *timer = new QTimer(this);
         timer->setInterval(30);
         connect(timer, &QTimer::timeout, this, [this, timer, guard]() {
-            if (!guard || guard->view()->state() != TerminalView::State::Starting) {
+            if (!guard || !guard->view()
+                || guard->view()->state() != TerminalView::State::Starting) {
                 timer->stop();
                 timer->deleteLater();
                 startingBuiltin_ = false;

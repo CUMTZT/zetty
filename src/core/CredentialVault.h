@@ -15,6 +15,9 @@ namespace zerminal {
 class CredentialVault {
 public:
     explicit CredentialVault(const QString &filePath);
+    ~CredentialVault();
+    CredentialVault(const CredentialVault &) = delete;
+    CredentialVault &operator=(const CredentialVault &) = delete;
 
     static QString vaultFilePath(const QString &configDir);
     static int minimumMasterPasswordLength() { return 8; }
@@ -40,7 +43,6 @@ public:
     bool removeSecret(const QString &key, QString *error = nullptr);
 
 private:
-    bool readMetadata(QString *error) const;
     bool deriveKey(const QString &password, const QByteArray &salt, int iterations,
                    QByteArray *key, QString *error) const;
     bool decryptEntries(const QString &password, const QByteArray &salt, int iterations,

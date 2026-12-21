@@ -4,6 +4,7 @@
 #include "core/SftpCopyJob.h"
 
 #include <QList>
+#include <QPointer>
 #include <QSet>
 #include <QStringList>
 #include <QWidget>
@@ -270,6 +271,7 @@ private:
                              bool clearFailed);
     void startNextTransferTask();
     void finishTransferBatch(bool canceled);
+    void appendFinishedTransfer(const TransferTask &task);
     void setTransferPaused(bool paused);
     void updateTransferControls();
     void showTransferQueueDialog();
@@ -281,6 +283,7 @@ private:
     void retryFailedTransfers(const QVector<TransferTask> &tasks);
     void showFailedTransfersMenu();
     void startCopyJob(const QVector<SftpCopyJob::Source> &sources, int skipped);
+    void requestUserClose();
     bool confirmCloseWithPendingEdits();
     void beginInlineEdit(QTreeWidgetItem *item);
     void commitInlineRename(QTreeWidgetItem *item, int column);
@@ -322,6 +325,7 @@ private:
     QLabel *searchSummaryLabel_ = nullptr;
     QPushButton *searchReturnButton_ = nullptr;
     QTreeWidget *tree_ = nullptr;
+    QPointer<QObject> activeInlineEditor_;
     QTreeWidgetItem *renamingItem_ = nullptr;
     QString renamingSourcePath_;
     QString renamingOriginalName_;
@@ -379,6 +383,7 @@ private:
     QString directoryDownloadCurrentLocal_;
     QVector<DirectoryDownloadDirectory> directoryDownloadPending_;
     QVector<DirectoryDownloadFile> directoryDownloadFiles_;
+    QSet<QString> directoryDownloadSeenDirs_;
     QStringList directoryDownloadLocalDirs_;
     int directoryDownloadSkipped_ = 0;
     int directoryDownloadBatchSkipped_ = 0;
@@ -399,6 +404,7 @@ private:
     int permissionRemaining_ = 0;
     int permissionTotalCount_ = 0;
     int permissionSkippedSymlinks_ = 0;
+    int permissionFailedCount_ = 0;
     QStringList permissionErrors_;
     bool deleteScanActive_ = false;
     QString deleteScanCurrentDir_;
@@ -417,7 +423,7 @@ private:
     quint64 nextTransferTaskId_ = 1;
     bool transferPaused_ = false;
     int transferRemovedCount_ = 0;
-    QDialog *transferQueueDialog_ = nullptr;
+    QPointer<QDialog> transferQueueDialog_;
     bool ready_ = false;
     bool everReady_ = false;
     bool connectionClosed_ = false;

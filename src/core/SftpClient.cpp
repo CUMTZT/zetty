@@ -1,6 +1,7 @@
 #include "core/QtCompat.h"
 #include "core/SftpClient.h"
 
+#include "core/BoundedIo.h"
 #include "core/BuiltinSshBackend.h"
 #include "core/LocalStage.h"
 #include "core/SftpTransfer.h"
@@ -28,6 +29,7 @@
 #include <QtConcurrent>
 
 #include <atomic>
+#include <exception>
 #include <optional>
 #include <cerrno>
 #include <cstring>
@@ -128,6 +130,32 @@ void finishKilledProcess(QProcess *proc, int waitMs,
         return;
     }
     retireKilledProcess(proc, std::move(cleanup));
+}
+
+constexpr int kMaxListingEntries = 200000;
+constexpr int kMaxListingLineBytes = 64 * 1024;
+constexpr int kMaxSftpProcessOutputBytes = 64 * 1024 * 1024;
+constexpr int kMaxSftpProcessErrorBytes = 1024 * 1024;
+
+void drainQProcessChannel(QProcess *process, QProcess::ProcessChannel channel,
+                          QByteArray *buffer, int maxBytes)
+{
+    if (!process || !buffer)
+        return;
+    const QProcess::ProcessChannel previous = process->readChannel();
+    process->setReadChannel(channel);
+    char chunk[8192];
+    for (;;) {
+        const qint64 n = process->read(chunk, sizeof(chunk));
+        if (n <= 0)
+            break;
+        if (buffer->size() >= maxBytes)
+            continue;
+        const int take = qMin(static_cast<int>(n), maxBytes - buffer->size());
+        if (take > 0)
+            buffer->append(chunk, take);
+    }
+    process->setReadChannel(previous);
 }
 
 bool batchSafe(const QString &value)
@@ -283,37 +311,47 @@ SftpEntryList parseListing(const QByteArray &output)
     SftpEntryList entries;
     const QRegularExpression re(QStringLiteral(
         R"(^([\-dlcbps])([rwxstST\-]{9})([.+@]?)\s+\S+\s+\S+\s+\S+\s+(\d+)\s+([A-Za-z]{3})\s+(\d{1,2})\s+(\d{1,2}:\d{2}|\d{4})\s+(.+)$)"));
-    const QString text = QString::fromUtf8(output);
-    const QStringList lines = text.split(QLatin1Char('\n'), ZERMINAL_SKIP_EMPTY_PARTS);
-    for (QString line : lines) {
-        line = line.trimmed();
-        if (line.isEmpty())
-            continue;
-        const QRegularExpressionMatch match = re.match(line);
-        if (!match.hasMatch())
-            continue;
-        const QString type = match.captured(1);
-        const QString permissions = match.captured(1) + match.captured(2);
-        QString name = match.captured(8);
-        SftpEntry entry;
-        if (type == QLatin1String("l")) {
-            const int arrow = name.indexOf(QStringLiteral(" -> "));
-            if (arrow >= 0)
-                name = name.left(arrow);
-            entry.isSymlink = true;
+    int start = 0;
+    while (start < output.size() && entries.size() < kMaxListingEntries) {
+        int end = output.indexOf('\n', start);
+        if (end < 0)
+            end = output.size();
+        const int length = end - start;
+        if (length > 0 && length <= kMaxListingLineBytes) {
+            QString line = QString::fromUtf8(output.constData() + start, length).trimmed();
+            if (!line.isEmpty()) {
+                const QRegularExpressionMatch match = re.match(line);
+                if (match.hasMatch()) {
+                    const QString type = match.captured(1);
+                    const QString permissions = match.captured(1) + match.captured(2);
+                    QString name = match.captured(8);
+                    SftpEntry entry;
+                    if (type == QLatin1String("l")) {
+                        const int arrow = name.indexOf(QStringLiteral(" -> "));
+                        if (arrow >= 0)
+                            name = name.left(arrow);
+                        entry.isSymlink = true;
+                    }
+                    // Some sftp versions prefix the requested directory in ls -l output.
+                    // Strip the symlink target first, since it can contain slashes too.
+                    name = name.section(QLatin1Char('/'), -1);
+                    if (!name.isEmpty() && name != QLatin1String(".")
+                        && name != QLatin1String("..")) {
+                        entry.name = name;
+                        entry.size = match.captured(4).toULongLong();
+                        entry.permissions = modeFromPermissions(permissions);
+                        entry.isDirectory = type == QLatin1String("d");
+                        entry.isRegularFile = type == QLatin1String("-");
+                        entry.mtime = parseMtime(match.captured(5), match.captured(6),
+                                                 match.captured(7));
+                        entries.append(entry);
+                    }
+                }
+            }
         }
-        // Some sftp versions prefix the requested directory in ls -l output.
-        // Strip the symlink target first, since it can contain slashes too.
-        name = name.section(QLatin1Char('/'), -1);
-        if (name.isEmpty() || name == QLatin1String(".") || name == QLatin1String(".."))
-            continue;
-        entry.name = name;
-        entry.size = match.captured(4).toULongLong();
-        entry.permissions = modeFromPermissions(permissions);
-        entry.isDirectory = type == QLatin1String("d");
-        entry.isRegularFile = type == QLatin1String("-");
-        entry.mtime = parseMtime(match.captured(5), match.captured(6), match.captured(7));
-        entries.append(entry);
+        if (end >= output.size())
+            break;
+        start = end + 1;
     }
     return entries;
 }
@@ -1086,6 +1124,9 @@ public:
         stopping_ = true;
         started_ = false;
         queue_.clear();
+        processStdout_.clear();
+        processStderr_.clear();
+        pollOutput_.clear();
         stopTransferMonitor();
         if (currentJob_.type == JobType::UploadStage && stageState_) {
             int phase = stageState_->phase.load();
@@ -1220,40 +1261,89 @@ public:
     {
         if (paths.isEmpty() || program_.isEmpty())
             return;
-        g_pendingRemoteCleanups.fetch_add(1);
-        auto *cleanup = new QProcess(QCoreApplication::instance());
-        const auto config = configFile_;
-        const auto completed = std::make_shared<std::atomic<bool>>(false);
-        auto finish = [cleanup, completed, config]() {
-            if (!completed->exchange(true))
-                g_pendingRemoteCleanups.fetch_sub(1);
-            cleanup->deleteLater();
+        struct CleanupState {
+            QStringList paths;
+            std::function<void(bool)> done;
+            std::shared_ptr<QFile> config;
+            int offset = 0;
+            bool allOk = true;
+            std::function<void(const std::shared_ptr<CleanupState> &)> startNext;
         };
-        QByteArray batch;
-        for (const QString &path : paths)
-            batch += QStringLiteral("-rm %1\n").arg(quoteSftpArgument(path)).toUtf8();
-        cleanup->setProcessChannelMode(QProcess::MergedChannels);
-        cleanup->setProcessEnvironment(sftpProcessEnvironment());
-        connect(cleanup, &QProcess::started, cleanup, [cleanup, batch]() {
-            cleanup->write(batch);
-            cleanup->closeWriteChannel();
-        });
-        connect(cleanup, QOverload<int, QProcess::ExitStatus>::of(&QProcess::finished),
-                cleanup, [finish, done](int exitCode, QProcess::ExitStatus status) {
-                    finish();
+        auto state = std::make_shared<CleanupState>();
+        state->paths = paths;
+        state->done = std::move(done);
+        state->config = configFile_;
+        g_pendingRemoteCleanups.fetch_add(1);
+        const QString program = program_;
+        const QStringList args = args_;
+        state->startNext = [program, args](const std::shared_ptr<CleanupState> &current) {
+            if (!current)
+                return;
+            if (current->offset >= current->paths.size()) {
+                g_pendingRemoteCleanups.fetch_sub(1);
+                auto done = std::move(current->done);
+                current->done = {};
+                if (done)
+                    done(current->allOk);
+                return;
+            }
+            constexpr int kPathsPerBatch = 200;
+            const int offset = current->offset;
+            const int end = qMin(offset + kPathsPerBatch, current->paths.size());
+            current->offset = end;
+            QByteArray batch;
+            for (int i = offset; i < end; ++i) {
+                batch += QStringLiteral("-rm %1\n")
+                             .arg(quoteSftpArgument(current->paths.at(i))).toUtf8();
+            }
+            auto *cleanup = new QProcess(QCoreApplication::instance());
+            const auto completed = std::make_shared<std::atomic<bool>>(false);
+            auto finishChunk = [current, cleanup, completed](bool success) {
+                if (completed->exchange(true))
+                    return;
+                if (!success)
+                    current->allOk = false;
+                cleanup->deleteLater();
+                if (current->offset < current->paths.size()) {
+                    QTimer::singleShot(0, QCoreApplication::instance(),
+                                       [current]() {
+                                           if (current->offset < current->paths.size()
+                                               && current->startNext) {
+                                               current->startNext(current);
+                                           }
+                                       });
+                } else {
+                    g_pendingRemoteCleanups.fetch_sub(1);
+                    auto done = std::move(current->done);
+                    current->done = {};
                     if (done)
-                        done(status == QProcess::NormalExit && exitCode == 0);
-                });
-        connect(cleanup, &QProcess::errorOccurred, cleanup,
-                [finish](QProcess::ProcessError error) {
-                    if (error == QProcess::FailedToStart)
-                        finish();
-                });
-        QTimer::singleShot(5000, cleanup, [cleanup]() {
-            if (cleanup->state() != QProcess::NotRunning)
-                cleanup->kill();
-        });
-        cleanup->start(program_, args_);
+                        done(current->allOk);
+                }
+            };
+            cleanup->setProcessChannelMode(QProcess::SeparateChannels);
+            cleanup->setStandardOutputFile(QProcess::nullDevice());
+            cleanup->setStandardErrorFile(QProcess::nullDevice());
+            cleanup->setProcessEnvironment(sftpProcessEnvironment());
+            connect(cleanup, &QProcess::started, cleanup, [cleanup, batch]() {
+                cleanup->write(batch);
+                cleanup->closeWriteChannel();
+            });
+            connect(cleanup, QOverload<int, QProcess::ExitStatus>::of(&QProcess::finished),
+                    cleanup, [finishChunk](int exitCode, QProcess::ExitStatus status) {
+                        finishChunk(status == QProcess::NormalExit && exitCode == 0);
+                    });
+            connect(cleanup, &QProcess::errorOccurred, cleanup,
+                    [finishChunk](QProcess::ProcessError error) {
+                        if (error == QProcess::FailedToStart)
+                            finishChunk(false);
+                    });
+            QTimer::singleShot(5000, cleanup, [cleanup]() {
+                if (cleanup->state() != QProcess::NotRunning)
+                    cleanup->kill();
+            });
+            cleanup->start(program, args);
+        };
+        state->startNext(state);
     }
 
     void retryPendingRemoteCleanup()
@@ -1580,8 +1670,23 @@ private:
         QByteArray batch = batchCommand(currentJob_).toUtf8();
 
         process_ = new QProcess(this);
+        processStdout_.clear();
+        processStderr_.clear();
         process_->setProcessChannelMode(QProcess::SeparateChannels);
         process_->setProcessEnvironment(sftpProcessEnvironment());
+        QProcess *const proc = process_;
+        connect(proc, &QProcess::readyReadStandardOutput, this, [this, proc]() {
+            if (process_ != proc)
+                return;
+            drainQProcessChannel(proc, QProcess::StandardOutput, &processStdout_,
+                                 kMaxSftpProcessOutputBytes);
+        });
+        connect(proc, &QProcess::readyReadStandardError, this, [this, proc]() {
+            if (process_ != proc)
+                return;
+            drainQProcessChannel(proc, QProcess::StandardError, &processStderr_,
+                                 kMaxSftpProcessErrorBytes);
+        });
         connect(process_, &QProcess::started, this, [this, batch]() {
             if (!process_)
                 return;
@@ -1615,8 +1720,14 @@ private:
         if (!proc)
             return;
         process_ = nullptr;
-        const QByteArray out = proc->readAllStandardOutput();
-        const QByteArray err = proc->readAllStandardError();
+        drainQProcessChannel(proc, QProcess::StandardOutput, &processStdout_,
+                             kMaxSftpProcessOutputBytes);
+        drainQProcessChannel(proc, QProcess::StandardError, &processStderr_,
+                             kMaxSftpProcessErrorBytes);
+        QByteArray out;
+        out.swap(processStdout_);
+        QByteArray err;
+        err.swap(processStderr_);
         proc->deleteLater();
         if (stopping_)
             return;
@@ -1642,6 +1753,8 @@ private:
         if (!proc)
             return;
         process_ = nullptr;
+        processStdout_.clear();
+        processStderr_.clear();
         const QString message = proc->errorString();
         proc->deleteLater();
         if (stopping_)
@@ -1678,7 +1791,9 @@ private:
     {
         auto *proc = new QProcess(this);
         pollProcess_ = proc;
+        pollOutput_.clear();
         proc->setProcessChannelMode(QProcess::SeparateChannels);
+        proc->setStandardErrorFile(QProcess::nullDevice());
         proc->setProcessEnvironment(sftpProcessEnvironment());
         const QString pollRemote = transferJob_.tempRemotePath.isEmpty()
             ? transferJob_.remotePath : transferJob_.tempRemotePath;
@@ -1689,9 +1804,16 @@ private:
             proc->write(batch);
             proc->closeWriteChannel();
         });
+        connect(proc, &QProcess::readyReadStandardOutput, this, [this, proc]() {
+            if (pollProcess_ != proc)
+                return;
+            drainQProcessChannel(proc, QProcess::StandardOutput, &pollOutput_, 256 * 1024);
+        });
         connect(proc, QOverload<int, QProcess::ExitStatus>::of(&QProcess::finished), this,
                 [this, proc, pollRemote](int exitCode, QProcess::ExitStatus status) {
-                    const QByteArray output = proc->readAllStandardOutput();
+                    drainQProcessChannel(proc, QProcess::StandardOutput, &pollOutput_, 256 * 1024);
+                    const QByteArray output = pollOutput_;
+                    pollOutput_.clear();
                     proc->deleteLater();
                     if (pollProcess_ == proc)
                         pollProcess_ = nullptr;
@@ -1735,6 +1857,7 @@ private:
             QObject::disconnect(proc, nullptr, this, nullptr);
             finishKilledProcess(proc, shutdownStopWaitMs(300));
         }
+        pollOutput_.clear();
         transferJob_ = Job();
         transferTotal_ = 0;
         transferDone_ = 0;
@@ -1973,7 +2096,23 @@ private:
                         listParseWatcher_ = nullptr;
                         if (stopping_)
                             return;
-                        deliverListedEntries(listJob, watcher->result());
+                        SftpEntryList parsed;
+                        try {
+                            parsed = watcher->result();
+                        } catch (const std::exception &) {
+                            emit directoryListed(listJob.path, SftpEntryList(),
+                                                 QStringLiteral("解析目录列表失败"));
+                            jobActive_ = false;
+                            runNext();
+                            return;
+                        } catch (...) {
+                            emit directoryListed(listJob.path, SftpEntryList(),
+                                                 QStringLiteral("解析目录列表失败"));
+                            jobActive_ = false;
+                            runNext();
+                            return;
+                        }
+                        deliverListedEntries(listJob, std::move(parsed));
                         jobActive_ = false;
                         runNext();
                     });
@@ -2197,6 +2336,8 @@ private:
     QStringList args_;
     QQueue<Job> queue_;
     QProcess *process_ = nullptr;
+    QByteArray processStdout_;
+    QByteArray processStderr_;
     QTimer *reconnectTimer_ = nullptr;
     bool reconnectPending_ = false;
     int reconnectAttempt_ = 0;
@@ -2206,6 +2347,7 @@ private:
     Job currentJob_;
     QTimer *transferTimer_ = nullptr;
     QProcess *pollProcess_ = nullptr;
+    QByteArray pollOutput_;
     Job transferJob_;
     qint64 transferTotal_ = 0;
     qint64 transferDone_ = 0;
@@ -2251,13 +2393,28 @@ void waitForPendingRemoteCleanup()
 {
     if (!g_shutdownBudgetActive || !QCoreApplication::instance())
         return;
-    while (g_pendingRemoteCleanups.load() > 0) {
-        const qint64 remaining = g_shutdownBudgetMs - g_shutdownBudgetTimer.elapsed();
-        if (remaining <= 0)
-            break;
-        QCoreApplication::processEvents(QEventLoop::ExcludeUserInputEvents,
-                                        static_cast<int>(qMin<qint64>(remaining, 25)));
-    }
+    if (g_pendingRemoteCleanups.load() <= 0)
+        return;
+    const qint64 remaining = g_shutdownBudgetMs - g_shutdownBudgetTimer.elapsed();
+    if (remaining <= 0)
+        return;
+    QEventLoop loop;
+    QTimer pollTimer;
+    pollTimer.setInterval(25);
+    QObject::connect(&pollTimer, &QTimer::timeout, &loop, [&loop]() {
+        const qint64 left = g_shutdownBudgetMs - g_shutdownBudgetTimer.elapsed();
+        if (g_pendingRemoteCleanups.load() <= 0 || left <= 0)
+            loop.quit();
+    });
+    QTimer timeoutTimer;
+    timeoutTimer.setSingleShot(true);
+    QObject::connect(&timeoutTimer, &QTimer::timeout, &loop, &QEventLoop::quit);
+    pollTimer.start();
+    timeoutTimer.start(static_cast<int>(qMin<qint64>(remaining, 600000)));
+    if (g_pendingRemoteCleanups.load() > 0)
+        loop.exec(QEventLoop::ExcludeUserInputEvents);
+    pollTimer.stop();
+    timeoutTimer.stop();
 }
 
 void waitForPendingRemoteCleanup(int timeoutMs)

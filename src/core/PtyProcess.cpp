@@ -1,5 +1,6 @@
 #include "core/PtyProcess.h"
 
+#include "core/PosixError.h"
 #include "core/QtCompat.h"
 #include "core/UnixFd.h"
 
@@ -13,14 +14,17 @@
 
 #include <cerrno>
 #include <csignal>
+#include <cstdlib>
 #include <cstring>
 #include <fcntl.h>
 #ifdef Q_OS_MACOS
 #include <util.h>
 #else
 #include <pty.h>
+#include <sys/syscall.h>
 #endif
 #include <sys/ioctl.h>
+#include <sys/resource.h>
 #include <sys/wait.h>
 #include <termios.h>
 #include <unistd.h>
@@ -110,6 +114,18 @@ QString resolveProgram(const QString &program, const QProcessEnvironment &enviro
             return info.absoluteFilePath();
     }
     return program;
+}
+
+void closeExtraDescriptors(int start)
+{
+    rlim_t limit = 1024;
+    struct rlimit rl {};
+    if (::getrlimit(RLIMIT_NOFILE, &rl) == 0 && rl.rlim_cur != RLIM_INFINITY)
+        limit = qMin<rlim_t>(rl.rlim_cur, 65536);
+    else if (rl.rlim_cur == RLIM_INFINITY)
+        limit = 65536;
+    for (rlim_t fd = static_cast<rlim_t>(start); fd < limit; ++fd)
+        ::close(static_cast<int>(fd));
 }
 
 QByteArray waitStatusMessage(int status, int *exitCode, bool *normalExit)
@@ -209,22 +225,85 @@ bool PtyProcess::start(const LaunchSpec &spec, int cols, int rows, QString *erro
     // forkpty handles setsid() and the controlling terminal.
 #endif
     int master = -1;
+    pid_t child = -1;
 #ifdef Q_OS_MACOS
     std::unique_lock<std::mutex> guard(socketForkMutex);
-#endif
-    const pid_t child = forkpty(&master, nullptr, nullptr, &ws);
-#ifdef Q_OS_MACOS
-    // The child only calls execve or _exit. Never touch the mutex there.
-    if (child != 0)
-        guard.unlock();
-#endif
+    child = forkpty(&master, nullptr, nullptr, &ws);
     if (child < 0) {
-        if (error)
-            *error = QStringLiteral("无法创建伪终端：%1").arg(QString::fromLocal8Bit(std::strerror(errno)));
+        if (error) {
+            *error = QStringLiteral("无法创建伪终端：%1")
+                         .arg(posixErrorString(errno));
+        }
         return false;
     }
+#else
+    // Linux: create the PTY master with O_CLOEXEC and fork manually so no
+    // other thread can leak a just-created descriptor into its child between
+    // creation and a later fcntl(FD_CLOEXEC).
+    master = ::posix_openpt(O_RDWR | O_NOCTTY | O_CLOEXEC);
+    if (master < 0) {
+        if (error) {
+            *error = QStringLiteral("无法创建伪终端：%1")
+                         .arg(posixErrorString(errno));
+        }
+        return false;
+    }
+    if (::grantpt(master) != 0 || ::unlockpt(master) != 0) {
+        const int saved = errno;
+        ::close(master);
+        if (error) {
+            *error = QStringLiteral("无法创建伪终端：%1")
+                         .arg(posixErrorString(saved));
+        }
+        return false;
+    }
+    char slaveName[256] = {};
+    if (::ptsname_r(master, slaveName, sizeof(slaveName)) != 0) {
+        const int saved = errno;
+        ::close(master);
+        if (error) {
+            *error = QStringLiteral("无法创建伪终端：%1")
+                         .arg(posixErrorString(saved));
+        }
+        return false;
+    }
+    child = ::fork();
+    if (child == 0) {
+        ::close(master);
+        ::setsid();
+        const int slave = ::open(slaveName, O_RDWR | O_NOCTTY | O_CLOEXEC);
+        if (slave < 0)
+            _exit(127);
+        ::fcntl(slave, F_SETFD, 0);
+        ::ioctl(slave, TIOCSCTTY, 0);
+        ::ioctl(slave, TIOCSWINSZ, &ws);
+        ::dup2(slave, STDIN_FILENO);
+        ::dup2(slave, STDOUT_FILENO);
+        ::dup2(slave, STDERR_FILENO);
+        if (slave > STDERR_FILENO)
+            ::close(slave);
+#ifdef SYS_close_range
+        if (::syscall(SYS_close_range, 3U, ~0U, 0U) != 0)
+            closeExtraDescriptors(3);
+#else
+        closeExtraDescriptors(3);
+#endif
+    }
+    if (child < 0) {
+        const int saved = errno;
+        ::close(master);
+        if (error) {
+            *error = QStringLiteral("无法创建伪终端：%1")
+                         .arg(posixErrorString(saved));
+        }
+        return false;
+    }
+#endif
     if (child == 0) {
         // Child
+#ifdef Q_OS_MACOS
+        closeExtraDescriptors(3);
+#endif
         std::signal(SIGPIPE, SIG_DFL);
         if (!workingDir.isEmpty() && ::chdir(workingDir.constData()) != 0) {
             const char *msg = "[Zerminal] 无法进入工作目录\n";
@@ -246,6 +325,11 @@ bool PtyProcess::start(const LaunchSpec &spec, int cols, int rows, QString *erro
     if (flags >= 0)
         ::fcntl(masterFd_, F_SETFL, flags | O_NONBLOCK);
     ::fcntl(masterFd_, F_SETFD, FD_CLOEXEC);
+#ifdef Q_OS_MACOS
+    // Hold the fork/PTY lock until the descriptor is close-on-exec so another
+    // thread's fork cannot inherit it.
+    guard.unlock();
+#endif
 
     readNotifier_ = new QSocketNotifier(masterFd_, QSocketNotifier::Read, this);
     connect(readNotifier_, &QSocketNotifier::activated, this, &PtyProcess::onReadReady);

@@ -415,8 +415,15 @@ void TunnelEditorDialog::submit()
 
 TunnelManagerDialog::TunnelManagerDialog(AppConfigData *data, SshTunnelManager *manager,
                                          std::function<void()> saveCallback, QWidget *parent)
+    : TunnelManagerDialog([data]() { return data; }, manager, std::move(saveCallback), parent)
+{
+}
+
+TunnelManagerDialog::TunnelManagerDialog(std::function<AppConfigData *()> dataProvider,
+                                         SshTunnelManager *manager,
+                                         std::function<void()> saveCallback, QWidget *parent)
     : ZDialog(QStringLiteral("SSH 隧道"), parent)
-    , data_(data)
+    , dataProvider_(std::move(dataProvider))
     , manager_(manager)
     , saveCallback_(std::move(saveCallback))
 {
@@ -478,9 +485,10 @@ void TunnelManagerDialog::refresh()
 
 QString TunnelManagerDialog::profileName(const QString &profileId) const
 {
-    if (!data_)
+    AppConfigData *config = data();
+    if (!config)
         return QStringLiteral("未知主机");
-    for (const SshProfile &profile : data_->profiles) {
+    for (const SshProfile &profile : config->profiles) {
         if (profile.id == profileId)
             return profile.name;
     }
@@ -489,17 +497,18 @@ QString TunnelManagerDialog::profileName(const QString &profileId) const
 
 void TunnelManagerDialog::rebuildTunnels()
 {
-    if (!tunnelsLayout_ || !data_)
+    AppConfigData *config = data();
+    if (!tunnelsLayout_ || !config)
         return;
     clearLayout(tunnelsLayout_);
-    if (data_->tunnels.isEmpty()) {
+    if (config->tunnels.isEmpty()) {
         tunnelsLayout_->addWidget(hintLabel(
             QStringLiteral("尚未配置 SSH 隧道。点击“新建隧道”添加本地转发、远程转发或 SOCKS 动态转发。"),
             container_));
         return;
     }
 
-    for (const SshTunnel &tunnel : data_->tunnels) {
+    for (const SshTunnel &tunnel : config->tunnels) {
         auto *row = new QFrame(container_);
         row->setProperty("role", "rowCard");
         auto *layout = new QHBoxLayout(row);
@@ -518,7 +527,7 @@ void TunnelManagerDialog::rebuildTunnels()
         title->setFont(uiFont(13, QFont::DemiBold));
         title->setWordWrap(true);
         QString profileText = profileName(tunnel.profileId);
-        for (const SshProfile &profile : data_->profiles) {
+        for (const SshProfile &profile : config->profiles) {
             if (profile.id == tunnel.profileId
                 && ConfigStore::normalizedSshBackend(profile.backend) == QLatin1String("builtin")) {
                 profileText += QStringLiteral("（内置 SSH）");
@@ -605,10 +614,11 @@ void TunnelManagerDialog::rebuildTunnels()
 
 bool TunnelManagerDialog::startTunnel(const SshTunnel &tunnel)
 {
-    if (!data_ || !manager_)
+    AppConfigData *config = data();
+    if (!config || !manager_)
         return false;
     const SshProfile *profile = nullptr;
-    for (const SshProfile &candidate : data_->profiles) {
+    for (const SshProfile &candidate : config->profiles) {
         if (candidate.id == tunnel.profileId) {
             profile = &candidate;
             break;
@@ -621,7 +631,7 @@ bool TunnelManagerDialog::startTunnel(const SshTunnel &tunnel)
     }
     for (const QString &jumpId : profile->jumpHostIds) {
         const JumpHost *found = nullptr;
-        for (const JumpHost &jump : data_->jumpHosts) {
+        for (const JumpHost &jump : config->jumpHosts) {
             if (jump.id == jumpId) {
                 found = &jump;
                 break;
@@ -633,18 +643,21 @@ bool TunnelManagerDialog::startTunnel(const SshTunnel &tunnel)
             return false;
         }
     }
-    return manager_->startTunnel(tunnel, *data_);
+    SshTunnelManager *manager = manager_.data();
+    return manager && manager->startTunnel(tunnel, *config);
 }
 
 void TunnelManagerDialog::toggleTunnel(const QString &tunnelId)
 {
-    if (!data_ || !manager_)
+    AppConfigData *config = data();
+    SshTunnelManager *manager = manager_.data();
+    if (!config || !manager)
         return;
-    if (manager_->isActive(tunnelId)) {
-        manager_->stopTunnel(tunnelId);
+    if (manager->isActive(tunnelId)) {
+        manager->stopTunnel(tunnelId);
         return;
     }
-    for (const SshTunnel &tunnel : data_->tunnels) {
+    for (const SshTunnel &tunnel : config->tunnels) {
         if (tunnel.id == tunnelId) {
             startTunnel(tunnel);
             return;
@@ -654,9 +667,10 @@ void TunnelManagerDialog::toggleTunnel(const QString &tunnelId)
 
 void TunnelManagerDialog::addTunnel()
 {
-    if (!data_)
+    AppConfigData *config = data();
+    if (!config)
         return;
-    if (data_->profiles.isEmpty()) {
+    if (config->profiles.isEmpty()) {
         ZDialog::information(
             this, QStringLiteral("无法新建隧道"),
             QStringLiteral("请先在“SSH 主机”设置中添加一个 SSH 主机。"));
@@ -668,72 +682,131 @@ void TunnelManagerDialog::addTunnel()
     fresh.listenPort = 8080;
     fresh.targetHost = QStringLiteral("127.0.0.1");
     fresh.targetPort = 80;
-    fresh.profileId = data_->profiles.first().id;
-    TunnelEditorDialog dialog(fresh, data_->profiles, this);
-    if (dialog.exec() != QDialog::Accepted)
+    fresh.profileId = config->profiles.first().id;
+    QPointer<TunnelManagerDialog> self(this);
+    TunnelEditorDialog dialog(fresh, config->profiles);
+    dialog.setCenterAnchor(this);
+    if (dialog.exec() != QDialog::Accepted || !self)
+        return;
+    config = self->data();
+    if (!config)
         return;
     SshTunnel tunnel = dialog.tunnel();
     if (tunnel.id.isEmpty())
         tunnel.id = ConfigStore::newId();
-    data_->tunnels.append(tunnel);
-    ConfigStore::normalize(data_);
+    config->tunnels.append(tunnel);
+    ConfigStore::normalize(config);
     if (saveCallback_)
         saveCallback_();
-    rebuildTunnels();
+    if (!self)
+        return;
+    self->rebuildTunnels();
 }
 
 void TunnelManagerDialog::editTunnel(const QString &tunnelId)
 {
-    if (!data_)
+    AppConfigData *config = data();
+    if (!config)
         return;
     if (manager_ && manager_->isActive(tunnelId)) {
         ZDialog::information(this, QStringLiteral("无法编辑隧道"),
                              QStringLiteral("请先停止该隧道再编辑。"));
         return;
     }
-    for (int i = 0; i < data_->tunnels.size(); ++i) {
-        if (data_->tunnels.at(i).id != tunnelId)
-            continue;
-        TunnelEditorDialog dialog(data_->tunnels.at(i), data_->profiles, this);
-        if (dialog.exec() != QDialog::Accepted)
-            return;
-        SshTunnel updated = dialog.tunnel();
-        if (updated.id.isEmpty())
-            updated.id = tunnelId;
-        data_->tunnels[i] = updated;
-        ConfigStore::normalize(data_);
-        if (saveCallback_)
-            saveCallback_();
-        rebuildTunnels();
-        return;
+    int index = -1;
+    for (int i = 0; i < config->tunnels.size(); ++i) {
+        if (config->tunnels.at(i).id == tunnelId) {
+            index = i;
+            break;
+        }
     }
+    if (index < 0)
+        return;
+    QPointer<TunnelManagerDialog> self(this);
+    TunnelEditorDialog dialog(config->tunnels.at(index), config->profiles);
+    dialog.setCenterAnchor(this);
+    if (dialog.exec() != QDialog::Accepted || !self)
+        return;
+    config = self->data();
+    if (!config)
+        return;
+    if (self->manager_ && self->manager_->isActive(tunnelId))
+        return;
+    const int currentIndex = [&]() {
+        for (int i = 0; i < config->tunnels.size(); ++i) {
+            if (config->tunnels.at(i).id == tunnelId)
+                return i;
+        }
+        return -1;
+    }();
+    if (currentIndex < 0)
+        return;
+    SshTunnel updated = dialog.tunnel();
+    if (updated.id.isEmpty())
+        updated.id = tunnelId;
+    config->tunnels[currentIndex] = updated;
+    ConfigStore::normalize(config);
+    if (saveCallback_)
+        saveCallback_();
+    if (!self)
+        return;
+    self->rebuildTunnels();
 }
 
 void TunnelManagerDialog::deleteTunnel(const QString &tunnelId)
 {
-    if (!data_)
+    AppConfigData *config = data();
+    if (!config)
         return;
-    for (int i = 0; i < data_->tunnels.size(); ++i) {
-        if (data_->tunnels.at(i).id != tunnelId)
-            continue;
-        const SshTunnel tunnel = data_->tunnels.at(i);
-        const bool active = manager_ && manager_->isActive(tunnelId);
-        const QString message = active
-            ? QStringLiteral("确定删除 SSH 隧道“%1”吗？\n\n该隧道正在运行，删除前会先停止。").arg(tunnel.name)
-            : QStringLiteral("确定删除 SSH 隧道“%1”吗？").arg(tunnel.name);
-        if (!ZDialog::confirm(this, QStringLiteral("删除 SSH 隧道"), message,
-                              QStringLiteral("删除"))) {
-            return;
+    int index = -1;
+    for (int i = 0; i < config->tunnels.size(); ++i) {
+        if (config->tunnels.at(i).id == tunnelId) {
+            index = i;
+            break;
         }
-        if (manager_)
-            manager_->stopTunnel(tunnelId);
-        data_->tunnels.removeAt(i);
-        ConfigStore::normalize(data_);
-        if (saveCallback_)
-            saveCallback_();
-        rebuildTunnels();
+    }
+    if (index < 0)
+        return;
+    const SshTunnel tunnel = config->tunnels.at(index);
+    const bool active = manager_ && manager_->isActive(tunnelId);
+    const QString message = active
+        ? QStringLiteral("确定删除 SSH 隧道“%1”吗？\n\n该隧道正在运行，删除前会先停止。").arg(tunnel.name)
+        : QStringLiteral("确定删除 SSH 隧道“%1”吗？").arg(tunnel.name);
+    QPointer<TunnelManagerDialog> self(this);
+    if (!ZDialog::confirm(this, QStringLiteral("删除 SSH 隧道"), message,
+                          QStringLiteral("删除"))
+        || !self) {
         return;
     }
+    config = self->data();
+    if (!config)
+        return;
+    const int currentIndex = [&]() {
+        for (int i = 0; i < config->tunnels.size(); ++i) {
+            if (config->tunnels.at(i).id == tunnelId)
+                return i;
+        }
+        return -1;
+    }();
+    if (currentIndex < 0)
+        return;
+    if (self->manager_)
+        self->manager_->stopTunnel(tunnelId);
+    if (!self)
+        return;
+    config = self->data();
+    if (!config)
+        return;
+    for (int i = config->tunnels.size() - 1; i >= 0; --i) {
+        if (config->tunnels.at(i).id == tunnelId)
+            config->tunnels.removeAt(i);
+    }
+    ConfigStore::normalize(config);
+    if (saveCallback_)
+        saveCallback_();
+    if (!self)
+        return;
+    self->rebuildTunnels();
 }
 
 } // namespace zerminal

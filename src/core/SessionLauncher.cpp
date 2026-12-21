@@ -333,8 +333,25 @@ LaunchResult SessionLauncher::create(const SessionRequest &request,
     SshProfile effectiveProfile = *profile;
     if (!request.remoteDirectory.isEmpty()) {
         effectiveProfile.remoteCommand.clear();
-        spec.initialInput = QStringLiteral("cd %1\n")
-                                .arg(shellSingleQuoted(request.remoteDirectory));
+        QString normalizedDirectory = request.remoteDirectory.trimmed();
+        while (normalizedDirectory.size() > 1
+               && normalizedDirectory.endsWith(QLatin1Char('/'))) {
+            normalizedDirectory.chop(1);
+        }
+        const bool isDefaultHome =
+            (effectiveProfile.user == QLatin1String("root")
+             && normalizedDirectory == QLatin1String("/root"))
+            || (!effectiveProfile.user.isEmpty()
+                && normalizedDirectory
+                    == QStringLiteral("/home/") + effectiveProfile.user);
+        // The interactive login shell already starts in the account's home
+        // directory.  Do not inject a visible `cd` command in that case;
+        // restored tabs opened from the SFTP home directory should look like
+        // a normal SSH session.
+        if (!isDefaultHome) {
+            spec.initialInput = QStringLiteral("cd %1\n")
+                                    .arg(shellSingleQuoted(request.remoteDirectory));
+        }
     }
     spec.hasSshSnapshot = true;
     spec.sshProfile = effectiveProfile;

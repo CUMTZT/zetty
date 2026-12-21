@@ -5,9 +5,19 @@
 #include <QRegularExpression>
 #include <QtGlobal>
 
+#include <algorithm>
+
 namespace zerminal {
 
 namespace {
+
+constexpr int kMaxTerminalMatches = 10000;
+
+struct CellSpan {
+    qsizetype textOffset = 0;
+    int row = 0;
+    int column = 0;
+};
 
 struct TextPosition {
     int row = 0;
@@ -15,7 +25,7 @@ struct TextPosition {
 };
 
 void appendSearchableRow(const Row &row, int globalRow, int columns, QString *text,
-                         QVector<TextPosition> *positions, TextPosition *lineEnd)
+                         QVector<CellSpan> *spans, TextPosition *lineEnd)
 {
     int column = 0;
     while (column < columns && column < row.cells.size()) {
@@ -25,15 +35,15 @@ void appendSearchableRow(const Row &row, int globalRow, int columns, QString *te
             continue;
         }
         if (cell.attrs.hidden) {
+            spans->append(CellSpan{text->size(), globalRow, column});
             text->append(QLatin1Char(' '));
-            positions->append(TextPosition{globalRow, column});
             column += qMax(1, cell.width);
             if (lineEnd)
                 *lineEnd = TextPosition{globalRow, column};
             continue;
         }
-        for (int i = 0; i < cell.glyph.size(); ++i)
-            positions->append(TextPosition{globalRow, column});
+        if (!cell.glyph.isEmpty())
+            spans->append(CellSpan{text->size(), globalRow, column});
         text->append(cell.glyph);
         column += qMax(1, cell.width);
         if (lineEnd)
@@ -58,9 +68,10 @@ QVector<TerminalSearchMatch> findTerminalMatches(const TerminalEmulator &emulato
     QRegularExpression expression;
     if (useRegularExpression) {
         expression.setPattern(needle);
-        expression.setPatternOptions(
+        QRegularExpression::PatternOptions options =
             caseSensitive ? QRegularExpression::NoPatternOption
-                          : QRegularExpression::CaseInsensitiveOption);
+                          : QRegularExpression::CaseInsensitiveOption;
+        expression.setPatternOptions(options);
         if (!expression.isValid()) {
             if (error)
                 *error = expression.errorString();
@@ -74,65 +85,96 @@ QVector<TerminalSearchMatch> findTerminalMatches(const TerminalEmulator &emulato
     const int rows = emulator.rows();
     const int totalRows = alternate ? rows : history + rows;
     auto rowAt = [&](int row) -> const Row & {
-        if (alternate) {
+        if (alternate)
             return emulator.screenRow(row);
-        }
         if (row < history)
             return emulator.historyRow(row);
         return emulator.screenRow(row - history);
     };
 
     int row = 0;
-    while (row < totalRows) {
+    while (row < totalRows && matches.size() < kMaxTerminalMatches) {
         int groupEnd = row;
         while (groupEnd + 1 < totalRows && rowAt(groupEnd).wrapped)
             ++groupEnd;
 
         QString text;
-        QVector<TextPosition> positions;
+        QVector<CellSpan> spans;
         TextPosition lineEnd{groupEnd, 0};
         for (int current = row; current <= groupEnd; ++current) {
             appendSearchableRow(rowAt(current), current, emulator.cols(), &text,
-                                &positions, &lineEnd);
+                                &spans, &lineEnd);
         }
 
-        int length = text.size();
+        const qsizetype originalSize = text.size();
+        qsizetype length = originalSize;
         while (length > 0 && text.at(length - 1) == QLatin1Char(' '))
             --length;
         if (length == 0) {
             row = groupEnd + 1;
             continue;
         }
-        TextPosition endBoundary = lineEnd;
-        if (length < text.size())
-            endBoundary = positions.at(length);
-        text.truncate(length);
-        positions.resize(length);
-        positions.append(endBoundary);
+        auto positionForOffset = [&](qsizetype offset) -> TextPosition {
+            if (offset >= length) {
+                TextPosition boundary = lineEnd;
+                if (length < originalSize) {
+                    auto it = std::upper_bound(
+                        spans.cbegin(), spans.cend(), length,
+                        [](qsizetype value, const CellSpan &span) {
+                            return value < span.textOffset;
+                        });
+                    if (it != spans.cbegin()) {
+                        --it;
+                        boundary = TextPosition{it->row, it->column};
+                    }
+                }
+                return boundary;
+            }
+            if (spans.isEmpty())
+                return lineEnd;
+            auto it = std::upper_bound(
+                spans.cbegin(), spans.cend(), offset,
+                [](qsizetype value, const CellSpan &span) {
+                    return value < span.textOffset;
+                });
+            if (it == spans.cbegin())
+                return TextPosition{spans.first().row, spans.first().column};
+            --it;
+            return TextPosition{it->row, it->column};
+        };
+        text.truncate(static_cast<int>(length));
 
-        auto appendMatch = [&](int index, int end) {
+        auto appendMatch = [&](qsizetype index, qsizetype end) {
+            if (matches.size() >= kMaxTerminalMatches)
+                return false;
+            const TextPosition startPosition = positionForOffset(index);
+            const TextPosition endPosition = positionForOffset(end);
             TerminalSearchMatch match;
-            match.row = positions.at(index).row;
-            match.startColumn = positions.at(index).column;
-            match.endRow = positions.at(end).row;
-            match.endColumn = positions.at(end).column;
+            match.row = startPosition.row;
+            match.startColumn = startPosition.column;
+            match.endRow = endPosition.row;
+            match.endColumn = endPosition.column;
             matches.append(match);
+            return matches.size() < kMaxTerminalMatches;
         };
         if (useRegularExpression) {
             QRegularExpressionMatchIterator iterator = expression.globalMatch(text);
             while (iterator.hasNext()) {
                 const QRegularExpressionMatch match = iterator.next();
-                if (match.capturedLength() > 0)
-                    appendMatch(match.capturedStart(), match.capturedEnd());
+                if (match.capturedLength() > 0
+                    && !appendMatch(match.capturedStart(), match.capturedEnd())) {
+                    break;
+                }
             }
         } else {
-            int from = 0;
+            qsizetype from = 0;
             for (;;) {
-                const int index = text.indexOf(needle, from, sensitivity);
+                const qsizetype index = text.indexOf(needle, from, sensitivity);
                 if (index < 0)
                     break;
-                const int end = index + needle.size();
-                appendMatch(index, end);
+                const qsizetype end = index + needle.size();
+                if (!appendMatch(index, end))
+                    break;
                 from = end;
             }
         }

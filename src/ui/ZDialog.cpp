@@ -81,9 +81,10 @@ namespace {
 class MessageDialog : public ZDialog {
 public:
     MessageDialog(const QString &title, const QString &message, bool confirmation,
-                  const QString &acceptText, QWidget *parent)
-        : ZDialog(title, parent)
+                  const QString &acceptText, QWidget *anchor)
+        : ZDialog(title, nullptr)
     {
+        setCenterAnchor(anchor);
         constexpr int kDialogWidth = 440;
         constexpr int kBodyHorizontalMargins = 24 * 2;
         constexpr int kFrameBorders = 1 * 2;
@@ -183,7 +184,7 @@ void ZDialog::showEvent(QShowEvent *event)
     QDialog::showEvent(event);
     if (!centered_) {
         centered_ = true;
-        QWidget *p = parentWidget();
+        QWidget *p = centerAnchor_ ? centerAnchor_.data() : parentWidget();
         QRect target;
         if (p && p->isVisible()) {
             const QRect pg = p->window()->frameGeometry();

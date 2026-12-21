@@ -21,6 +21,7 @@
 #include "ui_SettingsTerminalPage.h"
 
 #include <QCheckBox>
+#include <QCloseEvent>
 #include <QComboBox>
 #include <QDoubleSpinBox>
 #include <QFontDatabase>
@@ -34,6 +35,7 @@
 #include <QKeySequenceEdit>
 #include <QPainter>
 #include <QPainterPath>
+#include <QPointer>
 #include <QPushButton>
 #include <QScrollArea>
 #include <QSpinBox>
@@ -1222,9 +1224,11 @@ void SettingsDialog::rebuildVault()
         create->setProperty("role", "primarySmall");
         create->setAutoDefault(false);
         connect(create, &QPushButton::clicked, this, [this]() {
-            VaultPasswordDialog dialog(VaultPasswordDialog::Mode::Create, vault_, this);
-            if (dialog.exec() == QDialog::Accepted)
-                rebuildVault();
+            QPointer<SettingsDialog> self(this);
+            VaultPasswordDialog dialog(VaultPasswordDialog::Mode::Create, vault_);
+            dialog.setCenterAnchor(this);
+            if (dialog.exec() == QDialog::Accepted && self)
+                self->rebuildVault();
         });
         buttonsLayout->addWidget(create);
     } else if (!unlocked) {
@@ -1232,9 +1236,11 @@ void SettingsDialog::rebuildVault()
         unlock->setProperty("role", "primarySmall");
         unlock->setAutoDefault(false);
         connect(unlock, &QPushButton::clicked, this, [this]() {
-            VaultPasswordDialog dialog(VaultPasswordDialog::Mode::Unlock, vault_, this);
-            if (dialog.exec() == QDialog::Accepted)
-                rebuildVault();
+            QPointer<SettingsDialog> self(this);
+            VaultPasswordDialog dialog(VaultPasswordDialog::Mode::Unlock, vault_);
+            dialog.setCenterAnchor(this);
+            if (dialog.exec() == QDialog::Accepted && self)
+                self->rebuildVault();
         });
         buttonsLayout->addWidget(unlock);
     } else {
@@ -1242,9 +1248,11 @@ void SettingsDialog::rebuildVault()
         change->setProperty("role", "small");
         change->setAutoDefault(false);
         connect(change, &QPushButton::clicked, this, [this]() {
-            VaultPasswordDialog dialog(VaultPasswordDialog::Mode::Change, vault_, this);
-            if (dialog.exec() == QDialog::Accepted)
-                rebuildVault();
+            QPointer<SettingsDialog> self(this);
+            VaultPasswordDialog dialog(VaultPasswordDialog::Mode::Change, vault_);
+            dialog.setCenterAnchor(this);
+            if (dialog.exec() == QDialog::Accepted && self)
+                self->rebuildVault();
         });
         buttonsLayout->addWidget(change);
         auto *lock = new QPushButton(QStringLiteral("立即锁定"), buttons);
@@ -1285,16 +1293,21 @@ void SettingsDialog::rebuildVault()
                 remove->setToolTip(QStringLiteral("删除此凭据"));
                 remove->setAccessibleName(QStringLiteral("删除凭据"));
                 connect(remove, &QAbstractButton::clicked, this, [this, key]() {
+                    QPointer<SettingsDialog> self(this);
                     if (!confirm(this, QStringLiteral("删除已保存的凭据"),
                                  QStringLiteral("确定从密码保险库中删除“%1”吗？").arg(vaultEntryLabel(key)),
-                                 QStringLiteral("删除"))) {
+                                 QStringLiteral("删除"))
+                        || !self) {
                         return;
                     }
                     QString error;
-                    if (!vault_->removeSecret(key, &error) && !error.isEmpty()) {
-                        ZDialog::warning(this, QStringLiteral("删除失败"), error);
+                    if (!self->vault_->removeSecret(key, &error) && !error.isEmpty()) {
+                        ZDialog::warning(self.data(), QStringLiteral("删除失败"), error);
+                        if (!self)
+                            return;
                     }
-                    rebuildVault();
+                    if (self)
+                        self->rebuildVault();
                 });
                 rowLayout->addWidget(remove, 0, Qt::AlignVCenter);
                 vaultLayout_->addWidget(row);
@@ -1315,9 +1328,11 @@ bool SettingsDialog::confirm(QWidget *parent, const QString &title, const QStrin
 void SettingsDialog::addProfile()
 {
     SshProfile fresh;
+    QPointer<SettingsDialog> self(this);
     ProfileEditorDialog dialog(fresh, data_.jumpHosts,
-                               ConfigStore::profileGroupNames(data_.profiles), this);
-    if (dialog.exec() != QDialog::Accepted)
+                               ConfigStore::profileGroupNames(data_.profiles));
+    dialog.setCenterAnchor(this);
+    if (dialog.exec() != QDialog::Accepted || !self)
         return;
     SshProfile profile = dialog.profile();
     if (profile.id.isEmpty())
@@ -1363,8 +1378,10 @@ void SettingsDialog::importProfiles()
         return;
     }
 
-    SshConfigImportDialog dialog(available, result.files, this);
-    if (dialog.exec() != QDialog::Accepted)
+    QPointer<SettingsDialog> self(this);
+    SshConfigImportDialog dialog(available, result.files);
+    dialog.setCenterAnchor(this);
+    if (dialog.exec() != QDialog::Accepted || !self)
         return;
     const QStringList selected = dialog.selectedAliases();
     if (selected.isEmpty())
@@ -1389,11 +1406,23 @@ void SettingsDialog::editProfile(int index)
 {
     if (index < 0 || index >= data_.profiles.size())
         return;
+    QPointer<SettingsDialog> self(this);
+    const QString profileId = data_.profiles.at(index).id;
     ProfileEditorDialog dialog(data_.profiles.at(index), data_.jumpHosts,
-                               ConfigStore::profileGroupNames(data_.profiles), this);
-    if (dialog.exec() != QDialog::Accepted)
+                               ConfigStore::profileGroupNames(data_.profiles));
+    dialog.setCenterAnchor(this);
+    if (dialog.exec() != QDialog::Accepted || !self)
         return;
-    data_.profiles[index] = dialog.profile();
+    int currentIndex = -1;
+    for (int i = 0; i < data_.profiles.size(); ++i) {
+        if (data_.profiles.at(i).id == profileId) {
+            currentIndex = i;
+            break;
+        }
+    }
+    if (currentIndex < 0)
+        return;
+    data_.profiles[currentIndex] = dialog.profile();
     ConfigStore::normalize(&data_);
     rebuildHosts();
     rebuildJumps();
@@ -1405,13 +1434,24 @@ void SettingsDialog::deleteProfile(int index)
     if (index < 0 || index >= data_.profiles.size())
         return;
     const SshProfile profile = data_.profiles.at(index);
+    QPointer<SettingsDialog> self(this);
     if (!confirm(this, QStringLiteral("删除 SSH 主机"),
                  QStringLiteral("确定删除 SSH 主机“%1”吗？已经打开的会话不会立即断开，但重启后将不再恢复该主机的窗格。")
                      .arg(profile.name),
-                 QStringLiteral("删除"))) {
+                 QStringLiteral("删除"))
+        || !self) {
         return;
     }
-    data_.profiles.removeAt(index);
+    int currentIndex = -1;
+    for (int i = 0; i < data_.profiles.size(); ++i) {
+        if (data_.profiles.at(i).id == profile.id) {
+            currentIndex = i;
+            break;
+        }
+    }
+    if (currentIndex < 0)
+        return;
+    data_.profiles.removeAt(currentIndex);
     ConfigStore::normalize(&data_);
     rebuildHosts();
     rebuildJumps();
@@ -1421,8 +1461,10 @@ void SettingsDialog::deleteProfile(int index)
 void SettingsDialog::addJumpHost()
 {
     JumpHost fresh;
-    JumpHostEditorDialog dialog(fresh, this);
-    if (dialog.exec() != QDialog::Accepted)
+    QPointer<SettingsDialog> self(this);
+    JumpHostEditorDialog dialog(fresh);
+    dialog.setCenterAnchor(this);
+    if (dialog.exec() != QDialog::Accepted || !self)
         return;
     JumpHost jump = dialog.jumpHost();
     if (jump.id.isEmpty())
@@ -1438,10 +1480,22 @@ void SettingsDialog::editJumpHost(int index)
 {
     if (index < 0 || index >= data_.jumpHosts.size())
         return;
-    JumpHostEditorDialog dialog(data_.jumpHosts.at(index), this);
-    if (dialog.exec() != QDialog::Accepted)
+    QPointer<SettingsDialog> self(this);
+    const QString jumpId = data_.jumpHosts.at(index).id;
+    JumpHostEditorDialog dialog(data_.jumpHosts.at(index));
+    dialog.setCenterAnchor(this);
+    if (dialog.exec() != QDialog::Accepted || !self)
         return;
-    data_.jumpHosts[index] = dialog.jumpHost();
+    int currentIndex = -1;
+    for (int i = 0; i < data_.jumpHosts.size(); ++i) {
+        if (data_.jumpHosts.at(i).id == jumpId) {
+            currentIndex = i;
+            break;
+        }
+    }
+    if (currentIndex < 0)
+        return;
+    data_.jumpHosts[currentIndex] = dialog.jumpHost();
     ConfigStore::normalize(&data_);
     rebuildHosts();
     rebuildJumps();
@@ -1462,9 +1516,21 @@ void SettingsDialog::deleteJumpHost(int index)
         ? QStringLiteral("跳板机“%1”正被 %2 个 SSH 主机使用。删除后会同时从这些主机的跳板链中移除，是否继续？")
               .arg(jump.name).arg(usedBy)
         : QStringLiteral("确定删除跳板机“%1”吗？").arg(jump.name);
-    if (!confirm(this, QStringLiteral("删除跳板机"), text, QStringLiteral("删除")))
+    QPointer<SettingsDialog> self(this);
+    if (!confirm(this, QStringLiteral("删除跳板机"), text, QStringLiteral("删除"))
+        || !self) {
         return;
-    data_.jumpHosts.removeAt(index);
+    }
+    int currentIndex = -1;
+    for (int i = 0; i < data_.jumpHosts.size(); ++i) {
+        if (data_.jumpHosts.at(i).id == jump.id) {
+            currentIndex = i;
+            break;
+        }
+    }
+    if (currentIndex < 0)
+        return;
+    data_.jumpHosts.removeAt(currentIndex);
     for (SshProfile &profile : data_.profiles)
         profile.jumpHostIds.removeAll(jump.id);
     ConfigStore::normalize(&data_);
@@ -1478,6 +1544,20 @@ void SettingsDialog::updateFontPreview()
     if (!fontPreview_)
         return;
     fontPreview_->setAppearance(data_.appearance);
+}
+
+void SettingsDialog::done(int result)
+{
+    if (connectionTester_)
+        connectionTester_->cancel();
+    ZDialog::done(result);
+}
+
+void SettingsDialog::closeEvent(QCloseEvent *event)
+{
+    if (connectionTester_)
+        connectionTester_->cancel();
+    ZDialog::closeEvent(event);
 }
 
 void SettingsDialog::save()

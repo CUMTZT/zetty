@@ -1,6 +1,7 @@
 #pragma once
 
 #include <QDialog>
+#include <QPointer>
 
 class QHBoxLayout;
 class QVBoxLayout;
@@ -20,6 +21,10 @@ public:
     QVBoxLayout *bodyLayout() const { return bodyLayout_; }
     QHBoxLayout *footerLayout() const { return footerLayout_; }
     void setDialogTitle(const QString &title);
+    /// Non-owning window used only to position the dialog.  Use this for
+    /// stack-allocated top-level dialogs instead of installing a Qt parent,
+    /// which could delete the stack object if the parent dies during exec().
+    void setCenterAnchor(QWidget *anchor) { centerAnchor_ = anchor; }
 
     /// App-styled replacements for QMessageBox so dialogs share the same
     /// header, close button and button styling on every platform.
@@ -37,6 +42,7 @@ private:
     DialogHeader *header_ = nullptr;
     QVBoxLayout *bodyLayout_ = nullptr;
     QHBoxLayout *footerLayout_ = nullptr;
+    QPointer<QWidget> centerAnchor_;
     bool centered_ = false;
 };
 

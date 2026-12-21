@@ -1,5 +1,8 @@
 #!/usr/bin/env bash
 set -euo pipefail
+# Keep test-created config fixtures owner-only regardless of the caller's umask;
+# OpenSSH rejects group/world-writable Include files.
+umask 0022
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 BUILD_DIR="${ZERMINAL_BUILD_DIR:-$ROOT/build}"

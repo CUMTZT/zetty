@@ -3,6 +3,8 @@
 #include "core/Models.h"
 #include "ui/ZDialog.h"
 
+#include <QPointer>
+
 #include <functional>
 
 class QCheckBox;
@@ -58,9 +60,16 @@ class TunnelManagerDialog : public ZDialog {
 public:
     TunnelManagerDialog(AppConfigData *data, SshTunnelManager *manager,
                         std::function<void()> saveCallback, QWidget *parent = nullptr);
+    TunnelManagerDialog(std::function<AppConfigData *()> dataProvider,
+                        SshTunnelManager *manager,
+                        std::function<void()> saveCallback, QWidget *parent = nullptr);
     void refresh();
 
 private:
+    AppConfigData *data() const
+    {
+        return dataProvider_ ? dataProvider_() : nullptr;
+    }
     void rebuildTunnels();
     void addTunnel();
     void editTunnel(const QString &tunnelId);
@@ -69,8 +78,8 @@ private:
     bool startTunnel(const SshTunnel &tunnel);
     QString profileName(const QString &profileId) const;
 
-    AppConfigData *data_ = nullptr;
-    SshTunnelManager *manager_ = nullptr;
+    std::function<AppConfigData *()> dataProvider_;
+    QPointer<SshTunnelManager> manager_;
     std::function<void()> saveCallback_;
     QScrollArea *scroll_ = nullptr;
     QWidget *container_ = nullptr;

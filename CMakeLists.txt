@@ -15,6 +15,27 @@ if(NOT CMAKE_BUILD_TYPE AND NOT CMAKE_CONFIGURATION_TYPES)
 endif()
 
 option(ZERMINAL_BUILD_TESTS "Build the zerminal test suite" ON)
+option(ZERMINAL_ENABLE_SANITIZERS "Enable ASan + UBSan for Debug/CI builds" OFF)
+option(ZERMINAL_ENABLE_TSAN "Enable ThreadSanitizer for CI builds" OFF)
+option(ZERMINAL_ENABLE_HARDENING "Enable PIE, Full RELRO and _FORTIFY_SOURCE" ON)
+
+if(ZERMINAL_ENABLE_HARDENING AND NOT APPLE AND CMAKE_CXX_COMPILER_ID MATCHES "GNU|Clang")
+    set(CMAKE_POSITION_INDEPENDENT_CODE ON)
+    add_link_options(-pie -Wl,-z,relro,-z,now)
+    add_compile_options($<$<NOT:$<CONFIG:Debug>>:-D_FORTIFY_SOURCE=2>)
+endif()
+
+if(ZERMINAL_ENABLE_SANITIZERS AND ZERMINAL_ENABLE_TSAN)
+    message(FATAL_ERROR "ASan/UBSan and TSan cannot be enabled together.")
+endif()
+if(ZERMINAL_ENABLE_SANITIZERS AND CMAKE_CXX_COMPILER_ID MATCHES "GNU|Clang")
+    add_compile_options(-fsanitize=address,undefined -fno-omit-frame-pointer -fno-optimize-sibling-calls)
+    add_link_options(-fsanitize=address,undefined)
+endif()
+if(ZERMINAL_ENABLE_TSAN AND CMAKE_CXX_COMPILER_ID MATCHES "GNU|Clang")
+    add_compile_options(-fsanitize=thread -fno-omit-frame-pointer)
+    add_link_options(-fsanitize=thread)
+endif()
 
 set(ZERMINAL_QT_MAJOR "" CACHE STRING "Qt major version to use (5 or 6); empty auto-detects, preferring Qt6")
 if(ZERMINAL_QT_MAJOR STREQUAL "6")
@@ -86,6 +107,9 @@ set(ZERMINAL_CORE_SOURCES
     src/core/SshPrompt.h
     src/core/SshDiagnostics.h
     src/core/LocalStage.h
+    src/core/BoundedIo.h
+    src/core/PosixError.h
+    src/core/SecureMemory.h
     src/core/SftpTypes.h
     src/core/SftpClient.h
     src/core/SftpClient.cpp

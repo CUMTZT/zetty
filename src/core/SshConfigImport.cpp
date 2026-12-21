@@ -1,5 +1,6 @@
 #include "core/SshConfigImport.h"
 
+#include "core/BoundedIo.h"
 #include "core/ConfigStore.h"
 #include "core/SshCommandBuilder.h"
 
@@ -14,6 +15,17 @@ namespace {
 
 constexpr int kMaxIncludeDepth = 8;
 constexpr int kMaxImportedAliases = 512;
+constexpr int kMaxConfigFiles = 128;
+constexpr qint64 kMaxConfigFileBytes = 1024 * 1024;
+constexpr qint64 kMaxTotalConfigBytes = 8 * 1024 * 1024;
+constexpr int kMaxConfigLineChars = 16 * 1024;
+constexpr int kMaxImportWarnings = 64;
+
+void appendImportWarning(SshConfigImportResult *result, const QString &message)
+{
+    if (result && result->warnings.size() < kMaxImportWarnings)
+        result->warnings.append(message);
+}
 
 QString stripComment(const QString &line)
 {
@@ -70,7 +82,7 @@ void appendIncludeMatches(const QString &rawPattern, QStringList *matches)
             const QString fileName = patternInfo.fileName();
             if (!directory.isEmpty() && !fileName.isEmpty()) {
                 const QStringList names = QDir(directory).entryList(
-                    QStringList{fileName}, QDir::Files | QDir::Hidden | QDir::System,
+                    QStringList{fileName}, QDir::Files | QDir::Hidden,
                     QDir::Name);
                 for (const QString &name : names)
                     paths.append(QDir(directory).filePath(name));
@@ -87,11 +99,27 @@ void appendIncludeMatches(const QString &rawPattern, QStringList *matches)
 }
 
 void parseConfigFile(const QString &path, int depth, SshConfigImportResult *result,
-                     QSet<QString> *visitedFiles, QSet<QString> *seenAliases)
+                     QSet<QString> *visitedFiles, QSet<QString> *seenAliases,
+                     qint64 *totalBytes)
 {
-    if (!result || depth > kMaxIncludeDepth) {
-        if (result)
-            result->warnings.append(QStringLiteral("SSH 配置 Include 嵌套过深，已跳过：%1").arg(path));
+    if (!result || !visitedFiles || !seenAliases || !totalBytes)
+        return;
+    if (depth > kMaxIncludeDepth) {
+        appendImportWarning(result,
+                            QStringLiteral("SSH 配置 Include 嵌套过深，已跳过：%1").arg(path));
+        return;
+    }
+    if (result->aliases.size() >= kMaxImportedAliases)
+        return;
+    if (visitedFiles->size() >= kMaxConfigFiles) {
+        appendImportWarning(
+            result, QStringLiteral("SSH 配置 Include 文件数量超过上限（%1）")
+                        .arg(kMaxConfigFiles));
+        return;
+    }
+    if (*totalBytes >= kMaxTotalConfigBytes) {
+        appendImportWarning(result, QStringLiteral("SSH 配置总大小超过上限（%1 字节）")
+                                        .arg(kMaxTotalConfigBytes));
         return;
     }
     QFileInfo info(path);
@@ -102,18 +130,32 @@ void parseConfigFile(const QString &path, int depth, SshConfigImportResult *resu
         return;
     visitedFiles->insert(canonical);
 
-    QFile file(canonical);
-    if (!file.open(QIODevice::ReadOnly | QIODevice::Text)) {
-        result->warnings.append(
-            QStringLiteral("无法读取 SSH 配置 %1：%2").arg(canonical, file.errorString()));
+    QByteArray raw;
+    QString readError;
+    if (!readRegularFileBounded(canonical, kMaxConfigFileBytes, &raw, &readError)) {
+        appendImportWarning(result,
+                            QStringLiteral("无法读取 SSH 配置 %1：%2")
+                                .arg(canonical, readError));
         return;
     }
+    if (*totalBytes + raw.size() > kMaxTotalConfigBytes) {
+        appendImportWarning(result, QStringLiteral("SSH 配置总大小超过上限（%1 字节）")
+                                        .arg(kMaxTotalConfigBytes));
+        return;
+    }
+    *totalBytes += raw.size();
     result->files.append(canonical);
 
-    const QStringList lines = QString::fromUtf8(file.readAll()).split(QLatin1Char('\n'));
+    const QStringList lines = QString::fromUtf8(raw).split(QLatin1Char('\n'));
     for (QString line : lines) {
         if (line.endsWith(QLatin1Char('\r')))
             line.chop(1);
+        if (line.size() > kMaxConfigLineChars) {
+            appendImportWarning(
+                result,
+                QStringLiteral("已忽略超过 %1 字符的 SSH 配置行").arg(kMaxConfigLineChars));
+            continue;
+        }
         const QString withoutComment = stripComment(line).trimmed();
         if (withoutComment.isEmpty())
             continue;
@@ -123,7 +165,8 @@ void parseConfigFile(const QString &path, int depth, SshConfigImportResult *resu
         QStringList tokens = SshCommandBuilder::splitArguments(
             withoutComment, &tokensOk, &tokenError);
         if (!tokensOk) {
-            result->warnings.append(
+            appendImportWarning(
+                result,
                 QStringLiteral("已忽略无法解析的 SSH 配置行：%1").arg(tokenError));
             continue;
         }
@@ -160,7 +203,8 @@ void parseConfigFile(const QString &path, int depth, SshConfigImportResult *resu
                 if (seenAliases->contains(key))
                     continue;
                 if (result->aliases.size() >= kMaxImportedAliases) {
-                    result->warnings.append(
+                    appendImportWarning(
+                        result,
                         QStringLiteral("SSH 配置别名超过 %1 个，后续别名已忽略。")
                             .arg(kMaxImportedAliases));
                     break;
@@ -173,10 +217,22 @@ void parseConfigFile(const QString &path, int depth, SshConfigImportResult *resu
             }
         } else if (keyword == QLatin1String("include")) {
             for (const QString &includePattern : tokens) {
+                if (result->aliases.size() >= kMaxImportedAliases
+                    || visitedFiles->size() >= kMaxConfigFiles
+                    || *totalBytes >= kMaxTotalConfigBytes) {
+                    break;
+                }
                 QStringList matches;
                 appendIncludeMatches(includePattern, &matches);
-                for (const QString &includePath : matches)
-                    parseConfigFile(includePath, depth + 1, result, visitedFiles, seenAliases);
+                for (const QString &includePath : matches) {
+                    if (result->aliases.size() >= kMaxImportedAliases
+                        || visitedFiles->size() >= kMaxConfigFiles
+                        || *totalBytes >= kMaxTotalConfigBytes) {
+                        break;
+                    }
+                    parseConfigFile(includePath, depth + 1, result, visitedFiles,
+                                    seenAliases, totalBytes);
+                }
             }
         }
     }
@@ -202,7 +258,8 @@ SshConfigImportResult discoverSshConfigAliases(const QString &configPath)
 
     QSet<QString> visitedFiles;
     QSet<QString> seenAliases;
-    parseConfigFile(path, 0, &result, &visitedFiles, &seenAliases);
+    qint64 totalBytes = 0;
+    parseConfigFile(path, 0, &result, &visitedFiles, &seenAliases, &totalBytes);
     if (result.files.isEmpty()) {
         result.error = QStringLiteral("无法读取 SSH 配置文件：%1").arg(path);
         return result;

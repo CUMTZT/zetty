@@ -16,6 +16,27 @@ struct TextPosition {
 
 int trimUrlEnd(const QString &text, int start, int end)
 {
+    int roundOpen = 0;
+    int roundClose = 0;
+    int squareOpen = 0;
+    int squareClose = 0;
+    int curlyOpen = 0;
+    int curlyClose = 0;
+    for (int i = start; i < end; ++i) {
+        const QChar c = text.at(i);
+        if (c == QLatin1Char('('))
+            ++roundOpen;
+        else if (c == QLatin1Char(')'))
+            ++roundClose;
+        else if (c == QLatin1Char('['))
+            ++squareOpen;
+        else if (c == QLatin1Char(']'))
+            ++squareClose;
+        else if (c == QLatin1Char('{'))
+            ++curlyOpen;
+        else if (c == QLatin1Char('}'))
+            ++curlyClose;
+    }
     while (end > start) {
         const QChar ch = text.at(end - 1);
         if (ch == QLatin1Char('.') || ch == QLatin1Char(',')
@@ -24,16 +45,20 @@ int trimUrlEnd(const QString &text, int start, int end)
             --end;
             continue;
         }
-        if (ch == QLatin1Char(')') || ch == QLatin1Char(']')
-            || ch == QLatin1Char('}')) {
-            const QChar opening = ch == QLatin1Char(')') ? QLatin1Char('(')
-                                  : ch == QLatin1Char(']') ? QLatin1Char('[')
-                                                           : QLatin1Char('{');
-            const QString candidate = text.mid(start, end - start);
-            if (candidate.count(ch) > candidate.count(opening)) {
-                --end;
-                continue;
-            }
+        if (ch == QLatin1Char(')') && roundClose > roundOpen) {
+            --roundClose;
+            --end;
+            continue;
+        }
+        if (ch == QLatin1Char(']') && squareClose > squareOpen) {
+            --squareClose;
+            --end;
+            continue;
+        }
+        if (ch == QLatin1Char('}') && curlyClose > curlyOpen) {
+            --curlyClose;
+            --end;
+            continue;
         }
         break;
     }
@@ -63,19 +88,26 @@ TerminalLinkMatch terminalLinkAt(const TerminalEmulator &emulator, int row,
         return emulator.screenRow(index - history);
     };
 
+    constexpr int kMaxLinkContextRows = 20;
+    constexpr int kMaxLinkTextChars = 8192;
     int startRow = row;
-    while (startRow > 0 && rowAt(startRow - 1).wrapped)
+    while (startRow > 0 && row - startRow < kMaxLinkContextRows
+           && rowAt(startRow - 1).wrapped) {
         --startRow;
-    int endRow = startRow;
-    while (endRow + 1 < totalRows && rowAt(endRow).wrapped)
+    }
+    int endRow = row;
+    while (endRow + 1 < totalRows && endRow - row < kMaxLinkContextRows
+           && rowAt(endRow).wrapped) {
         ++endRow;
+    }
 
     const int columns = emulator.cols();
     QString text;
     QVector<TextPosition> positions;
     TextPosition lineEnd;
     int clickIndex = -1;
-    for (int currentRow = startRow; currentRow <= endRow; ++currentRow) {
+    bool truncated = false;
+    for (int currentRow = startRow; currentRow <= endRow && !truncated; ++currentRow) {
         const Row &line = rowAt(currentRow);
         int currentColumn = 0;
         while (currentColumn < columns && currentColumn < line.cells.size()) {
@@ -88,6 +120,11 @@ TerminalLinkMatch terminalLinkAt(const TerminalEmulator &emulator, int row,
             if (currentRow == row && column >= currentColumn
                 && column < currentColumn + width) {
                 clickIndex = text.size();
+            }
+            const QString glyph = cell.attrs.hidden ? QStringLiteral(" ") : cell.glyph;
+            if (text.size() + glyph.size() > kMaxLinkTextChars) {
+                truncated = true;
+                break;
             }
             if (cell.attrs.hidden) {
                 text.append(QLatin1Char(' '));
@@ -121,7 +158,10 @@ TerminalLinkMatch terminalLinkAt(const TerminalEmulator &emulator, int row,
     while (iterator.hasNext()) {
         const QRegularExpressionMatch match = iterator.next();
         const int start = match.capturedStart();
-        const int end = trimUrlEnd(text, start, match.capturedEnd());
+        const int rawEnd = match.capturedEnd();
+        if (truncated && rawEnd >= text.size())
+            continue;
+        const int end = trimUrlEnd(text, start, rawEnd);
         if (clickIndex < start || clickIndex >= end)
             continue;
         QString value = text.mid(start, end - start);

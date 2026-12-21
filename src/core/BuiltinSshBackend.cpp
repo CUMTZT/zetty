@@ -1,14 +1,18 @@
 #include "core/BuiltinSshBackend.h"
 
 #include "core/ConfigStore.h"
+#include "core/PosixError.h"
+#include "core/SecureMemory.h"
 #include "core/SftpTransfer.h"
 #include "core/SshKeyboardInteractive.h"
 #include "core/UnixFd.h"
 
+#include <QCoreApplication>
 #include <QDir>
 #include <QElapsedTimer>
 #include <QFile>
 #include <QFileInfo>
+#include <QPointer>
 #include <QThread>
 #include <QTimer>
 
@@ -23,6 +27,7 @@
 #include <cstdlib>
 #include <cstring>
 #include <fcntl.h>
+#include <limits>
 #include <memory>
 #include <mutex>
 #include <netdb.h>
@@ -63,6 +68,10 @@ struct BuiltinSshSession {
         std::lock_guard<std::mutex> lock(mutex);
         if (cancelled.exchange(true))
             return false;
+        if (response) {
+            cleanseString(&response->secret);
+            response.reset();
+        }
         // Interrupt blocking libssh2 calls without closing a descriptor still
         // owned by the worker or a relay. Only the worker closes descriptors.
         for (const int fd : sockets)
@@ -90,12 +99,92 @@ struct BuiltinSshSession {
     void answerPrompt(SshPromptResponse answer)
     {
         std::lock_guard<std::mutex> lock(mutex);
-        if (cancelled.load())
+        if (cancelled.load()) {
+            cleanseString(&answer.secret);
             return;
+        }
+        if (response)
+            cleanseString(&response->secret);
         response = std::move(answer);
         promptReady.notify_one();
     }
 };
+
+struct ActiveSshThread {
+    QPointer<QThread> thread;
+    std::weak_ptr<BuiltinSshSession> session;
+};
+
+struct ActiveSshRegistry {
+    std::mutex mutex;
+    QVector<ActiveSshThread> threads;
+    std::mutex installMutex;
+    bool quitDrainInstalled = false;
+};
+
+ActiveSshRegistry &activeSshRegistry()
+{
+    static ActiveSshRegistry *registry = new ActiveSshRegistry;
+    return *registry;
+}
+
+void registerActiveSshThread(QThread *thread, const std::shared_ptr<BuiltinSshSession> &session)
+{
+    if (!thread)
+        return;
+    ActiveSshRegistry &registry = activeSshRegistry();
+    std::lock_guard<std::mutex> lock(registry.mutex);
+    ActiveSshThread entry;
+    entry.thread = thread;
+    entry.session = session;
+    registry.threads.append(entry);
+}
+
+void unregisterActiveSshThread(QThread *thread)
+{
+    ActiveSshRegistry &registry = activeSshRegistry();
+    std::lock_guard<std::mutex> lock(registry.mutex);
+    for (int i = registry.threads.size() - 1; i >= 0; --i) {
+        if (registry.threads.at(i).thread.data() == thread)
+            registry.threads.removeAt(i);
+    }
+}
+
+void installQuitThreadDrain()
+{
+    ActiveSshRegistry &registry = activeSshRegistry();
+    std::lock_guard<std::mutex> lock(registry.installMutex);
+    if (registry.quitDrainInstalled)
+        return;
+    QCoreApplication *app = QCoreApplication::instance();
+    if (!app)
+        return;
+    registry.quitDrainInstalled = true;
+    QObject::connect(app, &QCoreApplication::aboutToQuit, app, []() {
+        ActiveSshRegistry &registry = activeSshRegistry();
+        QVector<ActiveSshThread> active;
+        {
+            std::lock_guard<std::mutex> lock(registry.mutex);
+            active = registry.threads;
+        }
+        for (const ActiveSshThread &entry : active) {
+            if (auto session = entry.session.lock())
+                session->cancel();
+        }
+        QElapsedTimer deadline;
+        deadline.start();
+        constexpr qint64 kMaxWaitMs = 1500;
+        for (const ActiveSshThread &entry : active) {
+            QThread *thread = entry.thread.data();
+            if (!thread || !thread->isRunning())
+                continue;
+            const qint64 remaining = kMaxWaitMs - deadline.elapsed();
+            if (remaining <= 0)
+                break;
+            thread->wait(static_cast<unsigned long>(remaining));
+        }
+    });
+}
 
 namespace {
 
@@ -231,13 +320,13 @@ int connectTcp(const QString &host, int port, int timeoutMs,
         const int remaining = qMax(200, static_cast<int>(deadline - elapsed.elapsed()));
         const int fd = createSocket(ai->ai_family, ai->ai_socktype, ai->ai_protocol);
         if (fd < 0) {
-            lastError = QString::fromLocal8Bit(std::strerror(errno));
+            lastError = posixErrorString(errno);
             continue;
         }
         setNonBlocking(fd, true);
         int rc = ::connect(fd, ai->ai_addr, ai->ai_addrlen);
         if (rc != 0 && errno != EINPROGRESS) {
-            lastError = QString::fromLocal8Bit(std::strerror(errno));
+            lastError = posixErrorString(errno);
             ::close(fd);
             continue;
         }
@@ -270,8 +359,7 @@ int connectTcp(const QString &host, int port, int timeoutMs,
             int soError = 0;
             socklen_t soLen = sizeof(soError);
             if (::getsockopt(fd, SOL_SOCKET, SO_ERROR, &soError, &soLen) != 0 || soError != 0) {
-                lastError = QString::fromLocal8Bit(
-                    std::strerror(soError != 0 ? soError : errno));
+                lastError = posixErrorString(soError != 0 ? soError : errno);
                 ::close(fd);
                 continue;
             }
@@ -327,20 +415,20 @@ int createTunnelListener(const QString &address, int port, int *errorCode, QStri
         const int fd = createSocket(ai->ai_family, ai->ai_socktype, ai->ai_protocol);
         if (fd < 0) {
             lastError = errno;
-            lastMessage = QString::fromLocal8Bit(std::strerror(errno));
+            lastMessage = posixErrorString(errno);
             continue;
         }
         int one = 1;
         ::setsockopt(fd, SOL_SOCKET, SO_REUSEADDR, &one, sizeof(one));
         if (::bind(fd, ai->ai_addr, ai->ai_addrlen) != 0 || ::listen(fd, 16) != 0) {
             lastError = errno;
-            lastMessage = QString::fromLocal8Bit(std::strerror(errno));
+            lastMessage = posixErrorString(errno);
             ::close(fd);
             continue;
         }
         if (!setNonBlocking(fd, true)) {
             lastError = errno;
-            lastMessage = QString::fromLocal8Bit(std::strerror(errno));
+            lastMessage = posixErrorString(errno);
             ::close(fd);
             continue;
         }
@@ -374,8 +462,18 @@ QString hostKeyTypeName(const char *key, size_t keyLen)
         | (static_cast<uint32_t>(bytes[1]) << 16)
         | (static_cast<uint32_t>(bytes[2]) << 8)
         | static_cast<uint32_t>(bytes[3]);
-    if (nameLen == 0 || static_cast<size_t>(nameLen) + 4 > keyLen)
+    if (nameLen == 0 || nameLen > 256
+        || static_cast<size_t>(nameLen) > keyLen - 4) {
         return QStringLiteral("ssh-unknown");
+    }
+    for (size_t i = 0; i < nameLen; ++i) {
+        const unsigned char ch = static_cast<unsigned char>(key[4 + i]);
+        const bool valid = (ch >= 'a' && ch <= 'z') || (ch >= 'A' && ch <= 'Z')
+            || (ch >= '0' && ch <= '9') || ch == '@' || ch == '.' || ch == '_'
+            || ch == '+' || ch == '-';
+        if (!valid)
+            return QStringLiteral("ssh-unknown");
+    }
     return QString::fromLatin1(key + 4, static_cast<int>(nameLen));
 }
 
@@ -394,8 +492,9 @@ bool keyFileLooksEncrypted(const QString &path)
     QFile file(path);
     if (!file.open(QIODevice::ReadOnly))
         return false;
-    const QByteArray data = file.read(4 * 1024 * 1024);
+    QByteArray data = file.read(8 * 1024);
     file.close();
+    ByteArrayCleanser dataCleanser(&data);
     if (data.contains("BEGIN ENCRYPTED PRIVATE KEY")
         || data.contains("Proc-Type: 4,ENCRYPTED")) {
         return true;
@@ -404,11 +503,49 @@ bool keyFileLooksEncrypted(const QString &path)
     const int begin = data.indexOf(header);
     if (begin < 0)
         return false;
-    const int end = data.indexOf("-----END OPENSSH PRIVATE KEY-----", begin);
-    if (end < 0)
-        return false;
-    QByteArray body = data.mid(begin + header.size(), end - begin - header.size());
-    const QByteArray decoded = QByteArray::fromBase64(body.replace('\n', "").replace('\r', "").trimmed());
+    const int bodyStart = begin + header.size();
+    const int end = data.indexOf("-----END OPENSSH PRIVATE KEY-----", bodyStart);
+    QByteArray body;
+    if (end >= bodyStart)
+        body = data.mid(bodyStart, end - bodyStart);
+    else
+        body = data.mid(bodyStart); // Large key: decode the available header prefix.
+    ByteArrayCleanser bodyCleanser(&body);
+    body.replace('\n', "").replace('\r', "");
+    body = body.trimmed();
+    if (end < bodyStart) {
+        const int usable = body.size() - (body.size() % 4);
+        body.truncate(usable);
+    }
+    QByteArray decoded = QByteArray::fromBase64(body);
+    ByteArrayCleanser decodedCleanser(&decoded);
+    if (decoded.startsWith(QByteArrayLiteral("openssh-key-v1\0"))) {
+        int pos = 15;
+        auto readString = [&decoded, &pos](QByteArray *out) -> bool {
+            if (!out || pos < 0 || pos + 4 > decoded.size())
+                return false;
+            const auto *bytes = reinterpret_cast<const unsigned char *>(
+                decoded.constData() + pos);
+            const quint32 length = (static_cast<quint32>(bytes[0]) << 24)
+                | (static_cast<quint32>(bytes[1]) << 16)
+                | (static_cast<quint32>(bytes[2]) << 8)
+                | static_cast<quint32>(bytes[3]);
+            if (length > 1024 * 1024
+                || static_cast<qint64>(pos) + 4 + length > decoded.size()) {
+                return false;
+            }
+            *out = decoded.mid(pos + 4, static_cast<int>(length));
+            pos += 4 + static_cast<int>(length);
+            return true;
+        };
+        QByteArray cipherName;
+        QByteArray kdfName;
+        if (readString(&cipherName) && readString(&kdfName)) {
+            ByteArrayCleanser cipherCleanser(&cipherName);
+            ByteArrayCleanser kdfCleanser(&kdfName);
+            return cipherName != "none" || kdfName != "none";
+        }
+    }
     return decoded.contains("bcrypt");
 }
 
@@ -455,7 +592,7 @@ public:
         if (listenFd_ < 0) {
             if (error)
                 *error = QStringLiteral("无法创建本地隧道套接字：%1")
-                             .arg(QString::fromLocal8Bit(std::strerror(errno)));
+                             .arg(posixErrorString(errno));
             return false;
         }
         int one = 1;
@@ -469,7 +606,7 @@ public:
             || ::listen(listenFd_, 1) != 0 || !setNonBlocking(listenFd_, true)) {
             if (error)
                 *error = QStringLiteral("无法监听本地隧道：%1")
-                             .arg(QString::fromLocal8Bit(std::strerror(errno)));
+                             .arg(posixErrorString(errno));
             ::close(listenFd_);
             listenFd_ = -1;
             return false;
@@ -990,10 +1127,14 @@ bool BuiltinSshBackend::startWorker(const BuiltinSshPlan &plan, int cols, int ro
         return false;
     }
 
+    installQuitThreadDrain();
     const auto session = std::make_shared<BuiltinSshSession>();
     auto *thread = new QThread;
     auto *worker = new BuiltinSshWorker(session);
     session_ = session;
+    registerActiveSshThread(thread, session);
+    connect(thread, &QThread::finished, thread,
+            [thread]() { unregisterActiveSshThread(thread); }, Qt::DirectConnection);
     worker->moveToThread(thread);
     const char *threadName = mode == WorkerMode::Sftp ? "zerminal-sftp"
         : mode == WorkerMode::Tunnel ? "zerminal-tunnel" : "zerminal-ssh";
@@ -1248,20 +1389,31 @@ bool BuiltinSshWorker::verifyHostKey(int index, LIBSSH2_SESSION *session, QStrin
         : QStringLiteral("[%1]:%2").arg(hop.host).arg(hop.port);
 
     LIBSSH2_KNOWNHOSTS *knownHosts = libssh2_knownhost_init(session);
-    int check = LIBSSH2_KNOWNHOST_CHECK_NOTFOUND;
-    if (knownHosts) {
-        const QString path = plan_.knownHostsPath;
-        if (!path.isEmpty() && QFileInfo::exists(path)) {
-            const QByteArray pathBytes = QFile::encodeName(path);
-            libssh2_knownhost_readfile(knownHosts, pathBytes.constData(),
-                                       LIBSSH2_KNOWNHOST_FILE_OPENSSH);
-        }
-        const QByteArray hostBytes = hop.host.toUtf8();
-        check = libssh2_knownhost_checkp(
-            knownHosts, hostBytes.constData(), hop.port, key, keyLen,
-            LIBSSH2_KNOWNHOST_TYPE_PLAIN | LIBSSH2_KNOWNHOST_KEYENC_RAW, nullptr);
-        libssh2_knownhost_free(knownHosts);
+    if (!knownHosts) {
+        if (error)
+            *error = QStringLiteral("无法初始化 known_hosts 校验");
+        return false;
     }
+    int check = LIBSSH2_KNOWNHOST_CHECK_NOTFOUND;
+    const QString path = plan_.knownHostsPath;
+    if (!path.isEmpty() && QFileInfo::exists(path)) {
+        const QByteArray pathBytes = QFile::encodeName(path);
+        if (libssh2_knownhost_readfile(knownHosts, pathBytes.constData(),
+                                       LIBSSH2_KNOWNHOST_FILE_OPENSSH) < 0) {
+            libssh2_knownhost_free(knownHosts);
+            if (error) {
+                *error = QStringLiteral(
+                    "无法读取 known_hosts 文件 %1，已拒绝在未校验主机密钥的情况下连接")
+                             .arg(path);
+            }
+            return false;
+        }
+    }
+    const QByteArray hostBytes = hop.host.toUtf8();
+    check = libssh2_knownhost_checkp(
+        knownHosts, hostBytes.constData(), hop.port, key, keyLen,
+        LIBSSH2_KNOWNHOST_TYPE_PLAIN | LIBSSH2_KNOWNHOST_KEYENC_RAW, nullptr);
+    libssh2_knownhost_free(knownHosts);
 
     if (check == LIBSSH2_KNOWNHOST_CHECK_MATCH)
         return true;
@@ -1410,6 +1562,7 @@ BuiltinSshWorker::AuthResult BuiltinSshWorker::tryPublicKey(int index, LIBSSH2_S
         return {AuthStatus::Failed, QStringLiteral("找不到公钥文件 %1（内置 SSH 需要同名的 .pub 文件）").arg(publicPath)};
 
     QString passphrase;
+    StringCleanser passphraseCleanser(&passphrase);
     if (keyFileLooksEncrypted(privatePath)) {
         SshPromptRequest request;
         request.type = SshPromptRequest::Passphrase;
@@ -1419,16 +1572,20 @@ BuiltinSshWorker::AuthResult BuiltinSshWorker::tryPublicKey(int index, LIBSSH2_S
         request.port = hop.port;
         request.user = hop.user;
         request.identityFile = privatePath;
-        const SshPromptResponse response = ask(request);
-        if (!response.accepted)
+        SshPromptResponse response = ask(request);
+        if (!response.accepted) {
+            cleanseString(&response.secret);
             return {AuthStatus::Aborted, QStringLiteral("用户取消输入密钥口令")};
+        }
         passphrase = response.secret;
+        cleanseString(&response.secret);
     }
 
     const QByteArray user = hop.user.toUtf8();
     const QByteArray pub = QFile::encodeName(publicPath);
     const QByteArray priv = QFile::encodeName(privatePath);
-    const QByteArray pass = passphrase.toUtf8();
+    QByteArray pass = passphrase.toUtf8();
+    ByteArrayCleanser passCleanser(&pass);
     const int rc = libssh2_userauth_publickey_fromfile_ex(
         session, user.constData(), static_cast<unsigned int>(user.size()),
         pub.constData(), priv.constData(), pass.isEmpty() ? nullptr : pass.constData());
@@ -1448,11 +1605,15 @@ BuiltinSshWorker::AuthResult BuiltinSshWorker::tryPassword(int index, LIBSSH2_SE
     request.host = hop.host;
     request.port = hop.port;
     request.user = hop.user;
-    const SshPromptResponse response = ask(request);
-    if (!response.accepted)
+    SshPromptResponse response = ask(request);
+    if (!response.accepted) {
+        cleanseString(&response.secret);
         return {AuthStatus::Aborted, QStringLiteral("用户取消输入密码")};
+    }
     const QByteArray user = hop.user.toUtf8();
-    const QByteArray password = response.secret.toUtf8();
+    QByteArray password = response.secret.toUtf8();
+    ByteArrayCleanser passwordCleanser(&password);
+    cleanseString(&response.secret);
     const int rc = libssh2_userauth_password_ex(
         session, user.constData(), static_cast<unsigned int>(user.size()),
         password.constData(), static_cast<unsigned int>(password.size()), nullptr);
@@ -1591,7 +1752,7 @@ void BuiltinSshWorker::handleKeyboardInteractive(
     base.host = hop.host;
     base.port = hop.port;
     base.user = hop.user;
-    const SshKeyboardInteractiveResult result =
+    SshKeyboardInteractiveResult result =
         collectKeyboardInteractiveResponses(
             round, base,
             [this](const SshPromptRequest &request) { return ask(request); });
@@ -1600,18 +1761,29 @@ void BuiltinSshWorker::handleKeyboardInteractive(
         keyboardInteractiveAbortReason_ = result.error.isEmpty()
             ? QStringLiteral("用户取消键盘交互验证")
             : result.error;
+        for (QString &secret : result.responses)
+            cleanseString(&secret);
+        result.responses.clear();
         fillEmpty(0);
         return;
     }
     for (int i = 0; i < numPrompts; ++i) {
-        if (!setResponse(i, result.responses.at(i).toUtf8())) {
+        QByteArray bytes = result.responses.at(i).toUtf8();
+        ByteArrayCleanser bytesCleanser(&bytes);
+        if (!setResponse(i, bytes)) {
             keyboardInteractiveAborted_ = true;
             keyboardInteractiveAbortReason_ =
                 QStringLiteral("无法分配键盘交互验证响应");
+            for (QString &secret : result.responses)
+                cleanseString(&secret);
+            result.responses.clear();
             fillEmpty(i + 1);
             return;
         }
     }
+    for (QString &secret : result.responses)
+        cleanseString(&secret);
+    result.responses.clear();
 }
 
 bool BuiltinSshWorker::authenticateNode(int index, LIBSSH2_SESSION *session, QString *error)
@@ -1990,7 +2162,8 @@ void BuiltinSshWorker::startTunnel(BuiltinSshPlan plan, SshTunnel tunnel)
             ? QStringLiteral("127.0.0.1") : tunnel_.listenAddress.trimmed();
         request.port = tunnel_.listenPort;
         request.user = socksUsername_;
-        const SshPromptResponse response = ask(request);
+        SshPromptResponse response = ask(request);
+        StringCleanser responseCleanser(&response.secret);
         if (!response.accepted) {
             finish(255, false, QStringLiteral("用户取消输入 SOCKS5 密码"));
             return;
@@ -2173,7 +2346,7 @@ bool BuiltinSshWorker::runTunnelLoop(QString *error)
                 break;
             if (error) {
                 *error = QStringLiteral("隧道网络轮询失败：%1")
-                             .arg(QString::fromLocal8Bit(std::strerror(errno)));
+                             .arg(posixErrorString(errno));
             }
             return false;
         }
@@ -2688,6 +2861,9 @@ void BuiltinSshWorker::cleanupTunnel()
         session_->closeSocket(tunnelListenFd_);
         tunnelListenFd_ = -1;
     }
+    cleanseString(&socksPassword_);
+    cleanseString(&socksUsername_);
+    socksAuthEnabled_ = false;
 }
 
 void BuiltinSshWorker::listSftpDirectory(const QString &path, bool resolveSymlinks)
@@ -2722,6 +2898,10 @@ void BuiltinSshWorker::listSftpDirectory(const QString &path, bool resolveSymlin
             const QString name = QString::fromUtf8(nameBuffer, count);
             if (name == QLatin1String(".") || name == QLatin1String(".."))
                 continue;
+            if (entries.size() >= 200000) {
+                error = QStringLiteral("目录条目数量超过上限（200000）：%1").arg(path);
+                break;
+            }
             SftpEntry entry;
             entry.name = name;
             if (attrs.flags & LIBSSH2_SFTP_ATTR_PERMISSIONS) {
@@ -2744,7 +2924,7 @@ void BuiltinSshWorker::listSftpDirectory(const QString &path, bool resolveSymlin
         break;
     }
     libssh2_sftp_close(handle);
-    if (resolveSymlinks && !session_->cancelled.load()) {
+    if (error.isEmpty() && resolveSymlinks && !session_->cancelled.load()) {
         for (SftpEntry &entry : entries) {
             if (!entry.isSymlink)
                 continue;
@@ -2866,13 +3046,13 @@ void BuiltinSshWorker::uploadSftpFile(const QString &localPath, const QString &r
                                 O_RDONLY | O_NONBLOCK | O_NOFOLLOW | O_CLOEXEC);
     if (sourceFd < 0) {
         fail(QStringLiteral("无法打开本地文件：%1")
-                 .arg(QString::fromLocal8Bit(std::strerror(errno))));
+                 .arg(posixErrorString(errno)));
         return;
     }
     struct stat sourceStat;
     if (::fstat(sourceFd, &sourceStat) != 0) {
         const QString message = QStringLiteral("无法检查本地文件：%1")
-                                    .arg(QString::fromLocal8Bit(std::strerror(errno)));
+                                    .arg(posixErrorString(errno));
         ::close(sourceFd);
         fail(message);
         return;
@@ -2924,7 +3104,8 @@ void BuiltinSshWorker::uploadSftpFile(const QString &localPath, const QString &r
             } else if (!(tempAttrs.flags & LIBSSH2_SFTP_ATTR_PERMISSIONS)
                        || !(tempAttrs.flags & LIBSSH2_SFTP_ATTR_SIZE)
                        || !S_ISREG(tempAttrs.permissions)
-                       || static_cast<qint64>(tempAttrs.filesize) > total) {
+                       || static_cast<quint64>(tempAttrs.filesize)
+                              > static_cast<quint64>(total)) {
                 error = QStringLiteral("上传临时文件状态异常：%1").arg(remotePath);
                 attemptSuccess = false;
                 retryable = false;
@@ -2950,7 +3131,7 @@ void BuiltinSshWorker::uploadSftpFile(const QString &localPath, const QString &r
             } else if (offset > 0) {
                 if (::lseek(sourceFd, offset, SEEK_SET) < 0) {
                     error = QStringLiteral("定位本地文件失败：%1")
-                                .arg(QString::fromLocal8Bit(std::strerror(errno)));
+                                .arg(posixErrorString(errno));
                     attemptSuccess = false;
                     retryable = false;
                 } else {
@@ -2975,7 +3156,7 @@ void BuiltinSshWorker::uploadSftpFile(const QString &localPath, const QString &r
                         continue;
                     }
                     error = QStringLiteral("读取本地文件失败：%1")
-                                .arg(QString::fromLocal8Bit(std::strerror(errno)));
+                                .arg(posixErrorString(errno));
                     attemptSuccess = false;
                     break;
                 }
@@ -3174,7 +3355,11 @@ void BuiltinSshWorker::downloadSftpFile(const QString &remotePath, const QString
             std::memset(&attrs, 0, sizeof(attrs));
             if (libssh2_sftp_fstat_ex(handle, &attrs, 0) == 0
                 && (attrs.flags & LIBSSH2_SFTP_ATTR_SIZE)) {
-                total = static_cast<qint64>(attrs.filesize);
+                const quint64 remoteSize = static_cast<quint64>(attrs.filesize);
+                total = remoteSize
+                        > static_cast<quint64>(std::numeric_limits<qint64>::max())
+                    ? std::numeric_limits<qint64>::max()
+                    : static_cast<qint64>(remoteSize);
                 totalKnown = true;
             }
         }
@@ -3616,7 +3801,7 @@ void BuiltinSshWorker::cleanupChain()
     }
     nodes_.clear();
     finalFd_ = -1;
-    writeBuffer_.clear();
+    cleanseByteArray(&writeBuffer_);
     if (session_)
         session_->queuedInputBytes.store(0);
 }

@@ -1,12 +1,15 @@
 #include "core/SshConnectionTester.h"
 
+#include "core/BoundedIo.h"
 #include "core/BuiltinSshBackend.h"
 #include "core/ConfigStore.h"
+#include "core/SecureMemory.h"
 #include "core/SessionLauncher.h"
 #include "core/SshCommandBuilder.h"
 
 #include <QDir>
 #include <QFileInfo>
+#include <QPointer>
 #include <QProcess>
 #include <QTemporaryFile>
 #include <QTimer>
@@ -39,6 +42,23 @@ QString limitedDiagnostic(const QString &text)
     if (trimmed.size() <= 800)
         return trimmed;
     return trimmed.left(800) + QStringLiteral("…");
+}
+
+void drainProcessChannel(QProcess *process, QProcess::ProcessChannel channel,
+                         QByteArray *buffer, int maxBytes)
+{
+    if (!process || !buffer)
+        return;
+    const QProcess::ProcessChannel previous = process->readChannel();
+    process->setReadChannel(channel);
+    char chunk[8192];
+    for (;;) {
+        const qint64 n = process->read(chunk, sizeof(chunk));
+        if (n <= 0)
+            break;
+        appendBoundedTail(buffer, QByteArray(chunk, static_cast<int>(n)), maxBytes);
+    }
+    process->setReadChannel(previous);
 }
 
 struct OpenSshFailureInfo {
@@ -260,10 +280,16 @@ void SshConnectionTester::cleanup()
 {
     cleanupProbe();
     if (builtin_) {
-        builtin_->disconnect(this);
-        builtin_->stop();
-        builtin_->deleteLater();
+        BuiltinSshBackend *backend = builtin_;
         builtin_ = nullptr;
+        backend->setPromptHandler({});
+        backend->disconnect(this);
+        backend->stop();
+        // A prompt handler may destroy the tester while promptUser() is still
+        // on the stack.  Detach the backend so parent destruction does not
+        // delete it mid-call; deleteLater reaps it after the callback returns.
+        backend->setParent(nullptr);
+        backend->deleteLater();
     }
     targetLabel_.clear();
 }
@@ -295,6 +321,8 @@ void SshConnectionTester::cleanupProbe()
         QFile::remove(openSshAuthControlPath_);
         openSshAuthControlPath_.clear();
     }
+    openSshStdout_.clear();
+    openSshStderr_.clear();
     configFile_.reset();
 }
 
@@ -495,14 +523,24 @@ void SshConnectionTester::testBuiltin(const BuiltinSshPlan &plan, const QString 
 
     SshPromptHandler wrapped = promptHandler;
     if (promptHandler) {
-        wrapped = [this, promptHandler](const SshPromptRequest &request) {
-            const bool timerWasActive = timer_ && timer_->isActive();
-            const int interval = timer_ ? timer_->interval() : 0;
-            if (timer_)
-                timer_->stop();
+        QPointer<SshConnectionTester> self(this);
+        QPointer<QTimer> expectedTimer(timer_);
+        wrapped = [self, expectedTimer, promptHandler](const SshPromptRequest &request) {
+            if (!self)
+                return SshPromptResponse();
+            const bool timerWasActive = expectedTimer && expectedTimer->isActive();
+            const int interval = expectedTimer ? expectedTimer->interval() : 0;
+            if (expectedTimer)
+                expectedTimer->stop();
             SshPromptResponse response = promptHandler(request);
-            if (running_ && timerWasActive && timer_ && !timer_->isActive())
-                timer_->start(interval);
+            if (!self || !self->running_) {
+                cleanseString(&response.secret);
+                return SshPromptResponse();
+            }
+            if (timerWasActive && expectedTimer && self->timer_ == expectedTimer
+                && !expectedTimer->isActive()) {
+                expectedTimer->start(interval);
+            }
             return response;
         };
     }
@@ -690,9 +728,23 @@ void SshConnectionTester::startOpenSshProbe()
 
     const int timeoutMs = qBound(15000, qMax(1, openSshSettings_.connectTimeout) * 2000 + 5000,
                                  120000);
+    openSshStdout_.clear();
+    openSshStderr_.clear();
     process_ = new QProcess(this);
     process_->setProcessChannelMode(QProcess::SeparateChannels);
     process_->setStandardInputFile(QProcess::nullDevice());
+    auto drainStdout = [this]() {
+        if (!process_)
+            return;
+        drainProcessChannel(process_, QProcess::StandardOutput, &openSshStdout_,
+                            256 * 1024);
+    };
+    auto drainStderr = [this]() {
+        if (!process_)
+            return;
+        drainProcessChannel(process_, QProcess::StandardError, &openSshStderr_,
+                            256 * 1024);
+    };
     timer_ = new QTimer(this);
     timer_->setSingleShot(true);
     connect(timer_, &QTimer::timeout, this, [this, timeoutMs]() {
@@ -703,13 +755,20 @@ void SshConnectionTester::startOpenSshProbe()
             [this](int exitCode, QProcess::ExitStatus status) {
                 finishOpenSshProbe(exitCode, status);
             });
-    connect(process_, &QProcess::readyReadStandardOutput, this, [this]() {
-        if (!running_ || !process_ || !openSshProbeForward_)
-            return;
-        if (process_->readAllStandardOutput().isEmpty())
-            return;
-        completeOpenSshProbeSuccess();
-    });
+    connect(process_, &QProcess::readyReadStandardOutput, this,
+            [this, drainStdout]() {
+                if (!running_ || !process_)
+                    return;
+                drainStdout();
+                if (openSshProbeForward_ && !openSshStdout_.isEmpty())
+                    completeOpenSshProbeSuccess();
+            });
+    connect(process_, &QProcess::readyReadStandardError, this,
+            [this, drainStderr]() {
+                if (!running_ || !process_)
+                    return;
+                drainStderr();
+            });
     connect(process_, &QProcess::errorOccurred, this, [this](QProcess::ProcessError error) {
         if (!running_ || !process_ || error != QProcess::FailedToStart)
             return;
@@ -739,10 +798,13 @@ void SshConnectionTester::finishOpenSshProbe(int exitCode, QProcess::ExitStatus 
 {
     if (!running_ || !process_)
         return;
-    const QString output =
-        QString::fromLocal8Bit(process_->readAllStandardOutput()).trimmed();
-    const QString error =
-        QString::fromLocal8Bit(process_->readAllStandardError()).trimmed();
+    constexpr int kMaxProbeOutput = 256 * 1024;
+    drainProcessChannel(process_, QProcess::StandardOutput, &openSshStdout_,
+                        kMaxProbeOutput);
+    drainProcessChannel(process_, QProcess::StandardError, &openSshStderr_,
+                        kMaxProbeOutput);
+    const QString output = QString::fromLocal8Bit(openSshStdout_).trimmed();
+    const QString error = QString::fromLocal8Bit(openSshStderr_).trimmed();
     const QString detail = error.isEmpty() ? output : error;
     const bool ok = (status == QProcess::NormalExit && exitCode == 0);
     if (ok || (openSshProbeForward_ && !output.isEmpty())) {

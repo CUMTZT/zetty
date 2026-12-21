@@ -53,7 +53,7 @@ inline bool isTransientSftpConnectionError(const QString &message)
         "键盘交互认证失败",
     };
     for (const char *token : hardTokens) {
-        if (text.contains(QLatin1String(token)))
+        if (text.contains(QString::fromUtf8(token)))
             return false;
     }
     static const char *const transientTokens[] = {
@@ -100,7 +100,7 @@ inline bool isTransientSftpConnectionError(const QString &message)
         "套接字",
     };
     for (const char *token : transientTokens) {
-        if (text.contains(QLatin1String(token)))
+        if (text.contains(QString::fromUtf8(token)))
             return true;
     }
     return false;

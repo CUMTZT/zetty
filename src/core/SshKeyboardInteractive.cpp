@@ -1,5 +1,7 @@
 #include "core/SshKeyboardInteractive.h"
 
+#include "core/SecureMemory.h"
+
 #include <QByteArray>
 
 namespace zerminal {
@@ -36,18 +38,24 @@ SshKeyboardInteractiveResult collectKeyboardInteractiveResponses(
         request.promptIndex = i;
         request.promptCount = promptCount;
 
-        const SshPromptResponse response = handler(request);
+        SshPromptResponse response = handler(request);
+        StringCleanser responseCleanser(&response.secret);
         if (!response.accepted) {
             result.accepted = false;
             result.error = QStringLiteral("用户取消键盘交互验证");
+            for (QString &secret : result.responses)
+                cleanseString(&secret);
             result.responses.clear();
             return result;
         }
-        const QByteArray bytes = response.secret.toUtf8();
+        QByteArray bytes = response.secret.toUtf8();
+        ByteArrayCleanser bytesCleanser(&bytes);
         if (maxResponseBytes > 0 && bytes.size() > maxResponseBytes) {
             result.accepted = false;
             result.error = QStringLiteral("键盘交互验证响应过长（最多 %1 字节）")
                                .arg(maxResponseBytes);
+            for (QString &secret : result.responses)
+                cleanseString(&secret);
             result.responses.clear();
             return result;
         }

@@ -27,9 +27,11 @@
 #include <QKeyEvent>
 #include <QKeySequence>
 #include <QMenu>
+#include <QMimeData>
 #include <QMouseEvent>
 #include <QPainter>
 #include <QPainterPath>
+#include <QPointer>
 #include <QScrollBar>
 #include <QTimer>
 #include <QWheelEvent>
@@ -120,6 +122,32 @@ int cellWordClass(const Cell &cell)
     return 1;
 }
 
+bool utf8EncodedSizeExceeds(const QString &text, qint64 limit)
+{
+    qint64 total = 0;
+    for (int i = 0; i < text.size(); ++i) {
+        const ushort unit = text.at(i).unicode();
+        int bytes = 1;
+        if (unit >= 0xD800 && unit <= 0xDBFF && i + 1 < text.size()) {
+            const ushort next = text.at(i + 1).unicode();
+            if (next >= 0xDC00 && next <= 0xDFFF) {
+                bytes = 4;
+                ++i;
+            } else {
+                bytes = 3;
+            }
+        } else if (unit >= 0x800) {
+            bytes = 3;
+        } else if (unit >= 0x80) {
+            bytes = 2;
+        }
+        total += bytes;
+        if (total > limit)
+            return true;
+    }
+    return false;
+}
+
 } // namespace
 
 TerminalView::TerminalView(QWidget *parent)
@@ -164,6 +192,12 @@ TerminalView::TerminalView(QWidget *parent)
     searchRefreshTimer_->setInterval(120);
     connect(searchRefreshTimer_, &QTimer::timeout, this,
             [this]() { refreshSearchMatches(false, false); });
+
+    initialInputTimer_ = new QTimer(this);
+    initialInputTimer_->setSingleShot(true);
+    initialInputTimer_->setInterval(200);
+    connect(initialInputTimer_, &QTimer::timeout, this,
+            &TerminalView::flushInitialInput);
 
     connect(emulator_, &TerminalEmulator::contentChanged, this,
             &TerminalView::onEmulatorContentChanged);
@@ -265,6 +299,8 @@ void TerminalView::releaseChannel()
 {
     clearPendingInput();
     initialInput_.clear();
+    if (initialInputTimer_)
+        initialInputTimer_->stop();
     if (sshReadyTimer_)
         sshReadyTimer_->stop();
     connectionStatusText_.clear();
@@ -274,7 +310,8 @@ void TerminalView::releaseChannel()
         pty_ = nullptr;
         disconnect(process, nullptr, this, nullptr);
         process->stop();
-        delete process;
+        process->deleteLater();
+        process = nullptr;
     }
     if (builtin_) {
         BuiltinSshBackend *backend = builtin_;
@@ -325,6 +362,11 @@ bool TerminalView::startSession(const LaunchSpec &spec)
     lastExitMessage_.clear();
     currentSpec_ = spec;
     initialInput_ = spec.initialInput.toUtf8();
+    backendOutputSeen_ = false;
+    backendOutputHasNewline_ = false;
+    sendingInitialInput_ = false;
+    if (initialInputTimer_)
+        initialInputTimer_->stop();
     scrollOffset_ = 0;
     lastHistorySize_ = 0;
     wheelRemainder_ = 0;
@@ -485,18 +527,42 @@ bool TerminalView::isRemoteSsh() const
     return !currentSpec_.isLocal && currentSpec_.hasSshSnapshot;
 }
 
+void TerminalView::scheduleInitialInput()
+{
+    if (initialInput_.isEmpty() || !sessionEstablished_ || !(pty_ || builtin_))
+        return;
+    if (initialInputTimer_)
+        initialInputTimer_->start();
+}
+
+void TerminalView::flushInitialInput()
+{
+    if (initialInput_.isEmpty() || !sessionEstablished_ || !(pty_ || builtin_))
+        return;
+    const bool outputLooksLikeShell =
+        backendOutputHasNewline_ || state_ == State::Running
+        || currentSpec_.backend == LaunchBackend::BuiltinSsh;
+    if (!backendOutputSeen_ || !outputLooksLikeShell) {
+        // An OpenSSH password/host-key prompt or a shell still starting up
+        // must never consume the queued `cd` command as input.  Wait for
+        // actual shell output.
+        return;
+    }
+    QByteArray input = initialInput_;
+    initialInput_.clear();
+    input.replace("\r\n", "\r");
+    input.replace('\n', '\r');
+    sendingInitialInput_ = true;
+    writeRaw(input);
+    sendingInitialInput_ = false;
+}
+
 void TerminalView::markSessionEstablished()
 {
     if (sessionEstablished_ || !isRemoteSsh())
         return;
     sessionEstablished_ = true;
-    if (!initialInput_.isEmpty() && (pty_ || builtin_)) {
-        QByteArray input = initialInput_;
-        initialInput_.clear();
-        input.replace("\r\n", "\r");
-        input.replace('\n', '\r');
-        writeRaw(input);
-    }
+    scheduleInitialInput();
     emit sessionEstablished();
 }
 
@@ -511,9 +577,14 @@ void TerminalView::onBackendData(const QByteArray &data)
 {
     if (data.isEmpty())
         return;
+    backendOutputSeen_ = true;
+    if (data.contains('\n') || data.contains('\r'))
+        backendOutputHasNewline_ = true;
     emulator_->feed(data);
     if (state_ == State::Running || state_ == State::Unknown)
         markSessionEstablished();
+    if (sessionEstablished_ && !initialInput_.isEmpty())
+        scheduleInitialInput();
 }
 
 void TerminalView::onBackendConnected()
@@ -1023,6 +1094,32 @@ QString TerminalView::selectionText() const
     return result;
 }
 
+bool TerminalView::hasNonWhitespaceSelection() const
+{
+    if (!hasSelection_)
+        return false;
+    const auto range = normalizedSelection(selectionAnchor_, selectionHead_);
+    const QPoint start = range.first;
+    const QPoint end = range.second;
+    for (int row = start.y(); row <= end.y(); ++row) {
+        const Row *line = lineForGlobalRow(row);
+        if (!line || line->cells.isEmpty())
+            continue;
+        const int from = row == start.y() ? qBound(0, start.x(), cols_ - 1) : 0;
+        const int to = row == end.y() ? qBound(0, end.x(), cols_ - 1) : cols_ - 1;
+        for (int col = from; col <= to && col < line->cells.size(); ++col) {
+            const Cell &cell = line->cells.at(col);
+            if (cell.width == 0)
+                continue;
+            for (const QChar ch : cell.glyph) {
+                if (!ch.isSpace())
+                    return true;
+            }
+        }
+    }
+    return false;
+}
+
 void TerminalView::copySelection()
 {
     if (!hasSelection_)
@@ -1283,16 +1380,26 @@ void TerminalView::sendPasted(const QString &text)
 {
     if (text.isEmpty() || !isSessionActive())
         return;
+    // CRLF normalization can shrink the string by at most half, so anything
+    // above 2x the byte budget is guaranteed to be rejected; avoid copying huge
+    // clipboard contents before checking.
+    if (static_cast<qint64>(text.size()) > kMaxPasteBytes * 2) {
+        emit inputRejected(
+            QStringLiteral("粘贴内容超过 4 MiB，已取消本次粘贴。请分块粘贴，或改用文件传输。"));
+        return;
+    }
     QString normalized = text;
     normalized.replace(QStringLiteral("\r\n"), QStringLiteral("\r"));
     normalized.replace(QLatin1Char('\n'), QLatin1Char('\r'));
-    if (normalized.size() > kMaxPasteBytes) {
+    const bool bracketed = emulator_->bracketedPasteMode();
+    const qint64 wrapperBytes = bracketed ? 12 : 0;
+    if (utf8EncodedSizeExceeds(normalized, kMaxPasteBytes - wrapperBytes)) {
         emit inputRejected(
             QStringLiteral("粘贴内容超过 4 MiB，已取消本次粘贴。请分块粘贴，或改用文件传输。"));
         return;
     }
     QByteArray bytes;
-    if (emulator_->bracketedPasteMode()) {
+    if (bracketed) {
         bytes.append("\x1b[200~");
         bytes.append(normalized.toUtf8());
         bytes.append("\x1b[201~");
@@ -1304,8 +1411,7 @@ void TerminalView::sendPasted(const QString &text)
             QStringLiteral("粘贴内容超过 4 MiB，已取消本次粘贴。请分块粘贴，或改用文件传输。"));
         return;
     }
-    if (static_cast<qint64>(pendingInput_.size()) + bytes.size()
-        > kMaxQueuedInputBytes) {
+    if (pendingInputBytes() + bytes.size() > kMaxQueuedInputBytes) {
         emit inputRejected(
             QStringLiteral("终端当前输入积压较多，已取消本次粘贴。请稍后重试。"));
         return;
@@ -1337,7 +1443,12 @@ void TerminalView::writeRaw(const QByteArray &data, bool terminalReply)
 {
     if (data.isEmpty() || (!pty_ && !builtin_))
         return;
-    const qint64 queued = pendingInput_.size();
+    if (!terminalReply && !sendingInitialInput_ && !initialInput_.isEmpty()) {
+        if (initialInputTimer_)
+            initialInputTimer_->stop();
+        initialInput_.clear();
+    }
+    const qint64 queued = pendingInputBytes();
     if (terminalReply) {
         if (queued + data.size() > kMaxQueuedInputBytes + kMaxTerminalReplyBytes)
             return;
@@ -1345,39 +1456,62 @@ void TerminalView::writeRaw(const QByteArray &data, bool terminalReply)
         notifyInputQueueFull();
         return;
     }
+    if (pendingInputOffset_ > 0
+        && (pendingInputOffset_ >= 256 * 1024
+            || pendingInputOffset_ * 2 >= pendingInput_.size())) {
+        pendingInput_.remove(0, pendingInputOffset_);
+        pendingInputOffset_ = 0;
+    }
     pendingInput_.append(data);
     flushPendingInput();
 }
 
+void TerminalView::consumePendingInput(int bytes)
+{
+    if (bytes <= 0)
+        return;
+    const int remaining =
+        qMax(0, pendingInput_.size() - pendingInputOffset_);
+    pendingInputOffset_ += qMin(bytes, remaining);
+    if (pendingInputOffset_ >= pendingInput_.size()) {
+        pendingInput_.clear();
+        pendingInputOffset_ = 0;
+    } else if (pendingInputOffset_ >= 256 * 1024
+               && pendingInputOffset_ * 2 >= pendingInput_.size()) {
+        pendingInput_.remove(0, pendingInputOffset_);
+        pendingInputOffset_ = 0;
+    }
+}
+
 void TerminalView::flushPendingInput()
 {
-    if (flushingInput_ || pendingInput_.isEmpty() || (!pty_ && !builtin_))
+    if (flushingInput_ || pendingInputBytes() <= 0 || (!pty_ && !builtin_))
         return;
     flushingInput_ = true;
     if (pty_) {
-        while (!pendingInput_.isEmpty()) {
+        while (pendingInputBytes() > 0) {
             const qint64 capacity = pty_->writeCapacity();
             if (capacity <= 0)
                 break;
-            const qint64 size =
-                qMin(kInputChunkBytes,
-                     qMin(capacity, static_cast<qint64>(pendingInput_.size())));
+            const qint64 size = qMin<qint64>(
+                kInputChunkBytes, qMin<qint64>(capacity, pendingInputBytes()));
             if (size <= 0)
                 break;
-            const QByteArray chunk = pendingInput_.left(static_cast<int>(size));
+            const QByteArray chunk =
+                pendingInput_.mid(pendingInputOffset_, static_cast<int>(size));
             if (!pty_->write(chunk))
                 break;
-            pendingInput_.remove(0, chunk.size());
+            consumePendingInput(chunk.size());
         }
     } else if (builtin_ && inFlightInputBytes_ == 0) {
         const qint64 capacity =
             BuiltinSshBackend::maxInputBufferBytes() - builtinInputPending_;
         if (capacity > 0) {
-            const qint64 size =
-                qMin(kInputChunkBytes,
-                     qMin(capacity, static_cast<qint64>(pendingInput_.size())));
+            const qint64 size = qMin<qint64>(
+                kInputChunkBytes, qMin<qint64>(capacity, pendingInputBytes()));
             if (size > 0) {
-                const QByteArray chunk = pendingInput_.left(static_cast<int>(size));
+                const QByteArray chunk =
+                    pendingInput_.mid(pendingInputOffset_, static_cast<int>(size));
                 inFlightInputBytes_ = size;
                 builtin_->write(chunk);
             }
@@ -1389,6 +1523,7 @@ void TerminalView::flushPendingInput()
 void TerminalView::clearPendingInput()
 {
     pendingInput_.clear();
+    pendingInputOffset_ = 0;
     inFlightInputBytes_ = 0;
     builtinInputPending_ = 0;
     flushingInput_ = false;
@@ -1408,10 +1543,9 @@ void TerminalView::onBuiltinInputBufferChanged(qint64 pendingBytes, qint64 accep
     builtinInputPending_ = qMax<qint64>(0, pendingBytes);
     if (acceptedBytes > 0 && inFlightInputBytes_ > 0) {
         const qint64 consume = qMin(acceptedBytes, inFlightInputBytes_);
-        const qint64 removable =
-            qMin(consume, static_cast<qint64>(pendingInput_.size()));
+        const qint64 removable = qMin<qint64>(consume, pendingInputBytes());
         if (removable > 0)
-            pendingInput_.remove(0, static_cast<int>(removable));
+            consumePendingInput(static_cast<int>(removable));
         inFlightInputBytes_ -= consume;
         if (inFlightInputBytes_ < 0)
             inFlightInputBytes_ = 0;
@@ -1989,7 +2123,8 @@ void TerminalView::contextMenuEvent(QContextMenuEvent *event)
     }
 
     const Theme &t = theme();
-    QMenu menu(this);
+    QPointer<TerminalView> self(this);
+    QMenu menu;
     const QPoint linkCell = cellAt(QPointF(event->pos()));
     const QUrl linkUrl =
         terminalUrlAt(*emulator_, globalRowForViewportRow(linkCell.y()), linkCell.x());
@@ -2002,12 +2137,14 @@ void TerminalView::contextMenuEvent(QContextMenuEvent *event)
   QAction *copy = menu.addAction(makeIcon(IconType::Copy, t.textSecondary, 16),
                                     QStringLiteral("复制"));
     copy->setShortcut(QKeySequence(shortcutTexts(QStringLiteral("copy"), shortcuts_).value(0)));
-    copy->setEnabled(hasSelection_ && !selectionText().isEmpty());
+    copy->setEnabled(hasSelection_ && hasNonWhitespaceSelection());
     QAction *paste = menu.addAction(makeIcon(IconType::Paste, t.textSecondary, 16),
                                      QStringLiteral("粘贴"));
     paste->setShortcut(QKeySequence(shortcutTexts(QStringLiteral("paste"), shortcuts_).value(0)));
-    const bool canPaste = isSessionActive() && QApplication::clipboard()
-        && !QApplication::clipboard()->text(QClipboard::Clipboard).isEmpty();
+    const QClipboard *clipboard = QApplication::clipboard();
+    const QMimeData *clipboardMime =
+        clipboard ? clipboard->mimeData(QClipboard::Clipboard) : nullptr;
+    const bool canPaste = isSessionActive() && clipboardMime && clipboardMime->hasText();
     paste->setEnabled(canPaste);
     QAction *find = menu.addAction(makeIcon(IconType::Search, t.textSecondary, 16),
                                    QStringLiteral("查找…"));
@@ -2032,7 +2169,7 @@ void TerminalView::contextMenuEvent(QContextMenuEvent *event)
     close->setShortcut(QKeySequence(shortcutTexts(QStringLiteral("close-pane"), shortcuts_).value(0)));
 
     QAction *chosen = menu.exec(event->globalPos());
-    if (!chosen)
+    if (!self || !chosen)
         return;
     if (chosen == openLink)
         emit urlActivated(linkUrl);

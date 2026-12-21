@@ -188,6 +188,7 @@ private:
     void selectWordAt(const QPoint &cell);
     QPoint cellAt(const QPointF &pos) const;
     QString selectionText() const;
+    bool hasNonWhitespaceSelection() const;
 
     QColor effectiveForeground(const Cell &cell) const;
     QColor effectiveBackground(const Cell &cell) const;
@@ -196,6 +197,11 @@ private:
     bool selectionContains(int globalRow, int col) const;
 
     void writeRaw(const QByteArray &data, bool terminalReply = false);
+    qint64 pendingInputBytes() const
+    {
+        return static_cast<qint64>(pendingInput_.size() - pendingInputOffset_);
+    }
+    void consumePendingInput(int bytes);
     void flushPendingInput();
     void clearPendingInput();
     void notifyInputQueueFull();
@@ -203,6 +209,8 @@ private:
     void onBuiltinInputRejected();
     void sendText(const QString &text);
     void sendPasted(const QString &text);
+    void scheduleInitialInput();
+    void flushInitialInput();
     void handleKeyPress(QKeyEvent *event);
     QByteArray encodeKey(QKeyEvent *event) const;
     int xtermModifierParam(Qt::KeyboardModifiers modifiers) const;
@@ -253,6 +261,7 @@ private:
     QTimer *blinkTimer_ = nullptr;
     QTimer *sshReadyTimer_ = nullptr;
     QTimer *searchRefreshTimer_ = nullptr;
+    QTimer *initialInputTimer_ = nullptr;
     bool blinkOn_ = true;
     bool updatingScrollBar_ = false;
     int scrollOffset_ = 0;
@@ -263,7 +272,11 @@ private:
     int wheelRemainder_ = 0;
     QElapsedTimer inputRejectCooldown_;
     QByteArray pendingInput_;
+    int pendingInputOffset_ = 0;
     QByteArray initialInput_;
+    bool backendOutputSeen_ = false;
+    bool backendOutputHasNewline_ = false;
+    bool sendingInitialInput_ = false;
     qint64 inFlightInputBytes_ = 0;
     qint64 builtinInputPending_ = 0;
     bool flushingInput_ = false;

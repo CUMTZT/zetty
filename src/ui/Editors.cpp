@@ -2,6 +2,7 @@
 
 #include "core/ConfigStore.h"
 #include "core/CredentialVault.h"
+#include "core/SecureMemory.h"
 #include "core/SshCommandBuilder.h"
 #include "core/SshConfigResolver.h"
 #include "core/SshQuickConnect.h"
@@ -19,6 +20,7 @@
 #include <QLabel>
 #include <QLineEdit>
 #include <QListWidget>
+#include <QPointer>
 #include <QPushButton>
 #include <QSignalBlocker>
 #include <QSpinBox>
@@ -115,13 +117,18 @@ QString choosePrivateKeyFile(QWidget *parent, const QString &currentText)
         }
     }
 
-    QFileDialog dialog(parent, QStringLiteral("选择私钥文件"), initialDirectory,
+    QFileDialog dialog(nullptr, QStringLiteral("选择私钥文件"), initialDirectory,
                        QStringLiteral("所有文件 (*)"));
     dialog.setOption(QFileDialog::DontUseNativeDialog, true);
     dialog.setAcceptMode(QFileDialog::AcceptOpen);
     dialog.setFileMode(QFileDialog::ExistingFile);
     dialog.setViewMode(QFileDialog::Detail);
     dialog.resize(780, 500);
+    if (parent && parent->isVisible()) {
+        const QRect pg = parent->window()->frameGeometry();
+        const QSize hint = dialog.sizeHint().expandedTo(dialog.size());
+        dialog.move(pg.center() - QPoint(hint.width() / 2, hint.height() / 2));
+    }
     if (auto *files = dialog.findChild<QTreeView *>()) {
         files->header()->setStretchLastSection(false);
         files->header()->setSectionResizeMode(0, QHeaderView::Stretch);
@@ -460,9 +467,12 @@ void ProfileEditorDialog::moveJump(int delta)
 
 void ProfileEditorDialog::browseIdentity()
 {
+    QPointer<ProfileEditorDialog> self(this);
     const QString chosen = choosePrivateKeyFile(this, ui_->identityEdit->text());
+    if (!self || !self->ui_)
+        return;
     if (!chosen.isEmpty())
-        ui_->identityEdit->setText(chosen);
+        self->ui_->identityEdit->setText(chosen);
 }
 
 int ProfileEditorDialog::addGroupOption(const QString &group)
@@ -490,8 +500,10 @@ void ProfileEditorDialog::createGroup()
     QStringList groups;
     for (int i = 1; i < ui_->groupCombo->count(); ++i)
         groups.append(ui_->groupCombo->itemText(i));
-    GroupNameDialog dialog(groups, this);
-    if (dialog.exec() != QDialog::Accepted)
+    QPointer<ProfileEditorDialog> self(this);
+    GroupNameDialog dialog(groups);
+    dialog.setCenterAnchor(this);
+    if (dialog.exec() != QDialog::Accepted || !self || !self->ui_)
         return;
     const int index = addGroupOption(dialog.groupName());
     if (index >= 0)
@@ -795,6 +807,22 @@ SecretPromptDialog::SecretPromptDialog(const SshPromptRequest &request, QWidget 
     setFixedWidth(520);
 }
 
+SecretPromptDialog::~SecretPromptDialog()
+{
+    if (secret_)
+        secret_->clear();
+    cleanseString(&response_.secret);
+}
+
+SshPromptResponse SecretPromptDialog::takeResponse()
+{
+    SshPromptResponse result = std::move(response_);
+    response_ = SshPromptResponse();
+    if (secret_)
+        secret_->clear();
+    return result;
+}
+
 void SecretPromptDialog::setError(const QString &message)
 {
     error_->setText(message);
@@ -803,7 +831,8 @@ void SecretPromptDialog::setError(const QString &message)
 
 void SecretPromptDialog::submit()
 {
-    const QString secret = secret_->text();
+    QString secret = secret_->text();
+    StringCleanser secretCleanser(&secret);
     if (secret.isEmpty() && request_.type != SshPromptRequest::KeyboardInteractive) {
         setError(QStringLiteral("请输入所需凭据。"));
         secret_->setFocus();
@@ -815,9 +844,11 @@ void SecretPromptDialog::submit()
         secret_->setFocus();
         return;
     }
+    cleanseString(&response_.secret);
     response_.accepted = true;
     response_.secret = secret;
     response_.remember = remember_ && remember_->isChecked();
+    secret_->clear();
     accept();
 }
 
@@ -933,6 +964,7 @@ VaultPasswordDialog::VaultPasswordDialog(Mode mode, CredentialVault *vault, QWid
 
     password_ = new QLineEdit(formWidget);
     password_->setEchoMode(QLineEdit::Password);
+    password_->setMaxLength(1024);
     password_->setPlaceholderText(mode_ == Mode::Unlock ? QStringLiteral("主密码")
                                                         : QStringLiteral("至少 8 个字符"));
     addLabeledRow(form, 0, mode_ == Mode::Change ? QStringLiteral("新主密码")
@@ -942,6 +974,7 @@ VaultPasswordDialog::VaultPasswordDialog(Mode mode, CredentialVault *vault, QWid
     if (mode_ != Mode::Unlock) {
         confirm_ = new QLineEdit(formWidget);
         confirm_->setEchoMode(QLineEdit::Password);
+        confirm_->setMaxLength(1024);
         confirm_->setPlaceholderText(QStringLiteral("再次输入主密码"));
         addLabeledRow(form, row++, QStringLiteral("确认主密码"), confirm_, formWidget);
     }
@@ -957,6 +990,14 @@ VaultPasswordDialog::VaultPasswordDialog(Mode mode, CredentialVault *vault, QWid
     password_->setFocus();
 }
 
+VaultPasswordDialog::~VaultPasswordDialog()
+{
+    if (password_)
+        password_->clear();
+    if (confirm_)
+        confirm_->clear();
+}
+
 void VaultPasswordDialog::setError(const QString &message)
 {
     error_->setText(message);
@@ -969,7 +1010,8 @@ void VaultPasswordDialog::submit()
         setError(QStringLiteral("密码保险库不可用。"));
         return;
     }
-    const QString password = password_->text();
+    QString password = password_->text();
+    StringCleanser passwordCleanser(&password);
     if (mode_ == Mode::Unlock) {
         if (password.isEmpty()) {
             setError(QStringLiteral("请输入主密码。"));
@@ -983,6 +1025,7 @@ void VaultPasswordDialog::submit()
             password_->setFocus();
             return;
         }
+        password_->clear();
         accept();
         return;
     }
@@ -992,12 +1035,18 @@ void VaultPasswordDialog::submit()
         password_->setFocus();
         return;
     }
-    if (!confirm_ || confirm_->text() != password) {
-        setError(QStringLiteral("两次输入的主密码不一致。"));
-        if (confirm_) {
+    QString confirm;
+    if (confirm_) {
+        confirm = confirm_->text();
+        StringCleanser confirmCleanser(&confirm);
+        if (confirm != password) {
+            setError(QStringLiteral("两次输入的主密码不一致。"));
             confirm_->selectAll();
             confirm_->setFocus();
+            return;
         }
+    } else {
+        setError(QStringLiteral("请确认主密码。"));
         return;
     }
     QString error;
@@ -1012,6 +1061,8 @@ void VaultPasswordDialog::submit()
             return;
         }
     }
+    password_->clear();
+    confirm_->clear();
     accept();
 }
 

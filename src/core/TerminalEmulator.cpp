@@ -621,7 +621,7 @@ void TerminalEmulator::appendCombining(const QString &glyph)
         --x;
     Cell &cell = row.cells[x];
     // A row limit does not bound the number of marks attached to one cell.
-    constexpr int maxCellCodeUnits = 256;
+    constexpr int maxCellCodeUnits = 32;
     if (cell.width != 0 && glyph.size() <= maxCellCodeUnits - cell.glyph.size())
         cell.glyph += glyph;
 }
@@ -1099,7 +1099,8 @@ void TerminalEmulator::dispatchOsc()
 void TerminalEmulator::setTitle(const QString &title)
 {
     QString cleaned;
-    cleaned.reserve(qMin(title.size(), 512));
+    cleaned.reserve(qMin(title.size(),
+                         static_cast<decltype(title.size())>(512)));
     for (const QChar ch : title) {
         if (ch.unicode() >= 0x20 && ch.unicode() != 0x7f)
             cleaned.append(ch);
@@ -1961,7 +1962,11 @@ void TerminalEmulator::dispatchCsi(uint cp)
         break;
     case 'b':
         if (!lastGlyph_.isEmpty()) {
-            const int n = csiInt1(0);
+            // Bound a single REP sequence like CSI I/Z and scroll operations,
+            // otherwise a remote application can request ~2^31 writes on the
+            // GUI thread with one short escape sequence.
+            const int maxRepeat = qBound(1, cols_ * rows_, 65535);
+            const int n = qMin(csiInt1(0), maxRepeat);
             const QString glyph = lastGlyph_;
             const int width = lastWidth_;
             const uint cpValue = glyph.at(0).unicode();

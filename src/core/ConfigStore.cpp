@@ -1,4 +1,5 @@
 #include "core/ConfigStore.h"
+#include "core/BoundedIo.h"
 #include "core/ShortcutModel.h"
 
 #include <QDir>
@@ -102,12 +103,22 @@ SessionRequest requestFromJson(const QJsonObject &o)
     return request;
 }
 
-QJsonObject sessionNodeToJson(const SessionNodeState &node)
+constexpr int kMaxLayoutDepth = 16;
+constexpr int kMaxLayoutPanes = 64;
+constexpr int kMaxLayoutTabs = 32;
+constexpr qint64 kMaxConfigFileBytes = 8 * 1024 * 1024;
+
+QJsonObject sessionNodeToJson(const SessionNodeState &node, int depth = 0)
 {
     QJsonObject o;
     if (!node.isSplit) {
         o.insert(QStringLiteral("type"), QStringLiteral("pane"));
         o.insert(QStringLiteral("request"), requestToJson(node.request));
+        return o;
+    }
+    if (depth >= kMaxLayoutDepth) {
+        o.insert(QStringLiteral("type"), QStringLiteral("pane"));
+        o.insert(QStringLiteral("request"), requestToJson(SessionRequest::local()));
         return o;
     }
     o.insert(QStringLiteral("type"), QStringLiteral("split"));
@@ -122,7 +133,7 @@ QJsonObject sessionNodeToJson(const SessionNodeState &node)
     }
     QJsonArray children;
     for (const SessionNodeState &child : node.children)
-        children.append(sessionNodeToJson(child));
+        children.append(sessionNodeToJson(child, depth + 1));
     o.insert(QStringLiteral("children"), children);
     return o;
 }
@@ -186,10 +197,6 @@ SessionNodeState sessionNodeFromJson(const QJsonValue &value, int depth, bool *o
 }
 
 // Sanity limits protect the UI against cyclic/huge crafted layouts.
-constexpr int kMaxLayoutDepth = 16;
-constexpr int kMaxLayoutPanes = 64;
-constexpr int kMaxLayoutTabs = 32;
-
 struct CleanNodeResult {
     SessionNodeState node;
     bool ok = false;
@@ -227,9 +234,9 @@ CleanNodeResult sanitizeSessionNode(const SessionNodeState &input, int depth,
 
     QVector<SessionNodeState> children;
     const int paneCountBefore = *paneCount;
-    for (const SessionNodeState &child : input.children) {
+    for (int i = 0; i < input.children.size() && *paneCount < kMaxLayoutPanes; ++i) {
         const CleanNodeResult clean =
-            sanitizeSessionNode(child, depth + 1, paneCount, profileIds);
+            sanitizeSessionNode(input.children.at(i), depth + 1, paneCount, profileIds);
         if (clean.ok)
             children.append(clean.node);
     }
@@ -398,7 +405,9 @@ void normalize(AppConfigData *data)
     sftp.searchMaxResults =
         qBound(1, sftp.searchMaxResults, kSftpSearchResultsLimit);
     QStringList bookmarks;
-    bookmarks.reserve(qMin(sftp.bookmarks.size(), kSftpBookmarksLimit));
+    using StringListSize = decltype(sftp.bookmarks.size());
+    bookmarks.reserve(qMin(sftp.bookmarks.size(),
+                           static_cast<StringListSize>(kSftpBookmarksLimit)));
     for (const QString &raw : sftp.bookmarks) {
         QString path = raw;
         path.replace(QLatin1Char('\\'), QLatin1Char('/'));
@@ -490,7 +499,9 @@ void normalize(AppConfigData *data)
 
     QSet<QString> tunnelIds;
     QVector<SshTunnel> tunnels;
-    tunnels.reserve(data->tunnels.size());
+    using TunnelListSize = decltype(data->tunnels.size());
+    tunnels.reserve(qMin(data->tunnels.size(),
+                         static_cast<TunnelListSize>(128)));
     for (SshTunnel t : data->tunnels) {
         t.id = t.id.trimmed();
         t.name = t.name.trimmed();
@@ -932,19 +943,20 @@ bool load(const QString &configDir, AppConfigData *out, QString *error, bool *fi
     normalize(out);
 
     const QString path = configFilePath(configDir);
-    QFile file(path);
-    if (!file.exists()) {
+    const QFileInfo info(path);
+    if (!info.exists() && !info.isSymLink()) {
         if (firstRun)
             *firstRun = true;
         return true;
     }
-    if (!file.open(QIODevice::ReadOnly)) {
-        if (error)
-            *error = QStringLiteral("无法读取配置文件 %1：%2").arg(path, file.errorString());
+    QByteArray raw;
+    QString readError;
+    if (!readRegularFileBounded(path, kMaxConfigFileBytes, &raw, &readError)) {
+        if (error) {
+            *error = QStringLiteral("无法读取配置文件 %1：%2").arg(path, readError);
+        }
         return false;
     }
-    const QByteArray raw = file.readAll();
-    file.close();
 
     QJsonParseError parseError;
     const QJsonDocument doc = QJsonDocument::fromJson(raw, &parseError);

@@ -112,7 +112,9 @@ class SecretPromptDialog : public ZDialog {
 
 public:
     SecretPromptDialog(const SshPromptRequest &request, QWidget *parent = nullptr);
+    ~SecretPromptDialog() override;
     SshPromptResponse response() const { return response_; }
+    SshPromptResponse takeResponse();
 
 private:
     void submit();
@@ -150,6 +152,7 @@ public:
     };
 
     VaultPasswordDialog(Mode mode, CredentialVault *vault, QWidget *parent = nullptr);
+    ~VaultPasswordDialog() override;
 
 private:
     void submit();

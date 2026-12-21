@@ -47,6 +47,7 @@ public:
                      QString *error = nullptr);
     void stopTunnel(const QString &tunnelId);
     void stopAll();
+    void stopAll(bool emitSignals);
 
     bool isActive(const QString &tunnelId) const;
     QStringList activeTunnelIds() const;
@@ -71,6 +72,7 @@ private:
         bool needsInteractiveAuth = false;
     };
 
+    void stopTunnelInternal(const QString &tunnelId, bool emitSignal);
     void finishTunnel(const QString &tunnelId, QProcess *process, int exitCode,
                       QProcess::ExitStatus status);
     void finishBuiltinTunnel(const QString &tunnelId, BuiltinSshBackend *backend,

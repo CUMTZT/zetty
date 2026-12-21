@@ -9,6 +9,7 @@
 #include <QVector>
 #include <QMap>
 
+class QCloseEvent;
 class QFrame;
 class QPushButton;
 class QScrollArea;
@@ -34,6 +35,10 @@ public:
                    SshPromptHandler promptHandler = {});
 
     const AppConfigData &data() const { return data_; }
+
+protected:
+    void done(int result) override;
+    void closeEvent(QCloseEvent *event) override;
 
 private:
     QScrollArea *wrapPage(QWidget *content);

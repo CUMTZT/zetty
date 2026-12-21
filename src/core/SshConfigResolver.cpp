@@ -1,5 +1,6 @@
 #include "core/SshConfigResolver.h"
 
+#include "core/BoundedIo.h"
 #include "core/SessionLauncher.h"
 
 #include <QProcess>
@@ -7,6 +8,8 @@
 namespace zerminal {
 
 namespace {
+
+constexpr int kMaxResolverOutputBytes = 256 * 1024;
 
 bool hasControlOrSpace(const QString &value)
 {
@@ -17,9 +20,23 @@ bool hasControlOrSpace(const QString &value)
     return false;
 }
 
-QString processError(QProcess &process, int exitCode)
+QByteArray drainChannel(QProcess &process, QProcess::ProcessChannel channel, int maxBytes)
 {
-    QString stderrText = QString::fromUtf8(process.readAllStandardError()).trimmed();
+    QByteArray output;
+    process.setReadChannel(channel);
+    char buffer[8192];
+    for (;;) {
+        const qint64 n = process.read(buffer, sizeof(buffer));
+        if (n <= 0)
+            break;
+        appendBoundedTail(&output, QByteArray(buffer, static_cast<int>(n)), maxBytes);
+    }
+    return output;
+}
+
+QString processError(const QByteArray &stderrData, int exitCode)
+{
+    const QString stderrText = QString::fromUtf8(stderrData).trimmed();
     if (!stderrText.isEmpty())
         return stderrText;
     if (exitCode < 0)
@@ -52,6 +69,7 @@ SshResolvedConfig resolveSshConfigHost(const QString &host, const QString &sshPr
     }
 
     QProcess process;
+    process.setStandardInputFile(QProcess::nullDevice());
     process.start(program, QStringList{QStringLiteral("-G"), result.host});
     if (!process.waitForStarted(1500)) {
         result.error = QStringLiteral("无法启动 ssh -G：%1").arg(process.errorString());
@@ -63,12 +81,16 @@ SshResolvedConfig resolveSshConfigHost(const QString &host, const QString &sshPr
         result.error = QStringLiteral("ssh -G 解析超时");
         return result;
     }
+    const QByteArray stdoutData =
+        drainChannel(process, QProcess::StandardOutput, kMaxResolverOutputBytes);
+    const QByteArray stderrData =
+        drainChannel(process, QProcess::StandardError, kMaxResolverOutputBytes);
     if (process.exitStatus() != QProcess::NormalExit || process.exitCode() != 0) {
-        result.error = processError(process, process.exitCode());
+        result.error = processError(stderrData, process.exitCode());
         return result;
     }
 
-    const QString output = QString::fromUtf8(process.readAllStandardOutput());
+    const QString output = QString::fromUtf8(stdoutData);
     for (const QString &line : output.split(QLatin1Char('\n'))) {
         const QString trimmed = line.trimmed();
         if (trimmed.isEmpty())

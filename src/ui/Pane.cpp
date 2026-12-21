@@ -20,6 +20,7 @@
 #include <QMouseEvent>
 #include <QPainter>
 #include <QPainterPath>
+#include <QPointer>
 #include <QPushButton>
 #include <QSplitter>
 #include <QSysInfo>
@@ -596,7 +597,11 @@ Pane::Pane(const SessionRequest &request, QWidget *parent)
         sftpPanel_->updateLaunchSpec(pending);
     });
     connect(view_, &TerminalView::inputRejected, this, [this](const QString &message) {
-        ZDialog::warning(this, QStringLiteral("终端输入"), message);
+        QPointer<Pane> guard(this);
+        QTimer::singleShot(0, this, [guard, message]() {
+            if (guard)
+                ZDialog::warning(guard.data(), QStringLiteral("终端输入"), message);
+        });
     });
     connect(view_, &TerminalView::connectionStatusChanged, this,
             [this]() {

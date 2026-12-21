@@ -1,5 +1,8 @@
 #include "core/CredentialVault.h"
 
+#include "core/BoundedIo.h"
+#include "core/SecureMemory.h"
+
 #include <QDir>
 #include <QFile>
 #include <QFileInfo>
@@ -46,6 +49,11 @@ CredentialVault::CredentialVault(const QString &filePath)
 {
 }
 
+CredentialVault::~CredentialVault()
+{
+    lock();
+}
+
 QString CredentialVault::vaultFilePath(const QString &configDir)
 {
     return QDir(configDir).filePath(QStringLiteral("vault.json"));
@@ -64,46 +72,17 @@ bool CredentialVault::deriveKey(const QString &password, const QByteArray &salt,
             *error = QStringLiteral("保险库参数无效");
         return false;
     }
-    const QByteArray pass = password.toUtf8();
+    QByteArray pass = password.toUtf8();
+    ByteArrayCleanser passCleanser(&pass);
     key->resize(kKeyLen);
     const int ok = PKCS5_PBKDF2_HMAC(pass.constData(), pass.size(),
                                      reinterpret_cast<const unsigned char *>(salt.constData()),
                                      salt.size(), iterations, EVP_sha256(), kKeyLen,
                                      reinterpret_cast<unsigned char *>(key->data()));
     if (ok != 1) {
-        key->clear();
+        cleanseByteArray(key);
         if (error)
             *error = QStringLiteral("无法派生保险库密钥（%1）").arg(opensslError());
-        return false;
-    }
-    return true;
-}
-
-bool CredentialVault::readMetadata(QString *error) const
-{
-    QFile file(filePath_);
-    if (!file.exists()) {
-        if (error)
-            *error = QStringLiteral("密码保险库尚未创建");
-        return false;
-    }
-    if (!file.open(QIODevice::ReadOnly)) {
-        if (error)
-            *error = QStringLiteral("无法读取密码保险库：%1").arg(file.errorString());
-        return false;
-    }
-    if (file.size() > kMaxVaultSize) {
-        if (error)
-            *error = QStringLiteral("密码保险库文件过大或已损坏");
-        return false;
-    }
-    const QByteArray raw = file.readAll();
-    file.close();
-    QJsonParseError parseError;
-    const QJsonDocument doc = QJsonDocument::fromJson(raw, &parseError);
-    if (parseError.error != QJsonParseError::NoError || !doc.isObject()) {
-        if (error)
-            *error = QStringLiteral("密码保险库文件格式无效");
         return false;
     }
     return true;
@@ -205,7 +184,13 @@ bool CredentialVault::writeEncrypted(const QMap<QString, QString> &entries,
     QJsonObject obj;
     for (auto it = entries.constBegin(); it != entries.constEnd(); ++it)
         obj.insert(it.key(), it.value());
-    const QByteArray payload = QJsonDocument(obj).toJson(QJsonDocument::Compact);
+    QByteArray payload = QJsonDocument(obj).toJson(QJsonDocument::Compact);
+    ByteArrayCleanser payloadCleanser(&payload);
+    if (payload.size() > kMaxVaultSize) {
+        if (error)
+            *error = QStringLiteral("密码保险库内容过大");
+        return false;
+    }
     const QByteArray iv = randomBytes(kIvLen);
     if (iv.isEmpty()) {
         if (error)
@@ -281,6 +266,12 @@ bool CredentialVault::writeEncrypted(const QMap<QString, QString> &entries,
         return false;
     }
     const QByteArray bytes = QJsonDocument(root).toJson(QJsonDocument::Indented);
+    if (bytes.size() > kMaxVaultSize) {
+        if (error)
+            *error = QStringLiteral("密码保险库文件过大");
+        file.cancelWriting();
+        return false;
+    }
     if (file.write(bytes) != bytes.size() || !file.commit()) {
         if (error)
             *error = QStringLiteral("无法保存密码保险库：%1").arg(file.errorString());
@@ -309,14 +300,14 @@ bool CredentialVault::create(const QString &masterPassword, QString *error)
         return false;
     }
     QByteArray key;
+    ByteArrayCleanser keyCleanser(&key);
     if (!deriveKey(masterPassword, salt, kdfIterations(), &key, error))
         return false;
     QMap<QString, QString> empty;
-    if (!writeEncrypted(empty, key, salt, kdfIterations(), error)) {
-        OPENSSL_cleanse(key.data(), static_cast<size_t>(key.size()));
+    if (!writeEncrypted(empty, key, salt, kdfIterations(), error))
         return false;
-    }
     unlocked_ = true;
+    cleanseByteArray(&key_);
     key_ = key;
     salt_ = salt;
     iterations_ = kdfIterations();
@@ -331,16 +322,24 @@ bool CredentialVault::unlock(const QString &masterPassword, QString *error)
             error->clear();
         return true;
     }
-    if (!readMetadata(error))
-        return false;
-    QFile file(filePath_);
-    if (!file.open(QIODevice::ReadOnly)) {
-        if (error)
-            *error = QStringLiteral("无法读取密码保险库：%1").arg(file.errorString());
+    QByteArray raw;
+    QString readError;
+    if (!readRegularFileBounded(filePath_, kMaxVaultSize, &raw, &readError)) {
+        if (error) {
+            *error = raw.isEmpty() && !QFileInfo::exists(filePath_) && !QFileInfo(filePath_).isSymLink()
+                ? QStringLiteral("密码保险库尚未创建")
+                : QStringLiteral("无法读取密码保险库：%1").arg(readError);
+        }
         return false;
     }
-    const QJsonObject root = QJsonDocument::fromJson(file.readAll()).object();
-    file.close();
+    QJsonParseError parseError;
+    const QJsonDocument doc = QJsonDocument::fromJson(raw, &parseError);
+    if (parseError.error != QJsonParseError::NoError || !doc.isObject()) {
+        if (error)
+            *error = QStringLiteral("密码保险库文件格式无效");
+        return false;
+    }
+    const QJsonObject root = doc.object();
 
     if (root.value(QStringLiteral("version")).toInt() != 1
         || root.value(QStringLiteral("kdf")).toString() != QLatin1String("pbkdf2-sha256")
@@ -374,7 +373,9 @@ bool CredentialVault::unlock(const QString &masterPassword, QString *error)
         return false;
     }
     unlocked_ = true;
+    cleanseByteArray(&key_);
     key_ = derived;
+    cleanseByteArray(&derived);
     salt_ = salt;
     iterations_ = iterations;
     secrets_ = entries;
@@ -383,11 +384,11 @@ bool CredentialVault::unlock(const QString &masterPassword, QString *error)
 
 void CredentialVault::lock()
 {
-    if (!key_.isEmpty())
-        OPENSSL_cleanse(key_.data(), static_cast<size_t>(key_.size()));
-    key_.clear();
-    salt_.clear();
+    cleanseByteArray(&key_);
+    cleanseByteArray(&salt_);
     iterations_ = 0;
+    for (auto it = secrets_.begin(); it != secrets_.end(); ++it)
+        cleanseString(&it.value());
     secrets_.clear();
     unlocked_ = false;
 }
@@ -411,14 +412,12 @@ bool CredentialVault::changeMasterPassword(const QString &newMasterPassword, QSt
         return false;
     }
     QByteArray newKey;
+    ByteArrayCleanser newKeyCleanser(&newKey);
     if (!deriveKey(newMasterPassword, newSalt, kdfIterations(), &newKey, error))
         return false;
-    if (!writeEncrypted(secrets_, newKey, newSalt, kdfIterations(), error)) {
-        OPENSSL_cleanse(newKey.data(), static_cast<size_t>(newKey.size()));
+    if (!writeEncrypted(secrets_, newKey, newSalt, kdfIterations(), error))
         return false;
-    }
-    if (!key_.isEmpty())
-        OPENSSL_cleanse(key_.data(), static_cast<size_t>(key_.size()));
+    cleanseByteArray(&key_);
     key_ = newKey;
     salt_ = newSalt;
     iterations_ = kdfIterations();
@@ -461,6 +460,9 @@ bool CredentialVault::setSecret(const QString &key, const QString &secret, QStri
         updated.insert(key, secret);
     if (!writeEncrypted(updated, key_, salt_, iterations_, error))
         return false;
+    auto old = secrets_.find(key);
+    if (old != secrets_.end())
+        cleanseString(&old.value());
     secrets_ = updated;
     return true;
 }
@@ -481,6 +483,9 @@ bool CredentialVault::removeSecret(const QString &key, QString *error)
     updated.remove(key);
     if (!writeEncrypted(updated, key_, salt_, iterations_, error))
         return false;
+    auto old = secrets_.find(key);
+    if (old != secrets_.end())
+        cleanseString(&old.value());
     secrets_ = updated;
     return true;
 }

@@ -1,5 +1,7 @@
 #pragma once
 
+#include "core/PosixError.h"
+
 #include <QFile>
 #include <QString>
 
@@ -10,6 +12,7 @@
 #include <memory>
 #include <sys/stat.h>
 #include <unistd.h>
+#include <vector>
 
 namespace zerminal {
 
@@ -61,14 +64,15 @@ inline void stageLocalRegularFile(const QString &sourcePath, const QString &targ
                                 O_RDONLY | O_NONBLOCK | O_NOFOLLOW | O_CLOEXEC);
     if (sourceFd < 0) {
         state->error = QStringLiteral("无法打开本地文件 %1：%2")
-                           .arg(sourcePath, QString::fromLocal8Bit(std::strerror(errno)));
+                           .arg(sourcePath, posixErrorString(errno));
         failLocalStage(*state);
         return;
     }
-    struct stat st;
+    struct stat st {};
     if (::fstat(sourceFd, &st) != 0) {
+        const int saved = errno;
         state->error = QStringLiteral("无法检查本地文件 %1：%2")
-                           .arg(sourcePath, QString::fromLocal8Bit(std::strerror(errno)));
+                           .arg(sourcePath, posixErrorString(saved));
         ::close(sourceFd);
         failLocalStage(*state);
         return;
@@ -97,15 +101,16 @@ inline void stageLocalRegularFile(const QString &sourcePath, const QString &targ
                                 O_WRONLY | O_CREAT | O_EXCL | O_CLOEXEC, 0600);
     if (targetFd < 0) {
         state->error = QStringLiteral("无法创建本地暂存文件：%1")
-                           .arg(QString::fromLocal8Bit(std::strerror(errno)));
+                           .arg(posixErrorString(errno));
         ::close(sourceFd);
         failLocalStage(*state);
         return;
     }
     state->owned.store(true);
     if (::fchmod(targetFd, 0600) != 0) {
+        const int saved = errno;
         state->error = QStringLiteral("无法设置本地暂存文件权限：%1")
-                           .arg(QString::fromLocal8Bit(std::strerror(errno)));
+                           .arg(posixErrorString(saved));
         ::close(targetFd);
         ::close(sourceFd);
         ::unlink(targetName.constData());
@@ -115,11 +120,12 @@ inline void stageLocalRegularFile(const QString &sourcePath, const QString &targ
 
     bool success = true;
     QString error;
-    char buffer[64 * 1024];
+    std::vector<char> buffer(64 * 1024);
     while (localStageRunning(*state)) {
-        const ssize_t readCount = ::read(sourceFd, buffer, sizeof(buffer));
+        const ssize_t readCount =
+            ::read(sourceFd, buffer.data(), buffer.size());
         if (readCount > 0) {
-            const char *data = buffer;
+            const char *data = buffer.data();
             qint64 remaining = readCount;
             while (remaining > 0 && localStageRunning(*state)) {
                 const ssize_t written = ::write(targetFd, data, static_cast<size_t>(remaining));
@@ -130,8 +136,10 @@ inline void stageLocalRegularFile(const QString &sourcePath, const QString &targ
                 }
                 if (written < 0 && errno == EINTR)
                     continue;
-                error = QStringLiteral("写入本地暂存文件失败：%1")
-                            .arg(QString::fromLocal8Bit(std::strerror(errno)));
+                error = written < 0
+                    ? QStringLiteral("写入本地暂存文件失败：%1")
+                          .arg(posixErrorString(errno))
+                    : QStringLiteral("写入本地暂存文件失败：写入返回 0");
                 success = false;
                 break;
             }
@@ -144,7 +152,7 @@ inline void stageLocalRegularFile(const QString &sourcePath, const QString &targ
         if (errno == EINTR)
             continue;
         error = QStringLiteral("读取本地文件失败：%1")
-                    .arg(QString::fromLocal8Bit(std::strerror(errno)));
+                    .arg(posixErrorString(errno));
         success = false;
         break;
     }
@@ -154,26 +162,31 @@ inline void stageLocalRegularFile(const QString &sourcePath, const QString &targ
     }
     ::close(sourceFd);
     if (::close(targetFd) != 0 && success) {
-        success = false;
         error = QStringLiteral("关闭本地暂存文件失败：%1")
-                    .arg(QString::fromLocal8Bit(std::strerror(errno)));
+                    .arg(posixErrorString(errno));
+        success = false;
     }
     if (!success) {
         ::unlink(targetName.constData());
-        failLocalStage(*state);
         state->error = error;
+        failLocalStage(*state);
         return;
     }
 
+    // Publish the non-atomic result before the release/acq_rel store that
+    // hands ownership to the GUI thread.
+    state->success = true;
     int expected = static_cast<int>(LocalStagePhase::Running);
     if (state->phase.compare_exchange_strong(expected,
-                                             static_cast<int>(LocalStagePhase::HandedOff))) {
-        state->success = true;
+                                             static_cast<int>(LocalStagePhase::HandedOff),
+                                             std::memory_order_acq_rel,
+                                             std::memory_order_acquire)) {
         return;
     }
+    state->success = false;
     ::unlink(targetName.constData());
-    failLocalStage(*state);
     state->error = QStringLiteral("传输已取消");
+    failLocalStage(*state);
 }
 
 } // namespace zerminal

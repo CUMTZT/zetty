@@ -4,6 +4,7 @@
 #include "core/SftpTypes.h"
 
 #include <QObject>
+#include <QPointer>
 #include <QSet>
 #include <QString>
 #include <QStringList>
@@ -73,6 +74,7 @@ private:
     struct Directory {
         QString source;
         QString target;
+        int depth = 0;
     };
 
     struct File {
@@ -94,7 +96,7 @@ private:
     void cleanup();
     QString nextLocalPath();
 
-    SftpClient *client_ = nullptr;
+    QPointer<SftpClient> client_;
     QVector<Source> sources_;
     QVector<Directory> pendingDirectories_;
     QVector<Directory> directories_;
@@ -104,12 +106,14 @@ private:
     QVector<Directory> pendingMkdirs_;
     QString scanCurrentSource_;
     QString scanCurrentTarget_;
+    int scanCurrentDepth_ = 0;
     std::unique_ptr<QTemporaryDir> temp_;
     Phase phase_ = Phase::Idle;
     int downloadRemaining_ = 0;
     int uploadRemaining_ = 0;
     int cleanupRemaining_ = 0;
     int skipped_ = 0;
+    qint64 totalScannedBytes_ = 0;
     bool cleanupFailed_ = false;
     bool cancelRequested_ = false;
     QString firstError_;

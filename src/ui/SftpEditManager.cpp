@@ -71,8 +71,16 @@ void SftpEditManager::editFile(const QString &remotePath, quint64 size, quint32 
             emit statusChanged(QStringLiteral("正在打开文件…"));
             return;
         }
-        if (openLocalFile(session))
-            emit statusChanged(QStringLiteral("已打开本地编辑：%1").arg(session->fileName));
+        QPointer<SftpEditManager> self(this);
+        QPointer<EditSession> sessionGuard(session);
+        const bool opened = openLocalFile(session);
+        if (!self || self->shuttingDown_)
+            return;
+        if (!sessionGuard || !self->sessions_.contains(session))
+            return;
+        if (opened)
+            emit self->statusChanged(
+                QStringLiteral("已打开本地编辑：%1").arg(session->fileName));
         return;
     }
 
@@ -99,8 +107,11 @@ void SftpEditManager::editFile(const QString &remotePath, quint64 size, quint32 
     session->openQueued = true;
     sessions_.append(session);
     openQueue_.append(session);
-    emit statusChanged(QStringLiteral("正在准备远程编辑：%1").arg(fileName));
-    processNext();
+    QPointer<SftpEditManager> self(this);
+    emit self->statusChanged(QStringLiteral("正在准备远程编辑：%1").arg(fileName));
+    if (!self || self->shuttingDown_)
+        return;
+    self->processNext();
 }
 
 void SftpEditManager::shutdown()
@@ -179,30 +190,37 @@ void SftpEditManager::ensureClientStarted()
                     handleClientClosed(message);
             });
     connect(client, &SftpClient::directoryListed, this,
-            [this](const QString &path, const SftpEntryList &entries,
-                   const QString &error) {
+            [this, client](const QString &path, const SftpEntryList &entries,
+                           const QString &error) {
+                if (client_ != client)
+                    return;
                 handleDirectoryListed(path, entries, error);
             });
     connect(client, &SftpClient::transferFinished, this,
-            [this](bool success, const QString &localPath, const QString &remotePath,
-                   const QString &error) {
+            [this, client](bool success, const QString &localPath, const QString &remotePath,
+                           const QString &error) {
+                if (client_ != client)
+                    return;
                 handleTransferFinished(success, localPath, remotePath, error);
             });
 
     QString error;
+    QPointer<SftpEditManager> self(this);
     if (!client->start(&error)) {
+        if (!self || self->shuttingDown_ || self->client_ != client)
+            return;
         const QString message = error.isEmpty()
             ? QStringLiteral("无法启动远程编辑连接。")
             : error;
-        if (client_ == client) {
-            client_ = nullptr;
-            clientReady_ = false;
-        }
-        QObject::disconnect(client, nullptr, this, nullptr);
+        self->client_ = nullptr;
+        self->clientReady_ = false;
+        QObject::disconnect(client, nullptr, self, nullptr);
         client->stop();
         client->deleteLater();
-        discardQueuedOpens();
-        emit errorOccurred(QStringLiteral("远程编辑"), message);
+        self->discardQueuedOpens();
+        if (!self || self->shuttingDown_)
+            return;
+        emit self->errorOccurred(QStringLiteral("远程编辑"), message);
     }
 }
 
@@ -288,11 +306,18 @@ void SftpEditManager::startDownload(EditSession *session)
     session->openQueued = false;
     phase_ = Phase::Downloading;
     current_ = session;
-    emit statusChanged(QStringLiteral("正在下载待编辑文件：%1").arg(session->fileName));
+    const QString fileName = session->fileName;
     const quint64 clamped = qMin<quint64>(
         session->baselineSize, static_cast<quint64>(std::numeric_limits<qint64>::max()));
+    QPointer<SftpEditManager> self(this);
+    QPointer<EditSession> sessionGuard(session);
     client_->downloadFile(session->remotePath, session->localPath,
                           static_cast<qint64>(clamped), false);
+    if (!self || self->shuttingDown_ || !sessionGuard || self->current_ != session
+        || self->phase_ != Phase::Downloading) {
+        return;
+    }
+    emit self->statusChanged(QStringLiteral("正在下载待编辑文件：%1").arg(fileName));
 }
 
 void SftpEditManager::startConflictCheck(EditSession *session)
@@ -300,8 +325,16 @@ void SftpEditManager::startConflictCheck(EditSession *session)
     phase_ = Phase::CheckingConflict;
     current_ = session;
     expectedListPath_ = remoteParentPath(session->remotePath);
-    emit statusChanged(QStringLiteral("正在检查远端文件状态：%1").arg(session->fileName));
-    client_->listDirectory(expectedListPath_, false);
+    const QString fileName = session->fileName;
+    const QString listPath = expectedListPath_;
+    QPointer<SftpEditManager> self(this);
+    QPointer<EditSession> sessionGuard(session);
+    client_->listDirectory(listPath, false);
+    if (!self || self->shuttingDown_ || !sessionGuard || self->current_ != session
+        || self->phase_ != Phase::CheckingConflict) {
+        return;
+    }
+    emit self->statusChanged(QStringLiteral("正在检查远端文件状态：%1").arg(fileName));
 }
 
 void SftpEditManager::startUpload(EditSession *session, bool allowOverwrite)
@@ -336,8 +369,16 @@ void SftpEditManager::startUpload(EditSession *session, bool allowOverwrite)
     session->localSize = localInfo.size();
     session->localModified = localInfo.lastModified().toMSecsSinceEpoch();
     phase_ = Phase::Uploading;
-    emit statusChanged(QStringLiteral("正在上传修改：%1").arg(session->fileName));
-    client_->uploadFile(snapshotPath, session->remotePath, allowOverwrite);
+    const QString fileName = session->fileName;
+    const QString remotePath = session->remotePath;
+    QPointer<SftpEditManager> self(this);
+    QPointer<EditSession> sessionGuard(session);
+    client_->uploadFile(snapshotPath, remotePath, allowOverwrite);
+    if (!self || self->shuttingDown_ || !sessionGuard || self->current_ != session
+        || self->phase_ != Phase::Uploading) {
+        return;
+    }
+    emit self->statusChanged(QStringLiteral("正在上传修改：%1").arg(fileName));
 }
 
 void SftpEditManager::handleTransferFinished(bool success, const QString &localPath,
@@ -346,44 +387,65 @@ void SftpEditManager::handleTransferFinished(bool success, const QString &localP
 {
     if (!current_)
         return;
+    QPointer<SftpEditManager> self(this);
 
     if (phase_ == Phase::Downloading) {
         if (localPath != current_->localPath)
             return;
         EditSession *session = current_;
+        QPointer<EditSession> sessionGuard(session);
         current_ = nullptr;
         phase_ = Phase::Idle;
         if (!success) {
             removeSession(session);
-            emit errorOccurred(QStringLiteral("远程编辑"),
-                               error.isEmpty() ? QStringLiteral("下载文件失败。") : error);
-            processNext();
+            emit self->errorOccurred(QStringLiteral("远程编辑"),
+                                     error.isEmpty() ? QStringLiteral("下载文件失败。")
+                                                     : error);
+            if (!self || self->shuttingDown_)
+                return;
+            self->processNext();
             return;
         }
         const QFileInfo info(session->localPath);
         if (!info.exists() || !info.isFile()) {
             removeSession(session);
-            emit errorOccurred(QStringLiteral("远程编辑"),
-                               QStringLiteral("下载完成后找不到本地编辑文件。"));
-            processNext();
+            emit self->errorOccurred(QStringLiteral("远程编辑"),
+                                     QStringLiteral("下载完成后找不到本地编辑文件。"));
+            if (!self || self->shuttingDown_)
+                return;
+            self->processNext();
             return;
         }
         session->localSize = info.size();
         session->localModified = info.lastModified().toMSecsSinceEpoch();
         if (!installWatcher(session)) {
             removeSession(session);
-            emit errorOccurred(QStringLiteral("远程编辑"),
-                               QStringLiteral("无法监听本地编辑文件的修改。"));
-            processNext();
+            emit self->errorOccurred(QStringLiteral("远程编辑"),
+                                     QStringLiteral("无法监听本地编辑文件的修改。"));
+            if (!self || self->shuttingDown_)
+                return;
+            self->processNext();
             return;
         }
-        if (!openLocalFile(session)) {
-            removeSession(session);
-            processNext();
+        const bool opened = openLocalFile(session);
+        if (!self || self->shuttingDown_)
+            return;
+        if (!sessionGuard || !self->sessions_.contains(session))
+            return;
+        if (!opened) {
+            self->removeSession(session);
+            if (!self || self->shuttingDown_)
+                return;
+            self->processNext();
             return;
         }
-        emit statusChanged(QStringLiteral("已打开本地编辑：%1").arg(session->fileName));
-        processNext();
+        emit self->statusChanged(
+            QStringLiteral("已打开本地编辑：%1").arg(session->fileName));
+        if (!self || self->shuttingDown_)
+            return;
+        if (!sessionGuard || !self->sessions_.contains(session))
+            return;
+        self->processNext();
         return;
     }
 
@@ -400,8 +462,16 @@ void SftpEditManager::handleTransferFinished(bool success, const QString &localP
         session->uploadDir.reset();
         phase_ = Phase::RefreshingBaseline;
         expectedListPath_ = remoteParentPath(session->remotePath);
-        emit statusChanged(QStringLiteral("正在确认远端文件状态：%1").arg(session->fileName));
-        client_->listDirectory(expectedListPath_, false);
+        const QString fileName = session->fileName;
+        const QString listPath = expectedListPath_;
+        QPointer<EditSession> sessionGuard(session);
+        client_->listDirectory(listPath, false);
+        if (!self || self->shuttingDown_ || !sessionGuard || self->current_ != session
+            || self->phase_ != Phase::RefreshingBaseline) {
+            return;
+        }
+        emit self->statusChanged(
+            QStringLiteral("正在确认远端文件状态：%1").arg(fileName));
     }
 }
 
@@ -538,13 +608,19 @@ void SftpEditManager::finishUpload(EditSession *session, bool success,
     }
     current_ = nullptr;
     phase_ = Phase::Idle;
-    if (!status.isEmpty())
-        emit statusChanged(status);
-    if (!errorMessage.isEmpty()) {
-        emit errorOccurred(errorTitle.isEmpty() ? QStringLiteral("远程编辑") : errorTitle,
-                           errorMessage);
+    QPointer<SftpEditManager> self(this);
+    if (!status.isEmpty()) {
+        emit self->statusChanged(status);
+        if (!self || self->shuttingDown_)
+            return;
     }
-    processNext();
+    if (!errorMessage.isEmpty()) {
+        emit self->errorOccurred(errorTitle.isEmpty() ? QStringLiteral("远程编辑") : errorTitle,
+                                 errorMessage);
+        if (!self || self->shuttingDown_)
+            return;
+    }
+    self->processNext();
 }
 
 bool SftpEditManager::installWatcher(EditSession *session)
@@ -573,9 +649,12 @@ bool SftpEditManager::installWatcher(EditSession *session)
         if (!guard || shuttingDown_ || !sessions_.contains(guard))
             return;
         guard->uploadPending = true;
-        emit statusChanged(QStringLiteral("检测到本地修改，准备上传：%1")
-                               .arg(guard->fileName));
-        processNext();
+        QPointer<SftpEditManager> self(this);
+        emit self->statusChanged(QStringLiteral("检测到本地修改，准备上传：%1")
+                                     .arg(guard->fileName));
+        if (!self || self->shuttingDown_)
+            return;
+        self->processNext();
     });
     return true;
 }
@@ -609,12 +688,13 @@ bool SftpEditManager::openLocalFile(EditSession *session)
                            QStringLiteral("本地编辑文件已不存在。"));
         return false;
     }
+    QPointer<SftpEditManager> self(this);
     const bool opened = openHandler_
         ? openHandler_(session->localPath)
         : QDesktopServices::openUrl(QUrl::fromLocalFile(session->localPath));
-    if (!opened) {
-        emit errorOccurred(QStringLiteral("远程编辑"),
-                           QStringLiteral("无法使用系统默认应用打开文件。"));
+    if (!opened && self && !self->shuttingDown_) {
+        emit self->errorOccurred(QStringLiteral("远程编辑"),
+                                 QStringLiteral("无法使用系统默认应用打开文件。"));
     }
     return opened;
 }

@@ -1,5 +1,6 @@
 #include "core/SshTunnelManager.h"
 
+#include "core/BoundedIo.h"
 #include "core/ConfigStore.h"
 #include "core/SessionLauncher.h"
 #include "core/SshCommandBuilder.h"
@@ -128,6 +129,19 @@ QString limitedText(const QString &text)
     return trimmed.left(800) + QStringLiteral("…");
 }
 
+void drainProcessTail(QProcess *process, QByteArray *output, int maxBytes)
+{
+    if (!process || !output)
+        return;
+    char buffer[8192];
+    for (;;) {
+        const qint64 n = process->read(buffer, sizeof(buffer));
+        if (n <= 0)
+            break;
+        appendBoundedTail(output, QByteArray(buffer, static_cast<int>(n)), maxBytes);
+    }
+}
+
 } // namespace
 
 SshTunnelManager::SshTunnelManager(QObject *parent)
@@ -137,7 +151,7 @@ SshTunnelManager::SshTunnelManager(QObject *parent)
 
 SshTunnelManager::~SshTunnelManager()
 {
-    stopAll();
+    stopAll(false);
 }
 
 bool SshTunnelManager::startTunnel(const SshTunnel &tunnel, const AppConfigData &config,
@@ -212,6 +226,7 @@ bool SshTunnelManager::startTunnelInternal(const SshTunnel &tunnel,
     if (runtime.builtinBackend) {
         BuiltinSshBackend *backend = runtime.builtinBackend;
         runtime.builtinBackend = nullptr;
+        backend->setPromptHandler({});
         backend->disconnect(this);
         backend->stop();
         backend->deleteLater();
@@ -222,7 +237,7 @@ bool SshTunnelManager::startTunnelInternal(const SshTunnel &tunnel,
     if (runtime.tunnel.type != QLatin1String("dynamic"))
         runtime.tunnel.socksUsername.clear();
     runtime.configFile.reset();
-    runtime.output.clear();
+    QByteArray().swap(runtime.output);
     runtime.error.clear();
     runtime.state = State::Stopped;
     runtime.reusedControlMaster = false;
@@ -285,6 +300,7 @@ bool SshTunnelManager::startTunnelInternal(const SshTunnel &tunnel,
                 });
         QString startError;
         if (!builtin->startTunnel(plan, runtime.tunnel, &startError)) {
+            builtin->setPromptHandler({});
             builtin->disconnect(this);
             builtin->stop();
             builtin->deleteLater();
@@ -359,9 +375,7 @@ bool SshTunnelManager::startTunnelInternal(const SshTunnel &tunnel,
         auto it = runtimes_.find(id);
         if (it == runtimes_.end() || it->process != process)
             return;
-        it->output.append(process->readAllStandardOutput());
-        if (it->output.size() > 128 * 1024)
-            it->output = it->output.right(128 * 1024);
+        drainProcessTail(process, &it->output, 128 * 1024);
     });
     connect(process, QOverload<int, QProcess::ExitStatus>::of(&QProcess::finished), this,
             [this, id, process](int exitCode, QProcess::ExitStatus status) {
@@ -395,10 +409,20 @@ bool SshTunnelManager::startTunnelInternal(const SshTunnel &tunnel,
 
 void SshTunnelManager::stopTunnel(const QString &tunnelId)
 {
+    stopTunnelInternal(tunnelId, true);
+}
+
+void SshTunnelManager::stopTunnelInternal(const QString &tunnelId, bool emitSignal)
+{
     auto it = runtimes_.find(tunnelId);
     if (it == runtimes_.end())
         return;
     Runtime &runtime = *it;
+    if (!runtime.process && !runtime.builtinBackend && !runtime.configFile
+        && runtime.state == State::Stopped && runtime.error.isEmpty()
+        && !runtime.needsInteractiveAuth) {
+        return;
+    }
     if (runtime.process) {
         runtime.process->disconnect(this);
         runtime.process->kill();
@@ -409,6 +433,7 @@ void SshTunnelManager::stopTunnel(const QString &tunnelId)
     if (runtime.builtinBackend) {
         BuiltinSshBackend *backend = runtime.builtinBackend;
         runtime.builtinBackend = nullptr;
+        backend->setPromptHandler({});
         backend->disconnect(this);
         backend->stop();
         backend->deleteLater();
@@ -417,14 +442,21 @@ void SshTunnelManager::stopTunnel(const QString &tunnelId)
     runtime.state = State::Stopped;
     runtime.error.clear();
     runtime.needsInteractiveAuth = false;
-    emit tunnelStateChanged(tunnelId);
+    QByteArray().swap(runtime.output);
+    if (emitSignal)
+        emit tunnelStateChanged(tunnelId);
 }
 
 void SshTunnelManager::stopAll()
 {
+    stopAll(true);
+}
+
+void SshTunnelManager::stopAll(bool emitSignals)
+{
     const QStringList ids = runtimes_.keys();
     for (const QString &id : ids)
-        stopTunnel(id);
+        stopTunnelInternal(id, emitSignals);
 }
 
 bool SshTunnelManager::isActive(const QString &tunnelId) const
@@ -469,7 +501,7 @@ void SshTunnelManager::finishTunnel(const QString &tunnelId, QProcess *process, 
     if (it == runtimes_.end() || it->process != process)
         return;
     Runtime &runtime = *it;
-    runtime.output.append(process->readAllStandardOutput());
+    drainProcessTail(process, &runtime.output, 128 * 1024);
     process->disconnect(this);
     process->deleteLater();
     runtime.process = nullptr;
@@ -477,6 +509,7 @@ void SshTunnelManager::finishTunnel(const QString &tunnelId, QProcess *process, 
     runtime.state = State::Failed;
     runtime.error = friendlyError(runtime, exitCode, status);
     runtime.needsInteractiveAuth = requiresInteractiveTerminal(runtime);
+    QByteArray().swap(runtime.output);
     emit tunnelStateChanged(tunnelId);
 }
 
