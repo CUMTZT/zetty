@@ -42,7 +42,7 @@ public:
     void stop();
 
     /// SFTP operations (valid after sftpReady()).
-    void listSftpDirectory(const QString &path);
+    void listSftpDirectory(const QString &path, bool resolveSymlinks = true);
     void uploadSftpFile(const QString &localPath, const QString &remotePath,
                         bool allowOverwrite = false);
     void downloadSftpFile(const QString &remotePath, const QString &localPath,
@@ -91,7 +91,7 @@ private:
     Q_SIGNAL void stopRequested();
     Q_SIGNAL void writeRequested(const QByteArray &data);
     Q_SIGNAL void resizeRequested(int cols, int rows);
-    Q_SIGNAL void listRequested(const QString &path);
+    Q_SIGNAL void listRequested(const QString &path, bool resolveSymlinks);
     Q_SIGNAL void uploadRequested(const QString &localPath, const QString &remotePath,
                                   bool allowOverwrite, quint64 transferId);
     Q_SIGNAL void downloadRequested(const QString &remotePath, const QString &localPath,

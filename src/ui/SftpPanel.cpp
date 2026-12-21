@@ -1725,7 +1725,7 @@ void SftpPanel::requestNextSearchDirectory()
         }
         ++searchDirectoriesStarted_;
         searchPendingPath_ = path;
-        client_->listDirectory(path);
+        client_->listDirectory(path, false);
         return;
     }
     finishSearch();
@@ -3232,7 +3232,7 @@ void SftpPanel::requestNextDirectoryDownload()
     directoryDownloadCurrentLocal_ = directory.localPath;
     setStatus(QStringLiteral("正在扫描目录… 已发现 %1 个文件")
                   .arg(directoryDownloadFiles_.size()));
-    client_->listDirectory(directory.remotePath);
+    client_->listDirectory(directory.remotePath, false);
 }
 
 void SftpPanel::handleDirectoryDownloadListing(
@@ -3408,7 +3408,7 @@ void SftpPanel::requestNextDeleteScanDirectory()
     }
     deleteScanCurrentDir_ = deleteScanPendingDirs_.takeFirst();
     setStatus(QStringLiteral("正在检查目录…"));
-    client_->listDirectory(deleteScanCurrentDir_);
+    client_->listDirectory(deleteScanCurrentDir_, false);
 }
 
 void SftpPanel::handleDeleteDirectoryListing(

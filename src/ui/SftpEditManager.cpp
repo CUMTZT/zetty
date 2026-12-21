@@ -301,7 +301,7 @@ void SftpEditManager::startConflictCheck(EditSession *session)
     current_ = session;
     expectedListPath_ = remoteParentPath(session->remotePath);
     emit statusChanged(QStringLiteral("正在检查远端文件状态：%1").arg(session->fileName));
-    client_->listDirectory(expectedListPath_);
+    client_->listDirectory(expectedListPath_, false);
 }
 
 void SftpEditManager::startUpload(EditSession *session, bool allowOverwrite)
@@ -401,7 +401,7 @@ void SftpEditManager::handleTransferFinished(bool success, const QString &localP
         phase_ = Phase::RefreshingBaseline;
         expectedListPath_ = remoteParentPath(session->remotePath);
         emit statusChanged(QStringLiteral("正在确认远端文件状态：%1").arg(session->fileName));
-        client_->listDirectory(expectedListPath_);
+        client_->listDirectory(expectedListPath_, false);
     }
 }
 

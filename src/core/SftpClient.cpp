@@ -370,7 +370,10 @@ public:
     bool start(QString *error) override { return backend_->startSftp(plan_, error); }
     void stop() override { backend_->stop(); }
     void cancelTransfers() override { backend_->cancelSftpTransfers(); }
-    void listDirectory(const QString &path) override { backend_->listSftpDirectory(path); }
+    void listDirectory(const QString &path, bool resolveSymlinks) override
+    {
+        backend_->listSftpDirectory(path, resolveSymlinks);
+    }
     void uploadFile(const QString &localPath, const QString &remotePath,
                     bool allowOverwrite) override
     {
@@ -662,9 +665,13 @@ public:
         cleanup->start(program_, args_);
     }
 
-    void listDirectory(const QString &path) override
+    void listDirectory(const QString &path, bool resolveSymlinks) override
     {
-        enqueue(Job{JobType::List, path, QString(), QString()});
+        Job job;
+        job.type = JobType::List;
+        job.path = path;
+        job.resolveSymlinks = resolveSymlinks;
+        enqueue(job);
     }
     void uploadFile(const QString &localPath, const QString &remotePath,
                     bool allowOverwrite) override
@@ -745,6 +752,7 @@ private:
         QString tempLocalPath;
         QString tempRemotePath;
         bool allowOverwrite = false;
+        bool resolveSymlinks = true;
         bool downloadCommandSent = false;
         QString sourceMode;
         QString stagedLocalPath;
@@ -1173,10 +1181,15 @@ private:
                 emit directoryListed(currentJob_.path, SftpEntryList(), error);
                 break;
             }
+            SftpEntryList entries = parseListing(out);
+            if (!currentJob_.resolveSymlinks) {
+                emit directoryListed(currentJob_.path, entries, QString());
+                break;
+            }
             Job resolve;
             resolve.type = JobType::ResolveSymlinks;
             resolve.path = currentJob_.path;
-            resolve.listEntries = parseListing(out);
+            resolve.listEntries = std::move(entries);
             for (int i = 0; i < resolve.listEntries.size(); ++i) {
                 const SftpEntry &entry = resolve.listEntries.at(i);
                 if (!entry.isSymlink)

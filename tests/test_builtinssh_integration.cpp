@@ -1300,6 +1300,21 @@ void TestBuiltinSshIntegration::sftpOperations()
     QVERIFY(hiddenFileFound);
     QVERIFY(hiddenDirFound);
     QVERIFY(symlinkDirFound);
+    listedPath.clear();
+    listedEntries.clear();
+    listedError.clear();
+    backend.listSftpDirectory(transferDir.path(), false);
+    QTRY_VERIFY_WITH_TIMEOUT(listedPath == transferDir.path(), 10000);
+    QVERIFY2(listedError.isEmpty(), qPrintable(listedError));
+    bool unresolvedSymlinkDirFound = false;
+    for (const SftpEntry &entry : listedEntries) {
+        if (entry.name == QFileInfo(listedDirectoryLink).fileName()) {
+            unresolvedSymlinkDirFound = true;
+            QVERIFY(entry.isSymlink);
+            QVERIFY(!entry.isDirectory);
+        }
+    }
+    QVERIFY(unresolvedSymlinkDirFound);
     QVERIFY(QFile::remove(hiddenRemoteFile));
     QVERIFY(QDir().rmdir(hiddenRemoteDir));
     QVERIFY(QFile::remove(listedDirectoryLink));
@@ -1610,6 +1625,21 @@ void TestBuiltinSshIntegration::systemSftpOperations()
     QVERIFY(hiddenFileFound);
     QVERIFY(hiddenDirFound);
     QVERIFY(symlinkDirFound);
+    listedPath.clear();
+    listedEntries.clear();
+    listedError.clear();
+    client->listDirectory(transferDir.path(), false);
+    QTRY_VERIFY_WITH_TIMEOUT(listedPath == transferDir.path(), 20000);
+    QVERIFY2(listedError.isEmpty(), qPrintable(listedError));
+    bool unresolvedSymlinkDirFound = false;
+    for (const SftpEntry &entry : listedEntries) {
+        if (entry.name == QFileInfo(listedDirectoryLink).fileName()) {
+            unresolvedSymlinkDirFound = true;
+            QVERIFY(entry.isSymlink);
+            QVERIFY(!entry.isDirectory);
+        }
+    }
+    QVERIFY(unresolvedSymlinkDirFound);
     QVERIFY(QFile::remove(hiddenRemoteFile));
     QVERIFY(QDir().rmdir(hiddenRemoteDir));
     QVERIFY(QFile::remove(listedDirectoryLink));

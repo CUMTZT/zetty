@@ -78,8 +78,9 @@ public:
     void stop() override {}
     void cancelTransfers() override {}
 
-    void listDirectory(const QString &path) override
+    void listDirectory(const QString &path, bool resolveSymlinks = true) override
     {
+        Q_UNUSED(resolveSymlinks);
         QTimer::singleShot(0, this, [this, path]() {
             const QDir directory(path);
             if (!directory.exists()) {

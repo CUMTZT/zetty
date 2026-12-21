@@ -44,6 +44,7 @@ private slots:
     void searchStopsAtResultLimit();
     void searchStopsAtDirectoryLimit();
     void searchStopsAtEntryLimit();
+    void searchSkipsSymlinkTargetProbes();
     void historyNavigation();
     void sortEntries();
     void applySftpPreferences();
@@ -260,6 +261,50 @@ esac
 )SCRIPT");
     script.replace(QStringLiteral("@REMOTE@"), remoteRoot);
     program.write(script.toUtf8());
+    program.close();
+    if (!program.setPermissions(QFileDevice::ReadOwner | QFileDevice::WriteOwner
+                                    | QFileDevice::ExeOwner)) {
+        return QString();
+    }
+    return path;
+}
+
+static QString writeProbeFakeSftp(const QString &dir)
+{
+    const QString path = QDir(dir).filePath(QStringLiteral("fake-sftp-probe"));
+    QFile program(path);
+    if (!program.open(QIODevice::WriteOnly))
+        return QString();
+    program.write(R"SCRIPT(#!/bin/sh
+read -r command
+case "$command" in
+    pwd)
+        echo 'Remote working directory: /proberoot'
+        ;;
+    ls\ -la\ *)
+        echo "$command" >> "$(dirname "$0")/ls.log"
+        case "$command" in
+            *"/proberoot/link"*)
+                cat <<'LIST'
+-rw-r--r--    1 user  staff     5 Dec 15 21:00 /proberoot/link/file.txt
+LIST
+                ;;
+            *"/proberoot"*)
+                cat <<'LIST'
+-rw-r--r--    1 user  staff    10 Dec 15 21:00 /proberoot/alpha.txt
+lrwxrwxrwx    1 user  staff    15 Dec 15 21:00 /proberoot/link -> /proberoot/target
+LIST
+                ;;
+            *)
+                exit 1
+                ;;
+        esac
+        ;;
+    *)
+        exit 1
+        ;;
+esac
+)SCRIPT");
     program.close();
     if (!program.setPermissions(QFileDevice::ReadOwner | QFileDevice::WriteOwner
                                     | QFileDevice::ExeOwner)) {
@@ -1315,6 +1360,31 @@ void TestSftpSearch::searchStopsAtEntryLimit()
     QVERIFY(resultNames(*panel).isEmpty());
     QVERIFY(statusText(*panel).contains(QStringLiteral("搜索达到上限")));
     QVERIFY(searchSummaryText(*panel).contains(QStringLiteral("已检查条目数达到上限（2）")));
+    panel->close();
+}
+
+void TestSftpSearch::searchSkipsSymlinkTargetProbes()
+{
+    QTemporaryDir dir;
+    QVERIFY(dir.isValid());
+    const QString program = writeProbeFakeSftp(dir.path());
+    QVERIFY(!program.isEmpty());
+
+    auto panel = createPanel(program);
+    QVERIFY(QTest::qWaitForWindowExposed(panel.get()));
+    QTRY_VERIFY(resultNames(*panel).contains(QStringLiteral("alpha.txt")));
+    const QString logPath =
+        QFileInfo(program).absolutePath() + QStringLiteral("/ls.log");
+    QTRY_VERIFY(QFileInfo::exists(logPath));
+    QTRY_VERIFY(fileContents(logPath).contains("/proberoot/link"));
+    QVERIFY(QFile::remove(logPath));
+
+    submitAdvancedSearch(*panel, QStringLiteral(".txt"), false, false);
+    waitForSearchResult(*panel);
+    const QByteArray commands = fileContents(logPath);
+    QVERIFY2(commands.contains("/proberoot"), commands.constData());
+    QVERIFY2(!commands.contains("/proberoot/link"), commands.constData());
+    QCOMPARE(resultNames(*panel), QStringList{QStringLiteral("alpha.txt")});
     panel->close();
 }
 

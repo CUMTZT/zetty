@@ -700,7 +700,7 @@ public slots:
     void writeData(const QByteArray &data);
     void resizePty(int cols, int rows);
     void requestStop();
-    void listSftpDirectory(const QString &path);
+    void listSftpDirectory(const QString &path, bool resolveSymlinks);
     void uploadSftpFile(const QString &localPath, const QString &remotePath,
                         bool allowOverwrite, quint64 transferId);
     void downloadSftpFile(const QString &remotePath, const QString &localPath,
@@ -1067,10 +1067,10 @@ bool BuiltinSshBackend::acceptsRequests() const
     return session_ && !session_->cancelled.load();
 }
 
-void BuiltinSshBackend::listSftpDirectory(const QString &path)
+void BuiltinSshBackend::listSftpDirectory(const QString &path, bool resolveSymlinks)
 {
     if (acceptsRequests())
-        emit listRequested(path);
+        emit listRequested(path, resolveSymlinks);
 }
 
 void BuiltinSshBackend::uploadSftpFile(const QString &localPath, const QString &remotePath,
@@ -2656,7 +2656,7 @@ void BuiltinSshWorker::cleanupTunnel()
     }
 }
 
-void BuiltinSshWorker::listSftpDirectory(const QString &path)
+void BuiltinSshWorker::listSftpDirectory(const QString &path, bool resolveSymlinks)
 {
     if (finished_ || session_->cancelled.load())
         return;
@@ -2710,7 +2710,7 @@ void BuiltinSshWorker::listSftpDirectory(const QString &path)
         break;
     }
     libssh2_sftp_close(handle);
-    if (!session_->cancelled.load()) {
+    if (resolveSymlinks && !session_->cancelled.load()) {
         for (SftpEntry &entry : entries) {
             if (!entry.isSymlink)
                 continue;

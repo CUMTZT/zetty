@@ -157,7 +157,7 @@ void SftpCopyJob::requestNextDirectory()
     const Directory directory = pendingDirectories_.takeFirst();
     scanCurrentSource_ = directory.source;
     scanCurrentTarget_ = directory.target;
-    client_->listDirectory(directory.source);
+    client_->listDirectory(directory.source, false);
 }
 
 void SftpCopyJob::handleDirectoryListed(const QString &path,
