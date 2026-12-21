@@ -20,6 +20,7 @@ class TestShortcutBindings : public QObject {
 
 private slots:
     void customBindingOpensTab();
+    void maximizePaneShortcut();
     void overriddenDefaultNoLongerFires();
     void settingsEditorUpdatesConfig();
     void resetRestoresDefault();
@@ -48,6 +49,32 @@ void TestShortcutBindings::customBindingOpensTab()
 
     QTest::keyClick(&window, Qt::Key_N, Qt::ControlModifier | Qt::AltModifier);
     QTRY_COMPARE(bar->count(), 1);
+    window.close();
+}
+
+void TestShortcutBindings::maximizePaneShortcut()
+{
+    QTemporaryDir dir;
+    QVERIFY(dir.isValid());
+    AppConfigData config;
+    config.terminal.shell = QStringLiteral("/bin/sh");
+
+    MainWindow window(dir.path(), config, {}, false);
+    window.show();
+    QVERIFY(QTest::qWaitForWindowExposed(&window));
+    window.activateWindow();
+    QTest::keyClick(&window, Qt::Key_T, Qt::ControlModifier | Qt::ShiftModifier);
+    QTRY_COMPARE(window.findChildren<Pane *>().size(), 1);
+    QTest::keyClick(&window, Qt::Key_E, Qt::ControlModifier | Qt::ShiftModifier);
+    QTRY_COMPARE(window.findChildren<Pane *>().size(), 2);
+    auto *tab = window.findChild<TabPage *>();
+    QVERIFY(tab);
+    QVERIFY(!tab->isPaneMaximized());
+
+    QTest::keyClick(&window, Qt::Key_M, Qt::ControlModifier | Qt::ShiftModifier);
+    QTRY_VERIFY(tab->isPaneMaximized());
+    QTest::keyClick(&window, Qt::Key_M, Qt::ControlModifier | Qt::ShiftModifier);
+    QTRY_VERIFY(!tab->isPaneMaximized());
     window.close();
 }
 

@@ -206,6 +206,10 @@ void MainWindow::buildShortcuts()
         {QStringLiteral("focus-right"), [this]() { focusPaneDirection(Qt::RightArrow); }},
         {QStringLiteral("focus-up"), [this]() { focusPaneDirection(Qt::UpArrow); }},
         {QStringLiteral("focus-down"), [this]() { focusPaneDirection(Qt::DownArrow); }},
+        {QStringLiteral("toggle-maximize-pane"), [this]() {
+            if (TabPage *tab = currentTab())
+                tab->togglePaneMaximize();
+        }},
         {QStringLiteral("next-tab"), [this]() { nextTab(1); }},
         {QStringLiteral("previous-tab"), [this]() { nextTab(-1); }},
         {QStringLiteral("settings"), [this]() { showSettings(QStringLiteral("appearance")); }},
@@ -411,6 +415,12 @@ void MainWindow::buildMacMenuBar()
                       [this]() { splitCurrentPane(Qt::Horizontal); });
     addShortcutAction(terminalMenu, QStringLiteral("向下分割"), QStringLiteral("split-down"),
                       [this]() { splitCurrentPane(Qt::Vertical); });
+    addShortcutAction(terminalMenu, QStringLiteral("最大化/还原窗格"),
+                      QStringLiteral("toggle-maximize-pane"),
+                      [this]() {
+                          if (TabPage *tab = currentTab())
+                              tab->togglePaneMaximize();
+                      });
     terminalMenu->addSeparator();
     addShortcutAction(terminalMenu, QStringLiteral("下一个标签页"), QStringLiteral("next-tab"),
                       [this]() { nextTab(1); });

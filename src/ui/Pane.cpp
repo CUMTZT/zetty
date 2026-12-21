@@ -204,6 +204,12 @@ public:
                                    .arg(shortcutTextFor(QStringLiteral("split-down"), shortcuts_)));
         splitDown_->setAccessibleName(QStringLiteral("向下分割"));
         layout->addWidget(splitDown_);
+        maximize_ = new IconButton(IconType::Maximize, IconButton::Variant::Normal,
+                                   QSize(28, 28), this);
+        maximize_->setToolTip(QStringLiteral("最大化窗格"));
+        maximize_->setAccessibleName(QStringLiteral("最大化窗格"));
+        maximize_->hide();
+        layout->addWidget(maximize_);
         close_ = new IconButton(IconType::Close, IconButton::Variant::Normal,
                                 QSize(28, 28), this);
         close_->setToolTip(QStringLiteral("关闭窗格 (%1)")
@@ -228,6 +234,8 @@ public:
                 [this]() { emit splitRightRequested(); });
         connect(splitDown_, &QAbstractButton::clicked, this,
                 [this]() { emit splitDownRequested(); });
+        connect(maximize_, &QAbstractButton::clicked, this,
+                [this]() { emit maximizeRequested(); });
         connect(close_, &QAbstractButton::clicked, this, [this]() { emit closeRequested(); });
         connect(&ThemeManager::instance(), &ThemeManager::themeChanged, this,
                 [this]() {
@@ -297,6 +305,33 @@ public:
         update();
     }
 
+    void setMaximizeVisible(bool visible)
+    {
+        maximize_->setVisible(visible);
+        update();
+    }
+
+    void setMaximized(bool maximized)
+    {
+        if (maximized_ == maximized)
+            return;
+        maximized_ = maximized;
+        maximize_->setIconType(maximized ? IconType::Restore : IconType::Maximize);
+        updateMaximizeTooltip();
+    }
+
+    void updateMaximizeTooltip()
+    {
+        const QString label =
+            maximized_ ? QStringLiteral("还原窗格") : QStringLiteral("最大化窗格");
+        const QString shortcut =
+            shortcutTextFor(QStringLiteral("toggle-maximize-pane"), shortcuts_);
+        maximize_->setToolTip(shortcut.isEmpty()
+                                  ? label
+                                  : QStringLiteral("%1 (%2)").arg(label, shortcut));
+        maximize_->setAccessibleName(label);
+    }
+
     void setShortcutConfig(const QMap<QString, ShortcutState> &shortcuts)
     {
         shortcuts_ = shortcuts;
@@ -309,6 +344,8 @@ public:
         if (close_)
             close_->setToolTip(QStringLiteral("关闭窗格 (%1)")
                                    .arg(shortcutTextFor(QStringLiteral("close-pane"), shortcuts_)));
+        if (maximize_)
+            updateMaximizeTooltip();
     }
 
 signals:
@@ -320,6 +357,7 @@ signals:
     void sftpRequested();
     void splitRightRequested();
     void splitDownRequested();
+    void maximizeRequested();
     void closeRequested();
 
 protected:
@@ -395,6 +433,7 @@ private:
     QPushButton *sftp_ = nullptr;
     IconButton *splitRight_ = nullptr;
     IconButton *splitDown_ = nullptr;
+    IconButton *maximize_ = nullptr;
     IconButton *close_ = nullptr;
     QMap<QString, ShortcutState> shortcuts_;
     QString badge_;
@@ -402,6 +441,7 @@ private:
     TabInfo::Status status_ = TabInfo::Running;
     bool active_ = false;
     bool framed_ = false;
+    bool maximized_ = false;
 };
 
 /// Floating reconnect banner shown over the terminal when a session exits.
@@ -539,6 +579,8 @@ Pane::Pane(const SessionRequest &request, QWidget *parent)
     connect(statusBar_, &PaneStatusBar::splitDownRequested, this, [this]() {
         emit splitRequested(this, Qt::Vertical, request_);
     });
+    connect(statusBar_, &PaneStatusBar::maximizeRequested, this,
+            [this]() { emit maximizeRequested(this); });
     connect(statusBar_, &PaneStatusBar::closeRequested, this,
             [this]() { emit closeRequested(this); });
     connect(view_, &TerminalView::stateChanged, this, &Pane::onViewStateChanged);
@@ -891,6 +933,18 @@ void Pane::setDragHandleVisible(bool visible)
 {
     if (statusBar_)
         statusBar_->setDragHandleVisible(visible);
+}
+
+void Pane::setMaximizeVisible(bool visible)
+{
+    if (statusBar_)
+        statusBar_->setMaximizeVisible(visible);
+}
+
+void Pane::setPaneMaximized(bool maximized)
+{
+    if (statusBar_)
+        statusBar_->setMaximized(maximized);
 }
 
 void Pane::focusTerminal()

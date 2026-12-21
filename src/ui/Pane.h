@@ -45,6 +45,8 @@ public:
     void setActive(bool active);
     void setFramed(bool framed);
     void setDragHandleVisible(bool visible);
+    void setMaximizeVisible(bool visible);
+    void setPaneMaximized(bool maximized);
     bool isActive() const { return active_; }
     bool hasRunningProcess() const { return view_ && view_->hasRunningProcess(); }
     bool hasPendingSftpEdits() const;
@@ -61,6 +63,7 @@ signals:
     void closeRequested(Pane *pane);
     void splitRequested(Pane *source, Qt::Orientation orientation, SessionRequest request);
     void reconnectRequested(Pane *pane);
+    void maximizeRequested(Pane *pane);
     void paneDragStarted(Pane *pane, const QPoint &globalPos);
     void paneDragMoved(Pane *pane, const QPoint &globalPos);
     void paneDragFinished(Pane *pane, const QPoint &globalPos);

@@ -87,6 +87,11 @@ QVector<ShortcutSpec> shortcutSpecs()
          QString(),
          {QStringLiteral("Ctrl+Shift+Down")},
          true);
+    specs << ShortcutSpec(QStringLiteral("toggle-maximize-pane"),
+         QStringLiteral("最大化/还原窗格"),
+         QStringLiteral("在当前标签页内切换活动窗格的最大化状态"),
+         {QStringLiteral("Ctrl+Shift+M")},
+         true);
     specs << ShortcutSpec(QStringLiteral("next-tab"),
          QStringLiteral("下一个标签页"),
          QString(),

@@ -41,6 +41,9 @@ public:
 
     void insertPane(Pane *target, Pane *newPane, Qt::Orientation orientation);
     void closePane(Pane *pane);
+    bool isPaneMaximized() const { return maximizedPane_ != nullptr; }
+    Pane *maximizedPane() const { return maximizedPane_; }
+    void togglePaneMaximize(Pane *pane = nullptr);
     /// Sets a callback invoked before a pane is closed. Returning false
     /// cancels the close (used to confirm running foreground processes).
     void setCloseConfirmationHandler(std::function<bool(Pane *)> handler)
@@ -86,6 +89,9 @@ private:
     void detachPaneFromTree(Pane *pane);
     void movePaneRelative(Pane *source, Pane *target, Qt::Orientation orientation,
                           bool after);
+    void maximizePane(Pane *pane);
+    void restorePaneMaximize();
+    void collectMaximizeSplitters(QWidget *widget);
     Pane *nearestPane(Pane *target) const;
     QWidget *buildTree(const SessionNodeState &node, const QVector<Pane *> &orderedPanes,
                        int *index);
@@ -97,6 +103,10 @@ private:
     QWidget *rootWidget_ = nullptr;
     QVector<Pane *> panes_;
     Pane *activePane_ = nullptr;
+    Pane *maximizedPane_ = nullptr;
+    QVector<QSplitter *> maximizeSplitters_;
+    QVector<QVector<int>> maximizeSizes_;
+    QVector<QWidget *> maximizeHiddenBranches_;
     bool attention_ = false;
     QString customTitle_;
     PaneDropOverlay *dropOverlay_ = nullptr;

@@ -39,6 +39,9 @@ void TestShortcuts::defaultUsedWhenUnset()
     QVERIFY(keys.contains(QStringLiteral("Ctrl+Shift+E")));
     QVERIFY(effectiveShortcutKeys(QStringLiteral("find"), ShortcutState())
                 .contains(QStringLiteral("Ctrl+Shift+F")));
+    QVERIFY(effectiveShortcutKeys(QStringLiteral("toggle-maximize-pane"),
+                                  ShortcutState())
+                .contains(QStringLiteral("Ctrl+Shift+M")));
     QVERIFY(effectiveShortcutKeys(QStringLiteral("no-such-action"), ShortcutState()).isEmpty());
 }
 

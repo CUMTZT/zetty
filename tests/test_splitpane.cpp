@@ -44,6 +44,7 @@ private slots:
     void activePaneStatusBarIsBrighter();
     void dragHandleUsesMoveCursor();
     void dropZoneUsesTwoFifths();
+    void maximizePaneHidesSiblingsAndRestores();
     void sftpButtonTogglesPanel();
     void reconnectClosesSftpPanel();
     void reconnectStopsInFlightSftp();
@@ -383,6 +384,79 @@ void TestSplitPane::dropZoneUsesTwoFifths()
     const SessionNodeState tree = page.layoutState();
     QVERIFY(tree.isSplit);
     QCOMPARE(tree.orientation, Qt::Vertical);
+}
+
+void TestSplitPane::maximizePaneHidesSiblingsAndRestores()
+{
+    auto *left = new Pane(SessionRequest::local());
+    auto *right = new Pane(SessionRequest::local());
+    auto *bottom = new Pane(SessionRequest::local());
+    TabPage page(left);
+    page.resize(1000, 700);
+    page.show();
+    QVERIFY(QTest::qWaitForWindowExposed(&page));
+    page.insertPane(left, right, Qt::Horizontal);
+    page.insertPane(right, bottom, Qt::Vertical);
+    QTRY_VERIFY(right->width() > 100 && bottom->height() > 100);
+    QTest::qWait(30);
+    const SessionNodeState before = page.layoutState();
+    QVERIFY(before.isSplit);
+    QCOMPARE(before.orientation, Qt::Horizontal);
+    QCOMPARE(before.children.size(), 2);
+    QVERIFY(before.children.at(1).isSplit);
+    QCOMPARE(before.children.at(1).orientation, Qt::Vertical);
+    const int leftWidth = left->width();
+    const int rightWidth = right->width();
+    const int bottomHeight = bottom->height();
+
+    IconButton *maxButton = buttonFor(left, IconType::Maximize);
+    QVERIFY(maxButton);
+    QVERIFY(maxButton->isVisible());
+    QCOMPARE(maxButton->accessibleName(), QStringLiteral("最大化窗格"));
+    maxButton->click();
+    QCOMPARE(page.maximizedPane(), left);
+    QVERIFY(page.isPaneMaximized());
+    QVERIFY(left->isVisible());
+    QVERIFY(!right->isVisible());
+    QVERIFY(!bottom->isVisible());
+    QTRY_VERIFY(left->width() >= page.width() - 2);
+    QCOMPARE(maxButton->iconType(), IconType::Restore);
+    QCOMPARE(maxButton->accessibleName(), QStringLiteral("还原窗格"));
+
+    const SessionNodeState maximized = page.layoutState();
+    QVERIFY(maximized.isSplit);
+    QCOMPARE(maximized.orientation, before.orientation);
+    QCOMPARE(maximized.children.size(), before.children.size());
+    QVERIFY(maximized.children.at(1).isSplit);
+    QCOMPARE(maximized.children.at(1).orientation, before.children.at(1).orientation);
+    QCOMPARE(maximized.sizes, before.sizes);
+    QCOMPARE(maximized.children.at(1).sizes, before.children.at(1).sizes);
+
+    page.focusPaneInDirection(Qt::RightArrow);
+    QCOMPARE(page.activePane(), left);
+
+    maxButton->click();
+    QVERIFY(!page.isPaneMaximized());
+    QVERIFY(page.maximizedPane() == nullptr);
+    QVERIFY(left->isVisible());
+    QVERIFY(right->isVisible());
+    QVERIFY(bottom->isVisible());
+    QCOMPARE(maxButton->iconType(), IconType::Maximize);
+    QCOMPARE(maxButton->accessibleName(), QStringLiteral("最大化窗格"));
+    QTRY_VERIFY(qAbs(left->width() - leftWidth) <= 2);
+    QTRY_VERIFY(qAbs(right->width() - rightWidth) <= 2);
+    QTRY_VERIFY(qAbs(bottom->height() - bottomHeight) <= 2);
+
+    page.togglePaneMaximize(right);
+    QVERIFY(page.isPaneMaximized());
+    QCOMPARE(page.maximizedPane(), right);
+    page.closePane(right);
+    QVERIFY(!page.isPaneMaximized());
+    QVERIFY(left->isVisible());
+    QVERIFY(bottom->isVisible());
+    QCOMPARE(page.panes().size(), 2);
+    QVERIFY(!page.panes().contains(right));
+    QCoreApplication::sendPostedEvents(nullptr, QEvent::DeferredDelete);
 }
 
 void TestSplitPane::sftpButtonTogglesPanel()

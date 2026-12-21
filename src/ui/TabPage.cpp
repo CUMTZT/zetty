@@ -3,6 +3,7 @@
 #include "ui/Theme.h"
 
 #include <QCoreApplication>
+#include <QEvent>
 #include <QList>
 #include <QPainter>
 #include <QResizeEvent>
@@ -202,6 +203,7 @@ void TabPage::attachPane(Pane *pane)
     connect(pane, &Pane::closeRequested, this, &TabPage::closePane);
     connect(pane, &Pane::splitRequested, this, &TabPage::splitRequested);
     connect(pane, &Pane::reconnectRequested, this, &TabPage::reconnectRequested);
+    connect(pane, &Pane::maximizeRequested, this, &TabPage::togglePaneMaximize);
     connect(pane, &Pane::paneDragStarted, this,
             [this](Pane *source, const QPoint &globalPos) {
                 beginPaneDrag(source, globalPos);
@@ -228,8 +230,119 @@ void TabPage::updatePaneFrames()
     const bool split = panes_.size() > 1;
     for (Pane *pane : panes_) {
         pane->setFramed(split);
-        pane->setDragHandleVisible(split);
+        pane->setDragHandleVisible(split && !maximizedPane_);
+        pane->setMaximizeVisible(split);
+        pane->setPaneMaximized(pane == maximizedPane_);
     }
+}
+
+void TabPage::togglePaneMaximize(Pane *pane)
+{
+    Pane *current = maximizedPane_;
+    if (current) {
+        if (!pane || pane == current) {
+            restorePaneMaximize();
+            return;
+        }
+        restorePaneMaximize();
+    }
+    if (!pane)
+        pane = activePane_;
+    if (!pane || !panes_.contains(pane) || panes_.size() < 2)
+        return;
+    maximizePane(pane);
+}
+
+void TabPage::collectMaximizeSplitters(QWidget *widget)
+{
+    if (!widget)
+        return;
+    if (auto *splitter = qobject_cast<QSplitter *>(widget)) {
+        maximizeSplitters_.append(splitter);
+        for (int i = 0; i < splitter->count(); ++i)
+            collectMaximizeSplitters(splitter->widget(i));
+    }
+}
+
+void TabPage::maximizePane(Pane *pane)
+{
+    if (!pane || !panes_.contains(pane) || panes_.size() < 2 || maximizedPane_)
+        return;
+    setActivePane(pane);
+
+    maximizeSplitters_.clear();
+    maximizeSizes_.clear();
+    collectMaximizeSplitters(rootWidget_);
+    for (QSplitter *splitter : maximizeSplitters_) {
+        QVector<int> sizes;
+        for (int size : splitter->sizes())
+            sizes.append(size);
+        maximizeSizes_.append(sizes);
+    }
+
+    for (Pane *other : panes_) {
+        if (other != pane && other->view())
+            other->view()->setLayoutFrozen(true);
+    }
+    maximizeHiddenBranches_.clear();
+    QWidget *child = pane;
+    QWidget *parent = child->parentWidget();
+    while (parent && parent != this) {
+        if (auto *splitter = qobject_cast<QSplitter *>(parent)) {
+            for (int i = 0; i < splitter->count(); ++i) {
+                QWidget *sibling = splitter->widget(i);
+                if (sibling && sibling != child && !sibling->isHidden()) {
+                    maximizeHiddenBranches_.append(sibling);
+                    sibling->hide();
+                }
+            }
+        }
+        child = parent;
+        parent = parent->parentWidget();
+    }
+
+    maximizedPane_ = pane;
+    layout_->activate();
+    QCoreApplication::sendPostedEvents(nullptr, QEvent::LayoutRequest);
+    updatePaneFrames();
+    if (pane->isVisible())
+        pane->focusTerminal();
+    emit stateChanged(this);
+}
+
+void TabPage::restorePaneMaximize()
+{
+    if (!maximizedPane_)
+        return;
+    for (QWidget *widget : maximizeHiddenBranches_) {
+        if (widget)
+            widget->show();
+    }
+    layout_->activate();
+    for (int i = 0; i < maximizeSplitters_.size(); ++i) {
+        QSplitter *splitter = maximizeSplitters_.at(i);
+        if (!splitter)
+            continue;
+        QList<int> sizes;
+        for (int size : maximizeSizes_.at(i))
+            sizes.append(size);
+        splitter->setSizes(sizes);
+    }
+    QCoreApplication::sendPostedEvents(nullptr, QEvent::LayoutRequest);
+
+    Pane *target = maximizedPane_;
+    maximizedPane_ = nullptr;
+    maximizeHiddenBranches_.clear();
+    maximizeSplitters_.clear();
+    maximizeSizes_.clear();
+    for (Pane *pane : panes_) {
+        if (pane && pane->view())
+            pane->view()->setLayoutFrozen(false);
+    }
+    updatePaneFrames();
+    if (target && target->isVisible())
+        target->focusTerminal();
+    emit stateChanged(this);
 }
 
 void TabPage::configureSplitter(QSplitter *splitter)
@@ -314,6 +427,8 @@ void TabPage::insertPane(Pane *target, Pane *newPane, Qt::Orientation orientatio
 {
     if (!target || !panes_.contains(target))
         return;
+    if (maximizedPane_)
+        restorePaneMaximize();
     // Do not truncate existing rows to the temporary size of a new splitter.
     target->view()->setLayoutFrozen(true);
     insertPaneRelative(target, newPane, orientation, true);
@@ -442,6 +557,8 @@ void TabPage::movePaneRelative(Pane *source, Pane *target, Qt::Orientation orien
         return;
     if (!panes_.contains(source) || !panes_.contains(target))
         return;
+    if (maximizedPane_)
+        restorePaneMaximize();
     if (!qobject_cast<QSplitter *>(source->parentWidget()))
         return;
 
@@ -610,6 +727,8 @@ void TabPage::closePane(Pane *pane)
         return;
     if (closeConfirmationHandler_ && !closeConfirmationHandler_(pane))
         return;
+    if (maximizedPane_)
+        restorePaneMaximize();
     if (panes_.size() == 1) {
         emit closeRequested(this);
         return;
@@ -649,6 +768,8 @@ void TabPage::setActivePane(Pane *pane)
 {
     if (!pane || !panes_.contains(pane))
         return;
+    if (maximizedPane_ && pane != maximizedPane_)
+        restorePaneMaximize();
     if (activePane_ == pane) {
         pane->setActive(true);
         return;
@@ -683,6 +804,8 @@ void TabPage::focusPaneInDirection(Qt::ArrowType direction)
     qreal bestScore = std::numeric_limits<qreal>::max();
     for (Pane *pane : panes_) {
         if (pane == activePane_)
+            continue;
+        if (!pane->isVisible())
             continue;
         const QPoint other = pane->mapTo(this, pane->rect().center());
         const qreal dx = other.x() - center.x();
@@ -766,11 +889,21 @@ bool TabPage::serializeWidget(QWidget *widget, SessionNodeState *out) const
         QVector<SessionNodeState> children;
         QVector<int> sizes;
         QVector<int> preferred;
-        if (auto *paneSplitter = dynamic_cast<PaneSplitter *>(splitter))
-            preferred = paneSplitter->preferredSizes();
-        else {
-            for (int size : splitter->sizes())
-                preferred.append(size);
+        bool hasPreferred = false;
+        if (maximizedPane_) {
+            const int index = maximizeSplitters_.indexOf(splitter);
+            if (index >= 0 && index < maximizeSizes_.size()) {
+                preferred = maximizeSizes_.at(index);
+                hasPreferred = true;
+            }
+        }
+        if (!hasPreferred) {
+            if (auto *paneSplitter = dynamic_cast<PaneSplitter *>(splitter)) {
+                preferred = paneSplitter->preferredSizes();
+            } else {
+                for (int size : splitter->sizes())
+                    preferred.append(size);
+            }
         }
         for (int i = 0; i < splitter->count(); ++i) {
             SessionNodeState child;
