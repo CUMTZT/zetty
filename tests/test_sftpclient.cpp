@@ -22,6 +22,8 @@ class TestSftpClient : public QObject {
 private slots:
     void systemDirectoryListing();
     void systemReconnectsAfterTransientListFailure();
+    void systemMkdirResumesAfterReconnect();
+    void systemCleansRemoteTempAfterReconnect();
     void systemDoesNotReconnectOnHardFailure();
     void systemDoesNotReconnectWhenDisabled();
     void systemChmodCommand();
@@ -444,6 +446,176 @@ done
     QCOMPARE(scheduled.at(0).at(0).toInt(), 1);
     QCOMPARE(scheduled.at(0).at(1).toInt(), 3);
     QCOMPARE(recovered.count(), 1);
+    client->stop();
+}
+
+void TestSftpClient::systemMkdirResumesAfterReconnect()
+{
+    QTemporaryDir dir;
+    QVERIFY(dir.isValid());
+    const QString remoteRoot = dir.filePath(QStringLiteral("remote"));
+    QVERIFY(QDir().mkpath(remoteRoot));
+    const QString target = remoteRoot + QStringLiteral("/created");
+    const QString mkdirLog = dir.filePath(QStringLiteral("mkdir.log"));
+    const QString programPath = dir.filePath(QStringLiteral("fake-sftp-mkdir-reconnect"));
+    QFile program(programPath);
+    QVERIFY(program.open(QIODevice::WriteOnly | QIODevice::Truncate));
+    QString script = QString::fromUtf8(R"SCRIPT(#!/bin/sh
+remote='@REMOTE@'
+mkdirlog='@MKDIRLOG@'
+while IFS= read -r command; do
+    case "$command" in
+        pwd)
+            echo "Remote working directory: $remote"
+            ;;
+        ls\ -la\ *)
+            path=$(printf '%s\n' "$command" | sed -E 's/^[^"]*"([^"]*)"$/\1/')
+            /bin/ls -la "$path"
+            ;;
+        mkdir\ *)
+            printf '%s\n' "$command" >> "$mkdirlog"
+            path=$(printf '%s\n' "$command" | sed -E 's/^[^"]*"([^"]*)"$/\1/')
+            mkdir -p "$path"
+            echo 'Connection closed' >&2
+            exit 255
+            ;;
+        *)
+            exit 1
+            ;;
+    esac
+done
+)SCRIPT");
+    script.replace(QStringLiteral("@REMOTE@"), remoteRoot);
+    script.replace(QStringLiteral("@MKDIRLOG@"), mkdirLog);
+    program.write(script.toUtf8());
+    program.close();
+    QVERIFY(program.setPermissions(QFileDevice::ReadOwner | QFileDevice::WriteOwner
+                                   | QFileDevice::ExeOwner));
+
+    SftpLaunchSpec spec;
+    spec.useSystemSftp = true;
+    spec.profile.host = QStringLiteral("localhost");
+    spec.sftpProgram = programPath;
+    spec.autoReconnect = true;
+    spec.reconnectMaxAttempts = 3;
+    spec.reconnectIntervalMs = 50;
+    std::unique_ptr<SftpClient> client(SftpClient::create(spec, {}));
+    QSignalSpy ready(client.get(), &SftpClient::ready);
+    QSignalSpy lost(client.get(), &SftpClient::connectionLost);
+    QSignalSpy recovered(client.get(), &SftpClient::connectionRecovered);
+    QSignalSpy scheduled(client.get(), &SftpClient::reconnectScheduled);
+    QSignalSpy operations(client.get(), &SftpClient::operationFinished);
+    QString error;
+    QVERIFY2(client->start(&error), qPrintable(error));
+    QTRY_COMPARE_WITH_TIMEOUT(ready.count(), 1, 5000);
+
+    client->createDirectory(target);
+    QTRY_COMPARE_WITH_TIMEOUT(operations.count(), 1, 5000);
+    QCOMPARE(operations.at(0).at(0).toString(), QStringLiteral("mkdir"));
+    QVERIFY(operations.at(0).at(1).toBool());
+    QCOMPARE(operations.at(0).at(2).toString(), target);
+    QVERIFY(QFileInfo(target).isDir());
+    QCOMPARE(lost.count(), 1);
+    QCOMPARE(recovered.count(), 1);
+    QVERIFY(scheduled.count() >= 1);
+    QFile log(mkdirLog);
+    QVERIFY(log.open(QIODevice::ReadOnly));
+    QCOMPARE(log.readAll().trimmed().count('\n') + 1, 1);
+    client->stop();
+}
+
+void TestSftpClient::systemCleansRemoteTempAfterReconnect()
+{
+    QTemporaryDir dir;
+    QVERIFY(dir.isValid());
+    const QString remoteRoot = dir.filePath(QStringLiteral("remote"));
+    QVERIFY(QDir().mkpath(remoteRoot));
+    const QString downMarker = dir.filePath(QStringLiteral("connection-down"));
+    const QString source = dir.filePath(QStringLiteral("source.txt"));
+    const QString target = remoteRoot + QStringLiteral("/target.txt");
+    {
+        QFile file(source);
+        QVERIFY(file.open(QIODevice::WriteOnly | QIODevice::Truncate));
+        QVERIFY(file.write("payload") == QByteArray("payload").size());
+    }
+    const QString programPath = dir.filePath(QStringLiteral("fake-sftp-cleanup-reconnect"));
+    QFile program(programPath);
+    QVERIFY(program.open(QIODevice::WriteOnly | QIODevice::Truncate));
+    QString script = QString::fromUtf8(R"SCRIPT(#!/bin/sh
+remote='@REMOTE@'
+down='@DOWN@'
+while IFS= read -r command; do
+    case "$command" in
+        pwd)
+            if [ -f "$down" ]; then
+                echo 'Connection closed' >&2
+                exit 255
+            fi
+            echo "Remote working directory: $remote"
+            ;;
+        put\ -p*)
+            first=$(printf '%s\n' "$command" | sed -E 's/^[^"]*"([^"]*)" "([^"]*)"$/\1/')
+            second=$(printf '%s\n' "$command" | sed -E 's/^[^"]*"([^"]*)" "([^"]*)"$/\2/')
+            mkdir -p "$(dirname "$second")"
+            cp "$first" "$second" || exit 1
+            if [ -f "$down" ]; then
+                echo 'Connection closed' >&2
+                exit 255
+            fi
+            ;;
+        -rm\ *)
+            path=$(printf '%s\n' "$command" | sed -E 's/^[^"]*"([^"]*)"$/\1/')
+            if [ -f "$down" ]; then
+                echo 'Connection closed' >&2
+                exit 255
+            fi
+            rm -f "$path"
+            ;;
+        *)
+            exit 1
+            ;;
+    esac
+done
+)SCRIPT");
+    script.replace(QStringLiteral("@REMOTE@"), remoteRoot);
+    script.replace(QStringLiteral("@DOWN@"), downMarker);
+    program.write(script.toUtf8());
+    program.close();
+    QVERIFY(program.setPermissions(QFileDevice::ReadOwner | QFileDevice::WriteOwner
+                                   | QFileDevice::ExeOwner));
+
+    SftpLaunchSpec spec;
+    spec.useSystemSftp = true;
+    spec.profile.host = QStringLiteral("localhost");
+    spec.sftpProgram = programPath;
+    spec.autoReconnect = true;
+    spec.reconnectMaxAttempts = 1;
+    spec.reconnectIntervalMs = 50;
+    std::unique_ptr<SftpClient> client(SftpClient::create(spec, {}));
+    QSignalSpy ready(client.get(), &SftpClient::ready);
+    QSignalSpy closed(client.get(), &SftpClient::connectionClosed);
+    QString error;
+    QVERIFY2(client->start(&error), qPrintable(error));
+    QTRY_COMPARE_WITH_TIMEOUT(ready.count(), 1, 5000);
+    {
+        QFile marker(downMarker);
+        QVERIFY(marker.open(QIODevice::WriteOnly | QIODevice::Truncate));
+    }
+    client->uploadFile(source, target, false);
+    QTRY_COMPARE_WITH_TIMEOUT(closed.count(), 1, 30000);
+    QVERIFY(!QDir(remoteRoot)
+                 .entryList({QStringLiteral(".zerminal-part-*")},
+                            QDir::Files | QDir::Hidden)
+                 .isEmpty());
+    QVERIFY(QFile::remove(downMarker));
+    QVERIFY2(client->start(&error), qPrintable(error));
+    QTRY_COMPARE_WITH_TIMEOUT(ready.count(), 2, 5000);
+    QTRY_VERIFY_WITH_TIMEOUT(
+        QDir(remoteRoot)
+            .entryList({QStringLiteral(".zerminal-part-*")},
+                       QDir::Files | QDir::Hidden)
+            .isEmpty(),
+        10000);
     client->stop();
 }
 

@@ -51,6 +51,11 @@ private slots:
     void searchSkipsSymlinkTargetProbes();
     void symlinkDirectoryResolvesOnActivation();
     void panelReconnectsAndPreservesView();
+    void manualReconnectRecoversConnection();
+    void retryFailedUploadItems();
+    void directoryUploadSurvivesMkdirReconnect();
+    void retryFailedCopy();
+    void retryFailedMove();
     void historyNavigation();
     void openTerminalAtCurrentDirectory();
     void bookmarkCurrentDirectory();
@@ -179,7 +184,8 @@ esac
     return path;
 }
 
-static QString writeCopyFakeSftp(const QString &dir, const QString &remoteRoot)
+static QString writeCopyFakeSftp(const QString &dir, const QString &remoteRoot,
+                                 const QString &getFailMarker = QString())
 {
     const QString path = QDir(dir).filePath(QStringLiteral("fake-sftp-copy"));
     QFile program(path);
@@ -210,6 +216,11 @@ while IFS= read -r command; do
         get\ *)
             first=$(printf '%s\n' "$command" | sed -E 's/^[^"]*"([^"]*)" "([^"]*)"$/\1/')
             second=$(printf '%s\n' "$command" | sed -E 's/^[^"]*"([^"]*)" "([^"]*)"$/\2/')
+            if [ -n '@GETFAIL@' ] && [ ! -f '@GETFAIL@' ]; then
+                touch '@GETFAIL@'
+                echo 'Permission denied' >&2
+                exit 1
+            fi
             cp "$first" "$second" || exit 1
             ;;
         chmod\ *)
@@ -229,6 +240,54 @@ while IFS= read -r command; do
 done
 )SCRIPT");
     script.replace(QStringLiteral("@REMOTE@"), remoteRoot);
+    script.replace(QStringLiteral("@GETFAIL@"), getFailMarker);
+    program.write(script.toUtf8());
+    program.close();
+    if (!program.setPermissions(QFileDevice::ReadOwner | QFileDevice::WriteOwner
+                                    | QFileDevice::ExeOwner)) {
+        return QString();
+    }
+    return path;
+}
+
+static QString writeMoveRetryFakeSftp(const QString &dir, const QString &remoteRoot,
+                                      const QString &renameFailMarker)
+{
+    const QString path = QDir(dir).filePath(QStringLiteral("fake-sftp-move-retry"));
+    QFile program(path);
+    if (!program.open(QIODevice::WriteOnly))
+        return QString();
+    QString script = QString::fromUtf8(R"SCRIPT(#!/bin/sh
+export LC_ALL=C
+while IFS= read -r command; do
+    case "$command" in
+        pwd)
+            echo "Remote working directory: @REMOTE@"
+            ;;
+        ls\ -la\ *)
+            path=${command#ls -la }
+            path=${path#\"}
+            path=${path%\"}
+            /bin/ls -la "$path"
+            ;;
+        rename\ *)
+            first=$(printf '%s\n' "$command" | sed -E 's/^[^"]*"([^"]*)" "([^"]*)"$/\1/')
+            second=$(printf '%s\n' "$command" | sed -E 's/^[^"]*"([^"]*)" "([^"]*)"$/\2/')
+            if [ ! -f '@RENAMEFAIL@' ]; then
+                touch '@RENAMEFAIL@'
+                echo 'Permission denied' >&2
+                exit 1
+            fi
+            mv "$first" "$second" || exit 1
+            ;;
+        *)
+            exit 1
+            ;;
+    esac
+done
+)SCRIPT");
+    script.replace(QStringLiteral("@REMOTE@"), remoteRoot);
+    script.replace(QStringLiteral("@RENAMEFAIL@"), renameFailMarker);
     program.write(script.toUtf8());
     program.close();
     if (!program.setPermissions(QFileDevice::ReadOwner | QFileDevice::WriteOwner
@@ -404,6 +463,76 @@ esac
     return path;
 }
 
+static QString writeRetryUploadFakeSftp(const QString &dir, const QString &remoteRoot,
+                                        const QString &allowMarker,
+                                        const QString &mkdirFailMarker = QString())
+{
+    const QString path = QDir(dir).filePath(QStringLiteral("fake-sftp-retry-upload"));
+    QFile program(path);
+    if (!program.open(QIODevice::WriteOnly))
+        return QString();
+    QString script = QString::fromUtf8(R"SCRIPT(#!/bin/sh
+export LC_ALL=C
+allow='@ALLOW@'
+mkdirfail='@MKFAIL@'
+while IFS= read -r command; do
+case "$command" in
+    pwd)
+        echo "Remote working directory: @REMOTE@"
+        ;;
+    ls\ -la\ *)
+        path=$(printf '%s\n' "$command" | sed -E 's/^[^"]*"([^"]*)"$/\1/')
+        /bin/ls -la "$path"
+        ;;
+    put\ -p*)
+        first=$(printf '%s\n' "$command" | sed -E 's/^[^"]*"([^"]*)" "([^"]*)"$/\1/')
+        second=$(printf '%s\n' "$command" | sed -E 's/^[^"]*"([^"]*)" "([^"]*)"$/\2/')
+        if [ ! -f "$allow" ] && grep -q '^FAIL$' "$first"; then
+            echo 'Permission denied' >&2
+            exit 1
+        fi
+        mkdir -p "$(dirname "$second")"
+        cp "$first" "$second" || exit 1
+        ;;
+    chmod\ *)
+        ;;
+    ln\ *|rename\ *)
+        first=$(printf '%s\n' "$command" | sed -E 's/^[^"]*"([^"]*)" "([^"]*)"$/\1/')
+        second=$(printf '%s\n' "$command" | sed -E 's/^[^"]*"([^"]*)" "([^"]*)"$/\2/')
+        cp "$first" "$second" || exit 1
+        rm -f "$first"
+        ;;
+    rm\ *)
+        path=$(printf '%s\n' "$command" | sed -E 's/^[^"]*"([^"]*)"$/\1/')
+        rm -f "$path"
+        ;;
+    mkdir\ *)
+        path=$(printf '%s\n' "$command" | sed -E 's/^[^"]*"([^"]*)"$/\1/')
+        mkdir -p "$path"
+        if [ -n "$mkdirfail" ] && [ ! -f "$mkdirfail" ]; then
+            touch "$mkdirfail"
+            echo 'Connection closed' >&2
+            exit 255
+        fi
+        ;;
+    *)
+        exit 1
+        ;;
+esac
+done
+)SCRIPT");
+    script.replace(QStringLiteral("@REMOTE@"), remoteRoot);
+    script.replace(QStringLiteral("@ALLOW@"), allowMarker);
+    script.replace(QStringLiteral("@MKFAIL@"), mkdirFailMarker);
+    program.write(script.toUtf8());
+    program.close();
+    if (!program.setPermissions(QFileDevice::ReadOwner | QFileDevice::WriteOwner
+                                    | QFileDevice::ExeOwner)) {
+        return QString();
+    }
+    return path;
+}
+
 static QString writeSortFakeSftp(const QString &dir)
 {
     const QString path = QDir(dir).filePath(QStringLiteral("fake-sftp-sort"));
@@ -520,6 +649,35 @@ static bool triggerBookmarkMenu(SftpPanel &panel, const QString &label,
                 triggered = true;
                 action->trigger();
             }
+            break;
+        }
+        menu->close();
+    });
+    button->click();
+    if (!triggered)
+        triggered = QTest::qWaitFor([&triggered]() { return triggered; }, 2000);
+    return triggered;
+}
+
+static bool triggerFailedTransferMenu(SftpPanel &panel, const QString &actionPrefix,
+                                      QStringList *labels = nullptr)
+{
+    auto *button =
+        panel.findChild<QPushButton *>(QStringLiteral("sftpRetryFailedButton"));
+    if (!button)
+        return false;
+    bool triggered = false;
+    QTimer::singleShot(0, button, [&]() {
+        auto *menu = qobject_cast<QMenu *>(QApplication::activePopupWidget());
+        if (!menu)
+            return;
+        for (QAction *action : menu->actions()) {
+            if (labels && !action->isSeparator())
+                labels->append(action->text());
+            if (!action->text().startsWith(actionPrefix) || !action->isEnabled())
+                continue;
+            triggered = true;
+            action->trigger();
             break;
         }
         menu->close();
@@ -1731,6 +1889,261 @@ done
     QCOMPARE(tree->currentItem()->text(0), QStringLiteral("alpha.txt"));
     QCOMPARE(filterEdit->text(), QStringLiteral("alpha"));
     QCOMPARE(tree->topLevelItemCount(), 2);
+    panel->close();
+}
+
+void TestSftpSearch::manualReconnectRecoversConnection()
+{
+    QTemporaryDir dir;
+    QVERIFY(dir.isValid());
+    const QString failMarker = dir.filePath(QStringLiteral("connection-fail"));
+    const QString recoveredMarker = dir.filePath(QStringLiteral("connection-recovered"));
+    const QString programPath = dir.filePath(QStringLiteral("fake-sftp-manual-reconnect"));
+    QFile program(programPath);
+    QVERIFY(program.open(QIODevice::WriteOnly | QIODevice::Truncate));
+    QString script = QString::fromUtf8(R"SCRIPT(#!/bin/sh
+while IFS= read -r command; do
+    case "$command" in
+        pwd)
+            if [ -f '@FAIL@' ]; then
+                echo 'Connection closed' >&2
+                exit 255
+            fi
+            echo 'Remote working directory: /home/user'
+            ;;
+        ls\ -la*)
+            if [ -f '@FAIL@' ]; then
+                echo 'Connection closed' >&2
+                exit 255
+            fi
+            echo '-rw-r--r-- 1 user staff 5 Dec 15 21:56 /home/user/alpha.txt'
+            echo '-rw-r--r-- 1 user staff 4 Dec 15 21:56 /home/user/beta.txt'
+            if [ -f '@RECOVERED@' ]; then
+                echo '-rw-r--r-- 1 user staff 9 Dec 15 21:56 /home/user/recovered.txt'
+            fi
+            ;;
+        *)
+            exit 1
+            ;;
+    esac
+done
+)SCRIPT");
+    script.replace(QStringLiteral("@FAIL@"), failMarker);
+    script.replace(QStringLiteral("@RECOVERED@"), recoveredMarker);
+    program.write(script.toUtf8());
+    program.close();
+    QVERIFY(program.setPermissions(QFileDevice::ReadOwner | QFileDevice::WriteOwner
+                                   | QFileDevice::ExeOwner));
+
+    SftpLaunchSpec spec = makeLaunchSpec(programPath);
+    spec.autoReconnect = true;
+    spec.reconnectMaxAttempts = 2;
+    spec.reconnectIntervalMs = 20;
+    auto panel = std::make_unique<SftpPanel>(spec, SftpPromptHandler{});
+    panel->resize(700, 520);
+    panel->show();
+    QVERIFY(QTest::qWaitForWindowExposed(panel.get()));
+    auto *tree = panel->findChild<QTreeWidget *>(QStringLiteral("sftpList"));
+    auto *reconnectButton =
+        panel->findChild<QPushButton *>(QStringLiteral("sftpReconnectButton"));
+    QVERIFY(tree);
+    QVERIFY(reconnectButton);
+    QTRY_VERIFY(resultNames(*panel).contains(QStringLiteral("alpha.txt")));
+    QVERIFY(!reconnectButton->isVisible());
+
+    {
+        QFile fail(failMarker);
+        QVERIFY(fail.open(QIODevice::WriteOnly | QIODevice::Truncate));
+    }
+    tree->setFocus();
+    QTest::keyClick(tree, Qt::Key_F5);
+    QTRY_VERIFY_WITH_TIMEOUT(reconnectButton->isVisible(), 5000);
+    QVERIFY(reconnectButton->isEnabled());
+
+    {
+        QFile recovered(recoveredMarker);
+        QVERIFY(recovered.open(QIODevice::WriteOnly | QIODevice::Truncate));
+    }
+    QVERIFY(QFile::remove(failMarker));
+    reconnectButton->click();
+    QTRY_VERIFY_WITH_TIMEOUT(!reconnectButton->isVisible(), 5000);
+    QTRY_VERIFY_WITH_TIMEOUT(
+        treeItemNamed(tree, QStringLiteral("recovered.txt")) != nullptr, 5000);
+    QTRY_VERIFY_WITH_TIMEOUT(
+        statusText(*panel).contains(QStringLiteral("SFTP 连接已恢复")), 5000);
+    panel->close();
+}
+
+void TestSftpSearch::retryFailedUploadItems()
+{
+    QTemporaryDir dir;
+    QVERIFY(dir.isValid());
+    const QString remoteRoot = dir.filePath(QStringLiteral("remote"));
+    QVERIFY(QDir().mkpath(remoteRoot));
+    const QString allowMarker = dir.filePath(QStringLiteral("allow-retry"));
+    const QString badFile = dir.filePath(QStringLiteral("one.txt"));
+    const QString goodFile = dir.filePath(QStringLiteral("two.txt"));
+    QVERIFY(writeTestFile(badFile, "FAIL"));
+    QVERIFY(writeTestFile(goodFile, "OK"));
+    const QString program =
+        writeRetryUploadFakeSftp(dir.path(), remoteRoot, allowMarker);
+    QVERIFY(!program.isEmpty());
+    auto panel = createPanel(program);
+    QVERIFY(QTest::qWaitForWindowExposed(panel.get()));
+    auto *status = panel->findChild<QLabel *>(QStringLiteral("sftpStatus"));
+    QVERIFY(status);
+    QTRY_VERIFY_WITH_TIMEOUT(
+        status->text().contains(QStringLiteral("已连接")), 10000);
+
+    QTimer dialogTimer;
+    armDialogButtonClick(dialogTimer, QStringLiteral("关闭"));
+    panel->uploadLocalFilesToDirectory(QStringList{badFile, goodFile}, remoteRoot);
+    auto *retryButton =
+        panel->findChild<QPushButton *>(QStringLiteral("sftpRetryFailedButton"));
+    QVERIFY(retryButton);
+    QTRY_VERIFY_WITH_TIMEOUT(retryButton->isVisible() && retryButton->isEnabled(),
+                             10000);
+    QVERIFY(retryButton->text().contains(QStringLiteral("1")));
+    QVERIFY(!QFileInfo::exists(remoteRoot + QStringLiteral("/one.txt")));
+    QVERIFY(QFileInfo::exists(remoteRoot + QStringLiteral("/two.txt")));
+    QVERIFY(writeTestFile(allowMarker, "allow"));
+
+    QStringList menuLabels;
+    QVERIFY(triggerFailedTransferMenu(*panel, QStringLiteral("重试全部失败项"),
+                                      &menuLabels));
+    QVERIFY(menuLabels.contains(QStringLiteral("上传 one.txt")));
+    QTRY_VERIFY_WITH_TIMEOUT(
+        QFileInfo::exists(remoteRoot + QStringLiteral("/one.txt")), 10000);
+    QCOMPARE(fileContents(remoteRoot + QStringLiteral("/one.txt")), QByteArray("FAIL"));
+    QCOMPARE(fileContents(remoteRoot + QStringLiteral("/two.txt")), QByteArray("OK"));
+    QTRY_VERIFY_WITH_TIMEOUT(!retryButton->isVisible(), 5000);
+    panel->shutdown();
+    QTest::qWait(100);
+    panel->close();
+}
+
+void TestSftpSearch::directoryUploadSurvivesMkdirReconnect()
+{
+    QTemporaryDir dir;
+    QVERIFY(dir.isValid());
+    const QString remoteRoot = dir.filePath(QStringLiteral("remote"));
+    QVERIFY(QDir().mkpath(remoteRoot));
+    const QString localTop = dir.filePath(QStringLiteral("localTop"));
+    QVERIFY(QDir().mkpath(localTop));
+    const QString localFile = localTop + QStringLiteral("/hello.txt");
+    QVERIFY(writeTestFile(localFile, "hello"));
+    const QString allowMarker = dir.filePath(QStringLiteral("unused-allow"));
+    const QString mkdirFailMarker = dir.filePath(QStringLiteral("mkdir-failed"));
+    const QString program =
+        writeRetryUploadFakeSftp(dir.path(), remoteRoot, allowMarker, mkdirFailMarker);
+    QVERIFY(!program.isEmpty());
+
+    SftpLaunchSpec spec = makeLaunchSpec(program);
+    spec.autoReconnect = true;
+    spec.reconnectMaxAttempts = 3;
+    spec.reconnectIntervalMs = 20;
+    auto panel = std::make_unique<SftpPanel>(spec, SftpPromptHandler{});
+    panel->resize(700, 520);
+    panel->show();
+    QVERIFY(QTest::qWaitForWindowExposed(panel.get()));
+    auto *status = panel->findChild<QLabel *>(QStringLiteral("sftpStatus"));
+    QVERIFY(status);
+    QTRY_VERIFY_WITH_TIMEOUT(
+        status->text().contains(QStringLiteral("已连接")), 10000);
+
+    panel->uploadLocalDirectoryTo(localTop, remoteRoot);
+    const QString remoteFile =
+        remoteRoot + QStringLiteral("/localTop/hello.txt");
+    QTRY_VERIFY_WITH_TIMEOUT(QFileInfo::exists(remoteFile), 10000);
+    QCOMPARE(fileContents(remoteFile), QByteArray("hello"));
+    QVERIFY(QFileInfo::exists(mkdirFailMarker));
+    panel->shutdown();
+    QTest::qWait(100);
+    panel->close();
+}
+
+void TestSftpSearch::retryFailedCopy()
+{
+    QTemporaryDir dir;
+    QVERIFY(dir.isValid());
+    const QString remoteRoot = dir.filePath(QStringLiteral("remote"));
+    QVERIFY(QDir().mkpath(remoteRoot));
+    QVERIFY(writeTestFile(remoteRoot + QStringLiteral("/alpha.txt"), "alpha"));
+    const QString getFailMarker = dir.filePath(QStringLiteral("get-failed"));
+    const QString program =
+        writeCopyFakeSftp(dir.path(), remoteRoot, getFailMarker);
+    QVERIFY(!program.isEmpty());
+    auto panel = createPanel(program);
+    QVERIFY(QTest::qWaitForWindowExposed(panel.get()));
+    auto *tree = panel->findChild<QTreeWidget *>(QStringLiteral("sftpList"));
+    QVERIFY(tree);
+    QTRY_VERIFY(resultNames(*panel).contains(QStringLiteral("alpha.txt")));
+
+    QTreeWidgetItem *source = treeItemNamed(tree, QStringLiteral("alpha.txt"));
+    QVERIFY(source);
+    tree->clearSelection();
+    source->setSelected(true);
+    tree->setCurrentItem(source);
+    bool triggered = false;
+    scheduleTreeMenuAction(tree, source, QStringLiteral("复制"), &triggered);
+    QTRY_VERIFY(triggered);
+
+    QTimer confirmTimer;
+    armDialogButtonClick(confirmTimer, QStringLiteral("重试"));
+    panel->activateWindow();
+    tree->setFocus();
+    QTest::keyClick(tree, Qt::Key_V, Qt::ControlModifier);
+    const QString destination =
+        remoteRoot + QStringLiteral("/alpha (副本).txt");
+    QTRY_VERIFY_WITH_TIMEOUT(QFileInfo::exists(destination), 10000);
+    QCOMPARE(fileContents(destination), QByteArray("alpha"));
+    QVERIFY(QFileInfo::exists(getFailMarker));
+    panel->shutdown();
+    QTest::qWait(100);
+    panel->close();
+}
+
+void TestSftpSearch::retryFailedMove()
+{
+    QTemporaryDir dir;
+    QVERIFY(dir.isValid());
+    const QString remoteRoot = dir.filePath(QStringLiteral("remote"));
+    QVERIFY(QDir().mkpath(remoteRoot + QStringLiteral("/dest")));
+    QVERIFY(writeTestFile(remoteRoot + QStringLiteral("/alpha.txt"), "alpha"));
+    const QString renameFailMarker = dir.filePath(QStringLiteral("rename-failed"));
+    const QString program =
+        writeMoveRetryFakeSftp(dir.path(), remoteRoot, renameFailMarker);
+    QVERIFY(!program.isEmpty());
+    auto panel = createPanel(program);
+    QVERIFY(QTest::qWaitForWindowExposed(panel.get()));
+    auto *tree = panel->findChild<QTreeWidget *>(QStringLiteral("sftpList"));
+    QVERIFY(tree);
+    QTRY_VERIFY(resultNames(*panel).contains(QStringLiteral("alpha.txt")));
+
+    QTreeWidgetItem *source = treeItemNamed(tree, QStringLiteral("alpha.txt"));
+    QVERIFY(source);
+    tree->clearSelection();
+    source->setSelected(true);
+    tree->setCurrentItem(source);
+    bool triggered = false;
+    scheduleTreeMenuAction(tree, source, QStringLiteral("移动到…"), &triggered);
+    QTRY_VERIFY(triggered);
+    auto *pathEdit = panel->findChild<QLineEdit *>(QStringLiteral("sftpPathEdit"));
+    QVERIFY(pathEdit);
+    QTRY_VERIFY(pathEdit->isVisible());
+    pathEdit->setText(remoteRoot + QStringLiteral("/dest"));
+    QTimer confirmTimer;
+    armDialogButtonClick(confirmTimer, QStringLiteral("重试"));
+    QTest::keyClick(pathEdit, Qt::Key_Return);
+
+    const QString destination =
+        remoteRoot + QStringLiteral("/dest/alpha.txt");
+    QTRY_VERIFY_WITH_TIMEOUT(QFileInfo::exists(destination), 10000);
+    QVERIFY(!QFileInfo::exists(remoteRoot + QStringLiteral("/alpha.txt")));
+    QCOMPARE(fileContents(destination), QByteArray("alpha"));
+    QVERIFY(QFileInfo::exists(renameFailMarker));
+    panel->shutdown();
+    QTest::qWait(100);
     panel->close();
 }
 

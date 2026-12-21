@@ -16,6 +16,7 @@
 #include <QFutureWatcher>
 #include <QLocale>
 #include <QMetaType>
+#include <QPointer>
 #include <QProcess>
 #include <QProcessEnvironment>
 #include <QQueue>
@@ -30,6 +31,7 @@
 #include <optional>
 #include <cerrno>
 #include <cstring>
+#include <functional>
 #include <fcntl.h>
 #include <memory>
 #include <sys/stat.h>
@@ -376,11 +378,46 @@ public:
         connect(backend_, &BuiltinSshBackend::sftpOperationFinished, this,
                 [this](const QString &action, bool success, const QString &path,
                        const QString &error) {
+                    if (action == QLatin1String("unlink")
+                        && staleRemoteTemps_.contains(path)) {
+                        if (success || !isTransientSftpConnectionError(error))
+                            staleRemoteTemps_.removeAll(path);
+                        if (!success && isTransientSftpConnectionError(error)
+                            && spec_.autoReconnect && !stopping_
+                            && !reconnectActive_) {
+                            saveCurrentListForReconnect();
+                            saveCurrentTransferForReconnect();
+                            saveCurrentMkdirForReconnect();
+                            beginReconnect(error);
+                        }
+                        return;
+                    }
+                    if (action == QLatin1String("mkdir")) {
+                        if (!mkdirActive_ || currentMkdir_ != path)
+                            return;
+                        if (!success && isTransientSftpConnectionError(error)
+                            && spec_.autoReconnect && !stopping_) {
+                            const QString retryPath = currentMkdir_;
+                            currentMkdir_.clear();
+                            mkdirActive_ = false;
+                            mkdirQueue_.prepend(retryPath);
+                            saveCurrentListForReconnect();
+                            saveCurrentTransferForReconnect();
+                            beginReconnect(error);
+                            return;
+                        }
+                        currentMkdir_.clear();
+                        mkdirActive_ = false;
+                        emit operationFinished(action, success, path, error);
+                        startNextMkdir();
+                        return;
+                    }
                     emit operationFinished(action, success, path, error);
                     if (!success && isTransientSftpConnectionError(error)
                         && spec_.autoReconnect && !stopping_ && !reconnectActive_) {
                         saveCurrentListForReconnect();
                         saveCurrentTransferForReconnect();
+                        saveCurrentMkdirForReconnect();
                         beginReconnect(error);
                     }
                 });
@@ -411,6 +448,9 @@ public:
         listQueue_.clear();
         currentList_.reset();
         listActive_ = false;
+        mkdirQueue_.clear();
+        currentMkdir_.clear();
+        mkdirActive_ = false;
         return backend_->startSftp(plan_, error);
     }
 
@@ -424,6 +464,9 @@ public:
         listQueue_.clear();
         currentList_.reset();
         listActive_ = false;
+        mkdirQueue_.clear();
+        currentMkdir_.clear();
+        mkdirActive_ = false;
         everReady_ = false;
         connected_ = false;
         backend_->stop();
@@ -515,7 +558,11 @@ public:
         transferQueue_.enqueue(pending);
         startNextTransfer();
     }
-    void createDirectory(const QString &path) override { backend_->createSftpDirectory(path); }
+    void createDirectory(const QString &path) override
+    {
+        mkdirQueue_.enqueue(path);
+        startNextMkdir();
+    }
     void removeFile(const QString &path) override { backend_->removeSftpFile(path); }
     void removeDirectory(const QString &path) override { backend_->removeSftpDirectory(path); }
     void renamePath(const QString &sourcePath, const QString &destinationPath) override
@@ -574,8 +621,10 @@ private:
             emit connectionRecovered(homePath);
         else
             emit ready(homePath);
+        startNextMkdir();
         startNextList();
         startNextTransfer();
+        startStaleRemoteCleanup();
     }
 
     void startNextList()
@@ -587,6 +636,15 @@ private:
         currentList_ = listQueue_.dequeue();
         listActive_ = true;
         backend_->listSftpDirectory(currentList_->path, currentList_->resolveSymlinks);
+    }
+
+    void startNextMkdir()
+    {
+        if (stopping_ || !connected_ || mkdirActive_ || mkdirQueue_.isEmpty())
+            return;
+        currentMkdir_ = mkdirQueue_.dequeue();
+        mkdirActive_ = true;
+        backend_->createSftpDirectory(currentMkdir_);
     }
 
     void handleListFinished(const QString &path, const SftpEntryList &entries,
@@ -601,6 +659,7 @@ private:
             && spec_.autoReconnect && !stopping_) {
             listQueue_.prepend(request);
             saveCurrentTransferForReconnect();
+            saveCurrentMkdirForReconnect();
             beginReconnect(error);
             return;
         }
@@ -644,6 +703,7 @@ private:
             finished.resume = true;
             transferQueue_.prepend(finished);
             saveCurrentListForReconnect();
+            saveCurrentMkdirForReconnect();
             beginReconnect(error);
             return;
         }
@@ -658,6 +718,38 @@ private:
         listQueue_.prepend(*currentList_);
         currentList_.reset();
         listActive_ = false;
+    }
+
+    void saveCurrentMkdirForReconnect()
+    {
+        if (!mkdirActive_ || currentMkdir_.isEmpty())
+            return;
+        mkdirQueue_.prepend(currentMkdir_);
+        currentMkdir_.clear();
+        mkdirActive_ = false;
+    }
+
+    void rememberStaleRemoteTemps()
+    {
+        auto add = [this](const PendingTransfer &pending) {
+            if (pending.upload && !pending.tempPath.isEmpty()
+                && !staleRemoteTemps_.contains(pending.tempPath)) {
+                staleRemoteTemps_.append(pending.tempPath);
+            }
+        };
+        if (currentTransfer_)
+            add(*currentTransfer_);
+        for (const PendingTransfer &pending : transferQueue_)
+            add(pending);
+    }
+
+    void startStaleRemoteCleanup()
+    {
+        if (stopping_ || !connected_ || staleRemoteTemps_.isEmpty())
+            return;
+        const QStringList paths = staleRemoteTemps_;
+        for (const QString &path : paths)
+            backend_->removeSftpFile(path);
     }
 
     void saveCurrentTransferForReconnect()
@@ -764,6 +856,7 @@ private:
         }
         saveCurrentListForReconnect();
         saveCurrentTransferForReconnect();
+        saveCurrentMkdirForReconnect();
         if (isTransientSftpConnectionError(message) && spec_.autoReconnect) {
             beginReconnect(message);
         } else {
@@ -794,12 +887,16 @@ private:
         reconnectAnnounced_ = false;
         if (backend_->isRunning())
             backend_->stop();
+        rememberStaleRemoteTemps();
         clearPendingTransferTemps();
         transferQueue_.clear();
         currentTransfer_.reset();
         listQueue_.clear();
         currentList_.reset();
         listActive_ = false;
+        mkdirQueue_.clear();
+        currentMkdir_.clear();
+        mkdirActive_ = false;
         emit connectionClosed(message);
     }
 
@@ -811,6 +908,10 @@ private:
     QQueue<PendingList> listQueue_;
     std::optional<PendingList> currentList_;
     bool listActive_ = false;
+    QQueue<QString> mkdirQueue_;
+    QString currentMkdir_;
+    bool mkdirActive_ = false;
+    QStringList staleRemoteTemps_;
     bool connected_ = false;
     bool everReady_ = false;
     QString homePath_;
@@ -1035,8 +1136,19 @@ public:
             QFile::remove(stage);
         localUploadStages_.clear();
 
-        if (canCleanRemote && !remoteTemps.isEmpty())
-            scheduleRemoteCleanup(remoteTemps);
+        if (canCleanRemote && !remoteTemps.isEmpty()) {
+            for (const QString &path : remoteTemps) {
+                if (!pendingRemoteCleanupPaths_.contains(path))
+                    pendingRemoteCleanupPaths_.append(path);
+            }
+            QPointer<SystemSftpClient> self(this);
+            scheduleRemoteCleanup(remoteTemps, [self, remoteTemps](bool success) {
+                if (!self || !success)
+                    return;
+                for (const QString &path : remoteTemps)
+                    self->pendingRemoteCleanupPaths_.removeAll(path);
+            });
+        }
         configFile_.reset();
     }
 
@@ -1103,7 +1215,8 @@ public:
             runNext();
     }
 
-    void scheduleRemoteCleanup(const QStringList &paths)
+    void scheduleRemoteCleanup(const QStringList &paths,
+                               std::function<void(bool)> done = {})
     {
         if (paths.isEmpty() || program_.isEmpty())
             return;
@@ -1126,8 +1239,10 @@ public:
             cleanup->closeWriteChannel();
         });
         connect(cleanup, QOverload<int, QProcess::ExitStatus>::of(&QProcess::finished),
-                cleanup, [finish](int, QProcess::ExitStatus) {
+                cleanup, [finish, done](int exitCode, QProcess::ExitStatus status) {
                     finish();
+                    if (done)
+                        done(status == QProcess::NormalExit && exitCode == 0);
                 });
         connect(cleanup, &QProcess::errorOccurred, cleanup,
                 [finish](QProcess::ProcessError error) {
@@ -1139,6 +1254,20 @@ public:
                 cleanup->kill();
         });
         cleanup->start(program_, args_);
+    }
+
+    void retryPendingRemoteCleanup()
+    {
+        if (pendingRemoteCleanupPaths_.isEmpty() || program_.isEmpty())
+            return;
+        const QStringList paths = pendingRemoteCleanupPaths_;
+        QPointer<SystemSftpClient> self(this);
+        scheduleRemoteCleanup(paths, [self, paths](bool success) {
+            if (!self || !success)
+                return;
+            for (const QString &path : paths)
+                self->pendingRemoteCleanupPaths_.removeAll(path);
+        });
     }
 
     void listDirectory(const QString &path, bool resolveSymlinks) override
@@ -1220,6 +1349,7 @@ private:
         UploadRename,
         Download,
         Mkdir,
+        MkdirCheck,
         Unlink,
         Rmdir,
         Chmod,
@@ -1286,6 +1416,9 @@ private:
             emit transferFinished(false, job.localPath, job.remotePath, message);
             break;
         case JobType::Mkdir:
+            emit operationFinished(QStringLiteral("mkdir"), false, job.path, message);
+            break;
+        case JobType::MkdirCheck:
             emit operationFinished(QStringLiteral("mkdir"), false, job.path, message);
             break;
         case JobType::Unlink:
@@ -1359,6 +1492,9 @@ private:
                                            ? job.localPath : job.tempLocalPath));
         case JobType::Mkdir:
             return QStringLiteral("mkdir %1\n").arg(quoteSftpArgument(job.path));
+        case JobType::MkdirCheck:
+            return QStringLiteral("ls -la %1\n")
+                .arg(quoteSftpArgument(remoteParentPath(job.path)));
         case JobType::Unlink:
             return QStringLiteral("rm %1\n").arg(quoteSftpArgument(job.path));
         case JobType::Rmdir:
@@ -1639,6 +1775,8 @@ private:
         case JobType::UploadCheck:
         case JobType::UploadRename:
         case JobType::Download:
+        case JobType::Mkdir:
+        case JobType::MkdirCheck:
             return true;
         default:
             return false;
@@ -1726,6 +1864,8 @@ private:
             Job failed = currentJob_;
             if (failed.type == JobType::UploadPut || failed.type == JobType::Download)
                 failed.resumeTransfer = true;
+            if (failed.type == JobType::Mkdir)
+                failed.type = JobType::MkdirCheck;
             jobActive_ = false;
             currentJob_ = Job();
             if (failed.type == JobType::Pwd || !everReady_) {
@@ -1805,6 +1945,7 @@ private:
             homePath_ = homePath;
             reconnectAttempt_ = 0;
             reconnectPending_ = false;
+            retryPendingRemoteCleanup();
             if (currentJob_.reconnectProbe) {
                 reconnectAnnounced_ = false;
                 emit connectionRecovered(homePath);
@@ -1971,6 +2112,39 @@ private:
             emit transferFinished(success, currentJob_.localPath, currentJob_.remotePath,
                                   error);
             break;
+        case JobType::MkdirCheck: {
+            if (!success) {
+                emit operationFinished(QStringLiteral("mkdir"), false,
+                                       currentJob_.path, error);
+                break;
+            }
+            const QString targetName = remoteBaseName(currentJob_.path);
+            bool targetFound = false;
+            SftpEntry targetEntry;
+            for (const SftpEntry &entry : parseListing(out)) {
+                if (entry.name == targetName) {
+                    targetFound = true;
+                    targetEntry = entry;
+                    break;
+                }
+            }
+            if (targetFound) {
+                if (targetEntry.isDirectory)
+                    emit operationFinished(QStringLiteral("mkdir"), true,
+                                           currentJob_.path, QString());
+                else
+                    emit operationFinished(
+                        QStringLiteral("mkdir"), false, currentJob_.path,
+                        QStringLiteral("远端路径已存在且不是目录：%1")
+                            .arg(currentJob_.path));
+                break;
+            }
+            Job mkdir;
+            mkdir.type = JobType::Mkdir;
+            mkdir.path = currentJob_.path;
+            queue_.enqueue(mkdir);
+            break;
+        }
         case JobType::Mkdir:
             emit operationFinished(QStringLiteral("mkdir"), success, currentJob_.path, error);
             break;
@@ -2045,6 +2219,7 @@ private:
     QFutureWatcher<void> *stageWatcher_ = nullptr;
     QFutureWatcher<SftpEntryList> *listParseWatcher_ = nullptr;
     QSet<QString> localUploadStages_;
+    QStringList pendingRemoteCleanupPaths_;
     std::shared_ptr<QFile> configFile_;
 };
 

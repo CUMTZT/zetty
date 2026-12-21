@@ -3308,12 +3308,23 @@ void BuiltinSshWorker::createSftpDirectory(const QString &path)
     const QByteArray encodedPath = path.toUtf8();
     const int rc = libssh2_sftp_mkdir_ex(
         sftp_, encodedPath.constData(), static_cast<unsigned int>(encodedPath.size()), 0755);
-    if (rc == 0)
+    if (rc == 0) {
         emit sftpOperationFinished(QStringLiteral("mkdir"), true, path, QString());
-    else
-        emit sftpOperationFinished(QStringLiteral("mkdir"), false, path,
-                                   sftpError(finalSession_, sftp_,
-                                             QStringLiteral("无法创建目录 %1").arg(path)));
+        return;
+    }
+    const QString message = sftpError(
+        finalSession_, sftp_, QStringLiteral("无法创建目录 %1").arg(path));
+    LIBSSH2_SFTP_ATTRIBUTES attrs;
+    std::memset(&attrs, 0, sizeof(attrs));
+    if (libssh2_sftp_stat_ex(sftp_, encodedPath.constData(),
+                             static_cast<unsigned int>(encodedPath.size()),
+                             LIBSSH2_SFTP_STAT, &attrs) == 0
+        && (attrs.flags & LIBSSH2_SFTP_ATTR_PERMISSIONS)
+        && S_ISDIR(attrs.permissions)) {
+        emit sftpOperationFinished(QStringLiteral("mkdir"), true, path, QString());
+        return;
+    }
+    emit sftpOperationFinished(QStringLiteral("mkdir"), false, path, message);
 }
 
 void BuiltinSshWorker::removeSftpFile(const QString &path)

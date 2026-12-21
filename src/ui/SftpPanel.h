@@ -1,6 +1,7 @@
 #pragma once
 
 #include "core/SftpClient.h"
+#include "core/SftpCopyJob.h"
 
 #include <QList>
 #include <QSet>
@@ -30,7 +31,6 @@ class QTemporaryDir;
 namespace zerminal {
 
 class IconButton;
-class SftpCopyJob;
 class SftpEditManager;
 
 /// Traversal and result budgets for the SFTP advanced search.  Values are
@@ -132,6 +132,15 @@ private:
         bool allowOverwrite = false;
     };
 
+    struct TransferTask {
+        bool upload = false;
+        QString localPath;
+        QString remotePath;
+        qint64 totalSize = -1;
+        bool allowOverwrite = false;
+        QString error;
+    };
+
     enum class SearchMode {
         Substring,
         Regex,
@@ -161,6 +170,7 @@ private:
     void handleReconnectScheduled(int attempt, int maxAttempts, int delayMs,
                                   const QString &reason);
     void handleConnectionRecovered(const QString &homePath);
+    void manualReconnect();
     bool hasActiveWork() const;
     void captureCurrentViewState(const QString &path);
     void restorePendingViewState();
@@ -243,6 +253,12 @@ private:
     void changePermissions(const QList<EntrySelection> &entries);
     void finishPermissionBatch();
     void cancelActiveTransfers();
+    void submitTransferBatch(const QVector<TransferTask> &tasks, const QString &status,
+                             bool clearFailed);
+    void updateRetryFailedButton();
+    void retryFailedTransfers(const QVector<TransferTask> &tasks);
+    void showFailedTransfersMenu();
+    void startCopyJob(const QVector<SftpCopyJob::Source> &sources, int skipped);
     bool confirmCloseWithPendingEdits();
     void beginInlineEdit(QTreeWidgetItem *item);
     void commitInlineRename(QTreeWidgetItem *item, int column);
@@ -293,6 +309,8 @@ private:
     QProgressBar *progressBar_ = nullptr;
     QPushButton *cancelButton_ = nullptr;
     QPushButton *loadMoreButton_ = nullptr;
+    QPushButton *reconnectButton_ = nullptr;
+    QPushButton *retryFailedButton_ = nullptr;
     IconButton *refreshButton_ = nullptr;
     IconButton *filterButton_ = nullptr;
     IconButton *searchButton_ = nullptr;
@@ -367,6 +385,8 @@ private:
     QSet<QString> deleteScanTopLevelDirs_;
     int deleteScanNonEmptySelectedDirs_ = 0;
     QList<EntrySelection> deleteRequestedEntries_;
+    QVector<TransferTask> activeTransferTasks_;
+    QVector<TransferTask> failedTransferTasks_;
     bool ready_ = false;
     bool everReady_ = false;
     bool connectionClosed_ = false;
@@ -389,6 +409,7 @@ private:
     bool editingPath_ = false;
     QString moveSourcePath_;
     QString moveSourceName_;
+    QString moveDestinationPath_;
     bool moveSourceIsDirectory_ = false;
     bool moveInProgress_ = false;
     QList<EntrySelection> clipboardEntries_;
