@@ -50,7 +50,9 @@ constexpr qreal kScrollGutter = 14.0;
 constexpr qreal kCornerRadius = 0.0;
 constexpr int kLinesPerWheelNotch = 3;
 constexpr qint64 kMaxPasteBytes = 4 * 1024 * 1024;
-constexpr qint64 kMaxQueuedPasteBytes = 8 * 1024 * 1024;
+constexpr qint64 kMaxQueuedInputBytes = 8 * 1024 * 1024;
+constexpr qint64 kMaxTerminalReplyBytes = 1 * 1024 * 1024;
+constexpr qint64 kInputChunkBytes = 256 * 1024;
 
 QPair<QPoint, QPoint> normalizedSelection(const QPoint &a, const QPoint &b)
 {
@@ -168,7 +170,7 @@ TerminalView::TerminalView(QWidget *parent)
     connect(emulator_, &TerminalEmulator::titleChanged, this,
             &TerminalView::onEmulatorTitleChanged);
     connect(emulator_, &TerminalEmulator::replyGenerated, this,
-            [this](const QByteArray &reply) { writeRaw(reply); });
+            [this](const QByteArray &reply) { writeRaw(reply, true); });
     connect(emulator_, &TerminalEmulator::bell, this, [this]() {
         QApplication::beep();
         emit bell();
@@ -261,6 +263,7 @@ void TerminalView::applyTerminalSettings(const TerminalSettings &settings)
 
 void TerminalView::releaseChannel()
 {
+    clearPendingInput();
     if (sshReadyTimer_)
         sshReadyTimer_->stop();
     connectionStatusText_.clear();
@@ -347,7 +350,9 @@ bool TerminalView::startSession(const LaunchSpec &spec)
         connect(builtin_, &BuiltinSshBackend::dataReceived, this, &TerminalView::onBackendData);
         connect(builtin_, &BuiltinSshBackend::finished, this, &TerminalView::onBackendFinished);
         connect(builtin_, &BuiltinSshBackend::writeRejected, this,
-                &TerminalView::notifyBackendInputRejected);
+                &TerminalView::onBuiltinInputRejected);
+        connect(builtin_, &BuiltinSshBackend::inputBufferChanged, this,
+                &TerminalView::onBuiltinInputBufferChanged);
         connect(builtin_, &BuiltinSshBackend::connectionProgress, this,
                 [this](const SshConnectionDiagnostic &progress) {
                     QString text;
@@ -378,8 +383,8 @@ bool TerminalView::startSession(const LaunchSpec &spec)
         pty_ = new PtyProcess(this);
         connect(pty_, &PtyProcess::dataReceived, this, &TerminalView::onBackendData);
         connect(pty_, &PtyProcess::finished, this, &TerminalView::onBackendFinished);
-        connect(pty_, &PtyProcess::writeRejected, this,
-                &TerminalView::notifyBackendInputRejected);
+        connect(pty_, &PtyProcess::writeBufferChanged, this,
+                [this](qint64) { flushPendingInput(); });
         started = pty_->start(spec, cols_, rows_, &error);
         const bool remoteOpenSsh = !spec.isLocal && spec.hasSshSnapshot;
         if (started) {
@@ -532,6 +537,7 @@ void TerminalView::onBackendFinished(int exitCode, bool normalExit, const QStrin
     connectionStatusText_.clear();
     monitoredControlPath_.clear();
     state_ = State::Exited;
+    clearPendingInput();
     lastExitMessage_ = message;
     if (!normalExit || exitCode != 0)
         appendNotice(message, true);
@@ -1289,9 +1295,8 @@ void TerminalView::sendPasted(const QString &text)
             QStringLiteral("粘贴内容超过 4 MiB，已取消本次粘贴。请分块粘贴，或改用文件传输。"));
         return;
     }
-    const qint64 pending = pty_ ? pty_->pendingWriteBytes()
-                                : (builtin_ ? builtin_->pendingWriteBytes() : 0);
-    if (pending + bytes.size() > kMaxQueuedPasteBytes) {
+    if (static_cast<qint64>(pendingInput_.size()) + bytes.size()
+        > kMaxQueuedInputBytes) {
         emit inputRejected(
             QStringLiteral("终端当前输入积压较多，已取消本次粘贴。请稍后重试。"));
         return;
@@ -1319,23 +1324,96 @@ void TerminalView::focusTerminal()
     setFocus(Qt::OtherFocusReason);
 }
 
-void TerminalView::writeRaw(const QByteArray &data)
+void TerminalView::writeRaw(const QByteArray &data, bool terminalReply)
 {
-    if (data.isEmpty())
+    if (data.isEmpty() || (!pty_ && !builtin_))
         return;
-    if (pty_)
-        pty_->write(data);
-    else if (builtin_)
-        builtin_->write(data);
+    const qint64 queued = pendingInput_.size();
+    if (terminalReply) {
+        if (queued + data.size() > kMaxQueuedInputBytes + kMaxTerminalReplyBytes)
+            return;
+    } else if (queued + data.size() > kMaxQueuedInputBytes) {
+        notifyInputQueueFull();
+        return;
+    }
+    pendingInput_.append(data);
+    flushPendingInput();
 }
 
-void TerminalView::notifyBackendInputRejected()
+void TerminalView::flushPendingInput()
+{
+    if (flushingInput_ || pendingInput_.isEmpty() || (!pty_ && !builtin_))
+        return;
+    flushingInput_ = true;
+    if (pty_) {
+        while (!pendingInput_.isEmpty()) {
+            const qint64 capacity = pty_->writeCapacity();
+            if (capacity <= 0)
+                break;
+            const qint64 size =
+                qMin(kInputChunkBytes,
+                     qMin(capacity, static_cast<qint64>(pendingInput_.size())));
+            if (size <= 0)
+                break;
+            const QByteArray chunk = pendingInput_.left(static_cast<int>(size));
+            if (!pty_->write(chunk))
+                break;
+            pendingInput_.remove(0, chunk.size());
+        }
+    } else if (builtin_ && inFlightInputBytes_ == 0) {
+        const qint64 capacity =
+            BuiltinSshBackend::maxInputBufferBytes() - builtinInputPending_;
+        if (capacity > 0) {
+            const qint64 size =
+                qMin(kInputChunkBytes,
+                     qMin(capacity, static_cast<qint64>(pendingInput_.size())));
+            if (size > 0) {
+                const QByteArray chunk = pendingInput_.left(static_cast<int>(size));
+                inFlightInputBytes_ = size;
+                builtin_->write(chunk);
+            }
+        }
+    }
+    flushingInput_ = false;
+}
+
+void TerminalView::clearPendingInput()
+{
+    pendingInput_.clear();
+    inFlightInputBytes_ = 0;
+    builtinInputPending_ = 0;
+    flushingInput_ = false;
+}
+
+void TerminalView::notifyInputQueueFull()
 {
     if (inputRejectCooldown_.isValid() && inputRejectCooldown_.elapsed() < 2000)
         return;
     inputRejectCooldown_.restart();
     emit inputRejected(
         QStringLiteral("终端输入积压过多，新增输入未发送。请等待当前输入处理后再试。"));
+}
+
+void TerminalView::onBuiltinInputBufferChanged(qint64 pendingBytes, qint64 acceptedBytes)
+{
+    builtinInputPending_ = qMax<qint64>(0, pendingBytes);
+    if (acceptedBytes > 0 && inFlightInputBytes_ > 0) {
+        const qint64 consume = qMin(acceptedBytes, inFlightInputBytes_);
+        const qint64 removable =
+            qMin(consume, static_cast<qint64>(pendingInput_.size()));
+        if (removable > 0)
+            pendingInput_.remove(0, static_cast<int>(removable));
+        inFlightInputBytes_ -= consume;
+        if (inFlightInputBytes_ < 0)
+            inFlightInputBytes_ = 0;
+    }
+    flushPendingInput();
+}
+
+void TerminalView::onBuiltinInputRejected()
+{
+    inFlightInputBytes_ = 0;
+    flushPendingInput();
 }
 
 int TerminalView::xtermModifierParam(Qt::KeyboardModifiers modifiers) const

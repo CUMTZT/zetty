@@ -205,7 +205,7 @@ void TestPtyProcess::oversizedWritePreservesQueuedInput()
     };
     QTRY_VERIFY_WITH_TIMEOUT(output().contains("ready"), 3000);
 
-    pty.write(QByteArray(5 * 1024 * 1024, 'a'));
+    QVERIFY(pty.write(QByteArray(5 * 1024 * 1024, 'a')));
     QTest::qWait(50);
     const qint64 pending = pty.pendingWriteBytes();
     QCOMPARE(rejectedSpy.count(), 0);
@@ -213,7 +213,7 @@ void TestPtyProcess::oversizedWritePreservesQueuedInput()
 
     const int rejectedSize =
         static_cast<int>(8 * 1024 * 1024 - pending + 1);
-    pty.write(QByteArray(rejectedSize, 'b'));
+    QVERIFY(!pty.write(QByteArray(rejectedSize, 'b')));
     QCOMPARE(rejectedSpy.count(), 1);
     QCOMPARE(pty.pendingWriteBytes(), pending);
     pty.stop();

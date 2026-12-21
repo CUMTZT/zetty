@@ -36,6 +36,8 @@ public:
     bool startTunnel(const BuiltinSshPlan &plan, const SshTunnel &tunnel,
                      QString *error = nullptr);
     void write(const QByteArray &data);
+    /// Upper bound for buffered terminal input in the worker.
+    static qint64 maxInputBufferBytes();
     /// Bytes accepted from the UI but not yet written to the remote shell.
     qint64 pendingWriteBytes() const;
     void resize(int cols, int rows);
@@ -64,6 +66,9 @@ signals:
     /// A write was refused because the queued input already reached its
     /// safety bound.  Previously accepted bytes are preserved.
     void writeRejected();
+    /// Worker-reported terminal input buffer size after accepting or sending
+    /// bytes.  `acceptedBytes` is nonzero only for a newly accepted write.
+    void inputBufferChanged(qint64 pendingBytes, qint64 acceptedBytes);
 
     void sftpReady(const QString &homePath);
     void sftpDirectoryListed(const QString &path, const zerminal::SftpEntryList &entries,

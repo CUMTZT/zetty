@@ -471,6 +471,7 @@ private slots:
     void initTestCase();
     void cleanupTestCase();
     void directConnection();
+    void inputBufferFeedback();
     void knownHostsIsReused();
     void twoJumpHosts();
     void forwardOnlyJumpConnectionTest();
@@ -714,6 +715,56 @@ void TestBuiltinSshIntegration::directConnection()
     QVERIFY(sawAuthentication);
     QVERIFY(sawShell);
     QVERIFY(sawReady);
+}
+
+void TestBuiltinSshIntegration::inputBufferFeedback()
+{
+    if (!ready_)
+        QSKIP("sshd 未就绪");
+    BuiltinSshPlan plan = makePlan(
+        dir_.filePath(QStringLiteral("known_hosts_input")), {},
+        BuiltinSshHop{QStringLiteral("profile-input"), QStringLiteral("目标"),
+                      QStringLiteral("127.0.0.1"), user_, identityFile_,
+                      QStringLiteral("publickey"), targetPort_});
+    BuiltinSshBackend backend;
+    backend.setPromptHandler([](const SshPromptRequest &request) {
+        SshPromptResponse response;
+        if (request.type == SshPromptRequest::HostKeyUnknown) {
+            response.accepted = true;
+            response.remember = true;
+        }
+        return response;
+    });
+    QSignalSpy inputSpy(&backend, &BuiltinSshBackend::inputBufferChanged);
+    QByteArray output;
+    QObject::connect(&backend, &BuiltinSshBackend::dataReceived, &backend,
+                     [&output](const QByteArray &data) { output.append(data); });
+    QVERIFY(backend.start(plan, 100, 30));
+
+    const QString ready = dir_.filePath(QStringLiteral("input-flow-ready"));
+    backend.write(QStringLiteral(
+                      "stty raw -echo; printf ready > '%1'; sleep 2; "
+                      "dd bs=1024 count=1024 of=/dev/null 2>/dev/null; echo INPUT_DONE\n")
+                      .arg(ready).toUtf8());
+    QTRY_VERIFY_WITH_TIMEOUT(QFileInfo::exists(ready), 10000);
+
+    const QByteArray bulk(1024 * 1024, 'x');
+    auto sawBulkAccepted = [&]() {
+        for (int i = 0; i < inputSpy.count(); ++i) {
+            if (inputSpy.at(i).at(1).toLongLong() == bulk.size())
+                return true;
+        }
+        return false;
+    };
+    backend.write(bulk);
+    QTRY_VERIFY_WITH_TIMEOUT(sawBulkAccepted(), 5000);
+    qint64 maxPending = 0;
+    for (int i = 0; i < inputSpy.count(); ++i)
+        maxPending = qMax(maxPending, inputSpy.at(i).at(0).toLongLong());
+    QVERIFY(maxPending > 0);
+    QTRY_VERIFY_WITH_TIMEOUT(output.contains("INPUT_DONE"), 10000);
+    QTRY_COMPARE_WITH_TIMEOUT(backend.pendingWriteBytes(), qint64(0), 10000);
+    backend.stop();
 }
 
 void TestBuiltinSshIntegration::knownHostsIsReused()

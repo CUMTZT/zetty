@@ -32,6 +32,7 @@ private slots:
     void tabReachesShell();
     void rightClickPastesClipboard();
     void largePasteIsRejected();
+    void queuedPasteDrainsAfterBackpressure();
     void copyOnSelectByDefault();
     void selectionSurvivesWheelScroll();
     void selectionSurvivesStreamingOutput();
@@ -149,6 +150,48 @@ void TestTerminalTab::largePasteIsRejected()
     QVERIFY(rejected.first().at(0).toString().contains(QStringLiteral("4 MiB")));
     QTest::qWait(100);
     QCOMPARE(QFileInfo(received).size(), qint64(0));
+
+    QApplication::clipboard()->clear();
+    view.stopSession();
+}
+
+void TestTerminalTab::queuedPasteDrainsAfterBackpressure()
+{
+    QTemporaryDir dir;
+    QVERIFY(dir.isValid());
+    const QString ready = dir.filePath(QStringLiteral("ready"));
+    const QString received = dir.filePath(QStringLiteral("received"));
+    const qint64 expected = 4 * 4 * 1024 * 1024;
+    const QString script = QStringLiteral(
+        "stty raw -echo; printf ready > '%1'; sleep 5; head -c %3 > '%2'; sleep 10")
+        .arg(ready, received).arg(expected);
+
+    LaunchSpec spec;
+    spec.program = QStringLiteral("/bin/sh");
+    spec.args = QStringList{QStringLiteral("-c"), script};
+    spec.displayName = QStringLiteral("input queue probe");
+    spec.isLocal = true;
+
+    TerminalView view;
+    view.resize(800, 400);
+    view.show();
+    QVERIFY(QTest::qWaitForWindowExposed(&view));
+    QVERIFY(view.startSession(spec));
+    QTRY_VERIFY_WITH_TIMEOUT(QFileInfo::exists(ready), 10000);
+
+    QSignalSpy rejected(&view, &TerminalView::inputRejected);
+    QApplication::clipboard()->setText(QString(4 * 1024 * 1024, QLatin1Char('a')));
+    for (int i = 0; i < 5; ++i)
+        view.pasteClipboard();
+    QCOMPARE(rejected.count(), 1);
+    QVERIFY(rejected.first().at(0).toString().contains(QStringLiteral("积压较多")));
+
+    QTRY_VERIFY_WITH_TIMEOUT(QFileInfo(received).size() == expected, 20000);
+    QFile file(received);
+    QVERIFY(file.open(QIODevice::ReadOnly));
+    const QByteArray data = file.readAll();
+    QCOMPARE(static_cast<qint64>(data.size()), expected);
+    QCOMPARE(data.count('a'), static_cast<int>(expected));
 
     QApplication::clipboard()->clear();
     view.stopSession();

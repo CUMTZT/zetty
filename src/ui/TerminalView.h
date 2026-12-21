@@ -195,8 +195,12 @@ private:
     QColor indexedColor(int index) const;
     bool selectionContains(int globalRow, int col) const;
 
-    void writeRaw(const QByteArray &data);
-    void notifyBackendInputRejected();
+    void writeRaw(const QByteArray &data, bool terminalReply = false);
+    void flushPendingInput();
+    void clearPendingInput();
+    void notifyInputQueueFull();
+    void onBuiltinInputBufferChanged(qint64 pendingBytes, qint64 acceptedBytes);
+    void onBuiltinInputRejected();
     void sendText(const QString &text);
     void sendPasted(const QString &text);
     void handleKeyPress(QKeyEvent *event);
@@ -258,6 +262,10 @@ private:
     bool lastAltScreen_ = false;
     int wheelRemainder_ = 0;
     QElapsedTimer inputRejectCooldown_;
+    QByteArray pendingInput_;
+    qint64 inFlightInputBytes_ = 0;
+    qint64 builtinInputPending_ = 0;
+    bool flushingInput_ = false;
 
     bool selecting_ = false;
     bool hasSelection_ = false;

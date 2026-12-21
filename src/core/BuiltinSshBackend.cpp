@@ -718,6 +718,7 @@ signals:
     void dataReceived(const QByteArray &data);
     void finished(int exitCode, bool normalExit, const QString &message);
     void writeRejected();
+    void inputBufferChanged(qint64 pendingBytes, qint64 acceptedBytes);
     void sftpReady(const QString &homePath);
     void sftpDirectoryListed(const QString &path, const zerminal::SftpEntryList &entries,
                              const QString &error);
@@ -943,6 +944,11 @@ qint64 BuiltinSshBackend::pendingWriteBytes() const
     return session_ ? session_->queuedInputBytes.load() : 0;
 }
 
+qint64 BuiltinSshBackend::maxInputBufferBytes()
+{
+    return kMaxInputBufferBytes;
+}
+
 SshPromptResponse BuiltinSshBackend::promptUser(const SshPromptRequest &request)
 {
     // The handler may enter a modal event loop and the owning pane can close.
@@ -1039,6 +1045,8 @@ bool BuiltinSshBackend::startWorker(const BuiltinSshPlan &plan, int cols, int ro
     connect(worker, &BuiltinSshWorker::connected, this, &BuiltinSshBackend::connected);
     connect(worker, &BuiltinSshWorker::writeRejected, this,
             &BuiltinSshBackend::writeRejected);
+    connect(worker, &BuiltinSshWorker::inputBufferChanged, this,
+            &BuiltinSshBackend::inputBufferChanged);
     connect(worker, &BuiltinSshWorker::connectionProgress, this,
             &BuiltinSshBackend::connectionProgress);
     connect(worker, &BuiltinSshWorker::sftpReady, this, &BuiltinSshBackend::sftpReady);
@@ -3219,11 +3227,13 @@ void BuiltinSshWorker::writeData(const QByteArray &data)
     if (finished_ || data.isEmpty())
         return;
     if (static_cast<qint64>(writeBuffer_.size()) + data.size() > kMaxInputBufferBytes) {
+        emit inputBufferChanged(writeBuffer_.size(), 0);
         emit writeRejected();
         return;
     }
     writeBuffer_.append(data);
     session_->queuedInputBytes.store(writeBuffer_.size());
+    emit inputBufferChanged(writeBuffer_.size(), data.size());
 }
 
 void BuiltinSshWorker::resizePty(int cols, int rows)
@@ -3292,11 +3302,13 @@ void BuiltinSshWorker::pump()
         }
     }
 
+    qint64 wroteBytes = 0;
     while (!writeBuffer_.isEmpty()) {
         const ssize_t n = libssh2_channel_write(channel_, writeBuffer_.constData(),
                                                 static_cast<size_t>(writeBuffer_.size()));
         if (n > 0) {
             writeBuffer_.remove(0, static_cast<int>(n));
+            wroteBytes += n;
             session_->queuedInputBytes.store(writeBuffer_.size());
             continue;
         }
@@ -3305,6 +3317,8 @@ void BuiltinSshWorker::pump()
         finish(255, false, sessionError(finalSession_, QStringLiteral("向 SSH 会话写入数据失败")));
         return;
     }
+    if (wroteBytes > 0)
+        emit inputBufferChanged(writeBuffer_.size(), 0);
 
     if (keepAlive_ && keepAliveTimer_.elapsed() >= 15000) {
         int secondsToNext = kKeepAliveIntervalSeconds;

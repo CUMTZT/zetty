@@ -23,7 +23,8 @@ public:
     ~PtyProcess() override;
 
     bool start(const LaunchSpec &spec, int cols, int rows, QString *error = nullptr);
-    void write(const QByteArray &data);
+    bool write(const QByteArray &data);
+    qint64 writeCapacity() const;
     void resize(int cols, int rows);
     void stop();
 
@@ -41,6 +42,8 @@ signals:
     /// A write was refused because the queued input already reached its
     /// safety bound.  Previously accepted bytes are preserved.
     void writeRejected();
+    /// The queued local write buffer changed size and may have more capacity.
+    void writeBufferChanged(qint64 pendingBytes);
 
 private slots:
     void onReadReady();

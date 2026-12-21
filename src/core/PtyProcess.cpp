@@ -302,27 +302,30 @@ void PtyProcess::flushWrites()
 {
     if (masterFd_ < 0 || writeBuffer_.isEmpty())
         return;
+    bool changed = false;
+    bool more = false;
     while (!writeBuffer_.isEmpty()) {
         const ssize_t n = ::write(masterFd_, writeBuffer_.constData(), writeBuffer_.size());
         if (n > 0) {
             writeBuffer_.remove(0, static_cast<int>(n));
+            changed = true;
             continue;
         }
         if (n < 0 && errno == EINTR)
             continue;
         if (n < 0 && (errno == EAGAIN || errno == EWOULDBLOCK)) {
-            if (writeNotifier_)
-                writeNotifier_->setEnabled(true);
-            return;
+            more = true;
+            break;
         }
         // EIO/EPIPE: the peer is gone; exit status arrives through the child timer.
         writeBuffer_.clear();
-        if (writeNotifier_)
-            writeNotifier_->setEnabled(false);
-        return;
+        changed = true;
+        break;
     }
     if (writeNotifier_)
-        writeNotifier_->setEnabled(false);
+        writeNotifier_->setEnabled(more && !writeBuffer_.isEmpty());
+    if (changed)
+        emit writeBufferChanged(writeBuffer_.size());
 }
 
 void PtyProcess::onWriteReady()
@@ -332,16 +335,22 @@ void PtyProcess::onWriteReady()
     flushWrites();
 }
 
-void PtyProcess::write(const QByteArray &data)
+qint64 PtyProcess::writeCapacity() const
+{
+    return kMaxWriteBufferBytes - static_cast<qint64>(writeBuffer_.size());
+}
+
+bool PtyProcess::write(const QByteArray &data)
 {
     if (!running_ || data.isEmpty())
-        return;
+        return false;
     if (static_cast<qint64>(writeBuffer_.size()) + data.size() > kMaxWriteBufferBytes) {
         emit writeRejected();
-        return;
+        return false;
     }
     writeBuffer_.append(data);
     flushWrites();
+    return true;
 }
 
 void PtyProcess::resize(int cols, int rows)
