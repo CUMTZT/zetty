@@ -42,6 +42,8 @@ void TestShortcuts::defaultUsedWhenUnset()
     QVERIFY(effectiveShortcutKeys(QStringLiteral("toggle-maximize-pane"),
                                   ShortcutState())
                 .contains(QStringLiteral("Ctrl+Shift+M")));
+    QVERIFY(effectiveShortcutKeys(QStringLiteral("rename-tab"), ShortcutState())
+                .contains(QStringLiteral("Ctrl+Shift+R")));
     QVERIFY(effectiveShortcutKeys(QStringLiteral("no-such-action"), ShortcutState()).isEmpty());
 }
 

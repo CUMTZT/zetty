@@ -110,6 +110,11 @@ QVector<ShortcutSpec> shortcutSpecs()
          {QStringLiteral("Ctrl+Shift+Tab"), QStringLiteral("Ctrl+PgUp")},
 #endif
          true);
+    specs << ShortcutSpec(QStringLiteral("rename-tab"),
+         QStringLiteral("重命名当前标签页"),
+         QStringLiteral("编辑当前标签页的自定义标题"),
+         {QStringLiteral("Ctrl+Shift+R")},
+         true);
     specs << ShortcutSpec(QStringLiteral("settings"),
          QStringLiteral("打开设置"),
          QStringLiteral("打开外观设置页"),

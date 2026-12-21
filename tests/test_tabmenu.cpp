@@ -34,6 +34,7 @@ private slots:
     void mainWindowReordersTabs();
     void backgroundBellMarksTab();
     void renameTabFromMenu();
+    void renameTabShortcut();
     void restoresCustomTabTitle();
     void duplicateTabCopiesLayout();
     void reopenLastClosedTab();
@@ -430,6 +431,48 @@ void TestTabMenu::renameTabFromMenu()
     poll.stop();
     QVERIFY(handled);
     QTRY_COMPARE(bar->tabInfo(0).title, QStringLiteral("Terminal title"));
+    window.close();
+}
+
+void TestTabMenu::renameTabShortcut()
+{
+    QTemporaryDir dir;
+    QVERIFY(dir.isValid());
+    AppConfigData config;
+    config.terminal.shell = QStringLiteral("/bin/sh");
+    MainWindow window(dir.path(), config, {}, false);
+    window.show();
+    QVERIFY(QTest::qWaitForWindowExposed(&window));
+    window.activateWindow();
+
+    auto *bar = window.findChild<ZTabBar *>();
+    IconButton *plus = tabAddButton(window);
+    QVERIFY(bar);
+    QVERIFY(plus);
+    plus->click();
+    QTRY_COMPARE(bar->count(), 1);
+
+    bool handled = false;
+    QTimer poll;
+    poll.setInterval(20);
+    QObject::connect(&poll, &QTimer::timeout, [&]() {
+        if (handled)
+            return;
+        auto *dialog = qobject_cast<QDialog *>(QApplication::activeModalWidget());
+        if (!dialog)
+            return;
+        auto *edit = dialog->findChild<QLineEdit *>(QStringLiteral("tabRenameEdit"));
+        if (!edit)
+            return;
+        handled = true;
+        edit->setText(QStringLiteral("快捷重命名"));
+        QTest::keyClick(edit, Qt::Key_Return);
+    });
+    poll.start();
+    QTest::keyClick(&window, Qt::Key_R, Qt::ControlModifier | Qt::ShiftModifier);
+    QTRY_VERIFY_WITH_TIMEOUT(handled, 5000);
+    poll.stop();
+    QTRY_COMPARE(bar->tabInfo(0).title, QStringLiteral("快捷重命名"));
     window.close();
 }
 

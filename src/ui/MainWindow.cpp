@@ -212,6 +212,10 @@ void MainWindow::buildShortcuts()
         }},
         {QStringLiteral("next-tab"), [this]() { nextTab(1); }},
         {QStringLiteral("previous-tab"), [this]() { nextTab(-1); }},
+        {QStringLiteral("rename-tab"), [this]() {
+            if (TabPage *tab = currentTab())
+                renameTab(indexOfTab(tab));
+        }},
         {QStringLiteral("settings"), [this]() { showSettings(QStringLiteral("appearance")); }},
         {QStringLiteral("zoom-in"), [this]() { zoomFont(1); }},
         {QStringLiteral("zoom-out"), [this]() { zoomFont(-1); }},
@@ -426,6 +430,12 @@ void MainWindow::buildMacMenuBar()
                       [this]() { nextTab(1); });
     addShortcutAction(terminalMenu, QStringLiteral("上一个标签页"), QStringLiteral("previous-tab"),
                       [this]() { nextTab(-1); });
+    addShortcutAction(terminalMenu, QStringLiteral("重命名标签页"),
+                      QStringLiteral("rename-tab"),
+                      [this]() {
+                          if (TabPage *tab = currentTab())
+                              renameTab(indexOfTab(tab));
+                      });
     terminalMenu->addSeparator();
     addShortcutAction(terminalMenu, QStringLiteral("向左切换窗格"), QStringLiteral("focus-left"),
                       [this]() { focusPaneDirection(Qt::LeftArrow); });
