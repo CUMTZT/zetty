@@ -77,6 +77,8 @@ signals:
                               qint64 done, qint64 total);
     void sftpTransferFinished(bool success, const QString &localPath,
                               const QString &remotePath, const QString &error);
+    void sftpTransferRetrying(const QString &localPath, const QString &remotePath,
+                              int attempt, int maxAttempts, const QString &error);
     void sftpOperationFinished(const QString &action, bool success, const QString &path,
                                const QString &error);
 

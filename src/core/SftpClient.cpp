@@ -358,6 +358,11 @@ public:
                        const QString &error) {
                     emit transferFinished(success, local, remote, error);
                 });
+        connect(backend_, &BuiltinSshBackend::sftpTransferRetrying, this,
+                [this](const QString &local, const QString &remote, int attempt,
+                       int maxAttempts, const QString &error) {
+                    emit transferRetrying(local, remote, attempt, maxAttempts, error);
+                });
         connect(backend_, &BuiltinSshBackend::sftpOperationFinished, this,
                 [this](const QString &action, bool success, const QString &path,
                        const QString &error) {
@@ -489,10 +494,13 @@ public:
     {
         if (stopping_)
             return;
-        QString canceledDownloadTemp;
+        QStringList canceledDownloadTemps;
+        auto collectDownloadTemp = [&canceledDownloadTemps](const QString &path) {
+            if (!path.isEmpty() && !canceledDownloadTemps.contains(path))
+                canceledDownloadTemps.append(path);
+        };
         if (currentJob_.type == JobType::Download && jobActive_) {
-            if (currentJob_.downloadCommandSent && !currentJob_.tempLocalPath.isEmpty())
-                canceledDownloadTemp = currentJob_.tempLocalPath;
+            collectDownloadTemp(currentJob_.tempLocalPath);
             currentJob_.tempLocalPath.clear();
             currentJob_.downloadCommandSent = false;
         }
@@ -512,8 +520,11 @@ public:
         };
         if (process_ || jobActive_)
             collectJobTemp(currentJob_);
-        for (const Job &job : queue_)
+        for (const Job &job : queue_) {
             collectJobTemp(job);
+            if (job.type == JobType::Download)
+                collectDownloadTemp(job.tempLocalPath);
+        }
         jobActive_ = false;
 
         stopping_ = true;
@@ -549,14 +560,16 @@ public:
             process_ = nullptr;
             QObject::disconnect(proc, nullptr, this, nullptr);
             std::function<void()> cleanup;
-            if (!canceledDownloadTemp.isEmpty()) {
-                cleanup = [canceledDownloadTemp]() {
-                    QFile::remove(canceledDownloadTemp);
+            if (!canceledDownloadTemps.isEmpty()) {
+                cleanup = [canceledDownloadTemps]() {
+                    for (const QString &temp : canceledDownloadTemps)
+                        QFile::remove(temp);
                 };
             }
             finishKilledProcess(proc, shutdownStopWaitMs(1000), std::move(cleanup));
-        } else if (!canceledDownloadTemp.isEmpty()) {
-            QFile::remove(canceledDownloadTemp);
+        } else {
+            for (const QString &temp : canceledDownloadTemps)
+                QFile::remove(temp);
         }
         for (const QString &stage : localUploadStages_)
             QFile::remove(stage);
@@ -592,7 +605,10 @@ public:
                 QFile::remove(job.stagedLocalPath);
                 localUploadStages_.remove(job.stagedLocalPath);
             }
-            if ((job.type == JobType::UploadCheck || job.type == JobType::UploadRename)
+            if (job.type == JobType::Download && !job.tempLocalPath.isEmpty())
+                QFile::remove(job.tempLocalPath);
+            if ((job.type == JobType::UploadPut || job.type == JobType::UploadCheck
+                 || job.type == JobType::UploadRename)
                 && !job.tempRemotePath.isEmpty()
                 && !canceledRemoteTemps.contains(job.tempRemotePath)) {
                 canceledRemoteTemps.append(job.tempRemotePath);
@@ -754,6 +770,7 @@ private:
         bool allowOverwrite = false;
         bool resolveSymlinks = true;
         bool downloadCommandSent = false;
+        bool resumeTransfer = false;
         QString sourceMode;
         QString stagedLocalPath;
         QString targetMode;
@@ -762,6 +779,7 @@ private:
         QVector<int> symlinkEntryIndexes;
         int symlinkIndex = 0;
         quint64 transferId = 0;
+        int transferRetry = 0;
     };
 
     void enqueue(const Job &job)
@@ -829,8 +847,9 @@ private:
         case JobType::UploadStage:
             return QString();
         case JobType::UploadPut:
-            return QStringLiteral("put -p %1 %2\n")
-                .arg(quoteSftpArgument(job.stagedLocalPath.isEmpty()
+            return QStringLiteral("put -p%1 %2 %3\n")
+                .arg(job.resumeTransfer ? QStringLiteral(" -a") : QString(),
+                     quoteSftpArgument(job.stagedLocalPath.isEmpty()
                                            ? job.localPath : job.stagedLocalPath),
                      quoteSftpArgument(job.tempRemotePath));
         case JobType::UploadCheck:
@@ -859,8 +878,9 @@ private:
             return commands;
         }
         case JobType::Download:
-            return QStringLiteral("get %1 %2\n")
-                .arg(quoteSftpArgument(job.remotePath),
+            return QStringLiteral("get%1 %2 %3\n")
+                .arg(job.resumeTransfer ? QStringLiteral(" -a") : QString(),
+                     quoteSftpArgument(job.remotePath),
                      quoteSftpArgument(job.tempLocalPath.isEmpty()
                                            ? job.localPath : job.tempLocalPath));
         case JobType::Mkdir:
@@ -903,9 +923,14 @@ private:
                 transferTotal_ = qMax<qint64>(0, QFileInfo(source).size());
             } else {
                 transferTotal_ = qMax<qint64>(0, currentJob_.totalSize);
+                if (currentJob_.resumeTransfer && !currentJob_.tempLocalPath.isEmpty())
+                    transferDone_ = qMax<qint64>(
+                        0, QFileInfo(currentJob_.tempLocalPath).size());
+                if (transferTotal_ > 0)
+                    transferDone_ = qBound<qint64>(0, transferDone_, transferTotal_);
             }
             emit transferProgress(currentJob_.localPath, currentJob_.remotePath,
-                                  0, transferTotal_);
+                                  transferDone_, transferTotal_);
         }
         if (stopping_)
             return;
@@ -1119,28 +1144,36 @@ private:
                 localUploadStages_.remove(currentJob_.stagedLocalPath);
             }
         }
+        const bool retryableType = currentJob_.type == JobType::UploadPut
+            || currentJob_.type == JobType::Download;
+        const bool retryTransfer = !success && !transferCanceled && !stopping_
+            && retryableType
+            && currentJob_.transferRetry < kSftpTransferMaxRetries;
         if (currentJob_.type == JobType::Download) {
             const QString downloadTemp = currentJob_.tempLocalPath;
-            currentJob_.tempLocalPath.clear();
             currentJob_.downloadCommandSent = false;
-            if (!downloadTemp.isEmpty()) {
-                if (success) {
-                    QString replaceError;
-                    if (!commitLocalTransferFile(downloadTemp,
-                                                 currentJob_.localPath,
-                                                 currentJob_.allowOverwrite, &replaceError)) {
-                        success = false;
-                        error = QStringLiteral("无法保存下载文件 %1：%2")
-                                    .arg(currentJob_.localPath, replaceError);
+            if (!retryTransfer) {
+                currentJob_.tempLocalPath.clear();
+                if (!downloadTemp.isEmpty()) {
+                    if (success) {
+                        QString replaceError;
+                        if (!commitLocalTransferFile(downloadTemp,
+                                                     currentJob_.localPath,
+                                                     currentJob_.allowOverwrite,
+                                                     &replaceError)) {
+                            success = false;
+                            error = QStringLiteral("无法保存下载文件 %1：%2")
+                                        .arg(currentJob_.localPath, replaceError);
+                            QFile::remove(downloadTemp);
+                        }
+                    } else {
                         QFile::remove(downloadTemp);
                     }
-                } else {
-                    QFile::remove(downloadTemp);
                 }
             }
         }
         if (currentJob_.type == JobType::UploadPut
-            && !currentJob_.stagedLocalPath.isEmpty()) {
+            && !currentJob_.stagedLocalPath.isEmpty() && !retryTransfer) {
             QFile::remove(currentJob_.stagedLocalPath);
             localUploadStages_.remove(currentJob_.stagedLocalPath);
             currentJob_.stagedLocalPath.clear();
@@ -1240,6 +1273,15 @@ private:
         }
         case JobType::UploadPut: {
             if (!success) {
+                if (retryTransfer) {
+                    ++currentJob_.transferRetry;
+                    currentJob_.resumeTransfer = true;
+                    emit transferRetrying(currentJob_.localPath, currentJob_.remotePath,
+                                          currentJob_.transferRetry,
+                                          kSftpTransferMaxRetries, error);
+                    queue_.enqueue(currentJob_);
+                    break;
+                }
                 queueCleanupTemp();
                 emit transferFinished(false, currentJob_.localPath,
                                       currentJob_.remotePath, error);
@@ -1308,7 +1350,17 @@ private:
             emit transferFinished(success, currentJob_.localPath, currentJob_.remotePath, error);
             break;
         case JobType::Download:
-            emit transferFinished(success, currentJob_.localPath, currentJob_.remotePath, error);
+            if (!success && retryTransfer) {
+                ++currentJob_.transferRetry;
+                currentJob_.resumeTransfer = true;
+                emit transferRetrying(currentJob_.localPath, currentJob_.remotePath,
+                                      currentJob_.transferRetry,
+                                      kSftpTransferMaxRetries, error);
+                queue_.enqueue(currentJob_);
+                break;
+            }
+            emit transferFinished(success, currentJob_.localPath, currentJob_.remotePath,
+                                  error);
             break;
         case JobType::Mkdir:
             emit operationFinished(QStringLiteral("mkdir"), success, currentJob_.path, error);

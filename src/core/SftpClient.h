@@ -73,6 +73,10 @@ signals:
                           qint64 done, qint64 total);
     void transferFinished(bool success, const QString &localPath,
                           const QString &remotePath, const QString &error);
+    /// Emitted before automatically retrying a failed upload/download.  The
+    /// staging files are kept so the retry resumes from the current offset.
+    void transferRetrying(const QString &localPath, const QString &remotePath,
+                          int attempt, int maxAttempts, const QString &error);
     void operationFinished(const QString &action, bool success, const QString &path,
                            const QString &error);
     void connectionClosed(const QString &message);

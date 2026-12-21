@@ -478,6 +478,7 @@ private slots:
     void tunnelManagerForwardsToTarget();
     void builtinTunnelManagerForwardsToTarget();
     void sftpOperations();
+    void sftpRetriesFailedTransfers();
     void systemSftpOperations();
     void systemSftpReusesOpenSshConnection();
     void systemSftpCleanupSurvivesMasterReplacement();
@@ -1543,6 +1544,64 @@ void TestBuiltinSshIntegration::sftpOperations()
     QVERIFY(QFile::remove(uploadSource));
     QVERIFY(!QFileInfo::exists(cancelUploadTarget));
     QTRY_VERIFY_WITH_TIMEOUT(!hasTransferTempFiles(transferDir.path()), 10000);
+
+    backend.stop();
+    QTRY_VERIFY_WITH_TIMEOUT(!backend.isRunning(), 5000);
+}
+
+void TestBuiltinSshIntegration::sftpRetriesFailedTransfers()
+{
+    if (!ready_)
+        QSKIP("sshd 未就绪");
+    BuiltinSshPlan plan = makePlan(
+        dir_.filePath(QStringLiteral("known_hosts_sftp_retry")), {},
+        BuiltinSshHop{QStringLiteral("profile-sftp-retry"), QStringLiteral("目标"),
+                      QStringLiteral("127.0.0.1"), user_, identityFile_,
+                      QStringLiteral("publickey"), targetPort_});
+    BuiltinSshBackend backend;
+    backend.setPromptHandler([](const SshPromptRequest &request) {
+        SshPromptResponse response;
+        if (request.type == SshPromptRequest::HostKeyUnknown)
+            response.accepted = true;
+        return response;
+    });
+
+    QSignalSpy readySpy(&backend, &BuiltinSshBackend::sftpReady);
+    QSignalSpy transferSpy(&backend, &BuiltinSshBackend::sftpTransferFinished);
+    QSignalSpy retrySpy(&backend, &BuiltinSshBackend::sftpTransferRetrying);
+    QVERIFY(backend.startSftp(plan));
+    QTRY_VERIFY_WITH_TIMEOUT(readySpy.count() == 1, 30000);
+
+    QTemporaryDir transferDir;
+    QVERIFY(transferDir.isValid());
+    const QString missingDir = transferDir.filePath(QStringLiteral("missing-dir"));
+    const QString downloadPath = transferDir.filePath(QStringLiteral("download.txt"));
+    backend.downloadSftpFile(QDir(missingDir).filePath(QStringLiteral("remote.txt")),
+                             downloadPath, false);
+    QTRY_COMPARE_WITH_TIMEOUT(transferSpy.count(), 1, 15000);
+    QVERIFY(!transferSpy.at(0).at(0).toBool());
+    QCOMPARE(retrySpy.count(), 2);
+    QCOMPARE(retrySpy.at(0).at(2).toInt(), 1);
+    QCOMPARE(retrySpy.at(0).at(3).toInt(), 2);
+    QCOMPARE(retrySpy.at(1).at(2).toInt(), 2);
+    QVERIFY(!QFileInfo::exists(downloadPath));
+
+    const QString uploadSource = transferDir.filePath(QStringLiteral("upload.txt"));
+    {
+        QFile file(uploadSource);
+        QVERIFY(file.open(QIODevice::WriteOnly | QIODevice::Truncate));
+        QCOMPARE(file.write("retry upload"), qint64(12));
+    }
+    const QString uploadTarget = QDir(missingDir).filePath(QStringLiteral("upload.txt"));
+    backend.uploadSftpFile(uploadSource, uploadTarget, false);
+    QTRY_COMPARE_WITH_TIMEOUT(transferSpy.count(), 2, 15000);
+    QVERIFY(!transferSpy.at(1).at(0).toBool());
+    QCOMPARE(retrySpy.count(), 4);
+    QCOMPARE(retrySpy.at(2).at(2).toInt(), 1);
+    QCOMPARE(retrySpy.at(2).at(3).toInt(), 2);
+    QCOMPARE(retrySpy.at(3).at(2).toInt(), 2);
+    QVERIFY(!QFileInfo::exists(uploadTarget));
+    QVERIFY(!hasTransferTempFiles(transferDir.path()));
 
     backend.stop();
     QTRY_VERIFY_WITH_TIMEOUT(!backend.isRunning(), 5000);

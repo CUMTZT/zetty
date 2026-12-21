@@ -15,6 +15,11 @@
 
 namespace zerminal {
 
+/// Number of automatic retries after a failed upload/download.  Retries keep
+/// the staging files so a partially transferred file can resume from its
+/// current offset instead of starting over.
+constexpr int kSftpTransferMaxRetries = 2;
+
 /// A hidden staging name in the same directory as the transfer target.  Both
 /// remote and local transfer paths use this helper so staged files are always
 /// on the same filesystem as the final destination.

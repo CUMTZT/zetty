@@ -417,6 +417,24 @@ SftpPanel::SftpPanel(const SftpLaunchSpec &spec, SftpPromptHandler promptHandler
                 }
                 setBusy(false);
             });
+    connect(client_, &SftpClient::transferRetrying, this,
+            [this](const QString &local, const QString &remote, int attempt,
+                   int maxAttempts, const QString &error) {
+                Q_UNUSED(local);
+                Q_UNUSED(error);
+                if (copyJob_)
+                    return;
+                const QString name = QFileInfo(remote).fileName();
+                const QString direction = transfersAreUploads_
+                    ? QStringLiteral("上传") : QStringLiteral("下载");
+                QString status = QStringLiteral("%1失败，正在重试 %2/%3")
+                                     .arg(direction)
+                                     .arg(attempt)
+                                     .arg(maxAttempts);
+                if (!name.isEmpty())
+                    status += QLatin1Char(' ') + name;
+                setStatus(status);
+            });
     connect(client_, &SftpClient::transferProgress, this,
             [this](const QString &local, const QString &remote, qint64 done, qint64 total) {
                 if (copyJob_) {
