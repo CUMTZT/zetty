@@ -315,6 +315,17 @@ static void paintVectorIcon(QPainter &painter, const QRectF &rect, IconType type
         painter.drawPath(folder);
         break;
     }
+    case IconType::Bookmark: {
+        QPainterPath bookmark;
+        bookmark.moveTo(6.5, 3.5);
+        bookmark.lineTo(17.5, 3.5);
+        bookmark.lineTo(17.5, 20.5);
+        bookmark.lineTo(12.0, 16.4);
+        bookmark.lineTo(6.5, 20.5);
+        bookmark.closeSubpath();
+        painter.drawPath(bookmark);
+        break;
+    }
     case IconType::UploadFolder: {
         QPainterPath folder;
         folder.moveTo(3, 8);

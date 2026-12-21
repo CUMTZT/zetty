@@ -30,6 +30,7 @@
 #include <QHBoxLayout>
 #include <QLabel>
 #include <QLineEdit>
+#include <QListWidget>
 #include <QKeySequenceEdit>
 #include <QPainter>
 #include <QPainterPath>
@@ -610,7 +611,7 @@ QWidget *SettingsDialog::buildSftpPage()
 {
     QVBoxLayout *layout = nullptr;
     QWidget *page = makePage(QStringLiteral("SFTP"),
-                             QStringLiteral("配置 SFTP 列表默认排序和高级搜索预算。"),
+                             QStringLiteral("配置 SFTP 列表默认排序、高级搜索预算和常用目录书签。"),
                              &layout);
     QFrame *card = makeCard(page);
     auto *grid = new QGridLayout(card);
@@ -685,6 +686,40 @@ QWidget *SettingsDialog::buildSftpPage()
             [this](int value) { data_.sftp.searchMaxResults = value; });
     grid->addWidget(maxResultsLabel, 6, 0);
     grid->addWidget(maxResults, 6, 1);
+
+    auto *bookmarkHint = hintLabel(
+        QStringLiteral("在 SFTP 侧栏的路径栏书签菜单中添加当前目录，这里可以移除已有书签。"), card);
+    bookmarkHint->setWordWrap(true);
+    grid->addWidget(bookmarkHint, 7, 0, 1, 2);
+
+    auto *bookmarkList = new QListWidget(card);
+    bookmarkList->setObjectName(QStringLiteral("sftpBookmarksList"));
+    bookmarkList->setSelectionMode(QAbstractItemView::ExtendedSelection);
+    bookmarkList->setMaximumHeight(120);
+    for (const QString &path : data_.sftp.bookmarks) {
+        auto *item = new QListWidgetItem(path, bookmarkList);
+        item->setToolTip(path);
+    }
+    grid->addWidget(bookmarkList, 8, 0, 1, 2);
+
+    auto *removeBookmarks = new QPushButton(QStringLiteral("移除所选书签"), card);
+    removeBookmarks->setObjectName(QStringLiteral("sftpRemoveBookmarkButton"));
+    removeBookmarks->setEnabled(false);
+    connect(bookmarkList, &QListWidget::itemSelectionChanged, this,
+            [bookmarkList, removeBookmarks]() {
+                removeBookmarks->setEnabled(!bookmarkList->selectedItems().isEmpty());
+            });
+    connect(removeBookmarks, &QPushButton::clicked, this,
+            [this, bookmarkList]() {
+                const QList<QListWidgetItem *> selected = bookmarkList->selectedItems();
+                for (QListWidgetItem *item : selected)
+                    delete bookmarkList->takeItem(bookmarkList->row(item));
+                QStringList bookmarks;
+                for (int i = 0; i < bookmarkList->count(); ++i)
+                    bookmarks.append(bookmarkList->item(i)->text());
+                data_.sftp.bookmarks = bookmarks;
+            });
+    grid->addWidget(removeBookmarks, 9, 0, 1, 2, Qt::AlignLeft);
 
     layout->addWidget(card);
     layout->addStretch(1);

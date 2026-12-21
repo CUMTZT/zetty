@@ -349,6 +349,10 @@ public:
                 [this](const QString &path, const SftpEntryList &entries, const QString &error) {
                     emit directoryListed(path, entries, error);
                 });
+        connect(backend_, &BuiltinSshBackend::sftpPathResolved, this,
+                [this](const QString &path, bool isDirectory, const QString &error) {
+                    emit symlinkResolved(path, isDirectory, error);
+                });
         connect(backend_, &BuiltinSshBackend::sftpTransferProgress, this,
                 [this](const QString &local, const QString &remote, qint64 done, qint64 total) {
                     emit transferProgress(local, remote, done, total);
@@ -379,6 +383,7 @@ public:
     {
         backend_->listSftpDirectory(path, resolveSymlinks);
     }
+    void resolveSymlink(const QString &path) override { backend_->resolveSftpPath(path); }
     void uploadFile(const QString &localPath, const QString &remotePath,
                     bool allowOverwrite) override
     {
@@ -689,6 +694,13 @@ public:
         job.resolveSymlinks = resolveSymlinks;
         enqueue(job);
     }
+    void resolveSymlink(const QString &path) override
+    {
+        Job job;
+        job.type = JobType::ResolveSymlink;
+        job.path = path;
+        enqueue(job);
+    }
     void uploadFile(const QString &localPath, const QString &remotePath,
                     bool allowOverwrite) override
     {
@@ -746,6 +758,7 @@ private:
         Pwd,
         List,
         ResolveSymlinks,
+        ResolveSymlink,
         UploadStage,
         UploadPut,
         UploadCheck,
@@ -806,6 +819,9 @@ private:
         case JobType::ResolveSymlinks:
             emit directoryListed(job.path, SftpEntryList(), message);
             break;
+        case JobType::ResolveSymlink:
+            emit symlinkResolved(job.path, false, message);
+            break;
         case JobType::UploadStage:
         case JobType::UploadPut:
         case JobType::UploadCheck:
@@ -844,6 +860,8 @@ private:
         case JobType::ResolveSymlinks:
             return QStringLiteral("ls -la %1\n")
                 .arg(quoteSftpArgument(job.symlinkPaths.at(job.symlinkIndex)));
+        case JobType::ResolveSymlink:
+            return QStringLiteral("ls -la %1\n").arg(quoteSftpArgument(job.path));
         case JobType::UploadStage:
             return QString();
         case JobType::UploadPut:
@@ -1259,6 +1277,13 @@ private:
             emit directoryListed(currentJob_.path, currentJob_.listEntries, QString());
             break;
         }
+        case JobType::ResolveSymlink:
+            if (!success)
+                emit symlinkResolved(currentJob_.path, false, error);
+            else
+                emit symlinkResolved(currentJob_.path,
+                                     listingFollowsToDirectory(out), QString());
+            break;
         case JobType::UploadStage: {
             if (!success) {
                 localUploadStages_.remove(currentJob_.stagedLocalPath);

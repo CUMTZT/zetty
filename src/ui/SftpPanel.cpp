@@ -69,6 +69,8 @@ enum Role {
     RemotePathRole,
 };
 
+constexpr int kSftpPopulateChunkSize = 500;
+
 QString joinRemotePath(const QString &directory, const QString &name)
 {
     if (name.isEmpty())
@@ -417,6 +419,27 @@ SftpPanel::SftpPanel(const SftpLaunchSpec &spec, SftpPromptHandler promptHandler
                 }
                 setBusy(false);
             });
+    connect(client_, &SftpClient::symlinkResolved, this,
+            [this](const QString &path, bool isDirectory, const QString &error) {
+                if (resolvingSymlinkPath_.isEmpty() || path != resolvingSymlinkPath_)
+                    return;
+                resolvingSymlinkPath_.clear();
+                setBusy(false);
+                if (!error.isEmpty()) {
+                    setStatus(QStringLiteral("无法解析符号链接"), true);
+                    showError(QStringLiteral("无法解析符号链接"), error);
+                    return;
+                }
+                QTreeWidgetItem *item = findItemForRemotePath(path);
+                if (!item)
+                    return;
+                item->setData(0, IsDirectoryRole, isDirectory);
+                item->setIcon(0, iconForEntry(isDirectory, true));
+                if (isDirectory)
+                    navigate(path);
+                else
+                    downloadItems({entrySelection(*item)});
+            });
     connect(client_, &SftpClient::transferRetrying, this,
             [this](const QString &local, const QString &remote, int attempt,
                    int maxAttempts, const QString &error) {
@@ -704,6 +727,8 @@ SftpPanel::SftpPanel(const SftpLaunchSpec &spec, SftpPromptHandler promptHandler
         if (editingPath_)
             finishPathEdit();
         moveInProgress_ = false;
+        resolvingSymlinkPath_.clear();
+        cancelPendingPopulate();
         clearDirectoryDownloadScan();
         directoryDownloadBatch_ = false;
         directoryDownloadBatchSkipped_ = 0;
@@ -775,6 +800,7 @@ void SftpPanel::shutdown()
         return;
     shutdownRequested_ = true;
     closedByUser_ = true;
+    cancelPendingPopulate();
     if (copyJob_) {
         copyJob_->abort();
         copyJob_->deleteLater();
@@ -924,6 +950,17 @@ void SftpPanel::buildUi(const QString &host)
         if (canOpenTerminal())
             emit openTerminalRequested(currentPath_);
     });
+    bookmarkButton_ = new IconButton(IconType::Bookmark, IconButton::Variant::Normal,
+                                     QSize(24, 24), crumbBar_);
+    bookmarkButton_->setObjectName(QStringLiteral("sftpBookmarkButton"));
+    bookmarkButton_->setFocusPolicy(Qt::NoFocus);
+    bookmarkButton_->setCursor(Qt::PointingHandCursor);
+    bookmarkButton_->setAccessibleName(QStringLiteral("常用目录书签"));
+    bookmarkButton_->setToolTip(QStringLiteral("常用目录书签"));
+    bookmarkButton_->setEnabled(false);
+    bookmarkButton_->hide();
+    connect(bookmarkButton_, &QAbstractButton::clicked, this,
+            [this]() { showBookmarkMenu(); });
     root->addWidget(crumbBar_);
 
     pathEditBar_ = new QWidget(this);
@@ -1061,6 +1098,8 @@ void SftpPanel::buildUi(const QString &host)
         }
     });
     connect(filterEdit_, &QLineEdit::textChanged, this, [this](const QString &text) {
+        if (populateInProgress_)
+            populateUserInteracted_ = true;
         filterText_ = text.trimmed();
         applyFilter();
     });
@@ -1089,19 +1128,7 @@ void SftpPanel::buildUi(const QString &host)
     });
     connect(tree_, &QTreeWidget::itemDoubleClicked, this,
             [this](QTreeWidgetItem *item, int) {
-                if (!item)
-                    return;
-                if (item->data(0, IsNewEntryRole).toBool())
-                    return;
-                if (item->data(0, IsParentRole).toBool()) {
-                    navigate(parentRemotePath(currentPath_));
-                    return;
-                }
-                if (item->data(0, IsDirectoryRole).toBool()) {
-                    navigate(entrySelection(*item).remotePath);
-                    return;
-                }
-                downloadItems({entrySelection(*item)});
+                activateItem(item);
             });
     connect(tree_, &QTreeWidget::itemChanged, this,
             [this](QTreeWidgetItem *item, int column) {
@@ -1325,6 +1352,7 @@ void SftpPanel::navigate(const QString &path)
 {
     if (!canOperate())
         return;
+    cancelPendingPopulate();
     if (editingPath_)
         finishPathEdit();
     const QString target = normalizedRemotePath(path);
@@ -1358,7 +1386,73 @@ void SftpPanel::navigate(const QString &path)
     requestedPath_ = target;
     setBusy(true);
     setStatus(QStringLiteral("读取目录…"));
-    client_->listDirectory(requestedPath_);
+    client_->listDirectory(requestedPath_, false);
+}
+
+void SftpPanel::activateItem(QTreeWidgetItem *item)
+{
+    if (!item || !canOperate())
+        return;
+    if (item->data(0, IsNewEntryRole).toBool())
+        return;
+    if (item->data(0, IsParentRole).toBool()) {
+        navigate(parentRemotePath(currentPath_));
+        return;
+    }
+    const QString remotePath = item->data(0, RemotePathRole).toString();
+    if (remotePath.isEmpty())
+        return;
+    if (item->data(0, IsDirectoryRole).toBool()) {
+        navigate(remotePath);
+        return;
+    }
+    if (item->data(0, IsSymlinkRole).toBool()) {
+        if (!client_ || !resolvingSymlinkPath_.isEmpty())
+            return;
+        resolvingSymlinkPath_ = remotePath;
+        setBusy(true);
+        setStatus(QStringLiteral("正在解析符号链接…"));
+        client_->resolveSymlink(remotePath);
+        return;
+    }
+    downloadItems({entrySelection(*item)});
+}
+
+QTreeWidgetItem *SftpPanel::findItemForRemotePath(const QString &remotePath) const
+{
+    if (!tree_)
+        return nullptr;
+    for (int i = 0; i < tree_->topLevelItemCount(); ++i) {
+        QTreeWidgetItem *item = tree_->topLevelItem(i);
+        if (item && item->data(0, RemotePathRole).toString() == remotePath)
+            return item;
+    }
+    return nullptr;
+}
+
+void SftpPanel::collectCurrentRemoteEntryNames(QSet<QString> *files,
+                                               QSet<QString> *directories) const
+{
+    for (const SftpEntry &entry : currentEntries_) {
+        if (entry.isDirectory) {
+            if (directories)
+                directories->insert(entry.name);
+        } else if (files) {
+            files->insert(entry.name);
+        }
+    }
+}
+
+bool SftpPanel::currentDirectoryHasEntry(const QString &name,
+                                         const QString &exceptName) const
+{
+    for (const SftpEntry &entry : currentEntries_) {
+        if (!exceptName.isEmpty() && entry.name == exceptName)
+            continue;
+        if (entry.name == name)
+            return true;
+    }
+    return false;
 }
 
 void SftpPanel::clearPendingViewState()
@@ -1385,6 +1479,7 @@ void SftpPanel::navigateHistory(int delta)
 
 void SftpPanel::populate(const QString &path, const QVector<SftpEntry> &entries)
 {
+    cancelPendingPopulate();
     renamingItem_ = nullptr;
     renamingSourcePath_.clear();
     renamingOriginalName_.clear();
@@ -1397,7 +1492,7 @@ void SftpPanel::populate(const QString &path, const QVector<SftpEntry> &entries)
     parent->setData(0, IsParentRole, true);
     parent->setData(0, IsDirectoryRole, true);
     parent->setToolTip(0, QStringLiteral("上一级"));
-    parent->setHidden(currentPath_ == QLatin1String("/"));
+    parent->setHidden(!filterText_.isEmpty() || currentPath_ == QLatin1String("/"));
 
     currentEntries_ = entries;
     QVector<SftpEntry> sorted = entries;
@@ -1405,15 +1500,48 @@ void SftpPanel::populate(const QString &path, const QVector<SftpEntry> &entries)
               [this](const SftpEntry &a, const SftpEntry &b) {
                   return entryLess(a, b);
               });
-    for (const SftpEntry &entry : sorted) {
-        addEntryItem(entry.name, entry, joinRemotePath(path, entry.name));
-    }
-    applyFilter();
+    pendingPopulateEntries_ = std::move(sorted);
+    pendingPopulatePath_ = path;
+    nextPopulateIndex_ = 0;
+    populateInProgress_ = true;
+    populateUserInteracted_ = false;
+    const quint64 generation = ++populateGeneration_;
     if (filterText_.isEmpty())
         tree_->scrollToTop();
+    continuePopulate(generation);
+}
 
-    const QString normalized = normalizedRemotePath(path);
-    if (pendingViewRestore_ && pendingViewPath_ == normalized) {
+void SftpPanel::continuePopulate(quint64 generation)
+{
+    if (!populateInProgress_ || generation != populateGeneration_ || !tree_)
+        return;
+    const int end = qMin(nextPopulateIndex_ + kSftpPopulateChunkSize,
+                         pendingPopulateEntries_.size());
+    tree_->setUpdatesEnabled(false);
+    for (; nextPopulateIndex_ < end; ++nextPopulateIndex_) {
+        const SftpEntry &entry = pendingPopulateEntries_.at(nextPopulateIndex_);
+        QTreeWidgetItem *item =
+            addEntryItem(entry.name, entry, joinRemotePath(pendingPopulatePath_, entry.name));
+        item->setHidden(!filterText_.isEmpty()
+                        && !item->text(0).contains(filterText_, Qt::CaseInsensitive));
+    }
+    tree_->setUpdatesEnabled(true);
+    if (nextPopulateIndex_ < pendingPopulateEntries_.size()) {
+        QTimer::singleShot(0, this, [this, generation]() { continuePopulate(generation); });
+        return;
+    }
+    finishPopulate();
+}
+
+void SftpPanel::finishPopulate()
+{
+    populateInProgress_ = false;
+    pendingPopulateEntries_.clear();
+    pendingPopulatePath_.clear();
+    nextPopulateIndex_ = 0;
+    applyFilter();
+    const QString normalized = normalizedRemotePath(currentPath_);
+    if (!populateUserInteracted_ && pendingViewRestore_ && pendingViewPath_ == normalized) {
         QTreeWidgetItem *current = nullptr;
         QList<QTreeWidgetItem *> selectedItems;
         for (int i = 0; i < tree_->topLevelItemCount(); ++i) {
@@ -1439,7 +1567,18 @@ void SftpPanel::populate(const QString &path, const QVector<SftpEntry> &entries)
             bar->setValue(qBound(bar->minimum(), pendingScrollValue_, bar->maximum()));
         }
     }
+    populateUserInteracted_ = false;
     clearPendingViewState();
+}
+
+void SftpPanel::cancelPendingPopulate()
+{
+    ++populateGeneration_;
+    populateInProgress_ = false;
+    pendingPopulateEntries_.clear();
+    pendingPopulatePath_.clear();
+    nextPopulateIndex_ = 0;
+    populateUserInteracted_ = false;
 }
 
 void SftpPanel::applySftpSettings(const SftpSettings &settings)
@@ -1460,6 +1599,14 @@ void SftpPanel::applySftpSettings(const SftpSettings &settings)
                                       kSftpSearchEntriesLimit);
     searchLimits_.maxResults = qBound(1, settings.searchMaxResults,
                                       kSftpSearchResultsLimit);
+    bookmarks_.clear();
+    for (const QString &path : settings.bookmarks) {
+        if (!isValidSessionRemoteDirectory(path) || bookmarks_.contains(path))
+            continue;
+        bookmarks_.append(path);
+        if (bookmarks_.size() >= kSftpBookmarksLimit)
+            break;
+    }
     if (!renamingItem_)
         applySort();
     applyingSftpSettings_ = previous;
@@ -1479,6 +1626,7 @@ SftpSettings SftpPanel::currentSettings() const
     settings.searchMaxDirectories = searchLimits_.maxDirectories;
     settings.searchMaxEntries = searchLimits_.maxEntries;
     settings.searchMaxResults = searchLimits_.maxResults;
+    settings.bookmarks = bookmarks_;
     return settings;
 }
 
@@ -1553,6 +1701,7 @@ void SftpPanel::applySort()
     if (searchActive_) {
         if (searchRunning_)
             return;
+        cancelPendingPopulate();
         std::sort(searchHits_.begin(), searchHits_.end(),
                   [this](const SearchHit &a, const SearchHit &b) {
                       return searchHitLess(a, b);
@@ -1788,6 +1937,7 @@ void SftpPanel::startSearch(const QString &pattern, SearchMode mode, bool recurs
 {
     if (!canOperate() || pattern.trimmed().isEmpty())
         return;
+    cancelPendingPopulate();
     if (filterButton_ && filterButton_->isChecked())
         filterButton_->setChecked(false);
 
@@ -1927,6 +2077,7 @@ void SftpPanel::handleSearchDirectoryListed(const QString &path,
 
 void SftpPanel::finishSearch()
 {
+    cancelPendingPopulate();
     searchRunning_ = false;
     searchPendingPath_.clear();
     searchCancelRequested_ = false;
@@ -2059,7 +2210,8 @@ void SftpPanel::updateBreadcrumb()
 {
     while (QLayoutItem *entry = crumbLayout_->takeAt(0)) {
         QWidget *w = entry->widget();
-        if (w && w != backButton_ && w != forwardButton_ && w != openTerminalButton_) {
+        if (w && w != backButton_ && w != forwardButton_ && w != bookmarkButton_
+            && w != openTerminalButton_) {
             w->hide();
             w->deleteLater();
         }
@@ -2124,15 +2276,78 @@ void SftpPanel::updateBreadcrumb()
         addCrumb(parts.at(i), prefix);
     }
     crumbLayout_->addStretch(1);
+    crumbLayout_->addWidget(bookmarkButton_);
+    bookmarkButton_->show();
+    bookmarkButton_->setEnabled(canBookmarkCurrent());
     crumbLayout_->addWidget(openTerminalButton_);
     openTerminalButton_->show();
     openTerminalButton_->setEnabled(canOpenTerminal());
     crumbBar_->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Fixed);
 }
 
+void SftpPanel::showBookmarkMenu()
+{
+    if (!canOperate() || !bookmarkButton_)
+        return;
+    auto *menu = new QMenu(this);
+    menu->setObjectName(QStringLiteral("sftpBookmarkMenu"));
+    menu->setToolTipsVisible(true);
+    connect(menu, &QMenu::aboutToHide, menu, &QObject::deleteLater);
+    const Theme &t = theme();
+    const QFontMetrics metrics(uiFont(12));
+    for (const QString &path : bookmarks_) {
+        QAction *action = menu->addAction(
+            makeIcon(IconType::Bookmark, t.textSecondary, 16),
+            metrics.elidedText(path, Qt::ElideMiddle, 360));
+        action->setData(path);
+        action->setToolTip(path);
+        connect(action, &QAction::triggered, this, [this, path]() {
+            if (canOperate())
+                navigate(path);
+        });
+    }
+    if (!bookmarks_.isEmpty())
+        menu->addSeparator();
+    const bool bookmarked = bookmarks_.contains(currentPath_);
+    const bool limitReached = !bookmarked && bookmarks_.size() >= kSftpBookmarksLimit;
+    const bool canToggle = canBookmarkCurrent() && !limitReached;
+    QAction *toggle = menu->addAction(
+        makeIcon(bookmarked ? IconType::Trash : IconType::Plus, t.textSecondary, 16),
+        bookmarked ? QStringLiteral("移除当前目录书签")
+                   : (limitReached ? QStringLiteral("书签数量已达上限")
+                                   : QStringLiteral("添加当前目录书签")));
+    toggle->setEnabled(canToggle);
+    if (limitReached)
+        toggle->setToolTip(QStringLiteral("最多保存 %1 个书签").arg(kSftpBookmarksLimit));
+    connect(toggle, &QAction::triggered, this,
+            [this]() { toggleCurrentDirectoryBookmark(); });
+    menu->popup(bookmarkButton_->mapToGlobal(QPoint(0, bookmarkButton_->height())));
+}
+
+void SftpPanel::toggleCurrentDirectoryBookmark()
+{
+    if (!canBookmarkCurrent())
+        return;
+    const bool remove = bookmarks_.contains(currentPath_);
+    if (remove) {
+        bookmarks_.removeAll(currentPath_);
+    } else {
+        if (bookmarks_.size() >= kSftpBookmarksLimit) {
+            setStatus(QStringLiteral("书签数量已达上限"), true);
+            return;
+        }
+        bookmarks_.append(currentPath_);
+    }
+    setStatus(remove ? QStringLiteral("已移除当前目录书签")
+                     : QStringLiteral("已添加当前目录书签"));
+    emit settingsChanged(currentSettings());
+}
+
 void SftpPanel::setBusy(bool busy)
 {
     busy_ = busy;
+    if (busy && populateInProgress_)
+        populateUserInteracted_ = true;
     if (refreshButton_)
         refreshButton_->setEnabled(!busy && ready_);
     if (newDirButton_)
@@ -2149,6 +2364,8 @@ void SftpPanel::setBusy(bool busy)
         filterButton_->setEnabled(!searchActive_);
     if (searchButton_)
         searchButton_->setEnabled(!searchActive_ && !busy && ready_);
+    if (bookmarkButton_)
+        bookmarkButton_->setEnabled(canBookmarkCurrent());
     if (openTerminalButton_)
         openTerminalButton_->setEnabled(canOpenTerminal());
     if (tree_)
@@ -2317,18 +2534,11 @@ void SftpPanel::uploadLocalDirectoryTo(const QString &localDirectory,
                   QStringLiteral("无法确定要上传的目录名称。"));
         return;
     }
-    for (int i = 0; i < tree_->topLevelItemCount(); ++i) {
-        const QTreeWidgetItem *item = tree_->topLevelItem(i);
-        if (!item || item->data(0, IsParentRole).toBool()
-            || item->data(0, IsNewEntryRole).toBool()) {
-            continue;
-        }
-        if (item->text(0) == topName) {
-            ZDialog::information(
-                this, QStringLiteral("上传目录"),
-                QStringLiteral("远端目录中已存在同名条目：\n%1").arg(topName));
-            return;
-        }
+    if (currentDirectoryHasEntry(topName)) {
+        ZDialog::information(
+            this, QStringLiteral("上传目录"),
+            QStringLiteral("远端目录中已存在同名条目：\n%1").arg(topName));
+        return;
     }
 
     QStringList remoteDirectories;
@@ -2512,21 +2722,7 @@ void SftpPanel::startLocalFileUploads(const QStringList &files)
 
     QSet<QString> existingRemoteNames;
     QSet<QString> existingRemoteDirectories;
-    if (tree_) {
-        for (int i = 0; i < tree_->topLevelItemCount(); ++i) {
-            const QTreeWidgetItem *item = tree_->topLevelItem(i);
-            if (item->data(0, IsParentRole).toBool())
-                continue;
-            const QString remotePath = item->data(0, RemotePathRole).toString();
-            if (remotePath.isEmpty() || parentRemotePath(remotePath) != currentPath_)
-                continue;
-            const QString name = QFileInfo(remotePath).fileName();
-            if (item->data(0, IsDirectoryRole).toBool())
-                existingRemoteDirectories.insert(name);
-            else
-                existingRemoteNames.insert(name);
-        }
-    }
+    collectCurrentRemoteEntryNames(&existingRemoteNames, &existingRemoteDirectories);
     QStringList directoryConflicts;
     for (const QString &name : localNames) {
         if (existingRemoteDirectories.contains(name))
@@ -2629,21 +2825,7 @@ void SftpPanel::startLocalUploads(const QStringList &files,
 
     QSet<QString> existingRemoteNames;
     QSet<QString> existingRemoteDirectories;
-    if (tree_) {
-        for (int i = 0; i < tree_->topLevelItemCount(); ++i) {
-            const QTreeWidgetItem *item = tree_->topLevelItem(i);
-            if (item->data(0, IsParentRole).toBool())
-                continue;
-            const QString remotePath = item->data(0, RemotePathRole).toString();
-            if (remotePath.isEmpty() || parentRemotePath(remotePath) != currentPath_)
-                continue;
-            const QString name = QFileInfo(remotePath).fileName();
-            if (item->data(0, IsDirectoryRole).toBool())
-                existingRemoteDirectories.insert(name);
-            else
-                existingRemoteNames.insert(name);
-        }
-    }
+    collectCurrentRemoteEntryNames(&existingRemoteNames, &existingRemoteDirectories);
     QStringList directoryConflicts;
     for (const QString &directory : directories) {
         const QString name = QFileInfo(directory).fileName();
@@ -2889,6 +3071,13 @@ void SftpPanel::dropEvent(QDropEvent *event)
 
 bool SftpPanel::eventFilter(QObject *watched, QEvent *event)
 {
+    if (populateInProgress_ && tree_
+        && (watched == tree_ || watched == tree_->viewport())
+        && (event->type() == QEvent::MouseButtonPress
+            || event->type() == QEvent::MouseButtonDblClick
+            || event->type() == QEvent::KeyPress || event->type() == QEvent::Wheel)) {
+        populateUserInteracted_ = true;
+    }
     if (event->type() == QEvent::MouseButtonPress
         && tree_ && (watched == tree_ || watched == tree_->viewport())) {
         auto *mouseEvent = static_cast<QMouseEvent *>(event);
@@ -3063,14 +3252,8 @@ void SftpPanel::pasteClipboard()
     }
 
     QSet<QString> usedNames;
-    for (int i = 0; i < tree_->topLevelItemCount(); ++i) {
-        const QTreeWidgetItem *item = tree_->topLevelItem(i);
-        if (!item || item->data(0, IsParentRole).toBool()
-            || item->data(0, IsNewEntryRole).toBool()) {
-            continue;
-        }
-        usedNames.insert(item->text(0));
-    }
+    for (const SftpEntry &entry : currentEntries_)
+        usedNames.insert(entry.name);
 
     QVector<SftpCopyJob::Source> sources;
     int skipped = 0;
@@ -4048,18 +4231,8 @@ void SftpPanel::commitInlineRename(QTreeWidgetItem *item, int column)
     if (newName.contains(QLatin1Char('/')) || newName == QLatin1String(".")
         || newName == QLatin1String("..")) {
         validationError = QStringLiteral("名称不能包含 /，也不能是 . 或 ..");
-    } else {
-        for (int i = 0; i < tree_->topLevelItemCount(); ++i) {
-            QTreeWidgetItem *other = tree_->topLevelItem(i);
-            if (!other || other == item || other->data(0, IsParentRole).toBool()
-                || other->data(0, IsNewEntryRole).toBool()) {
-                continue;
-            }
-            if (other->text(0) == newName) {
-                validationError = QStringLiteral("目标名称已存在，未覆盖。");
-                break;
-            }
-        }
+    } else if (currentDirectoryHasEntry(newName, originalName)) {
+        validationError = QStringLiteral("目标名称已存在，未覆盖。");
     }
     if (!validationError.isEmpty()) {
         if (creatingPlaceholder)
@@ -4136,16 +4309,7 @@ void SftpPanel::createDirectory()
         return;
 
     auto nameExists = [this](const QString &name) {
-        for (int i = 0; i < tree_->topLevelItemCount(); ++i) {
-            QTreeWidgetItem *item = tree_->topLevelItem(i);
-            if (!item || item->data(0, IsParentRole).toBool()
-                || item->data(0, IsNewEntryRole).toBool()) {
-                continue;
-            }
-            if (item->text(0) == name)
-                return true;
-        }
-        return false;
+        return currentDirectoryHasEntry(name);
     };
     const QString baseName = QStringLiteral("新建目录");
     QString name = baseName;
@@ -4190,16 +4354,7 @@ void SftpPanel::createFile()
         return;
 
     auto nameExists = [this](const QString &name) {
-        for (int i = 0; i < tree_->topLevelItemCount(); ++i) {
-            QTreeWidgetItem *item = tree_->topLevelItem(i);
-            if (!item || item->data(0, IsParentRole).toBool()
-                || item->data(0, IsNewEntryRole).toBool()) {
-                continue;
-            }
-            if (item->text(0) == name)
-                return true;
-        }
-        return false;
+        return currentDirectoryHasEntry(name);
     };
     const QString baseName = QStringLiteral("新建文件");
     QString name = baseName;

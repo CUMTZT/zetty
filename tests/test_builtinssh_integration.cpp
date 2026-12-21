@@ -1270,6 +1270,7 @@ void TestBuiltinSshIntegration::sftpOperations()
     QSignalSpy readySpy(&backend, &BuiltinSshBackend::sftpReady);
     QSignalSpy transferSpy(&backend, &BuiltinSshBackend::sftpTransferFinished);
     QSignalSpy operationSpy(&backend, &BuiltinSshBackend::sftpOperationFinished);
+    QSignalSpy resolveSpy(&backend, &BuiltinSshBackend::sftpPathResolved);
     QVERIFY(backend.startSftp(plan));
     QTRY_VERIFY_WITH_TIMEOUT(readySpy.count() == 1, 30000);
     const QString home = readySpy.at(0).at(0).toString();
@@ -1367,6 +1368,11 @@ void TestBuiltinSshIntegration::sftpOperations()
         }
     }
     QVERIFY(unresolvedSymlinkDirFound);
+    backend.resolveSftpPath(listedDirectoryLink);
+    QTRY_COMPARE_WITH_TIMEOUT(resolveSpy.count(), 1, 10000);
+    QCOMPARE(resolveSpy.at(0).at(0).toString(), listedDirectoryLink);
+    QVERIFY(resolveSpy.at(0).at(1).toBool());
+    QVERIFY(resolveSpy.at(0).at(2).toString().isEmpty());
     QVERIFY(QFile::remove(hiddenRemoteFile));
     QVERIFY(QDir().rmdir(hiddenRemoteDir));
     QVERIFY(QFile::remove(listedDirectoryLink));

@@ -105,6 +105,17 @@ public:
         });
     }
 
+    void resolveSymlink(const QString &path) override
+    {
+        QTimer::singleShot(0, this, [this, path]() {
+            const QFileInfo info(path);
+            if (!info.exists())
+                emit symlinkResolved(path, false, QStringLiteral("符号链接目标不存在"));
+            else
+                emit symlinkResolved(path, info.isDir(), QString());
+        });
+    }
+
     void downloadFile(const QString &remotePath, const QString &localPath,
                       qint64, bool allowOverwrite) override
     {
@@ -351,6 +362,13 @@ esac
     QCOMPARE(entries.at(4).name, QStringLiteral("link"));
     QVERIFY(entries.at(4).isSymlink);
     QVERIFY(entries.at(4).isDirectory);
+
+    QSignalSpy resolved(client.get(), &SftpClient::symlinkResolved);
+    client->resolveSymlink(QStringLiteral("/my files/link"));
+    QTRY_COMPARE(resolved.count(), 1);
+    QCOMPARE(resolved.at(0).at(0).toString(), QStringLiteral("/my files/link"));
+    QVERIFY(resolved.at(0).at(1).toBool());
+    QVERIFY(resolved.at(0).at(2).toString().isEmpty());
 }
 
 void TestSftpClient::systemChmodCommand()

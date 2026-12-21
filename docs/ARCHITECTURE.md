@@ -269,8 +269,9 @@ SFTP 侧栏内部维护复制剪贴板：右键选中的文件/目录或按复�
   `SystemSftpClient` 使用系统 `sftp -b -` 执行 `pwd`、`ls -la`、`put/get`、
   `mkdir`、`rm`、`rmdir`、`rename`，并通过 `ControlMaster=no` 加同一 `ControlPath` 复用终端的认证和现代 SSH 算法；
   没有 master 时退回直连并依赖密钥/Agent，批处理模式不会弹出密码提示。目录列表由 `ls -la` 输出解析而来，默认包含隐藏文件/目录；
-  对列出的符号链接会继续跟随目标类型：指向目录的链接按目录显示和导航（系统 SFTP 用一次 `ls -la` 目标探测，
-  内置后端用跟随目标的 `stat`）。
+  `SftpPanel` 浏览时传 `resolveSymlinks=false`，不再为每个符号链接执行目标探测；用户双击链接时通过
+  `SftpClient::resolveSymlink()` 只解析该路径（系统后端单次 `ls -la`，内置后端使用跟随目标的 `stat`），
+  再根据结果进入目录或按文件下载。`listDirectory(..., true)` 仍保留给需要批量解析的调用方。
   文件传输采用一个命令一个进程、队列串行执行；上传先写入同目录 `.zerminal-part-*` 临时名。每次上传都会先验证
   源文件是普通文件：上传在后台线程直接打开源文件（`O_NONBLOCK`、`O_NOFOLLOW`）并对实际文件描述符执行 `fstat`，
   只读取通过校验的普通文件描述符，再生成 0600 的暂存副本并用 `put -p` 上传，避免源文件在排队期间变化或阻塞，
@@ -312,11 +313,18 @@ SFTP 侧栏内部维护复制剪贴板：右键选中的文件/目录或按复�
 `SftpPanel::openTerminalRequested(remoteDirectory)`，由 `Pane` 转发给 `MainWindow`；
 `MainWindow` 以当前 `SessionRequest` 的 profile 新建标签页并写入 `remoteDirectory`，不关闭原 SFTP 侧栏；
 目录路径在会话布局中保存，重连、复制标签和恢复时继续进入该目录。
+路径栏右侧的书签按钮打开常用目录菜单：列出书签并可直接跳转，底部按当前目录状态显示添加或移除书签；
+书签由 `SftpPanel::settingsChanged` 写回 `MainWindow`，所有侧栏同步，并按 `SftpSettings::bookmarks`
+保存到 `config.json` 的 `sftp.bookmarks`；设置页“SFTP”列出书签并支持批量移除。
 列表右键菜单的“排序”按名称、大小或修改时间切换升序/降序，默认“目录优先”，取消后目录和文件按当前字段混合排序；
 当前目录和搜索命中复用同一比较规则；
 列表支持 `F5` 刷新、`Delete` 删除所选、`Ctrl+A` 选择当前可见项和 `F2` 重命名；同目录刷新在重新填充列表时按远端路径
 恢复选择与滚动位置，过滤文本和当前排序保持有效。
-排序字段、升序/降序、目录优先和高级搜索预算保存在 `config.json` 的 `sftp` 对象中；侧栏内切换排序通过
+普通目录列表按每批 500 项增量创建条目，批次之间回到事件循环，避免大目录一次性阻塞界面。
+加载期间仍可执行筛选；排序、搜索和导航会取消旧批次并按完整 `currentEntries_` 重建或进入新目录。
+上传、新建、重命名和粘贴的同名检查使用完整 `currentEntries_` 而不是当前已渲染条目，避免未加载项被忽略；
+刷新时的选择和滚动恢复延迟到全部条目载入完成，且用户已主动操作列表时不再覆盖当前视图。
+排序字段、升序/降序、目录优先、高级搜索预算和常用目录书签保存在 `config.json` 的 `sftp` 对象中；侧栏内切换排序通过
 `SftpPanel::settingsChanged` 经 `Pane` 写回 `MainWindow`，并同步到其他已打开的 SFTP 侧栏；设置页“SFTP”可直接修改这些偏好；
 右键“复制路径”把选中项的远端完整路径写入系统剪贴板，多选时每行一个；空白处或“上一级”行可复制当前目录路径。
 “修改权限…”使用 `SftpClient::chmodPath()`：系统后端发送 `chmod` 批命令，内置后端用
@@ -342,8 +350,8 @@ SFTP 侧栏内部维护复制剪贴板：右键选中的文件/目录或按复�
 上传失败、取消或重连时会停止在途连接，不删除原目标，连接仍可用时清理远端临时文件。
 默认筛选仍只按文件名做不区分大小写的子串匹配；高级搜索通过同一个 `listDirectory(path, false)` 接口逐目录异步遍历，
 不探测符号链接目标，支持正则表达式、通配符和递归子文件夹；`*.py` 这类无法作为正则解析但包含通配符的表达式会按通配符模式匹配。
-普通目录浏览传 `resolveSymlinks=true`，把指向目录的链接标记为可进入目录；搜索、复制/删除/下载扫描和远程编辑基线检查等非遍历调用传 `false`。
-搜索结果中的符号链接因此保持链接类型，不作为目录递归。
+普通浏览、搜索、复制/删除/下载扫描和远程编辑基线检查都传 `resolveSymlinks=false`；符号链接在列表中保持链接类型，
+双击时由 `SftpPanel` 单独解析目标类型，目录链接进入目录，文件链接进入下载流程。搜索结果中的符号链接不作为目录递归。
 结果保留相对路径与完整远端路径，双击目录可直接进入，返回目录或刷新时结束搜索。搜索按
 `SftpSearchLimits` 限制已扫描目录、已检查条目和命中结果数量（默认 2000 / 100000 / 2000），达到任一上限即停止，
 在摘要和状态栏标记结果可能不完整。
@@ -413,7 +421,7 @@ SFTP 侧栏内部维护复制剪贴板：右键选中的文件/目录或按复�
 - 规范化 SSH 后端（`openssh` / `builtin`）、认证方式（`auto`/`password`/`keyboard-interactive`/`publickey`/`agent`）和主机分组
   （去除首尾空白、合并大小写变体、限制长度，并保留“未分组”作为无分组状态）；
 - 限制字号、行高、回滚行数、窗口尺寸与标签/窗格布局规模；
-- 规范化 SFTP 排序字段，并把高级搜索的目录/条目/结果预算限制在允许范围内；
+- 规范化 SFTP 排序字段和书签路径（去重、限制最多 32 个），并把高级搜索的目录/条目/结果预算限制在允许范围内；
 - 将 `reconnectAttempts` 限制为 1–10、`reconnectInterval` 限制为 1–60 秒；
 - 版本 1 的旧配置会迁移一次：开启点击选中区域复制；终端默认右键直接粘贴（Shift+右键打开菜单），
   用户仍可在设置中分别关闭这两项行为；
@@ -504,11 +512,14 @@ SFTP 重命名、新建目录、路径输入跳转、移动到目录、多选删
 `test_configstore` 覆盖 SFTP 偏好读写与范围校验，`test_shortcutbindings` 覆盖设置页绑定，
 `test_sftpsearch` 覆盖侧栏应用偏好和高级搜索预算。
 `test_sftpsearch` 还覆盖多选批量修改权限、跳过符号链接和部分失败汇总。
-`test_sftpsearch` 验证搜索不触发符号链接目标探测；真实 sshd 覆盖两种后端在关闭探测时不把目录链接标记为可进入目录。
-`test_sftpsearch` 还验证刷新保留选择/滚动/过滤以及 `F5` 刷新、`Ctrl+A` 全选和 `Delete` 删除键。
+`test_sftpsearch` 验证普通浏览和搜索都不触发符号链接目标探测、双击时按需解析目录链接；
+`test_sftpclient` 与 `test_builtinssh_integration` 验证单路径符号链接解析接口。
+`test_sftpsearch` 还验证 1200 项目录分批加载完成及加载后的筛选、刷新保留选择/滚动/过滤以及 `F5` 刷新、`Ctrl+A` 全选和 `Delete` 删除键。
 `test_sftpsearch` 验证路径栏终端按钮和列表右键菜单发出当前目录请求；`test_sessionlauncher` 验证初始 `cd`
 输入、远端命令清除与非法目录拒绝；`test_splitpane` 验证初始输入在 SSH 会话就绪后发送，以及新标签页继承远程目录；
 `test_configstore` 验证 `remoteDirectory` 的保存、恢复和非法值清理。
+`test_sftpsearch` 验证书签菜单添加、跳转和移除；`test_configstore` 验证书签路径规范化、去重和数量上限；
+`test_shortcutbindings` 验证设置页移除书签。
 `test_sftpclient` 验证系统后端取消当前与排队下载、复制任务取消回滚和扫描阶段取消，以及上传/下载失败后保留暂存并
 按 `put -p -a` / `get -a` 续传；`test_builtinssh_integration` 使用真实 sshd 验证内置 SFTP 当前下载与上传的取消和
 失败重试次数；`test_sftpsearch` 还验证状态栏取消按钮、

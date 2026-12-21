@@ -80,6 +80,13 @@ public:
         });
     }
 
+    void resolveSymlink(const QString &path) override
+    {
+        QTimer::singleShot(0, this, [this, path]() {
+            emit symlinkResolved(path, false, QStringLiteral("不解析符号链接"));
+        });
+    }
+
     void downloadFile(const QString &remotePath, const QString &localPath,
                       qint64, bool allowOverwrite) override
     {

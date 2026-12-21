@@ -397,6 +397,22 @@ void normalize(AppConfigData *data)
         qBound(1, sftp.searchMaxEntries, kSftpSearchEntriesLimit);
     sftp.searchMaxResults =
         qBound(1, sftp.searchMaxResults, kSftpSearchResultsLimit);
+    QStringList bookmarks;
+    bookmarks.reserve(qMin(sftp.bookmarks.size(), kSftpBookmarksLimit));
+    for (const QString &raw : sftp.bookmarks) {
+        QString path = raw;
+        path.replace(QLatin1Char('\\'), QLatin1Char('/'));
+        while (path.contains(QLatin1String("//")))
+            path.replace(QLatin1String("//"), QLatin1String("/"));
+        if (path.size() > 1 && path.endsWith(QLatin1Char('/')))
+            path.chop(1);
+        if (!isValidSessionRemoteDirectory(path) || bookmarks.contains(path))
+            continue;
+        bookmarks.append(path);
+        if (bookmarks.size() >= kSftpBookmarksLimit)
+            break;
+    }
+    sftp.bookmarks = bookmarks;
 
     data->ssh.connectTimeout = qBound(3, data->ssh.connectTimeout, 120);
     data->session.reconnectAttempts = qBound(1, data->session.reconnectAttempts, 10);
@@ -632,6 +648,10 @@ QJsonObject toJson(const AppConfigData &data)
     sftp.insert(QStringLiteral("searchMaxDirectories"), data.sftp.searchMaxDirectories);
     sftp.insert(QStringLiteral("searchMaxEntries"), data.sftp.searchMaxEntries);
     sftp.insert(QStringLiteral("searchMaxResults"), data.sftp.searchMaxResults);
+    QJsonArray bookmarks;
+    for (const QString &path : data.sftp.bookmarks)
+        bookmarks.append(path);
+    sftp.insert(QStringLiteral("bookmarks"), bookmarks);
     root.insert(QStringLiteral("sftp"), sftp);
 
     QJsonObject ssh;
@@ -764,6 +784,7 @@ AppConfigData fromJson(const QJsonObject &object, QStringList *warnings)
         readInt(sftp, "searchMaxEntries", data.sftp.searchMaxEntries);
     data.sftp.searchMaxResults =
         readInt(sftp, "searchMaxResults", data.sftp.searchMaxResults);
+    data.sftp.bookmarks = readStringList(sftp.value(QStringLiteral("bookmarks")));
 
     const QJsonObject ssh = object.value(QStringLiteral("ssh")).toObject();
     data.ssh.connectTimeout = readInt(ssh, "connectTimeout", data.ssh.connectTimeout);

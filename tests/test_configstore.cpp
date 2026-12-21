@@ -14,6 +14,7 @@ private slots:
     void defaultsOnFirstRun();
     void roundTrip();
     void normalizeInvalidEntries();
+    void sftpBookmarksNormalized();
     void recentProfilesAreTracked();
     void corruptFileReportsError();
     void invalidRootReportsError();
@@ -84,6 +85,7 @@ void TestConfigStore::roundTrip()
     data.sftp.searchMaxDirectories = 42;
     data.sftp.searchMaxEntries = 4200;
     data.sftp.searchMaxResults = 84;
+    data.sftp.bookmarks = QStringList{QStringLiteral("/srv/data"), QStringLiteral("/var/log")};
     data.ssh.connectTimeout = 25;
     data.ssh.keepAlive = false;
     data.session.restoreOnStartup = false;
@@ -145,6 +147,8 @@ void TestConfigStore::roundTrip()
     QCOMPARE(loaded.sftp.searchMaxDirectories, 42);
     QCOMPARE(loaded.sftp.searchMaxEntries, 4200);
     QCOMPARE(loaded.sftp.searchMaxResults, 84);
+    QCOMPARE(loaded.sftp.bookmarks,
+             QStringList({QStringLiteral("/srv/data"), QStringLiteral("/var/log")}));
     QCOMPARE(loaded.ssh.connectTimeout, 25);
     QCOMPARE(loaded.ssh.keepAlive, false);
     QCOMPARE(loaded.window.hasGeometry, true);
@@ -277,6 +281,27 @@ void TestConfigStore::normalizeInvalidEntries()
     QVERIFY(!data.profiles.at(1).id.isEmpty());
     QVERIFY(data.profiles.at(0).id != data.profiles.at(1).id);
     QVERIFY(!warnings.isEmpty());
+}
+
+void TestConfigStore::sftpBookmarksNormalized()
+{
+    AppConfigData config;
+    config.sftp.bookmarks = QStringList{
+        QStringLiteral("/srv//data/"), QStringLiteral("/srv/data"),
+        QStringLiteral("relative/path"), QStringLiteral("/bad\npath"),
+        QStringLiteral("/var\\log")};
+    for (int i = 0; i < 40; ++i)
+        config.sftp.bookmarks.append(QStringLiteral("/bulk/%1").arg(i));
+
+    ConfigStore::normalize(&config);
+    QCOMPARE(config.sftp.bookmarks.size(), kSftpBookmarksLimit);
+    QCOMPARE(config.sftp.bookmarks.at(0), QStringLiteral("/srv/data"));
+    QCOMPARE(config.sftp.bookmarks.at(1), QStringLiteral("/var/log"));
+    QCOMPARE(config.sftp.bookmarks.at(2), QStringLiteral("/bulk/0"));
+    for (const QString &path : config.sftp.bookmarks) {
+        QVERIFY(isValidSessionRemoteDirectory(path));
+        QCOMPARE(config.sftp.bookmarks.count(path), 1);
+    }
 }
 
 void TestConfigStore::corruptFileReportsError()

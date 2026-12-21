@@ -35,6 +35,7 @@ private slots:
     void newDirectoryInlineEdit();
     void newFileInlineCreate();
     void refreshPreservesSelectionAndScroll();
+    void largeDirectoryLoadsCompletely();
     void keyboardSelectAllAndDelete();
     void pathEntryNavigates();
     void moveViaPathEntry();
@@ -48,8 +49,10 @@ private slots:
     void searchStopsAtDirectoryLimit();
     void searchStopsAtEntryLimit();
     void searchSkipsSymlinkTargetProbes();
+    void symlinkDirectoryResolvesOnActivation();
     void historyNavigation();
     void openTerminalAtCurrentDirectory();
+    void bookmarkCurrentDirectory();
     void sortEntries();
     void applySftpPreferences();
     void copyRemotePaths();
@@ -290,6 +293,7 @@ case "$command" in
         case "$command" in
             *"/proberoot/link"*)
                 cat <<'LIST'
+drwxr-xr-x    2 user  staff    64 Dec 15 21:00 /proberoot/link/subdir
 -rw-r--r--    1 user  staff     5 Dec 15 21:00 /proberoot/link/file.txt
 LIST
                 ;;
@@ -491,6 +495,37 @@ static IconButton *historyButton(SftpPanel &panel, const QString &name)
 static IconButton *openTerminalButton(SftpPanel &panel)
 {
     return panel.findChild<IconButton *>(QStringLiteral("sftpOpenTerminalButton"));
+}
+
+static bool triggerBookmarkMenu(SftpPanel &panel, const QString &label,
+                                const QString &path = QString())
+{
+    auto *button = panel.findChild<IconButton *>(QStringLiteral("sftpBookmarkButton"));
+    if (!button)
+        return false;
+    bool triggered = false;
+    QTimer::singleShot(0, button, [&]() {
+        auto *menu = qobject_cast<QMenu *>(QApplication::activePopupWidget());
+        if (!menu)
+            return;
+        for (QAction *action : menu->actions()) {
+            const bool match = path.isEmpty()
+                ? action->text() == label
+                : action->data().toString() == path;
+            if (!match)
+                continue;
+            if (action->isEnabled()) {
+                triggered = true;
+                action->trigger();
+            }
+            break;
+        }
+        menu->close();
+    });
+    button->click();
+    if (!triggered)
+        triggered = QTest::qWaitFor([&triggered]() { return triggered; }, 2000);
+    return triggered;
 }
 
 static bool navigateThroughPathEntry(SftpPanel &panel, const QString &path)
@@ -1063,6 +1098,32 @@ void TestSftpSearch::refreshPreservesSelectionAndScroll()
     panel->close();
 }
 
+void TestSftpSearch::largeDirectoryLoadsCompletely()
+{
+    QTemporaryDir dir;
+    QVERIFY(dir.isValid());
+    const QString program = writeManyFakeSftp(dir.path(), 1200);
+    QVERIFY(!program.isEmpty());
+
+    auto panel = createPanel(program);
+    QVERIFY(QTest::qWaitForWindowExposed(panel.get()));
+    auto *tree = panel->findChild<QTreeWidget *>(QStringLiteral("sftpList"));
+    QVERIFY(tree);
+    QTRY_COMPARE_WITH_TIMEOUT(tree->topLevelItemCount(), 1201, 15000);
+    QCOMPARE(tree->topLevelItem(1)->text(0), QStringLiteral("entry-000.txt"));
+    QCOMPARE(tree->topLevelItem(1200)->text(0), QStringLiteral("entry-999.txt"));
+
+    auto *filterEdit = panel->findChild<QLineEdit *>(QStringLiteral("sftpFilter"));
+    QVERIFY(filterEdit);
+    filterEdit->setText(QStringLiteral("entry-119"));
+    QTRY_VERIFY(treeItemNamed(tree, QStringLiteral("entry-000.txt"))->isHidden());
+    QVERIFY(!treeItemNamed(tree, QStringLiteral("entry-1190.txt"))->isHidden());
+    QVERIFY(!treeItemNamed(tree, QStringLiteral("entry-1199.txt"))->isHidden());
+    filterEdit->clear();
+    QTRY_VERIFY(!treeItemNamed(tree, QStringLiteral("entry-000.txt"))->isHidden());
+    panel->close();
+}
+
 void TestSftpSearch::keyboardSelectAllAndDelete()
 {
     QTemporaryDir dir;
@@ -1528,7 +1589,9 @@ void TestSftpSearch::searchSkipsSymlinkTargetProbes()
     const QString logPath =
         QFileInfo(program).absolutePath() + QStringLiteral("/ls.log");
     QTRY_VERIFY(QFileInfo::exists(logPath));
-    QTRY_VERIFY(fileContents(logPath).contains("/proberoot/link"));
+    QTRY_VERIFY(fileContents(logPath).contains("/proberoot"));
+    QVERIFY2(!fileContents(logPath).contains("/proberoot/link"),
+             fileContents(logPath).constData());
     QVERIFY(QFile::remove(logPath));
 
     submitAdvancedSearch(*panel, QStringLiteral(".txt"), false, false);
@@ -1537,6 +1600,31 @@ void TestSftpSearch::searchSkipsSymlinkTargetProbes()
     QVERIFY2(commands.contains("/proberoot"), commands.constData());
     QVERIFY2(!commands.contains("/proberoot/link"), commands.constData());
     QCOMPARE(resultNames(*panel), QStringList{QStringLiteral("alpha.txt")});
+    panel->close();
+}
+
+void TestSftpSearch::symlinkDirectoryResolvesOnActivation()
+{
+    QTemporaryDir dir;
+    QVERIFY(dir.isValid());
+    const QString program = writeProbeFakeSftp(dir.path());
+    QVERIFY(!program.isEmpty());
+
+    auto panel = createPanel(program);
+    QVERIFY(QTest::qWaitForWindowExposed(panel.get()));
+    QTRY_VERIFY(resultNames(*panel).contains(QStringLiteral("alpha.txt")));
+    const QString logPath =
+        QFileInfo(program).absolutePath() + QStringLiteral("/ls.log");
+    QTRY_VERIFY(QFileInfo::exists(logPath));
+    QVERIFY2(!fileContents(logPath).contains("/proberoot/link"),
+             fileContents(logPath).constData());
+    auto *tree = panel->findChild<QTreeWidget *>(QStringLiteral("sftpList"));
+    QVERIFY(tree);
+    QTreeWidgetItem *link = treeItemNamed(tree, QStringLiteral("link"));
+    QVERIFY(link);
+    emit tree->itemDoubleClicked(link, 0);
+    QTRY_VERIFY(visibleEntryNames(*panel).contains(QStringLiteral("file.txt")));
+    QVERIFY(fileContents(logPath).contains("/proberoot/link"));
     panel->close();
 }
 
@@ -1638,6 +1726,44 @@ void TestSftpSearch::openTerminalAtCurrentDirectory()
     panel->close();
 }
 
+void TestSftpSearch::bookmarkCurrentDirectory()
+{
+    QTemporaryDir dir;
+    QVERIFY(dir.isValid());
+    const QString program = writeFakeSftp(dir.path());
+    QVERIFY(!program.isEmpty());
+
+    auto panel = createPanel(program);
+    QVERIFY(QTest::qWaitForWindowExposed(panel.get()));
+    QTRY_VERIFY(visibleEntryNames(*panel).contains(QStringLiteral("alpha.txt")));
+    IconButton *button =
+        panel->findChild<IconButton *>(QStringLiteral("sftpBookmarkButton"));
+    QVERIFY(button);
+    QVERIFY(button->isVisible());
+    QVERIFY(button->isEnabled());
+
+    SftpSettings last;
+    int changes = 0;
+    QObject::connect(panel.get(), &SftpPanel::settingsChanged, panel.get(),
+                     [&](const SftpSettings &settings) {
+                         last = settings;
+                         ++changes;
+                     });
+    QVERIFY(triggerBookmarkMenu(*panel, QStringLiteral("添加当前目录书签")));
+    QCOMPARE(changes, 1);
+    QCOMPARE(last.bookmarks, QStringList{QStringLiteral("/searchroot")});
+
+    QVERIFY(navigateThroughPathEntry(*panel, QStringLiteral("/searchroot/sub")));
+    QTRY_VERIFY(visibleEntryNames(*panel).contains(QStringLiteral("alpha.log")));
+    QVERIFY(triggerBookmarkMenu(*panel, QString(), QStringLiteral("/searchroot")));
+    QTRY_VERIFY(visibleEntryNames(*panel).contains(QStringLiteral("alpha.txt")));
+
+    QVERIFY(triggerBookmarkMenu(*panel, QStringLiteral("移除当前目录书签")));
+    QCOMPARE(changes, 2);
+    QVERIFY(last.bookmarks.isEmpty());
+    panel->close();
+}
+
 void TestSftpSearch::sortEntries()
 {
     QTemporaryDir dir;
@@ -1724,6 +1850,7 @@ void TestSftpSearch::applySftpPreferences()
     preferences.searchMaxDirectories = 17;
     preferences.searchMaxEntries = 170;
     preferences.searchMaxResults = 7;
+    preferences.bookmarks = QStringList{QStringLiteral("/searchroot")};
     panel->applySftpSettings(preferences);
     QCOMPARE(changes, 0);
     QCOMPARE(visibleEntryNames(*panel),
@@ -1738,6 +1865,7 @@ void TestSftpSearch::applySftpPreferences()
     QCOMPARE(last.searchMaxDirectories, 17);
     QCOMPARE(last.searchMaxEntries, 170);
     QCOMPARE(last.searchMaxResults, 7);
+    QCOMPARE(last.bookmarks, QStringList{QStringLiteral("/searchroot")});
 
     QVERIFY(triggerSortAction(*panel, QStringLiteral("目录优先")));
     QCOMPARE(changes, 2);

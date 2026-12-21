@@ -8,6 +8,7 @@
 #include <QKeySequenceEdit>
 #include <QCheckBox>
 #include <QComboBox>
+#include <QListWidget>
 #include <QPushButton>
 #include <QSpinBox>
 #include <QTemporaryDir>
@@ -195,6 +196,7 @@ void TestShortcutBindings::sftpPreferencesPageUpdatesConfig()
     config.sftp.searchMaxDirectories = 123;
     config.sftp.searchMaxEntries = 4567;
     config.sftp.searchMaxResults = 89;
+    config.sftp.bookmarks = QStringList{QStringLiteral("/srv"), QStringLiteral("/var/log")};
     CredentialVault vault(CredentialVault::vaultFilePath(dir.path()));
     SettingsDialog dialog(config, &vault, dir.path(), nullptr, QStringLiteral("sftp"));
 
@@ -210,18 +212,27 @@ void TestShortcutBindings::sftpPreferencesPageUpdatesConfig()
         dialog.findChild<QSpinBox *>(QStringLiteral("sftpSearchMaxEntriesSpin"));
     auto *maxResults =
         dialog.findChild<QSpinBox *>(QStringLiteral("sftpSearchMaxResultsSpin"));
+    auto *bookmarkList =
+        dialog.findChild<QListWidget *>(QStringLiteral("sftpBookmarksList"));
+    auto *removeBookmarks =
+        dialog.findChild<QPushButton *>(QStringLiteral("sftpRemoveBookmarkButton"));
     QVERIFY(sortField);
     QVERIFY(sortAscending);
     QVERIFY(directoriesFirst);
     QVERIFY(maxDirectories);
     QVERIFY(maxEntries);
     QVERIFY(maxResults);
+    QVERIFY(bookmarkList);
+    QVERIFY(removeBookmarks);
     QCOMPARE(sortField->currentData().toString(), QStringLiteral("modified"));
     QCOMPARE(sortAscending->isChecked(), false);
     QCOMPARE(directoriesFirst->isChecked(), false);
     QCOMPARE(maxDirectories->value(), 123);
     QCOMPARE(maxEntries->value(), 4567);
     QCOMPARE(maxResults->value(), 89);
+    QCOMPARE(bookmarkList->count(), 2);
+    QCOMPARE(bookmarkList->item(0)->text(), QStringLiteral("/srv"));
+    QVERIFY(!removeBookmarks->isEnabled());
 
     sortField->setCurrentIndex(sortField->findData(QStringLiteral("size")));
     sortAscending->setChecked(true);
@@ -235,6 +246,11 @@ void TestShortcutBindings::sftpPreferencesPageUpdatesConfig()
     QCOMPARE(dialog.data().sftp.searchMaxDirectories, 22);
     QCOMPARE(dialog.data().sftp.searchMaxEntries, 2222);
     QCOMPARE(dialog.data().sftp.searchMaxResults, 33);
+    bookmarkList->setCurrentRow(0);
+    QTRY_VERIFY(removeBookmarks->isEnabled());
+    removeBookmarks->click();
+    QCOMPARE(bookmarkList->count(), 1);
+    QCOMPARE(dialog.data().sftp.bookmarks, QStringList{QStringLiteral("/var/log")});
     dialog.close();
 }
 

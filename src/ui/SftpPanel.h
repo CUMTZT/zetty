@@ -140,6 +140,15 @@ private:
     void applyTheme();
     void startConnection();
     void navigate(const QString &path);
+    void activateItem(QTreeWidgetItem *item);
+    QTreeWidgetItem *findItemForRemotePath(const QString &remotePath) const;
+    void continuePopulate(quint64 generation);
+    void finishPopulate();
+    void cancelPendingPopulate();
+    void collectCurrentRemoteEntryNames(QSet<QString> *files,
+                                        QSet<QString> *directories) const;
+    bool currentDirectoryHasEntry(const QString &name,
+                                  const QString &exceptName = QString()) const;
     void navigateHistory(int delta);
     void populate(const QString &path, const QVector<SftpEntry> &entries);
     void clearPendingViewState();
@@ -153,6 +162,8 @@ private:
     bool entryLess(const SftpEntry &a, const SftpEntry &b) const;
     bool searchHitLess(const SearchHit &a, const SearchHit &b) const;
     void updateBreadcrumb();
+    void showBookmarkMenu();
+    void toggleCurrentDirectoryBookmark();
     void applyFilter();
     void openAdvancedSearch();
     void startSearch(const QString &pattern, SearchMode mode, bool recursive);
@@ -233,6 +244,10 @@ private:
     {
         return canOperate() && isValidSessionRemoteDirectory(currentPath_);
     }
+    bool canBookmarkCurrent() const
+    {
+        return canOperate() && isValidSessionRemoteDirectory(currentPath_);
+    }
 
     SftpClient *client_ = nullptr;
     QWidget *header_ = nullptr;
@@ -240,6 +255,7 @@ private:
     QHBoxLayout *crumbLayout_ = nullptr;
     IconButton *backButton_ = nullptr;
     IconButton *forwardButton_ = nullptr;
+    IconButton *bookmarkButton_ = nullptr;
     IconButton *openTerminalButton_ = nullptr;
     QWidget *pathEditBar_ = nullptr;
     QLabel *pathEditPrompt_ = nullptr;
@@ -271,6 +287,14 @@ private:
 
     QString initialDirectory_;
     QString currentPath_;
+    QStringList bookmarks_;
+    QString resolvingSymlinkPath_;
+    QVector<SftpEntry> pendingPopulateEntries_;
+    QString pendingPopulatePath_;
+    int nextPopulateIndex_ = 0;
+    quint64 populateGeneration_ = 0;
+    bool populateInProgress_ = false;
+    bool populateUserInteracted_ = false;
     QVector<SftpEntry> currentEntries_;
     SortColumn sortColumn_ = SortColumn::Name;
     bool sortAscending_ = true;

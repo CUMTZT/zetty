@@ -47,6 +47,7 @@ enum class IconType {
     Download,
     Folder,
     FolderOpen,
+    Bookmark,
     File,
     Link,
     Refresh,

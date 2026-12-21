@@ -47,10 +47,14 @@ public:
     /// closing the SFTP session.  Cancelled requests still finish through
     /// transferFinished(false, ..., "传输已取消").
     virtual void cancelTransfers() = 0;
-    /// `resolveSymlinks` controls whether symlink targets are probed to mark
-    /// links to directories as navigable.  Search and scan callers can disable
-    /// it to avoid one additional remote query per symlink.
+    /// `resolveSymlinks` controls whether all symlink targets are probed to
+    /// mark directory links as navigable.  The SFTP browser and scan callers
+    /// disable it to avoid one remote query per symlink; the browser resolves
+    /// individual links on activation via resolveSymlink().
     virtual void listDirectory(const QString &path, bool resolveSymlinks = true) = 0;
+    /// Resolves one symlink target type on demand (used by lazy UI activation)
+    /// without probing every symlink in its parent directory.
+    virtual void resolveSymlink(const QString &path) = 0;
     virtual void uploadFile(const QString &localPath, const QString &remotePath,
                             bool allowOverwrite = false) = 0;
     virtual void downloadFile(const QString &remotePath, const QString &localPath,
@@ -69,6 +73,7 @@ signals:
     void ready(const QString &homePath);
     void directoryListed(const QString &path, const SftpEntryList &entries,
                          const QString &error);
+    void symlinkResolved(const QString &path, bool isDirectory, const QString &error);
     void transferProgress(const QString &localPath, const QString &remotePath,
                           qint64 done, qint64 total);
     void transferFinished(bool success, const QString &localPath,

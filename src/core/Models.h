@@ -48,11 +48,13 @@ struct SftpSettings {
     int searchMaxDirectories = 2000;
     int searchMaxEntries = 100000;
     int searchMaxResults = 2000;
+    QStringList bookmarks;
 };
 
 constexpr int kSftpSearchDirectoriesLimit = 100000;
 constexpr int kSftpSearchEntriesLimit = 1000000;
 constexpr int kSftpSearchResultsLimit = 100000;
+constexpr int kSftpBookmarksLimit = 32;
 
 struct SshSettings {
     int connectTimeout = 10;

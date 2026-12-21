@@ -700,6 +700,7 @@ public slots:
     void resizePty(int cols, int rows);
     void requestStop();
     void listSftpDirectory(const QString &path, bool resolveSymlinks);
+    void resolveSftpPath(const QString &path);
     void uploadSftpFile(const QString &localPath, const QString &remotePath,
                         bool allowOverwrite, quint64 transferId);
     void downloadSftpFile(const QString &remotePath, const QString &localPath,
@@ -721,6 +722,7 @@ signals:
     void sftpReady(const QString &homePath);
     void sftpDirectoryListed(const QString &path, const zerminal::SftpEntryList &entries,
                              const QString &error);
+    void sftpPathResolved(const QString &path, bool isDirectory, const QString &error);
     void sftpTransferProgress(const QString &localPath, const QString &remotePath,
                               qint64 done, qint64 total);
     void sftpTransferFinished(bool success, const QString &localPath,
@@ -1018,6 +1020,8 @@ bool BuiltinSshBackend::startWorker(const BuiltinSshPlan &plan, int cols, int ro
             Qt::QueuedConnection);
     connect(this, &BuiltinSshBackend::listRequested, worker, &BuiltinSshWorker::listSftpDirectory,
             Qt::QueuedConnection);
+    connect(this, &BuiltinSshBackend::resolveRequested, worker,
+            &BuiltinSshWorker::resolveSftpPath, Qt::QueuedConnection);
     connect(this, &BuiltinSshBackend::uploadRequested, worker, &BuiltinSshWorker::uploadSftpFile,
             Qt::QueuedConnection);
     connect(this, &BuiltinSshBackend::downloadRequested, worker, &BuiltinSshWorker::downloadSftpFile,
@@ -1053,6 +1057,8 @@ bool BuiltinSshBackend::startWorker(const BuiltinSshPlan &plan, int cols, int ro
     connect(worker, &BuiltinSshWorker::sftpReady, this, &BuiltinSshBackend::sftpReady);
     connect(worker, &BuiltinSshWorker::sftpDirectoryListed, this,
             &BuiltinSshBackend::sftpDirectoryListed);
+    connect(worker, &BuiltinSshWorker::sftpPathResolved, this,
+            &BuiltinSshBackend::sftpPathResolved);
     connect(worker, &BuiltinSshWorker::sftpTransferProgress, this,
             &BuiltinSshBackend::sftpTransferProgress);
     connect(worker, &BuiltinSshWorker::sftpTransferFinished, this,
@@ -1082,6 +1088,12 @@ void BuiltinSshBackend::listSftpDirectory(const QString &path, bool resolveSymli
 {
     if (acceptsRequests())
         emit listRequested(path, resolveSymlinks);
+}
+
+void BuiltinSshBackend::resolveSftpPath(const QString &path)
+{
+    if (acceptsRequests())
+        emit resolveRequested(path);
 }
 
 void BuiltinSshBackend::uploadSftpFile(const QString &localPath, const QString &remotePath,
@@ -2743,6 +2755,34 @@ void BuiltinSshWorker::listSftpDirectory(const QString &path, bool resolveSymlin
     }
     if (!session_->cancelled.load())
         emit sftpDirectoryListed(path, entries, error);
+}
+
+void BuiltinSshWorker::resolveSftpPath(const QString &path)
+{
+    if (finished_ || session_->cancelled.load())
+        return;
+    if (!sftp_) {
+        emit sftpPathResolved(path, false, QStringLiteral("SFTP 会话尚未连接"));
+        return;
+    }
+    const QByteArray encoded = path.toUtf8();
+    LIBSSH2_SFTP_ATTRIBUTES attrs;
+    std::memset(&attrs, 0, sizeof(attrs));
+    if (libssh2_sftp_stat_ex(sftp_, encoded.constData(),
+                             static_cast<unsigned int>(encoded.size()),
+                             LIBSSH2_SFTP_STAT, &attrs) != 0) {
+        emit sftpPathResolved(
+            path, false,
+            sftpError(finalSession_, sftp_,
+                      QStringLiteral("无法解析符号链接 %1").arg(path)));
+        return;
+    }
+    if (!(attrs.flags & LIBSSH2_SFTP_ATTR_PERMISSIONS)) {
+        emit sftpPathResolved(path, false,
+                              QStringLiteral("无法确认符号链接目标类型：%1").arg(path));
+        return;
+    }
+    emit sftpPathResolved(path, S_ISDIR(attrs.permissions), QString());
 }
 
 void BuiltinSshWorker::uploadSftpFile(const QString &localPath, const QString &remotePath,

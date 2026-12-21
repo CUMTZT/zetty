@@ -45,6 +45,7 @@ public:
 
     /// SFTP operations (valid after sftpReady()).
     void listSftpDirectory(const QString &path, bool resolveSymlinks = true);
+    void resolveSftpPath(const QString &path);
     void uploadSftpFile(const QString &localPath, const QString &remotePath,
                         bool allowOverwrite = false);
     void downloadSftpFile(const QString &remotePath, const QString &localPath,
@@ -73,6 +74,7 @@ signals:
     void sftpReady(const QString &homePath);
     void sftpDirectoryListed(const QString &path, const zerminal::SftpEntryList &entries,
                              const QString &error);
+    void sftpPathResolved(const QString &path, bool isDirectory, const QString &error);
     void sftpTransferProgress(const QString &localPath, const QString &remotePath,
                               qint64 done, qint64 total);
     void sftpTransferFinished(bool success, const QString &localPath,
@@ -99,6 +101,7 @@ private:
     Q_SIGNAL void writeRequested(const QByteArray &data);
     Q_SIGNAL void resizeRequested(int cols, int rows);
     Q_SIGNAL void listRequested(const QString &path, bool resolveSymlinks);
+    Q_SIGNAL void resolveRequested(const QString &path);
     Q_SIGNAL void uploadRequested(const QString &localPath, const QString &remotePath,
                                   bool allowOverwrite, quint64 transferId);
     Q_SIGNAL void downloadRequested(const QString &remotePath, const QString &localPath,
