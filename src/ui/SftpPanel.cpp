@@ -1664,6 +1664,7 @@ void SftpPanel::applyDisplayResult(const QString &path, QVector<SftpEntry> entri
 
     displayPath_ = path;
     displayEntries_ = std::move(entries);
+    displayShowsSearch_ = false;
     renderedEntryCount_ = 0;
     displayRefreshActive_ = false;
     renderNextPage();
@@ -1685,15 +1686,23 @@ void SftpPanel::applyDisplayResult(const QString &path, QVector<SftpEntry> entri
 
 void SftpPanel::renderNextPage()
 {
-    if (!tree_ || displayPath_.isEmpty())
+    if (!tree_ || (!displayShowsSearch_ && displayPath_.isEmpty()))
         return;
+    const int total = displayShowsSearch_ ? searchHits_.size()
+                                          : displayEntries_.size();
     const int end = qMin(renderedEntryCount_ + kSftpDisplayPageSize,
-                         displayEntries_.size());
+                         total);
     if (end > renderedEntryCount_) {
         tree_->setUpdatesEnabled(false);
         for (; renderedEntryCount_ < end; ++renderedEntryCount_) {
-            const SftpEntry &entry = displayEntries_.at(renderedEntryCount_);
-            addEntryItem(entry.name, entry, joinRemotePath(displayPath_, entry.name));
+            if (displayShowsSearch_) {
+                const SearchHit &hit = searchHits_.at(renderedEntryCount_);
+                addEntryItem(hit.relativePath, hit.entry, hit.remotePath);
+            } else {
+                const SftpEntry &entry = displayEntries_.at(renderedEntryCount_);
+                addEntryItem(entry.name, entry,
+                             joinRemotePath(displayPath_, entry.name));
+            }
         }
         tree_->setUpdatesEnabled(true);
     }
@@ -1704,9 +1713,14 @@ void SftpPanel::updateLoadMoreButton()
 {
     if (!loadMoreButton_)
         return;
-    const int remaining = displayEntries_.size() - renderedEntryCount_;
-    const bool visible = !searchActive_ && !displayRefreshActive_ && !busy_
-        && remaining > 0 && !displayPath_.isEmpty() && displayPath_ == currentPath_;
+    const int total = displayShowsSearch_ ? searchHits_.size()
+                                          : displayEntries_.size();
+    const int remaining = total - renderedEntryCount_;
+    const bool visible = displayShowsSearch_
+        ? searchActive_ && !searchRunning_ && !displayRefreshActive_ && !busy_
+            && remaining > 0
+        : !searchActive_ && !displayRefreshActive_ && !busy_ && remaining > 0
+            && !displayPath_.isEmpty() && displayPath_ == currentPath_;
     loadMoreButton_->setVisible(visible);
     if (!visible)
         return;
@@ -2070,9 +2084,10 @@ void SftpPanel::applySort()
                   [this](const SearchHit &a, const SearchHit &b) {
                       return searchHitLess(a, b);
                   });
+        displayShowsSearch_ = true;
+        renderedEntryCount_ = 0;
         tree_->clear();
-        for (const SearchHit &hit : searchHits_)
-            addEntryItem(hit.relativePath, hit.entry, hit.remotePath);
+        renderNextPage();
         tree_->scrollToTop();
         return;
     }
@@ -2276,6 +2291,7 @@ void SftpPanel::startSearch(const QString &pattern, SearchMode mode, bool recurs
     cancelDisplayRefresh();
 
     searchActive_ = true;
+    displayShowsSearch_ = false;
     searchRunning_ = true;
     searchCancelRequested_ = false;
     searchMode_ = mode;
@@ -2423,9 +2439,10 @@ void SftpPanel::finishSearch()
                   return searchHitLess(a, b);
               });
 
+    displayShowsSearch_ = true;
+    renderedEntryCount_ = 0;
     tree_->clear();
-    for (const SearchHit &hit : searchHits_)
-        addEntryItem(hit.relativePath, hit.entry, hit.remotePath);
+    renderNextPage();
     tree_->scrollToTop();
 
     searchReturnButton_->setText(QStringLiteral("返回目录"));
@@ -2451,6 +2468,7 @@ void SftpPanel::finishSearch()
 void SftpPanel::resetSearchState()
 {
     searchActive_ = false;
+    displayShowsSearch_ = false;
     searchRunning_ = false;
     searchCancelRequested_ = false;
     searchMode_ = SearchMode::Substring;

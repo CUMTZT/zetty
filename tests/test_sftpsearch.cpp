@@ -30,6 +30,7 @@ class TestSftpSearch : public QObject {
 private slots:
     void regexRecursiveSearch();
     void plainNonRecursiveSearch();
+    void largeSearchResultsPaged();
     void plainRecursiveSearch();
     void globWildcardSearch();
     void renameSelectedFile();
@@ -1076,6 +1077,44 @@ void TestSftpSearch::plainNonRecursiveSearch()
     submitAdvancedSearch(*panel, QStringLiteral("gamma"), false, false);
     waitForSearchResult(*panel);
     QVERIFY(resultNames(*panel).isEmpty());
+    panel->close();
+}
+
+void TestSftpSearch::largeSearchResultsPaged()
+{
+    QTemporaryDir dir;
+    QVERIFY(dir.isValid());
+    const QString program = writeManyFakeSftp(dir.path(), 1200);
+    QVERIFY(!program.isEmpty());
+    auto panel = createPanel(program);
+    QVERIFY(QTest::qWaitForWindowExposed(panel.get()));
+    QTRY_VERIFY(resultNames(*panel).contains(QStringLiteral("entry-000.txt")));
+
+    submitAdvancedSearch(*panel, QStringLiteral("entry-"), false, false);
+    waitForSearchResult(*panel);
+    auto *tree = panel->findChild<QTreeWidget *>(QStringLiteral("sftpList"));
+    QVERIFY(tree);
+    auto *loadMore =
+        panel->findChild<QPushButton *>(QStringLiteral("sftpLoadMoreButton"));
+    QVERIFY(loadMore);
+    QTRY_COMPARE_WITH_TIMEOUT(tree->topLevelItemCount(), 500, 15000);
+    QVERIFY(loadMore->isVisible());
+    QVERIFY(loadMore->text().contains(QStringLiteral("700")));
+    QVERIFY(searchSummaryText(*panel).contains(QStringLiteral("1200")));
+    QVERIFY(treeItemNamed(tree, QStringLiteral("entry-000.txt")));
+
+    loadMore->click();
+    QTRY_COMPARE_WITH_TIMEOUT(tree->topLevelItemCount(), 1000, 10000);
+    QVERIFY(loadMore->isVisible());
+    QVERIFY(loadMore->text().contains(QStringLiteral("200")));
+    loadMore->click();
+    QTRY_COMPARE_WITH_TIMEOUT(tree->topLevelItemCount(), 1200, 10000);
+    QVERIFY(!loadMore->isVisible());
+    QVERIFY(treeItemNamed(tree, QStringLiteral("entry-1199.txt")));
+    QVERIFY(triggerSortAction(*panel, QStringLiteral("降序")));
+    QTRY_COMPARE_WITH_TIMEOUT(tree->topLevelItemCount(), 500, 10000);
+    QVERIFY(loadMore->isVisible());
+    QVERIFY(loadMore->text().contains(QStringLiteral("700")));
     panel->close();
 }
 

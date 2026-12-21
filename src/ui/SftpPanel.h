@@ -351,6 +351,7 @@ private:
     QString resolvingSymlinkPath_;
     QVector<SftpEntry> displayEntries_;
     QString displayPath_;
+    bool displayShowsSearch_ = false;
     int renderedEntryCount_ = 0;
     quint64 displayGeneration_ = 0;
     // A display refresh owns busy unless it was started by a listing request
