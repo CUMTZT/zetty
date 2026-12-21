@@ -23,6 +23,7 @@
 #include <QStandardPaths>
 #include <QTemporaryDir>
 #include <QTimer>
+#include <QTreeWidget>
 #include <QtTest>
 
 #include <signal.h>
@@ -499,20 +500,33 @@ void TestSplitPane::openTerminalAtSftpDirectory()
         QFile program(fakeSsh);
         QVERIFY(program.open(QIODevice::WriteOnly | QIODevice::Truncate));
         program.write(R"SCRIPT(#!/bin/sh
+control=""
+for arg in "$@"; do
+    case "$arg" in
+        *ControlPath=*)
+            control=${arg#*ControlPath=}
+            control=${control#\"}
+            control=${control%\"}
+            ;;
+    esac
+done
+if [ -n "$control" ]; then
+    : > "$control"
+fi
 printf 'fake ssh\n'
 sleep 5
 )SCRIPT");
     }
     QVERIFY(QFile::setPermissions(fakeSsh, QFileDevice::ReadOwner | QFileDevice::WriteOwner
                                              | QFileDevice::ExeOwner));
-    const QString fakeSftp = dir.filePath(QStringLiteral("fake-sftp"));
+    const QString fakeSftp = QDir(binDir).filePath(QStringLiteral("sftp"));
     {
         QFile program(fakeSftp);
         QVERIFY(program.open(QIODevice::WriteOnly | QIODevice::Truncate));
         program.write(R"SCRIPT(#!/bin/sh
 while IFS= read -r command; do
     case "$command" in
-        pwd) echo 'Remote working directory: /searchroot' ;;
+        pwd) echo 'Remote working directory: /home/user' ;;
         ls\ -la*)
             cat <<'LIST'
 -rw-r--r--    1 user  staff    10 Dec 15 21:56 /searchroot/alpha.txt
@@ -560,6 +574,7 @@ done
     sftp.useSystemSftp = true;
     sftp.profile.host = QStringLiteral("localhost");
     sftp.sftpProgram = fakeSftp;
+    sftp.initialDirectory = QStringLiteral("/searchroot");
     sourcePane->openSftpPanel(sftp);
     SftpPanel *panel = sourcePane->findChild<SftpPanel *>();
     QVERIFY(panel);
@@ -581,6 +596,50 @@ done
     QCOMPARE(remotePane->view()->launchSpec().initialInput,
              QStringLiteral("cd '/searchroot'\n"));
     QTRY_COMPARE(window.findChildren<TabPage *>().size(), 2);
+    QVERIFY(sourcePane->findChild<SftpPanel *>());
+    SftpPanel *remoteSftp = nullptr;
+    QTRY_VERIFY((remoteSftp = remotePane->findChild<SftpPanel *>()) != nullptr);
+    QVERIFY(remoteSftp->isVisible());
+    QTreeWidget *remoteTree =
+        remoteSftp->findChild<QTreeWidget *>(QStringLiteral("sftpList"));
+    QVERIFY(remoteTree);
+    auto hasAlpha = [](QTreeWidget *tree) {
+        for (int i = 0; i < tree->topLevelItemCount(); ++i) {
+            if (tree->topLevelItem(i)->text(0) == QStringLiteral("alpha.txt"))
+                return true;
+        }
+        return false;
+    };
+    QTRY_VERIFY_WITH_TIMEOUT(hasAlpha(remoteTree), 5000);
+    auto currentCrumbButton = [](SftpPanel *panel) -> QPushButton * {
+        for (QPushButton *button : panel->findChildren<QPushButton *>()) {
+            if (button->objectName() == QLatin1String("sftpCrumb")
+                && button->property("current").toBool()) {
+                return button;
+            }
+        }
+        return nullptr;
+    };
+    QPushButton *currentCrumb = currentCrumbButton(remoteSftp);
+    QVERIFY(currentCrumb);
+    QCOMPARE(currentCrumb->text(), QStringLiteral("searchroot"));
+
+    QPointer<SftpPanel> automaticPanel(remoteSftp);
+    QPushButton *sftpButton =
+        remotePane->findChild<QPushButton *>(QStringLiteral("paneSftpButton"));
+    QVERIFY(sftpButton);
+    sftpButton->click();
+    QTRY_VERIFY(automaticPanel.isNull());
+    QTRY_VERIFY(!sftpButton->property("panelOpen").toBool());
+    sftpButton->click();
+    QTRY_VERIFY((remoteSftp = remotePane->findChild<SftpPanel *>()) != nullptr);
+    QVERIFY(remoteSftp->isVisible());
+    remoteTree = remoteSftp->findChild<QTreeWidget *>(QStringLiteral("sftpList"));
+    QVERIFY(remoteTree);
+    QTRY_VERIFY_WITH_TIMEOUT(hasAlpha(remoteTree), 5000);
+    currentCrumb = currentCrumbButton(remoteSftp);
+    QVERIFY(currentCrumb);
+    QCOMPARE(currentCrumb->text(), QStringLiteral("searchroot"));
     window.close();
 }
 

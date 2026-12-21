@@ -231,8 +231,11 @@ SSH 窗格顶部状态栏中的 SFTP 入口通过 `Pane::openSftpPanel()` 创建
 `SftpLaunchSpec`，不重新读取已编辑的配置：OpenSSH 主机使用系统 `sftp`，内置 SSH 主机复用启动时的
 `BuiltinSshPlan`；重连调用 `Pane::startSession()` 时会先关闭旧 SFTP 侧栏。`TerminalEmulator` 解析
 OSC 7 与 OSC 1337;CurrentDir，`MainWindow` 把 `Pane::currentDirectory()` 传入 `SftpLaunchSpec.initialDirectory`；
+`Pane::currentDirectory()` 优先使用终端上报的目录，尚未上报时回退到 `SessionRequest.remoteDirectory`，
+因此恢复会话即使没有 shell integration，重新打开 SFTP 也会定位到会话记录的远端目录；
 `SftpPanel` 在 ready 后用该目录作为初始列表路径，并处理 `~` 展开；首次读取失败时回退到 SFTP 主目录。
-终端窗格和 SFTP 侧栏都接受本地文件或目录拖拽：终端窗格按当前 OSC 7/OSC 1337 目录打开或复用 SFTP 侧栏并排队上传，
+终端窗格和 SFTP 侧栏都接受本地文件或目录拖拽：终端窗格按当前目录（优先 OSC 7/1337，未上报时回退到会话远端目录）
+打开或复用 SFTP 侧栏并排队上传，
 SFTP 侧栏直接上传到当前显示目录；多个本地文件或目录按队列串行处理，目录递归上传并跳过符号链接和特殊文件，
 顶层同名条目会被拒绝或按既有文件覆盖流程确认。拖拽优先接受复制动作；旧版 Peony 的拖拽载荷只提供
 `Qt::MoveAction`（包含 `peony-qt/encoded-uris`），按兼容例外接受并仍以复制语义上传，其他只提供移动动作的源端拒绝。
@@ -313,6 +316,7 @@ SFTP 侧栏内部维护复制剪贴板：右键选中的文件/目录或按复�
 路径栏右侧的终端按钮和列表右键菜单“在终端中打开当前目录”会发出
 `SftpPanel::openTerminalRequested(remoteDirectory)`，由 `Pane` 转发给 `MainWindow`；
 `MainWindow` 以当前 `SessionRequest` 的 profile 新建标签页并写入 `remoteDirectory`，不关闭原 SFTP 侧栏；
+新标签页会话建立后由 `openSftpPanelAt()` 自动打开 SFTP 侧栏并初始定位到该目录；
 目录路径在会话布局中保存，重连、复制标签和恢复时继续进入该目录。
 路径栏右侧的书签按钮打开常用目录菜单：列出书签并可直接跳转，底部按当前目录状态显示添加或移除书签；
 书签由 `SftpPanel::settingsChanged` 写回 `MainWindow`，所有侧栏同步，并按 `SftpSettings::bookmarks`
@@ -519,7 +523,8 @@ SFTP 重命名、新建目录、路径输入跳转、移动到目录、多选删
 `test_sftpsearch` 还验证 1200 项目录的分页与“加载更多”、未加载条目参与筛选、后台排序/筛选后的选择保留，
 以及刷新保留选择/滚动/过滤与 `F5` 刷新、`Ctrl+A` 全选和 `Delete` 删除键。
 `test_sftpsearch` 验证路径栏终端按钮和列表右键菜单发出当前目录请求；`test_sessionlauncher` 验证初始 `cd`
-输入、远端命令清除与非法目录拒绝；`test_splitpane` 验证初始输入在 SSH 会话就绪后发送，以及新标签页继承远程目录；
+输入、远端命令清除与非法目录拒绝；`test_splitpane` 验证初始输入在 SSH 会话就绪后发送、新标签页继承远程目录并打开同一目录的 SFTP 侧栏，
+以及没有 shell 目录上报时重新打开 SFTP 仍定位到会话记录的远端目录；
 `test_configstore` 验证 `remoteDirectory` 的保存、恢复和非法值清理。
 `test_sftpsearch` 验证书签菜单添加、跳转和移除；`test_configstore` 验证书签路径规范化、去重和数量上限；
 `test_shortcutbindings` 验证设置页移除书签。

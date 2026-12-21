@@ -28,7 +28,13 @@ public:
 
     TerminalView *view() const { return view_; }
     SessionRequest request() const { return request_; }
-    QString currentDirectory() const { return view_ ? view_->currentDirectory() : QString(); }
+    QString currentDirectory() const
+    {
+        const QString directory = view_ ? view_->currentDirectory() : QString();
+        // Restored shells may not emit OSC 7/1337 until the user changes
+        // directory again; retain the explicit session directory as fallback.
+        return directory.isEmpty() ? request_.remoteDirectory : directory;
+    }
 
     void setPromptHandler(TerminalView::PromptHandler handler);
     void openSearch();

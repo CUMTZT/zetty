@@ -755,7 +755,7 @@ void Pane::uploadLocalFiles(const QStringList &files)
     const LaunchSpec launch = view_->launchSpec();
     if (!launch.hasSshSnapshot)
         return;
-    const QString targetDirectory = view_->currentDirectory();
+    const QString targetDirectory = currentDirectory();
     const SftpLaunchSpec spec = sftpLaunchSpecForSession(launch, targetDirectory);
     openSftpPanel(spec);
     if (sftpPanel_)

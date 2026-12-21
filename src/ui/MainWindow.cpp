@@ -1033,7 +1033,8 @@ Pane *MainWindow::createBlankPane(const SessionRequest &request)
     return pane;
 }
 
-bool MainWindow::openNewTab(const SessionRequest &request, QString *errorOut)
+bool MainWindow::openNewTab(const SessionRequest &request, QString *errorOut,
+                            const QString &sftpInitialDirectory)
 {
     const LaunchResult launch = SessionLauncher::create(request, launchConfig(), QStringLiteral(ZERMINAL_VERSION_STRING));
     if (!launch.ok) {
@@ -1042,6 +1043,14 @@ bool MainWindow::openNewTab(const SessionRequest &request, QString *errorOut)
         return false;
     }
     Pane *pane = createBlankPane(request);
+    if (!sftpInitialDirectory.isEmpty()) {
+        for (int i = pendingSftpOpens_.size() - 1; i >= 0; --i) {
+            if (!pendingSftpOpens_.at(i).first)
+                pendingSftpOpens_.removeAt(i);
+        }
+        pendingSftpOpens_.append(
+            qMakePair(QPointer<Pane>(pane), sftpInitialDirectory));
+    }
     auto *page = new TabPage(pane, stack_);
     addTabPage(page, true);
     pane->startSession(launch.spec);
@@ -1154,9 +1163,23 @@ void MainWindow::onReconnectRequested(Pane *pane)
 
 void MainWindow::onPaneSessionEstablished(Pane *pane)
 {
+    if (!pane)
+        return;
     cancelAutoReconnect(pane, true);
-    if (pane)
-        retryPendingTunnelsForProfile(pane->request().profileId);
+    retryPendingTunnelsForProfile(pane->request().profileId);
+    for (int i = 0; i < pendingSftpOpens_.size(); ++i) {
+        if (!pendingSftpOpens_.at(i).first) {
+            pendingSftpOpens_.removeAt(i);
+            --i;
+            continue;
+        }
+        if (pendingSftpOpens_.at(i).first != pane)
+            continue;
+        const QString directory = pendingSftpOpens_.at(i).second;
+        pendingSftpOpens_.removeAt(i);
+        openSftpPanelAt(pane, directory);
+        break;
+    }
 }
 
 void MainWindow::onPaneSessionEndedUnexpectedly(Pane *pane, bool wasEstablished)
@@ -1294,6 +1317,13 @@ void MainWindow::cancelAllAutoReconnects(bool clearStatus)
 
 void MainWindow::openSftpPanel(Pane *pane)
 {
+    if (!pane)
+        return;
+    openSftpPanelAt(pane, pane->currentDirectory());
+}
+
+void MainWindow::openSftpPanelAt(Pane *pane, const QString &remoteDirectory)
+{
     if (!pane || pane->request().isLocal)
         return;
     const LaunchSpec launch = pane->view()->launchSpec();
@@ -1303,7 +1333,7 @@ void MainWindow::openSftpPanel(Pane *pane)
         return;
     }
     const SftpLaunchSpec spec =
-        sftpLaunchSpecForSession(launch, pane->currentDirectory());
+        sftpLaunchSpecForSession(launch, remoteDirectory);
     pane->openSftpPanel(spec);
 }
 
@@ -1320,7 +1350,7 @@ void MainWindow::openTerminalAtRemoteDirectory(Pane *pane, const QString &remote
     SessionRequest request = SessionRequest::ssh(pane->request().profileId);
     request.remoteDirectory = remoteDirectory;
     QString error;
-    if (!openNewTab(request, &error))
+    if (!openNewTab(request, &error, remoteDirectory))
         showError(QStringLiteral("无法在终端中打开目录"), error);
 }
 

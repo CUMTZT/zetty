@@ -60,7 +60,8 @@ private:
 
     TabPage *currentTab() const;
     Pane *createBlankPane(const SessionRequest &request);
-    bool openNewTab(const SessionRequest &request, QString *errorOut = nullptr);
+    bool openNewTab(const SessionRequest &request, QString *errorOut = nullptr,
+                    const QString &sftpInitialDirectory = QString());
     void addTabPage(TabPage *page, bool select);
     void connectTab(TabPage *page);
     void setCurrentTab(int index);
@@ -98,6 +99,7 @@ private:
     void cancelAllAutoReconnects(bool clearStatus);
     int reconnectDelaySeconds(int attempt) const;
     void openSftpPanel(Pane *pane);
+    void openSftpPanelAt(Pane *pane, const QString &remoteDirectory);
     void openTerminalAtRemoteDirectory(Pane *pane, const QString &remoteDirectory);
     void focusPaneDirection(Qt::ArrowType direction);
     void nextTab(int delta);
@@ -161,6 +163,7 @@ private:
     QMap<QString, QAction *> shortcutMenuActions_;
     QVector<QShortcut *> shortcutObjects_;
     QVector<QPair<QPointer<Pane>, LaunchSpec>> pendingBuiltinStarts_;
+    QVector<QPair<QPointer<Pane>, QString>> pendingSftpOpens_;
     struct ClosedTab {
         SessionNodeState layout;
         QString customTitle;
