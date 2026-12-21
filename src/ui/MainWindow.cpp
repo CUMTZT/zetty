@@ -1008,6 +1008,8 @@ Pane *MainWindow::createBlankPane(const SessionRequest &request)
         return handleSshPrompt(prompt);
     });
     connect(pane, &Pane::sftpRequested, this, &MainWindow::openSftpPanel);
+    connect(pane, &Pane::openRemoteTerminalRequested, this,
+            &MainWindow::openTerminalAtRemoteDirectory);
     connect(pane, &Pane::sftpSettingsChanged, this,
             [this](const SftpSettings &settings) {
                 data_.sftp = settings;
@@ -1303,6 +1305,23 @@ void MainWindow::openSftpPanel(Pane *pane)
     const SftpLaunchSpec spec =
         sftpLaunchSpecForSession(launch, pane->currentDirectory());
     pane->openSftpPanel(spec);
+}
+
+void MainWindow::openTerminalAtRemoteDirectory(Pane *pane, const QString &remoteDirectory)
+{
+    if (!pane || pane->request().isLocal)
+        return;
+    if (pane->request().profileId.isEmpty()
+        || !isValidSessionRemoteDirectory(remoteDirectory)) {
+        showError(QStringLiteral("无法在终端中打开目录"),
+                  QStringLiteral("当前 SSH 会话没有可用的主机配置，或远端目录无效。"));
+        return;
+    }
+    SessionRequest request = SessionRequest::ssh(pane->request().profileId);
+    request.remoteDirectory = remoteDirectory;
+    QString error;
+    if (!openNewTab(request, &error))
+        showError(QStringLiteral("无法在终端中打开目录"), error);
 }
 
 void MainWindow::focusPaneDirection(Qt::ArrowType direction)

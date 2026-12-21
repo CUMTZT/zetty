@@ -701,6 +701,10 @@ void Pane::openSftpPanel(const SftpLaunchSpec &spec)
                 sftpSettings_ = settings;
                 emit sftpSettingsChanged(settings);
             });
+    connect(sftpPanel_, &SftpPanel::openTerminalRequested, this,
+            [this](const QString &remoteDirectory) {
+                emit openRemoteTerminalRequested(this, remoteDirectory);
+            });
     sftpPanel_->setMinimumWidth(380);
     contentSplitter_->addWidget(sftpPanel_);
     contentSplitter_->setStretchFactor(0, 1);

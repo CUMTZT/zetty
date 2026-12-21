@@ -16,6 +16,7 @@ private slots:
     void missingProfileIsRejected();
     void builtinRequiresUsername();
     void builtinPlanCarriesJumpHosts();
+    void remoteDirectoryStartsInteractiveShell();
     void sftpSpecUsesLaunchSnapshot();
     void opensshControlPathsAreUnique();
 };
@@ -111,6 +112,58 @@ void TestSessionLauncher::builtinPlanCarriesJumpHosts()
     QCOMPARE(result.spec.sshProfile.host, QStringLiteral("target.example.com"));
     QCOMPARE(result.spec.sshJumpHosts.size(), 1);
     QCOMPARE(result.spec.sshJumpHosts.first().host, QStringLiteral("bastion.example.com"));
+}
+
+void TestSessionLauncher::remoteDirectoryStartsInteractiveShell()
+{
+    AppConfigData config;
+    SshProfile profile;
+    profile.id = QStringLiteral("remote-dir");
+    profile.name = QStringLiteral("Remote Dir");
+    profile.host = QStringLiteral("example.com");
+    profile.user = QStringLiteral("alice");
+    profile.backend = QStringLiteral("builtin");
+    profile.authMethod = QStringLiteral("auto");
+    profile.remoteCommand = QStringLiteral("echo original");
+    config.profiles.append(profile);
+    ConfigStore::normalize(&config);
+
+    SessionRequest request = SessionRequest::ssh(profile.id);
+    request.remoteDirectory = QStringLiteral("/srv/it's data");
+    const LaunchResult result = SessionLauncher::create(
+        request, config, QStringLiteral("0.1.0"));
+    QVERIFY2(result.ok, qPrintable(result.error));
+    QCOMPARE(result.spec.initialInput,
+             QStringLiteral("cd '/srv/it'\\''s data'\n"));
+    QVERIFY(result.spec.sshProfile.remoteCommand.isEmpty());
+
+    const LaunchResult normal = SessionLauncher::create(
+        SessionRequest::ssh(profile.id), config, QStringLiteral("0.1.0"));
+    QVERIFY2(normal.ok, qPrintable(normal.error));
+    QVERIFY(normal.spec.initialInput.isEmpty());
+    QCOMPARE(normal.spec.sshProfile.remoteCommand, QStringLiteral("echo original"));
+
+    for (const QString &directory : {QStringLiteral("relative/path"),
+                                     QStringLiteral("/srv/data\nrm -rf /"),
+                                     QStringLiteral("/srv/data\r")}) {
+        SessionRequest invalid = request;
+        invalid.remoteDirectory = directory;
+        const LaunchResult rejected = SessionLauncher::create(
+            invalid, config, QStringLiteral("0.1.0"));
+        QVERIFY(!rejected.ok);
+        QVERIFY(rejected.error.contains(QStringLiteral("远端启动目录无效")));
+    }
+
+    if (QStandardPaths::findExecutable(QStringLiteral("ssh")).isEmpty())
+        return;
+    config.profiles[0].backend = QStringLiteral("openssh");
+    const LaunchResult openssh = SessionLauncher::create(
+        request, config, QStringLiteral("0.1.0"));
+    QVERIFY2(openssh.ok, qPrintable(openssh.error));
+    QCOMPARE(openssh.spec.initialInput,
+             QStringLiteral("cd '/srv/it'\\''s data'\n"));
+    QVERIFY(!openssh.spec.args.contains(QStringLiteral("echo original")));
+    QVERIFY(openssh.spec.sshProfile.remoteCommand.isEmpty());
 }
 
 void TestSessionLauncher::sftpSpecUsesLaunchSnapshot()

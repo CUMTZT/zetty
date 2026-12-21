@@ -98,6 +98,7 @@ private:
     void cancelAllAutoReconnects(bool clearStatus);
     int reconnectDelaySeconds(int attempt) const;
     void openSftpPanel(Pane *pane);
+    void openTerminalAtRemoteDirectory(Pane *pane, const QString &remoteDirectory);
     void focusPaneDirection(Qt::ArrowType direction);
     void nextTab(int delta);
     void zoomFont(int delta);

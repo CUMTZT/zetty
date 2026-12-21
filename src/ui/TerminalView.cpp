@@ -264,6 +264,7 @@ void TerminalView::applyTerminalSettings(const TerminalSettings &settings)
 void TerminalView::releaseChannel()
 {
     clearPendingInput();
+    initialInput_.clear();
     if (sshReadyTimer_)
         sshReadyTimer_->stop();
     connectionStatusText_.clear();
@@ -323,6 +324,7 @@ bool TerminalView::startSession(const LaunchSpec &spec)
     terminalTitle_.clear();
     lastExitMessage_.clear();
     currentSpec_ = spec;
+    initialInput_ = spec.initialInput.toUtf8();
     scrollOffset_ = 0;
     lastHistorySize_ = 0;
     wheelRemainder_ = 0;
@@ -488,6 +490,13 @@ void TerminalView::markSessionEstablished()
     if (sessionEstablished_ || !isRemoteSsh())
         return;
     sessionEstablished_ = true;
+    if (!initialInput_.isEmpty() && (pty_ || builtin_)) {
+        QByteArray input = initialInput_;
+        initialInput_.clear();
+        input.replace("\r\n", "\r");
+        input.replace('\n', '\r');
+        writeRaw(input);
+    }
     emit sessionEstablished();
 }
 

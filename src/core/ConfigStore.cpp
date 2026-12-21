@@ -85,8 +85,11 @@ QJsonObject requestToJson(const SessionRequest &request)
 {
     QJsonObject o;
     o.insert(QStringLiteral("local"), request.isLocal);
-    if (!request.isLocal)
+    if (!request.isLocal) {
         o.insert(QStringLiteral("profile"), request.profileId);
+        if (!request.remoteDirectory.isEmpty())
+            o.insert(QStringLiteral("remoteDirectory"), request.remoteDirectory);
+    }
     return o;
 }
 
@@ -94,7 +97,9 @@ SessionRequest requestFromJson(const QJsonObject &o)
 {
     if (readBool(o, "local", true))
         return SessionRequest::local();
-    return SessionRequest::ssh(readString(o, "profile"));
+    SessionRequest request = SessionRequest::ssh(readString(o, "profile"));
+    request.remoteDirectory = readString(o, "remoteDirectory");
+    return request;
 }
 
 QJsonObject sessionNodeToJson(const SessionNodeState &node)
@@ -214,6 +219,8 @@ CleanNodeResult sanitizeSessionNode(const SessionNodeState &input, int depth,
         ++(*paneCount);
         result.node.isSplit = false;
         result.node.request = input.request;
+        if (!isValidSessionRemoteDirectory(result.node.request.remoteDirectory))
+            result.node.request.remoteDirectory.clear();
         result.ok = true;
         return result;
     }

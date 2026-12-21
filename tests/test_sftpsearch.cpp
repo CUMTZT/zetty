@@ -49,6 +49,7 @@ private slots:
     void searchStopsAtEntryLimit();
     void searchSkipsSymlinkTargetProbes();
     void historyNavigation();
+    void openTerminalAtCurrentDirectory();
     void sortEntries();
     void applySftpPreferences();
     void copyRemotePaths();
@@ -485,6 +486,11 @@ static IconButton *historyButton(SftpPanel &panel, const QString &name)
             return button;
     }
     return nullptr;
+}
+
+static IconButton *openTerminalButton(SftpPanel &panel)
+{
+    return panel.findChild<IconButton *>(QStringLiteral("sftpOpenTerminalButton"));
 }
 
 static bool navigateThroughPathEntry(SftpPanel &panel, const QString &path)
@@ -1580,6 +1586,55 @@ void TestSftpSearch::historyNavigation()
     QTRY_VERIFY(resultNames(*panel).contains(QStringLiteral("alpha.txt")));
     QVERIFY(!back->isEnabled());
     QVERIFY(forward->isEnabled());
+    panel->close();
+}
+
+void TestSftpSearch::openTerminalAtCurrentDirectory()
+{
+    QTemporaryDir dir;
+    QVERIFY(dir.isValid());
+    const QString program = writeFakeSftp(dir.path());
+    QVERIFY(!program.isEmpty());
+
+    auto panel = createPanel(program);
+    QVERIFY(QTest::qWaitForWindowExposed(panel.get()));
+    QTRY_VERIFY(visibleEntryNames(*panel).contains(QStringLiteral("alpha.txt")));
+    IconButton *button = openTerminalButton(*panel);
+    QVERIFY(button);
+    QVERIFY(button->isVisible());
+    QVERIFY(button->isEnabled());
+    QSignalSpy requested(panel.get(), &SftpPanel::openTerminalRequested);
+    button->click();
+    QCOMPARE(requested.count(), 1);
+    QCOMPARE(requested.at(0).at(0).toString(), QStringLiteral("/searchroot"));
+
+    QVERIFY(navigateThroughPathEntry(*panel, QStringLiteral("/searchroot/sub")));
+    QTRY_VERIFY(visibleEntryNames(*panel).contains(QStringLiteral("alpha.log")));
+    QTRY_VERIFY(button->isVisible() && button->isEnabled());
+
+    auto *tree = panel->findChild<QTreeWidget *>(QStringLiteral("sftpList"));
+    QVERIFY(tree);
+    bool triggered = false;
+    QTimer::singleShot(0, tree, [&triggered]() {
+        auto *menu = qobject_cast<QMenu *>(QApplication::activePopupWidget());
+        if (!menu)
+            return;
+        for (QAction *action : menu->actions()) {
+            if (action->text() == QStringLiteral("在终端中打开当前目录")) {
+                if (action->isEnabled()) {
+                    triggered = true;
+                    action->trigger();
+                }
+                break;
+            }
+        }
+        menu->close();
+    });
+    const QPoint blank(tree->viewport()->width() - 4, tree->viewport()->height() - 4);
+    tree->customContextMenuRequested(blank);
+    QTRY_VERIFY(triggered);
+    QTRY_COMPARE(requested.count(), 2);
+    QCOMPARE(requested.at(1).at(0).toString(), QStringLiteral("/searchroot/sub"));
     panel->close();
 }
 

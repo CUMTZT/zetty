@@ -73,6 +73,7 @@ public:
 signals:
     void closed();
     void settingsChanged(const SftpSettings &settings);
+    void openTerminalRequested(const QString &remoteDirectory);
 
 protected:
     void keyPressEvent(QKeyEvent *event) override;
@@ -228,6 +229,10 @@ private:
     void commitPathEdit();
     EntrySelection entrySelection(const QTreeWidgetItem &item) const;
     bool canOperate() const { return ready_ && !busy_ && !closedByUser_; }
+    bool canOpenTerminal() const
+    {
+        return canOperate() && isValidSessionRemoteDirectory(currentPath_);
+    }
 
     SftpClient *client_ = nullptr;
     QWidget *header_ = nullptr;
@@ -235,6 +240,7 @@ private:
     QHBoxLayout *crumbLayout_ = nullptr;
     IconButton *backButton_ = nullptr;
     IconButton *forwardButton_ = nullptr;
+    IconButton *openTerminalButton_ = nullptr;
     QWidget *pathEditBar_ = nullptr;
     QLabel *pathEditPrompt_ = nullptr;
     QLineEdit *pathEdit_ = nullptr;

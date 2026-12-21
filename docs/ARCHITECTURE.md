@@ -155,6 +155,12 @@ zerminal 分为核心层与界面层：
 - OpenSSH：找到系统 ssh，解析跳板机链，生成临时 ssh config，`keepAliveFiles` 保持临时文件生存期；
 - 内置 SSH：生成 `BuiltinSshPlan`，包含跳板链、目标主机、known_hosts 路径、超时与保活设置。
 
+`SessionRequest` 可携带可选的 `remoteDirectory`。设置后，`SessionLauncher` 会忽略主机配置里的
+`remoteCommand`，生成 `spec.initialInput = "cd '<quoted path>'"`，并在 `LaunchSpec` 中保留该请求；
+`TerminalView` 在 SSH 会话首次可用（`sessionEstablished`）时把初始输入转换为终端回车写入，
+因此 OpenSSH 与内置 SSH 后端都进入交互式 shell 并切换到指定目录。该字段随会话布局保存，
+重连、复制标签和会话恢复会重新应用；本地请求会忽略该字段。
+
 `MainWindow` 创建窗格后先把它加入 `TabPage`/标签界面，再调用 `startSession()`，使状态、标题和错误
 能通过既有信号链刷新到标签和窗格状态。分屏时使用同一 `SessionRequest` 新建窗格，再插入 `TabPage`
 的 splitter 树。
@@ -302,6 +308,10 @@ SFTP 侧栏内部维护复制剪贴板：右键选中的文件/目录或按复�
 路径栏通过双击当前路径或空白处、或按 `Ctrl+L` 切换为
 行内输入，支持绝对路径、相对路径、`~` 和 `..` 规范化，点击其他位置或按 `Esc` 取消编辑，
 路径栏左侧的后退/前进按钮、`Alt+←`/`Alt+→` 与鼠标侧键按访问历史切换目录；右键“移动到…”复用重命名接口完成跨目录移动；
+路径栏右侧的终端按钮和列表右键菜单“在终端中打开当前目录”会发出
+`SftpPanel::openTerminalRequested(remoteDirectory)`，由 `Pane` 转发给 `MainWindow`；
+`MainWindow` 以当前 `SessionRequest` 的 profile 新建标签页并写入 `remoteDirectory`，不关闭原 SFTP 侧栏；
+目录路径在会话布局中保存，重连、复制标签和恢复时继续进入该目录。
 列表右键菜单的“排序”按名称、大小或修改时间切换升序/降序，默认“目录优先”，取消后目录和文件按当前字段混合排序；
 当前目录和搜索命中复用同一比较规则；
 列表支持 `F5` 刷新、`Delete` 删除所选、`Ctrl+A` 选择当前可见项和 `F2` 重命名；同目录刷新在重新填充列表时按远端路径
@@ -496,6 +506,9 @@ SFTP 重命名、新建目录、路径输入跳转、移动到目录、多选删
 `test_sftpsearch` 还覆盖多选批量修改权限、跳过符号链接和部分失败汇总。
 `test_sftpsearch` 验证搜索不触发符号链接目标探测；真实 sshd 覆盖两种后端在关闭探测时不把目录链接标记为可进入目录。
 `test_sftpsearch` 还验证刷新保留选择/滚动/过滤以及 `F5` 刷新、`Ctrl+A` 全选和 `Delete` 删除键。
+`test_sftpsearch` 验证路径栏终端按钮和列表右键菜单发出当前目录请求；`test_sessionlauncher` 验证初始 `cd`
+输入、远端命令清除与非法目录拒绝；`test_splitpane` 验证初始输入在 SSH 会话就绪后发送，以及新标签页继承远程目录；
+`test_configstore` 验证 `remoteDirectory` 的保存、恢复和非法值清理。
 `test_sftpclient` 验证系统后端取消当前与排队下载、复制任务取消回滚和扫描阶段取消，以及上传/下载失败后保留暂存并
 按 `put -p -a` / `get -a` 续传；`test_builtinssh_integration` 使用真实 sshd 验证内置 SFTP 当前下载与上传的取消和
 失败重试次数；`test_sftpsearch` 还验证状态栏取消按钮、

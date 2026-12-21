@@ -5,6 +5,7 @@
 #include "ui/TerminalSearchBar.h"
 #include "ui/TerminalView.h"
 #include "ui/Theme.h"
+#include "core/ConfigStore.h"
 #include "core/SftpClient.h"
 #include "core/SshCommandBuilder.h"
 
@@ -46,6 +47,7 @@ private slots:
     void dropZoneUsesTwoFifths();
     void maximizePaneHidesSiblingsAndRestores();
     void sftpButtonTogglesPanel();
+    void openTerminalAtSftpDirectory();
     void reconnectClosesSftpPanel();
     void reconnectStopsInFlightSftp();
     void closeWaitsForPendingSftpCleanup();
@@ -53,6 +55,7 @@ private slots:
     void closeWaitsForMultipleActiveTransfers();
     void opensshStaysStartingUntilControlSocket();
     void opensshWithoutControlMasterReportsUnknown();
+    void initialInputRunsAfterSessionEstablished();
     void autoReconnectSignalsFollowSshExit();
     void autoReconnectsSshAfterUnexpectedExit();
     void autoReconnectStopsAtAttemptLimit();
@@ -483,6 +486,102 @@ void TestSplitPane::sftpButtonTogglesPanel()
 
     button->click();
     QCOMPARE(requests.count(), 1);
+}
+
+void TestSplitPane::openTerminalAtSftpDirectory()
+{
+    QTemporaryDir dir;
+    QVERIFY(dir.isValid());
+    const QString binDir = dir.filePath(QStringLiteral("bin"));
+    QVERIFY(QDir().mkpath(binDir));
+    const QString fakeSsh = QDir(binDir).filePath(QStringLiteral("ssh"));
+    {
+        QFile program(fakeSsh);
+        QVERIFY(program.open(QIODevice::WriteOnly | QIODevice::Truncate));
+        program.write(R"SCRIPT(#!/bin/sh
+printf 'fake ssh\n'
+sleep 5
+)SCRIPT");
+    }
+    QVERIFY(QFile::setPermissions(fakeSsh, QFileDevice::ReadOwner | QFileDevice::WriteOwner
+                                             | QFileDevice::ExeOwner));
+    const QString fakeSftp = dir.filePath(QStringLiteral("fake-sftp"));
+    {
+        QFile program(fakeSftp);
+        QVERIFY(program.open(QIODevice::WriteOnly | QIODevice::Truncate));
+        program.write(R"SCRIPT(#!/bin/sh
+while IFS= read -r command; do
+    case "$command" in
+        pwd) echo 'Remote working directory: /searchroot' ;;
+        ls\ -la*)
+            cat <<'LIST'
+-rw-r--r--    1 user  staff    10 Dec 15 21:56 /searchroot/alpha.txt
+LIST
+            ;;
+        *) exit 1 ;;
+    esac
+done
+)SCRIPT");
+    }
+    QVERIFY(QFile::setPermissions(fakeSftp, QFileDevice::ReadOwner | QFileDevice::WriteOwner
+                                               | QFileDevice::ExeOwner));
+
+    const QByteArray previousPath = qgetenv("PATH");
+    const bool hadPath = qEnvironmentVariableIsSet("PATH");
+    qputenv("PATH", QFile::encodeName(binDir) + ':' + previousPath);
+    const auto restorePath = qScopeGuard([&]() {
+        if (hadPath)
+            qputenv("PATH", previousPath);
+        else
+            qunsetenv("PATH");
+    });
+
+    AppConfigData config;
+    SshProfile profile;
+    profile.id = QStringLiteral("remote-dir-profile");
+    profile.name = QStringLiteral("Remote Dir");
+    profile.host = QStringLiteral("127.0.0.1");
+    profile.user = QStringLiteral("user");
+    profile.backend = QStringLiteral("openssh");
+    profile.authMethod = QStringLiteral("auto");
+    config.profiles.append(profile);
+    ConfigStore::normalize(&config);
+
+    MainWindow window(dir.filePath(QStringLiteral("config")), config, profile.id, false);
+    window.show();
+    QVERIFY(QTest::qWaitForWindowExposed(&window));
+    QTRY_VERIFY(window.findChild<TabPage *>());
+    TabPage *sourcePage = window.findChild<TabPage *>();
+    Pane *sourcePane = sourcePage ? sourcePage->activePane() : nullptr;
+    QVERIFY(sourcePane);
+    QVERIFY(sourcePane->request().remoteDirectory.isEmpty());
+
+    SftpLaunchSpec sftp;
+    sftp.useSystemSftp = true;
+    sftp.profile.host = QStringLiteral("localhost");
+    sftp.sftpProgram = fakeSftp;
+    sourcePane->openSftpPanel(sftp);
+    SftpPanel *panel = sourcePane->findChild<SftpPanel *>();
+    QVERIFY(panel);
+    IconButton *openTerminal = panel->findChild<IconButton *>(
+        QStringLiteral("sftpOpenTerminalButton"));
+    QVERIFY(openTerminal);
+    QTRY_VERIFY(openTerminal->isVisible() && openTerminal->isEnabled());
+    openTerminal->click();
+
+    auto findRemotePane = [&]() -> Pane * {
+        for (Pane *pane : window.findChildren<Pane *>()) {
+            if (pane->request().remoteDirectory == QStringLiteral("/searchroot"))
+                return pane;
+        }
+        return nullptr;
+    };
+    Pane *remotePane = nullptr;
+    QTRY_VERIFY((remotePane = findRemotePane()) != nullptr);
+    QCOMPARE(remotePane->view()->launchSpec().initialInput,
+             QStringLiteral("cd '/searchroot'\n"));
+    QTRY_COMPARE(window.findChildren<TabPage *>().size(), 2);
+    window.close();
 }
 
 void TestSplitPane::reconnectClosesSftpPanel()
@@ -1123,6 +1222,40 @@ void TestSplitPane::opensshWithoutControlMasterReportsUnknown()
     QVERIFY(QFileInfo::exists(options.controlPath));
     sharedView.stopSession();
     QTRY_VERIFY_WITH_TIMEOUT(!QFileInfo::exists(options.controlPath), 5000);
+}
+
+void TestSplitPane::initialInputRunsAfterSessionEstablished()
+{
+    QTemporaryDir dir;
+    QVERIFY(dir.isValid());
+    const QString capturePath = dir.filePath(QStringLiteral("initial-input"));
+    const QString programPath = dir.filePath(QStringLiteral("initial-input-ssh"));
+    QFile program(programPath);
+    QVERIFY(program.open(QIODevice::WriteOnly | QIODevice::Truncate));
+    program.write(R"SCRIPT(#!/bin/sh
+: > "$ZERMINAL_TEST_SOCKET"
+printf 'fake ssh output\n'
+IFS= read -r line
+printf '%s\n' "$line" > "$ZERMINAL_TEST_CAPTURE"
+sleep 0.2
+)SCRIPT");
+    program.close();
+    QVERIFY(program.setPermissions(QFileDevice::ReadOwner | QFileDevice::WriteOwner
+                                   | QFileDevice::ExeOwner));
+
+    const QString socketPath = dir.filePath(QStringLiteral("initial.sock"));
+    TerminalView view;
+    view.resize(640, 400);
+    view.show();
+    QSignalSpy established(&view, &TerminalView::sessionEstablished);
+    LaunchSpec spec = fakeOpenSshLaunchSpec(programPath, socketPath);
+    spec.environment.insert(QStringLiteral("ZERMINAL_TEST_CAPTURE"), capturePath);
+    spec.initialInput = QStringLiteral("cd '/srv/it'\\''s data'\n");
+    QVERIFY(view.startSession(spec));
+    QTRY_COMPARE_WITH_TIMEOUT(established.count(), 1, 5000);
+    QTRY_VERIFY_WITH_TIMEOUT(QFileInfo::exists(capturePath), 5000);
+    QCOMPARE(fileContents(capturePath),
+             QByteArrayLiteral("cd '/srv/it'\\''s data'\n"));
 }
 
 void TestSplitPane::autoReconnectSignalsFollowSshExit()

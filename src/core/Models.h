@@ -130,6 +130,10 @@ struct SshTunnel {
 struct SessionRequest {
     bool isLocal = true;
     QString profileId;
+    // Optional absolute remote directory for an interactive SSH session.
+    // The launcher runs a `cd` once the shell is ready and keeps it across
+    // reconnect/restore.  Empty uses the profile/shell default.
+    QString remoteDirectory;
 
     static SessionRequest local()
     {
@@ -149,10 +153,26 @@ struct SessionRequest {
     bool operator==(const SessionRequest &other) const
     {
         return isLocal == other.isLocal
-            && (isLocal || profileId == other.profileId);
+            && (isLocal
+                || (profileId == other.profileId
+                    && remoteDirectory == other.remoteDirectory));
     }
     bool operator!=(const SessionRequest &other) const { return !(*this == other); }
 };
+
+/// Validates the optional remote launch directory before it can be sent to a
+/// shell as initial input.  Only absolute paths without line breaks are
+/// accepted so the generated `cd` command remains a single shell line.
+inline bool isValidSessionRemoteDirectory(const QString &path)
+{
+    if (path.isEmpty() || !path.startsWith(QLatin1Char('/')))
+        return false;
+    for (const QChar ch : path) {
+        if (ch == QLatin1Char('\n') || ch == QLatin1Char('\r') || ch == QChar(0))
+            return false;
+    }
+    return true;
+}
 
 /// Recursive saved split tree. A leaf has isSplit == false and request set; a
 /// split node has isSplit == true, orientation/children/sizes set. Horizontal
@@ -234,6 +254,9 @@ struct LaunchSpec {
     QStringList jumpHostNames;
     SessionRequest request;
     BuiltinSshPlan builtinSsh;
+    // Queued by TerminalView once an SSH session becomes usable.  Used by
+    // "open terminal at remote directory" without changing the saved profile.
+    QString initialInput;
 
     // Snapshot of the SSH endpoint used to create this launch.  The SFTP
     // sidebar must use the same snapshot as the running terminal so editing

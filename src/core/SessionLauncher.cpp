@@ -48,6 +48,13 @@ bool tokenHasSpaceOrControl(const QString &value)
     return false;
 }
 
+QString shellSingleQuoted(const QString &value)
+{
+    QString escaped = value;
+    escaped.replace(QLatin1Char('\''), QStringLiteral("'\\''"));
+    return QStringLiteral("'") + escaped + QStringLiteral("'");
+}
+
 QString builtinSshValidationError(const QString &label, const QString &host,
                                   const QString &user, int port,
                                   const QString &authMethod,
@@ -299,6 +306,11 @@ LaunchResult SessionLauncher::create(const SessionRequest &request,
         result.error = QStringLiteral("找不到对应的 SSH 主机配置（可能已被删除）");
         return result;
     }
+    if (!request.remoteDirectory.isEmpty()
+        && !isValidSessionRemoteDirectory(request.remoteDirectory)) {
+        result.error = QStringLiteral("远端启动目录无效");
+        return result;
+    }
 
     QVector<JumpHost> jumps;
     QStringList jumpNames;
@@ -318,12 +330,18 @@ LaunchResult SessionLauncher::create(const SessionRequest &request,
         jumpNames.append(found->name);
     }
 
+    SshProfile effectiveProfile = *profile;
+    if (!request.remoteDirectory.isEmpty()) {
+        effectiveProfile.remoteCommand.clear();
+        spec.initialInput = QStringLiteral("cd %1\n")
+                                .arg(shellSingleQuoted(request.remoteDirectory));
+    }
     spec.hasSshSnapshot = true;
-    spec.sshProfile = *profile;
+    spec.sshProfile = effectiveProfile;
     spec.sshJumpHosts = jumps;
     spec.sshSettings = config.ssh;
 
-    if (ConfigStore::normalizedSshBackend(profile->backend) == QLatin1String("builtin")) {
+    if (ConfigStore::normalizedSshBackend(effectiveProfile.backend) == QLatin1String("builtin")) {
         BuiltinSshPlan plan;
         plan.connectTimeout = qMax(1, config.ssh.connectTimeout);
         plan.keepAlive = config.ssh.keepAlive;
@@ -333,16 +351,16 @@ LaunchResult SessionLauncher::create(const SessionRequest &request,
         } else {
             plan.knownHostsPath = QDir(QDir::homePath()).filePath(QStringLiteral(".ssh/known_hosts"));
         }
-        plan.target.id = profile->id;
-        plan.target.name = profile->name;
-        plan.target.host = profile->host;
-        plan.target.user = profile->user;
-        plan.target.port = profile->port;
-        plan.target.identityFile = profile->identityFile;
-        plan.target.authMethod = ConfigStore::normalizedAuthMethod(profile->authMethod);
+        plan.target.id = effectiveProfile.id;
+        plan.target.name = effectiveProfile.name;
+        plan.target.host = effectiveProfile.host;
+        plan.target.user = effectiveProfile.user;
+        plan.target.port = effectiveProfile.port;
+        plan.target.identityFile = effectiveProfile.identityFile;
+        plan.target.authMethod = ConfigStore::normalizedAuthMethod(effectiveProfile.authMethod);
 
         QString validation = builtinSshValidationError(
-            QStringLiteral("SSH 主机“%1”").arg(profile->name), plan.target.host,
+            QStringLiteral("SSH 主机“%1”").arg(effectiveProfile.name), plan.target.host,
             plan.target.user, plan.target.port, plan.target.authMethod,
             plan.target.identityFile);
         if (!validation.isEmpty()) {
@@ -370,7 +388,7 @@ LaunchResult SessionLauncher::create(const SessionRequest &request,
 
         spec.backend = LaunchBackend::BuiltinSsh;
         spec.builtinSsh = plan;
-        spec.displayName = profile->name;
+        spec.displayName = effectiveProfile.name;
         spec.detail = builtinSshDetail(plan.target, plan.jumps);
         spec.isLocal = false;
         spec.jumpHostNames = jumpNames;
@@ -388,13 +406,14 @@ LaunchResult SessionLauncher::create(const SessionRequest &request,
     SshBuildOptions options;
     options.inheritOpenSshConfig = true;
     options.controlPath = SshCommandBuilder::sharedControlPath(
-        *profile, jumps, QUuid::createUuid().toString(QUuid::WithoutBraces));
+        effectiveProfile, jumps, QUuid::createUuid().toString(QUuid::WithoutBraces));
     options.systemConfigPath = QStringLiteral("/etc/ssh/ssh_config");
     const QString userConfig = QDir(QDir::homePath()).filePath(QStringLiteral(".ssh/config"));
     if (QFileInfo::exists(userConfig) && QFileInfo(userConfig).isFile())
         options.userConfigPath = userConfig;
 
-    SshBuildResult build = SshCommandBuilder::build(*profile, jumps, config.ssh, ssh, options);
+    SshBuildResult build =
+        SshCommandBuilder::build(effectiveProfile, jumps, config.ssh, ssh, options);
     if (!build.ok) {
         result.error = build.error;
         return result;
@@ -403,7 +422,7 @@ LaunchResult SessionLauncher::create(const SessionRequest &request,
     spec.program = ssh;
     spec.args = build.args;
     spec.workingDirectory = QDir::homePath();
-    spec.displayName = profile->name;
+    spec.displayName = effectiveProfile.name;
     spec.detail = build.target;
     spec.isLocal = false;
     spec.jumpHostNames = jumpNames;

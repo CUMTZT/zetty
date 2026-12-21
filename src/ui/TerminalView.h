@@ -263,6 +263,7 @@ private:
     int wheelRemainder_ = 0;
     QElapsedTimer inputRejectCooldown_;
     QByteArray pendingInput_;
+    QByteArray initialInput_;
     qint64 inFlightInputBytes_ = 0;
     qint64 builtinInputPending_ = 0;
     bool flushingInput_ = false;

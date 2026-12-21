@@ -911,6 +911,19 @@ void SftpPanel::buildUi(const QString &host)
     connect(forwardButton_, &QAbstractButton::clicked, this,
             [this]() { navigateHistory(1); });
     crumbLayout_->addWidget(forwardButton_);
+    openTerminalButton_ = new IconButton(IconType::Terminal, IconButton::Variant::Normal,
+                                         QSize(24, 24), crumbBar_);
+    openTerminalButton_->setObjectName(QStringLiteral("sftpOpenTerminalButton"));
+    openTerminalButton_->setFocusPolicy(Qt::NoFocus);
+    openTerminalButton_->setCursor(Qt::PointingHandCursor);
+    openTerminalButton_->setAccessibleName(QStringLiteral("在终端中打开当前目录"));
+    openTerminalButton_->setToolTip(QStringLiteral("在终端中打开当前目录"));
+    openTerminalButton_->setEnabled(false);
+    openTerminalButton_->hide();
+    connect(openTerminalButton_, &QAbstractButton::clicked, this, [this]() {
+        if (canOpenTerminal())
+            emit openTerminalRequested(currentPath_);
+    });
     root->addWidget(crumbBar_);
 
     pathEditBar_ = new QWidget(this);
@@ -1203,6 +1216,17 @@ void SftpPanel::buildUi(const QString &host)
                 QStringLiteral("复制当前路径"));
             connect(copyCurrentPath, &QAction::triggered, this,
                     [this]() { copyRemotePaths({currentPath_}); });
+        }
+        if (!currentPath_.isEmpty()) {
+            QAction *openTerminal = menu->addAction(
+                makeIcon(IconType::Terminal, t.textSecondary, 16),
+                QStringLiteral("在终端中打开当前目录"));
+            openTerminal->setEnabled(canOpenTerminal());
+            connect(openTerminal, &QAction::triggered, this,
+                    [this]() {
+                        if (canOpenTerminal())
+                            emit openTerminalRequested(currentPath_);
+                    });
         }
         if (canPaste) {
             QAction *paste = menu->addAction(makeIcon(IconType::Paste, t.textSecondary, 16),
@@ -2035,7 +2059,7 @@ void SftpPanel::updateBreadcrumb()
 {
     while (QLayoutItem *entry = crumbLayout_->takeAt(0)) {
         QWidget *w = entry->widget();
-        if (w && w != backButton_ && w != forwardButton_) {
+        if (w && w != backButton_ && w != forwardButton_ && w != openTerminalButton_) {
             w->hide();
             w->deleteLater();
         }
@@ -2100,6 +2124,9 @@ void SftpPanel::updateBreadcrumb()
         addCrumb(parts.at(i), prefix);
     }
     crumbLayout_->addStretch(1);
+    crumbLayout_->addWidget(openTerminalButton_);
+    openTerminalButton_->show();
+    openTerminalButton_->setEnabled(canOpenTerminal());
     crumbBar_->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Fixed);
 }
 
@@ -2122,6 +2149,8 @@ void SftpPanel::setBusy(bool busy)
         filterButton_->setEnabled(!searchActive_);
     if (searchButton_)
         searchButton_->setEnabled(!searchActive_ && !busy && ready_);
+    if (openTerminalButton_)
+        openTerminalButton_->setEnabled(canOpenTerminal());
     if (tree_)
         tree_->setEnabled(!busy);
     crumbBar_->setEnabled(!busy);

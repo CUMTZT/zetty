@@ -24,6 +24,7 @@ private slots:
     void hostGroupNormalization();
     void terminalClipboardDefaultsAndMigration();
     void savedSessionRoundTrip();
+    void savedSessionRemoteDirectoryValidated();
     void savedSessionPrunedAgainstProfiles();
     void tunnelRoundTripAndNormalization();
     void socksAuthRoundTripAndNormalization();
@@ -474,6 +475,7 @@ void TestConfigStore::savedSessionRoundTrip()
 
     SessionNodeState sshPane;
     sshPane.request = SessionRequest::ssh(profile.id);
+    sshPane.request.remoteDirectory = QStringLiteral("/srv/it's data");
     SessionNodeState localPane;
     localPane.request = SessionRequest::local();
     SessionNodeState split;
@@ -502,11 +504,52 @@ void TestConfigStore::savedSessionRoundTrip()
     QCOMPARE(root.sizes, QVector<int>({320, 760}));
     QVERIFY(!root.children.at(0).isSplit);
     QCOMPARE(root.children.at(0).request.profileId, QStringLiteral("profile-1"));
+    QCOMPARE(root.children.at(0).request.remoteDirectory, QStringLiteral("/srv/it's data"));
     QVERIFY(root.children.at(1).request.isLocal);
     QVERIFY(loaded.savedSession.tabs.at(1).root.isSplit == false);
     QVERIFY(loaded.savedSession.tabs.at(1).root.request.isLocal);
     QCOMPARE(loaded.savedSession.tabs.first().customTitle, QStringLiteral("数据库终端"));
     QVERIFY(loaded.savedSession.tabs.at(1).customTitle.isEmpty());
+}
+
+void TestConfigStore::savedSessionRemoteDirectoryValidated()
+{
+    AppConfigData data;
+    SshProfile profile;
+    profile.id = QStringLiteral("profile-remote-dir");
+    profile.name = QStringLiteral("主机");
+    profile.host = QStringLiteral("example.com");
+    profile.user = QStringLiteral("user");
+    data.profiles.append(profile);
+
+    SessionNodeState valid;
+    valid.request = SessionRequest::ssh(profile.id);
+    valid.request.remoteDirectory = QStringLiteral("/srv/data");
+    SessionNodeState relative;
+    relative.request = SessionRequest::ssh(profile.id);
+    relative.request.remoteDirectory = QStringLiteral("relative/path");
+    SessionNodeState multiline;
+    multiline.request = SessionRequest::ssh(profile.id);
+    multiline.request.remoteDirectory = QStringLiteral("/srv/data\nrm -rf /");
+    SessionNodeState local;
+    local.request = SessionRequest::local();
+    local.request.remoteDirectory = QStringLiteral("/tmp");
+    SessionTabState tab;
+    tab.root.isSplit = true;
+    tab.root.orientation = Qt::Horizontal;
+    tab.root.children = {valid, relative, multiline, local};
+    data.savedSession.tabs = {tab};
+
+    ConfigStore::normalize(&data);
+    QCOMPARE(data.savedSession.tabs.size(), 1);
+    const SessionNodeState &root = data.savedSession.tabs.first().root;
+    QVERIFY(root.isSplit);
+    QCOMPARE(root.children.size(), 4);
+    QCOMPARE(root.children.at(0).request.remoteDirectory, QStringLiteral("/srv/data"));
+    QVERIFY(root.children.at(1).request.remoteDirectory.isEmpty());
+    QVERIFY(root.children.at(2).request.remoteDirectory.isEmpty());
+    QVERIFY(root.children.at(3).request.isLocal);
+    QVERIFY(root.children.at(3).request.remoteDirectory.isEmpty());
 }
 
 void TestConfigStore::savedSessionPrunedAgainstProfiles()
