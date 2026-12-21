@@ -47,9 +47,15 @@ public:
     void listSftpDirectory(const QString &path, bool resolveSymlinks = true);
     void resolveSftpPath(const QString &path);
     void uploadSftpFile(const QString &localPath, const QString &remotePath,
-                        bool allowOverwrite = false);
+                        bool allowOverwrite = false,
+                        const QString &tempRemotePath = QString(),
+                        bool resume = false,
+                        bool keepTempOnFailure = false);
     void downloadSftpFile(const QString &remotePath, const QString &localPath,
-                          bool allowOverwrite = false);
+                          bool allowOverwrite = false,
+                          const QString &tempLocalPath = QString(),
+                          bool resume = false,
+                          bool keepTempOnFailure = false);
     void cancelSftpTransfers();
     void createSftpDirectory(const QString &path);
     void removeSftpFile(const QString &path);
@@ -64,6 +70,9 @@ signals:
     void connectionProgress(const zerminal::SshConnectionDiagnostic &progress);
     void dataReceived(const QByteArray &data);
     void finished(int exitCode, bool normalExit, const QString &message);
+    /// Emitted whenever the worker thread releases the active session,
+    /// including intentional stops where `finished` is suppressed.
+    void stopped();
     /// A write was refused because the queued input already reached its
     /// safety bound.  Previously accepted bytes are preserved.
     void writeRejected();
@@ -103,9 +112,13 @@ private:
     Q_SIGNAL void listRequested(const QString &path, bool resolveSymlinks);
     Q_SIGNAL void resolveRequested(const QString &path);
     Q_SIGNAL void uploadRequested(const QString &localPath, const QString &remotePath,
-                                  bool allowOverwrite, quint64 transferId);
+                                  bool allowOverwrite, quint64 transferId,
+                                  const QString &tempRemotePath, bool resume,
+                                  bool keepTempOnFailure);
     Q_SIGNAL void downloadRequested(const QString &remotePath, const QString &localPath,
-                                    bool allowOverwrite, quint64 transferId);
+                                    bool allowOverwrite, quint64 transferId,
+                                    const QString &tempLocalPath, bool resume,
+                                    bool keepTempOnFailure);
     Q_SIGNAL void mkdirRequested(const QString &path);
     Q_SIGNAL void unlinkRequested(const QString &path);
     Q_SIGNAL void rmdirRequested(const QString &path);

@@ -86,6 +86,23 @@ QByteArray fileContents(const QString &path)
     return file.readAll();
 }
 
+bool filesEqual(const QString &firstPath, const QString &secondPath)
+{
+    QFile first(firstPath);
+    QFile second(secondPath);
+    if (!first.open(QIODevice::ReadOnly) || !second.open(QIODevice::ReadOnly))
+        return false;
+    if (first.size() != second.size())
+        return false;
+    while (!first.atEnd()) {
+        const QByteArray left = first.read(64 * 1024);
+        const QByteArray right = second.read(64 * 1024);
+        if (left != right)
+            return false;
+    }
+    return true;
+}
+
 unsigned fileMode(const QString &path)
 {
     struct stat st;
@@ -479,6 +496,9 @@ private slots:
     void builtinTunnelManagerForwardsToTarget();
     void sftpOperations();
     void sftpRetriesFailedTransfers();
+    void sftpReconnectsAfterDisconnect();
+    void sftpResumesUploadAfterDisconnect();
+    void sftpResumesDownloadAfterDisconnect();
     void systemSftpOperations();
     void systemSftpReusesOpenSshConnection();
     void systemSftpCleanupSurvivesMasterReplacement();
@@ -487,6 +507,7 @@ private slots:
 private:
     QProcess *startSshd(const QString &configName, int port,
                         const QString &extraConfig = QString());
+    QProcess *restartTargetSshd(const QString &configName);
     BuiltinSshPlan makePlan(const QString &knownHosts, const QVector<BuiltinSshHop> &jumps,
                             const BuiltinSshHop &target) const;
 
@@ -574,6 +595,33 @@ QProcess *TestBuiltinSshIntegration::startSshd(const QString &configName, int po
     process->waitForFinished(1000);
     delete process;
     return nullptr;
+}
+
+QProcess *TestBuiltinSshIntegration::restartTargetSshd(const QString &configName)
+{
+    if (servers_.size() > 3) {
+        QProcess *old = servers_.at(3);
+        if (old) {
+            // `sshd -D` forks one session process per connection.  Killing
+            // only the listener leaves established SFTP sessions alive, so
+            // terminate both its children and the master to force a drop.
+            const QString masterPid = QString::number(old->processId());
+            if (old->processId() > 0) {
+                QProcess pkill;
+                pkill.start(QStringLiteral("pkill"),
+                            {QStringLiteral("-TERM"), QStringLiteral("-P"), masterPid});
+                pkill.waitForFinished(1000);
+                QTest::qWait(100);
+            }
+            old->kill();
+            old->waitForFinished(1500);
+            old->deleteLater();
+        }
+    }
+    QProcess *fresh = startSshd(configName, targetPort_);
+    if (fresh && servers_.size() > 3)
+        servers_[3] = fresh;
+    return fresh;
 }
 
 void TestBuiltinSshIntegration::initTestCase()
@@ -1611,6 +1659,189 @@ void TestBuiltinSshIntegration::sftpRetriesFailedTransfers()
 
     backend.stop();
     QTRY_VERIFY_WITH_TIMEOUT(!backend.isRunning(), 5000);
+}
+
+void TestBuiltinSshIntegration::sftpReconnectsAfterDisconnect()
+{
+    if (!ready_)
+        QSKIP("sshd 未就绪");
+    const QString knownHosts = dir_.filePath(QStringLiteral("known_hosts_sftp_reconnect_list"));
+    QVERIFY(writeKnownHostsForPorts(knownHosts, dir_.path(), {targetPort_}));
+    BuiltinSshPlan plan = makePlan(
+        knownHosts, {},
+        BuiltinSshHop{QStringLiteral("profile-sftp-reconnect"), QStringLiteral("目标"),
+                      QStringLiteral("127.0.0.1"), user_, identityFile_,
+                      QStringLiteral("publickey"),
+                      targetPort_});
+    SftpLaunchSpec spec;
+    spec.builtinPlan = plan;
+    spec.autoReconnect = true;
+    spec.reconnectMaxAttempts = 5;
+    spec.reconnectIntervalMs = 100;
+    std::unique_ptr<SftpClient> client(SftpClient::create(spec, {}));
+    QSignalSpy ready(client.get(), &SftpClient::ready);
+    QSignalSpy lost(client.get(), &SftpClient::connectionLost);
+    QSignalSpy recovered(client.get(), &SftpClient::connectionRecovered);
+    QSignalSpy scheduled(client.get(), &SftpClient::reconnectScheduled);
+    QSignalSpy listed(client.get(), &SftpClient::directoryListed);
+    QString error;
+    QVERIFY2(client->start(&error), qPrintable(error));
+    QTRY_COMPARE_WITH_TIMEOUT(ready.count(), 1, 30000);
+
+    QVERIFY(restartTargetSshd(QStringLiteral("target-reconnect-list")));
+    client->listDirectory(QStringLiteral("/"), false);
+    QTRY_COMPARE_WITH_TIMEOUT(listed.count(), 1, 30000);
+    QVERIFY2(listed.at(0).at(2).toString().isEmpty(),
+             qPrintable(listed.at(0).at(2).toString()));
+    QCOMPARE(lost.count(), 1);
+    QCOMPARE(recovered.count(), 1);
+    QVERIFY(scheduled.count() >= 1);
+    client->stop();
+}
+
+void TestBuiltinSshIntegration::sftpResumesUploadAfterDisconnect()
+{
+    if (!ready_)
+        QSKIP("sshd 未就绪");
+    const QString knownHosts = dir_.filePath(QStringLiteral("known_hosts_sftp_reconnect_upload"));
+    QVERIFY(writeKnownHostsForPorts(knownHosts, dir_.path(), {targetPort_}));
+    BuiltinSshPlan plan = makePlan(
+        knownHosts, {},
+        BuiltinSshHop{QStringLiteral("profile-sftp-resume"), QStringLiteral("目标"),
+                      QStringLiteral("127.0.0.1"), user_, identityFile_,
+                      QStringLiteral("publickey"),
+                      targetPort_});
+    SftpLaunchSpec spec;
+    spec.builtinPlan = plan;
+    spec.autoReconnect = true;
+    spec.reconnectMaxAttempts = 5;
+    spec.reconnectIntervalMs = 100;
+    std::unique_ptr<SftpClient> client(SftpClient::create(spec, {}));
+    QSignalSpy ready(client.get(), &SftpClient::ready);
+    QSignalSpy lost(client.get(), &SftpClient::connectionLost);
+    QSignalSpy recovered(client.get(), &SftpClient::connectionRecovered);
+    QSignalSpy scheduled(client.get(), &SftpClient::reconnectScheduled);
+    QSignalSpy finished(client.get(), &SftpClient::transferFinished);
+    QString error;
+    QVERIFY2(client->start(&error), qPrintable(error));
+    QTRY_COMPARE_WITH_TIMEOUT(ready.count(), 1, 30000);
+
+    QTemporaryDir transferDir;
+    QVERIFY(transferDir.isValid());
+    const QString source = transferDir.filePath(QStringLiteral("source.bin"));
+    const QString target = transferDir.filePath(QStringLiteral("target.bin"));
+    {
+        QFile file(source);
+        QVERIFY(file.open(QIODevice::WriteOnly | QIODevice::Truncate));
+        QByteArray block(64 * 1024, '\0');
+        for (int i = 0; i < block.size(); ++i)
+            block[i] = static_cast<char>((i % 251) + 1);
+        for (int i = 0; i < 1024; ++i) {
+            block[0] = static_cast<char>(i & 0xff);
+            QCOMPARE(file.write(block), qint64(block.size()));
+        }
+    }
+
+    bool dropped = false;
+    bool restartOk = false;
+    qint64 resumedOffset = -1;
+    QObject::connect(
+        client.get(), &SftpClient::transferProgress, client.get(),
+        [&](const QString &, const QString &, qint64 done, qint64 total) {
+            if (!dropped && done > 0 && done < total) {
+                dropped = true;
+                restartOk = restartTargetSshd(
+                    QStringLiteral("target-reconnect-upload")) != nullptr;
+            }
+            if (recovered.count() > 0 && resumedOffset < 0)
+                resumedOffset = done;
+        });
+
+    client->uploadFile(source, target, false);
+    QTRY_COMPARE_WITH_TIMEOUT(finished.count(), 1, 60000);
+    QVERIFY2(finished.at(0).at(0).toBool(),
+             qPrintable(finished.at(0).at(3).toString()));
+    QVERIFY(dropped);
+    QVERIFY(restartOk);
+    QCOMPARE(lost.count(), 1);
+    QCOMPARE(recovered.count(), 1);
+    QVERIFY(scheduled.count() >= 1);
+    QVERIFY2(resumedOffset > 0, qPrintable(QString::number(resumedOffset)));
+    QVERIFY(filesEqual(source, target));
+    QVERIFY(!hasTransferTempFiles(transferDir.path()));
+    client->stop();
+}
+
+void TestBuiltinSshIntegration::sftpResumesDownloadAfterDisconnect()
+{
+    if (!ready_)
+        QSKIP("sshd 未就绪");
+    const QString knownHosts = dir_.filePath(QStringLiteral("known_hosts_sftp_reconnect_download"));
+    QVERIFY(writeKnownHostsForPorts(knownHosts, dir_.path(), {targetPort_}));
+    BuiltinSshPlan plan = makePlan(
+        knownHosts, {},
+        BuiltinSshHop{QStringLiteral("profile-sftp-download-resume"), QStringLiteral("目标"),
+                      QStringLiteral("127.0.0.1"), user_, identityFile_,
+                      QStringLiteral("publickey"), targetPort_});
+    SftpLaunchSpec spec;
+    spec.builtinPlan = plan;
+    spec.autoReconnect = true;
+    spec.reconnectMaxAttempts = 5;
+    spec.reconnectIntervalMs = 100;
+    std::unique_ptr<SftpClient> client(SftpClient::create(spec, {}));
+    QSignalSpy ready(client.get(), &SftpClient::ready);
+    QSignalSpy lost(client.get(), &SftpClient::connectionLost);
+    QSignalSpy recovered(client.get(), &SftpClient::connectionRecovered);
+    QSignalSpy scheduled(client.get(), &SftpClient::reconnectScheduled);
+    QSignalSpy finished(client.get(), &SftpClient::transferFinished);
+    QString error;
+    QVERIFY2(client->start(&error), qPrintable(error));
+    QTRY_COMPARE_WITH_TIMEOUT(ready.count(), 1, 30000);
+
+    QTemporaryDir transferDir;
+    QVERIFY(transferDir.isValid());
+    const QString remote = transferDir.filePath(QStringLiteral("remote.bin"));
+    const QString local = transferDir.filePath(QStringLiteral("local.bin"));
+    {
+        QFile file(remote);
+        QVERIFY(file.open(QIODevice::WriteOnly | QIODevice::Truncate));
+        QByteArray block(64 * 1024, '\0');
+        for (int i = 0; i < block.size(); ++i)
+            block[i] = static_cast<char>((i % 251) + 1);
+        for (int i = 0; i < 1024; ++i) {
+            block[0] = static_cast<char>(i & 0xff);
+            QCOMPARE(file.write(block), qint64(block.size()));
+        }
+    }
+
+    bool dropped = false;
+    bool restartOk = false;
+    qint64 resumedOffset = -1;
+    QObject::connect(
+        client.get(), &SftpClient::transferProgress, client.get(),
+        [&](const QString &, const QString &, qint64 done, qint64 total) {
+            if (!dropped && done > 0 && done < total) {
+                dropped = true;
+                restartOk = restartTargetSshd(
+                    QStringLiteral("target-reconnect-download")) != nullptr;
+            }
+            if (recovered.count() > 0 && resumedOffset < 0)
+                resumedOffset = done;
+        });
+
+    client->downloadFile(remote, local);
+    QTRY_COMPARE_WITH_TIMEOUT(finished.count(), 1, 60000);
+    QVERIFY2(finished.at(0).at(0).toBool(),
+             qPrintable(finished.at(0).at(3).toString()));
+    QVERIFY(dropped);
+    QVERIFY(restartOk);
+    QCOMPARE(lost.count(), 1);
+    QCOMPARE(recovered.count(), 1);
+    QVERIFY(scheduled.count() >= 1);
+    QVERIFY2(resumedOffset > 0, qPrintable(QString::number(resumedOffset)));
+    QVERIFY(filesEqual(remote, local));
+    QVERIFY(!hasTransferTempFiles(transferDir.path()));
+    client->stop();
 }
 
 void TestBuiltinSshIntegration::systemSftpOperations()

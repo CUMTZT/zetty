@@ -276,6 +276,7 @@ SftpPanel::SftpPanel(const SftpLaunchSpec &spec, SftpPromptHandler promptHandler
     searchLimits_.maxDirectories = qMax(1, searchLimits_.maxDirectories);
     searchLimits_.maxEntries = qMax(1, searchLimits_.maxEntries);
     searchLimits_.maxResults = qMax(1, searchLimits_.maxResults);
+    spec_ = spec;
     initialDirectory_ = spec.initialDirectory;
     buildUi(spec.profile.host);
     applyTheme();
@@ -312,8 +313,14 @@ SftpPanel::SftpPanel(const SftpLaunchSpec &spec, SftpPromptHandler promptHandler
                 });
             });
     connect(client_, &SftpClient::ready, this, [this](const QString &home) {
+        if (everReady_) {
+            handleConnectionRecovered(home);
+            return;
+        }
         ready_ = true;
+        everReady_ = true;
         connectionClosed_ = false;
+        reconnecting_ = false;
         homePath_ = normalizedRemotePath(home);
         const QString path = normalizedRemotePath(resolveSftpStartPath(initialDirectory_, home));
         initialListingFallbacks_ = QStringList{homePath_, QStringLiteral("/")};
@@ -708,10 +715,20 @@ SftpPanel::SftpPanel(const SftpLaunchSpec &spec, SftpPromptHandler promptHandler
                     setStatus(QStringLiteral("已删除"));
                 navigate(currentPath_);
             });
+    connect(client_, &SftpClient::connectionLost, this,
+            [this](const QString &message) { handleConnectionLost(message); });
+    connect(client_, &SftpClient::reconnectScheduled, this,
+            [this](int attempt, int maxAttempts, int delayMs, const QString &reason) {
+                handleReconnectScheduled(attempt, maxAttempts, delayMs, reason);
+            });
+    connect(client_, &SftpClient::connectionRecovered, this,
+            [this](const QString &homePath) { handleConnectionRecovered(homePath); });
     connect(client_, &SftpClient::connectionClosed, this, [this](const QString &message) {
         if (closedByUser_)
             return;
         connectionClosed_ = true;
+        reconnecting_ = false;
+        ready_ = false;
         const int pendingItems = pendingUploadItemCount();
         if (copyJob_) {
             copyJob_->abort();
@@ -763,7 +780,7 @@ SftpPanel::SftpPanel(const SftpLaunchSpec &spec, SftpPromptHandler promptHandler
         const QString pendingNote = pendingItems > 0
             ? QStringLiteral("等待中的 %1 项上传已取消。").arg(pendingItems)
             : QString();
-        if (!ready_) {
+        if (!everReady_) {
             setBusy(true);
             setStatus(pendingItems > 0
                           ? QStringLiteral("连接失败，上传已取消")
@@ -1763,6 +1780,131 @@ void SftpPanel::applySftpSettings(const SftpSettings &settings)
     if (!renamingItem_)
         applySort();
     applyingSftpSettings_ = previous;
+}
+
+bool SftpPanel::canReuseEndpoint(const SftpLaunchSpec &spec) const
+{
+    if (spec_.useSystemSftp != spec.useSystemSftp
+        || spec_.profile.host != spec.profile.host
+        || spec_.profile.user != spec.profile.user
+        || spec_.profile.port != spec.profile.port
+        || spec_.jumpHosts.size() != spec.jumpHosts.size()) {
+        return false;
+    }
+    for (int i = 0; i < spec_.jumpHosts.size(); ++i) {
+        const JumpHost &oldJump = spec_.jumpHosts.at(i);
+        const JumpHost &newJump = spec.jumpHosts.at(i);
+        if (oldJump.id != newJump.id || oldJump.host != newJump.host
+            || oldJump.user != newJump.user || oldJump.port != newJump.port) {
+            return false;
+        }
+    }
+    return true;
+}
+
+void SftpPanel::updateLaunchSpec(const SftpLaunchSpec &spec)
+{
+    const bool retryClosed = connectionClosed_ && !closedByUser_ && !shutdownRequested_;
+    spec_ = spec;
+    if (!client_)
+        return;
+    client_->updateLaunchSpec(spec);
+    if (!retryClosed)
+        return;
+    connectionClosed_ = false;
+    reconnecting_ = true;
+    setBusy(true);
+    setStatus(QStringLiteral("正在重新连接 SFTP…"));
+    QString error;
+    if (!client_->reconnect(&error)) {
+        connectionClosed_ = true;
+        reconnecting_ = false;
+        setStatus(QStringLiteral("重新连接 SFTP 失败"), true);
+        if (!error.isEmpty() && statusLabel_)
+            statusLabel_->setToolTip(error);
+    }
+}
+
+void SftpPanel::setReconnectPolicy(bool enabled, int maxAttempts, int intervalMs)
+{
+    spec_.autoReconnect = enabled;
+    spec_.reconnectMaxAttempts = qBound(1, maxAttempts, 10);
+    spec_.reconnectIntervalMs = qMax(1, intervalMs);
+    if (client_)
+        client_->updateLaunchSpec(spec_);
+}
+
+void SftpPanel::handleConnectionLost(const QString &message)
+{
+    if (closedByUser_ || shutdownRequested_ || reconnecting_)
+        return;
+    reconnecting_ = true;
+    ready_ = false;
+    connectionClosed_ = false;
+    if (editingPath_)
+        finishPathEdit();
+    resolvingSymlinkPath_.clear();
+    cancelDisplayRefresh();
+    setBusy(true);
+    setStatus(QStringLiteral("SFTP 连接已断开，正在自动重连…"), true);
+    if (!message.isEmpty() && statusLabel_)
+        statusLabel_->setToolTip(message);
+}
+
+void SftpPanel::handleReconnectScheduled(int attempt, int maxAttempts, int delayMs,
+                                         const QString &reason)
+{
+    if (closedByUser_ || shutdownRequested_)
+        return;
+    reconnecting_ = true;
+    ready_ = false;
+    setBusy(true);
+    const int delaySeconds = qMax(1, (delayMs + 999) / 1000);
+    if (!everReady_) {
+        setStatus(QStringLiteral("正在连接 SFTP（第 %1/%2 次，%3 秒后）…")
+                      .arg(attempt)
+                      .arg(maxAttempts)
+                      .arg(delaySeconds));
+    } else {
+        setStatus(QStringLiteral("SFTP 连接已断开 · 自动重连中（第 %1/%2 次，%3 秒后）")
+                      .arg(attempt)
+                      .arg(maxAttempts)
+                      .arg(delaySeconds),
+                  true);
+    }
+    if (!reason.isEmpty() && statusLabel_)
+        statusLabel_->setToolTip(reason);
+}
+
+void SftpPanel::handleConnectionRecovered(const QString &homePath)
+{
+    if (closedByUser_ || shutdownRequested_)
+        return;
+    reconnecting_ = false;
+    ready_ = true;
+    connectionClosed_ = false;
+    homePath_ = normalizedRemotePath(homePath);
+    if (hasActiveWork()) {
+        setBusy(true);
+        setStatus(QStringLiteral("SFTP 连接已恢复，继续当前操作…"));
+        return;
+    }
+    setBusy(false);
+    setStatus(QStringLiteral("SFTP 连接已恢复"));
+}
+
+bool SftpPanel::hasActiveWork() const
+{
+    return !requestedPath_.isEmpty()
+        || searchRunning_
+        || transferRemaining_ > 0
+        || copyJob_
+        || directoryDownloadActive_
+        || uploadDirectoryActive_
+        || deleteBatchActive_
+        || deleteScanActive_
+        || permissionBatchActive_
+        || !resolvingSymlinkPath_.isEmpty();
 }
 
 SftpSettings SftpPanel::currentSettings() const

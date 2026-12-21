@@ -50,6 +50,7 @@ private slots:
     void searchStopsAtEntryLimit();
     void searchSkipsSymlinkTargetProbes();
     void symlinkDirectoryResolvesOnActivation();
+    void panelReconnectsAndPreservesView();
     void historyNavigation();
     void openTerminalAtCurrentDirectory();
     void bookmarkCurrentDirectory();
@@ -1655,6 +1656,81 @@ void TestSftpSearch::symlinkDirectoryResolvesOnActivation()
     emit tree->itemDoubleClicked(link, 0);
     QTRY_VERIFY(visibleEntryNames(*panel).contains(QStringLiteral("file.txt")));
     QVERIFY(fileContents(logPath).contains("/proberoot/link"));
+    panel->close();
+}
+
+void TestSftpSearch::panelReconnectsAndPreservesView()
+{
+    QTemporaryDir dir;
+    QVERIFY(dir.isValid());
+    const QString marker = dir.filePath(QStringLiteral("list-count"));
+    const QString programPath = dir.filePath(QStringLiteral("fake-sftp-panel-reconnect"));
+    QFile program(programPath);
+    QVERIFY(program.open(QIODevice::WriteOnly | QIODevice::Truncate));
+    QString script = QString::fromUtf8(R"SCRIPT(#!/bin/sh
+while IFS= read -r command; do
+    case "$command" in
+        pwd)
+            echo 'Remote working directory: /home/user'
+            ;;
+        ls\ -la*)
+            count=0
+            if [ -f '@MARKER@' ]; then
+                count=$(cat '@MARKER@')
+            fi
+            count=$((count + 1))
+            printf '%s\n' "$count" > '@MARKER@'
+            if [ "$count" -eq 2 ]; then
+                echo 'Connection closed' >&2
+                exit 255
+            fi
+            cat <<'LIST'
+-rw-r--r-- 1 user staff 5 Dec 15 21:56 /home/user/alpha.txt
+-rw-r--r-- 1 user staff 4 Dec 15 21:56 /home/user/beta.txt
+LIST
+            ;;
+        *)
+            exit 1
+            ;;
+    esac
+done
+)SCRIPT");
+    script.replace(QStringLiteral("@MARKER@"), marker);
+    program.write(script.toUtf8());
+    program.close();
+    QVERIFY(program.setPermissions(QFileDevice::ReadOwner | QFileDevice::WriteOwner
+                                   | QFileDevice::ExeOwner));
+
+    SftpLaunchSpec spec = makeLaunchSpec(programPath);
+    spec.autoReconnect = true;
+    spec.reconnectMaxAttempts = 3;
+    spec.reconnectIntervalMs = 20;
+    auto panel = std::make_unique<SftpPanel>(spec, SftpPromptHandler{});
+    panel->resize(700, 520);
+    panel->show();
+    QVERIFY(QTest::qWaitForWindowExposed(panel.get()));
+    QTRY_VERIFY(resultNames(*panel).contains(QStringLiteral("alpha.txt")));
+
+    auto *tree = panel->findChild<QTreeWidget *>(QStringLiteral("sftpList"));
+    auto *filterEdit = panel->findChild<QLineEdit *>(QStringLiteral("sftpFilter"));
+    QVERIFY(tree);
+    QVERIFY(filterEdit);
+    filterEdit->setText(QStringLiteral("alpha"));
+    QTRY_COMPARE_WITH_TIMEOUT(tree->topLevelItemCount(), 2, 5000);
+    QTreeWidgetItem *alpha = treeItemNamed(tree, QStringLiteral("alpha.txt"));
+    QVERIFY(alpha);
+    tree->setCurrentItem(alpha);
+    tree->clearSelection();
+    alpha->setSelected(true);
+
+    tree->setFocus();
+    QTest::keyClick(tree, Qt::Key_F5);
+    QTRY_VERIFY_WITH_TIMEOUT(fileContents(marker).trimmed().toInt() >= 3, 5000);
+    QTRY_VERIFY_WITH_TIMEOUT(tree->selectedItems().size() == 1, 5000);
+    QCOMPARE(tree->selectedItems().first()->text(0), QStringLiteral("alpha.txt"));
+    QCOMPARE(tree->currentItem()->text(0), QStringLiteral("alpha.txt"));
+    QCOMPARE(filterEdit->text(), QStringLiteral("alpha"));
+    QCOMPARE(tree->topLevelItemCount(), 2);
     panel->close();
 }
 

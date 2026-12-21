@@ -21,10 +21,14 @@ class TestSftpClient : public QObject {
 
 private slots:
     void systemDirectoryListing();
+    void systemReconnectsAfterTransientListFailure();
+    void systemDoesNotReconnectOnHardFailure();
+    void systemDoesNotReconnectWhenDisabled();
     void systemChmodCommand();
     void systemRenameChecksTargetAndRenames();
     void systemTransferFailurePreservesTarget();
     void systemUploadRetriesWithResume();
+    void systemUploadResumesAfterReconnect();
     void systemDownloadRetriesWithResume();
     void systemStopCleansRemoteTemp();
     void systemCleanupFailureDoesNotUndoCommit();
@@ -78,6 +82,8 @@ public:
 
     bool start(QString *) override { return true; }
     void stop() override {}
+    bool reconnect(QString *error) override { return start(error); }
+    void updateLaunchSpec(const SftpLaunchSpec &) override {}
     void cancelTransfers() override {}
 
     void listDirectory(const QString &path, bool resolveSymlinks = true) override
@@ -371,6 +377,144 @@ esac
     QVERIFY(resolved.at(0).at(2).toString().isEmpty());
 }
 
+void TestSftpClient::systemReconnectsAfterTransientListFailure()
+{
+    QTemporaryDir dir;
+    QVERIFY(dir.isValid());
+    const QString marker = dir.filePath(QStringLiteral("list-count"));
+    const QString programPath = dir.filePath(QStringLiteral("fake-sftp-reconnect"));
+    QFile program(programPath);
+    QVERIFY(program.open(QIODevice::WriteOnly | QIODevice::Truncate));
+    QString script = QString::fromUtf8(R"SCRIPT(#!/bin/sh
+while IFS= read -r command; do
+    case "$command" in
+        pwd)
+            echo 'Remote working directory: /home/user'
+            ;;
+        ls\ -la*)
+            count=0
+            if [ -f '@MARKER@' ]; then
+                count=$(cat '@MARKER@')
+            fi
+            count=$((count + 1))
+            printf '%s\n' "$count" > '@MARKER@'
+            if [ "$count" -lt 2 ]; then
+                echo 'Connection closed' >&2
+                exit 255
+            fi
+            echo '-rw-r--r-- 1 user staff 4 Dec 15 21:56 /home/user/alpha.txt'
+            ;;
+        *)
+            exit 1
+            ;;
+    esac
+done
+)SCRIPT");
+    script.replace(QStringLiteral("@MARKER@"), marker);
+    program.write(script.toUtf8());
+    program.close();
+    QVERIFY(program.setPermissions(QFileDevice::ReadOwner | QFileDevice::WriteOwner
+                                   | QFileDevice::ExeOwner));
+
+    SftpLaunchSpec spec;
+    spec.useSystemSftp = true;
+    spec.profile.host = QStringLiteral("localhost");
+    spec.sftpProgram = programPath;
+    spec.autoReconnect = true;
+    spec.reconnectMaxAttempts = 3;
+    spec.reconnectIntervalMs = 20;
+    std::unique_ptr<SftpClient> client(SftpClient::create(spec, {}));
+    QSignalSpy ready(client.get(), &SftpClient::ready);
+    QSignalSpy lost(client.get(), &SftpClient::connectionLost);
+    QSignalSpy scheduled(client.get(), &SftpClient::reconnectScheduled);
+    QSignalSpy recovered(client.get(), &SftpClient::connectionRecovered);
+    QSignalSpy listed(client.get(), &SftpClient::directoryListed);
+    QString error;
+    QVERIFY2(client->start(&error), qPrintable(error));
+    QTRY_COMPARE_WITH_TIMEOUT(ready.count(), 1, 5000);
+
+    client->listDirectory(QStringLiteral("/home/user"), false);
+    QTRY_COMPARE_WITH_TIMEOUT(listed.count(), 1, 5000);
+    QVERIFY(listed.at(0).at(2).toString().isEmpty());
+    const SftpEntryList entries = listed.at(0).at(1).value<SftpEntryList>();
+    QCOMPARE(entries.size(), 1);
+    QCOMPARE(entries.first().name, QStringLiteral("alpha.txt"));
+    QCOMPARE(lost.count(), 1);
+    QCOMPARE(scheduled.count(), 1);
+    QCOMPARE(scheduled.at(0).at(0).toInt(), 1);
+    QCOMPARE(scheduled.at(0).at(1).toInt(), 3);
+    QCOMPARE(recovered.count(), 1);
+    client->stop();
+}
+
+void TestSftpClient::systemDoesNotReconnectOnHardFailure()
+{
+    QTemporaryDir dir;
+    QVERIFY(dir.isValid());
+    const QString programPath = dir.filePath(QStringLiteral("fake-sftp-hard-failure"));
+    QFile program(programPath);
+    QVERIFY(program.open(QIODevice::WriteOnly | QIODevice::Truncate));
+    program.write(R"SCRIPT(#!/bin/sh
+read -r command
+echo 'Permission denied (publickey).' >&2
+exit 255
+)SCRIPT");
+    program.close();
+    QVERIFY(program.setPermissions(QFileDevice::ReadOwner | QFileDevice::WriteOwner
+                                   | QFileDevice::ExeOwner));
+
+    SftpLaunchSpec spec;
+    spec.useSystemSftp = true;
+    spec.profile.host = QStringLiteral("localhost");
+    spec.sftpProgram = programPath;
+    spec.autoReconnect = true;
+    spec.reconnectMaxAttempts = 3;
+    spec.reconnectIntervalMs = 20;
+    std::unique_ptr<SftpClient> client(SftpClient::create(spec, {}));
+    QSignalSpy ready(client.get(), &SftpClient::ready);
+    QSignalSpy queued(client.get(), &SftpClient::reconnectScheduled);
+    QSignalSpy closed(client.get(), &SftpClient::connectionClosed);
+    QString error;
+    QVERIFY2(client->start(&error), qPrintable(error));
+    QTRY_COMPARE_WITH_TIMEOUT(closed.count(), 1, 5000);
+    QTest::qWait(50);
+    QCOMPARE(ready.count(), 0);
+    QCOMPARE(queued.count(), 0);
+    client->stop();
+}
+
+void TestSftpClient::systemDoesNotReconnectWhenDisabled()
+{
+    QTemporaryDir dir;
+    QVERIFY(dir.isValid());
+    const QString programPath = dir.filePath(QStringLiteral("fake-sftp-disabled-reconnect"));
+    QFile program(programPath);
+    QVERIFY(program.open(QIODevice::WriteOnly | QIODevice::Truncate));
+    program.write(R"SCRIPT(#!/bin/sh
+read -r command
+echo 'Connection closed' >&2
+exit 255
+)SCRIPT");
+    program.close();
+    QVERIFY(program.setPermissions(QFileDevice::ReadOwner | QFileDevice::WriteOwner
+                                   | QFileDevice::ExeOwner));
+
+    SftpLaunchSpec spec;
+    spec.useSystemSftp = true;
+    spec.profile.host = QStringLiteral("localhost");
+    spec.sftpProgram = programPath;
+    spec.autoReconnect = false;
+    std::unique_ptr<SftpClient> client(SftpClient::create(spec, {}));
+    QSignalSpy queued(client.get(), &SftpClient::reconnectScheduled);
+    QSignalSpy closed(client.get(), &SftpClient::connectionClosed);
+    QString error;
+    QVERIFY2(client->start(&error), qPrintable(error));
+    QTRY_COMPARE_WITH_TIMEOUT(closed.count(), 1, 5000);
+    QTest::qWait(50);
+    QCOMPARE(queued.count(), 0);
+    client->stop();
+}
+
 void TestSftpClient::systemChmodCommand()
 {
     QTemporaryDir dir;
@@ -655,6 +799,99 @@ done
     QCOMPARE(commands.size(), 2);
     QVERIFY(commands.at(0).startsWith(QStringLiteral("put -p ")));
     QVERIFY(commands.at(1).startsWith(QStringLiteral("put -p -a ")));
+    QVERIFY(!hasTransferTempFiles(dir.path()));
+    client->stop();
+}
+
+void TestSftpClient::systemUploadResumesAfterReconnect()
+{
+    QTemporaryDir dir;
+    QVERIFY(dir.isValid());
+    const QString markerPath = dir.filePath(QStringLiteral("reconnect-upload-marker"));
+    const QString programPath = dir.filePath(QStringLiteral("fake-sftp-reconnect-upload"));
+    QFile program(programPath);
+    QVERIFY(program.open(QIODevice::WriteOnly | QIODevice::Truncate));
+    QString script = QString::fromUtf8(R"SCRIPT(#!/bin/sh
+while IFS= read -r command; do
+    case "$command" in
+        pwd)
+            echo 'Remote working directory: /home/user'
+            ;;
+        put\ -p*)
+            first=$(printf '%s\n' "$command" | sed -E 's/^[^"]*"([^"]*)" "([^"]*)"$/\1/')
+            second=$(printf '%s\n' "$command" | sed -E 's/^[^"]*"([^"]*)" "([^"]*)"$/\2/')
+            count=0
+            if [ -f '@MARKER@' ]; then
+                count=$(cat '@MARKER@')
+            fi
+            count=$((count + 1))
+            printf '%s\n' "$count" > '@MARKER@'
+            if [ "$count" -le 3 ]; then
+                if [ ! -f "$second" ]; then
+                    head -c 5 "$first" > "$second"
+                fi
+                echo 'Connection closed' >&2
+                exit 255
+            fi
+            tail -c +6 "$first" >> "$second"
+            ;;
+        ls\ -la*)
+            ;;
+        chmod*)
+            ;;
+        ln*)
+            first=$(printf '%s\n' "$command" | sed -E 's/^[^"]*"([^"]*)" "([^"]*)"$/\1/')
+            second=$(printf '%s\n' "$command" | sed -E 's/^[^"]*"([^"]*)" "([^"]*)"$/\2/')
+            ln "$first" "$second" || exit 1
+            ;;
+        rm*)
+            first=$(printf '%s\n' "$command" | sed -E 's/^[^"]*"([^"]*)"$/\1/')
+            rm -f "$first"
+            ;;
+        *)
+            exit 1
+            ;;
+    esac
+done
+)SCRIPT");
+    script.replace(QStringLiteral("@MARKER@"), markerPath);
+    program.write(script.toUtf8());
+    program.close();
+    QVERIFY(program.setPermissions(QFileDevice::ReadOwner | QFileDevice::WriteOwner
+                                   | QFileDevice::ExeOwner));
+
+    const QString source = dir.filePath(QStringLiteral("source.txt"));
+    const QString target = dir.filePath(QStringLiteral("target.txt"));
+    QVERIFY(writeTextFile(source, QByteArrayLiteral("0123456789abcdef")));
+
+    SftpLaunchSpec spec;
+    spec.useSystemSftp = true;
+    spec.profile.host = QStringLiteral("localhost");
+    spec.sftpProgram = programPath;
+    spec.autoReconnect = true;
+    spec.reconnectMaxAttempts = 3;
+    spec.reconnectIntervalMs = 20;
+    std::unique_ptr<SftpClient> client(SftpClient::create(spec, {}));
+    QSignalSpy ready(client.get(), &SftpClient::ready);
+    QSignalSpy lost(client.get(), &SftpClient::connectionLost);
+    QSignalSpy scheduled(client.get(), &SftpClient::reconnectScheduled);
+    QSignalSpy recovered(client.get(), &SftpClient::connectionRecovered);
+    QSignalSpy transfer(client.get(), &SftpClient::transferFinished);
+    QSignalSpy retrying(client.get(), &SftpClient::transferRetrying);
+    QString error;
+    QVERIFY2(client->start(&error), qPrintable(error));
+    QTRY_COMPARE_WITH_TIMEOUT(ready.count(), 1, 5000);
+
+    client->uploadFile(source, target, false);
+    QTRY_COMPARE_WITH_TIMEOUT(transfer.count(), 1, 10000);
+    QVERIFY2(transfer.at(0).at(0).toBool(),
+             qPrintable(transfer.at(0).at(3).toString()));
+    QCOMPARE(fileContents(target), QByteArrayLiteral("0123456789abcdef"));
+    QCOMPARE(retrying.count(), 2);
+    QCOMPARE(lost.count(), 1);
+    QCOMPARE(scheduled.count(), 1);
+    QCOMPARE(scheduled.at(0).at(0).toInt(), 1);
+    QCOMPARE(recovered.count(), 1);
     QVERIFY(!hasTransferTempFiles(dir.path()));
     client->stop();
 }

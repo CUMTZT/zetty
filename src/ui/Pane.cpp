@@ -584,6 +584,17 @@ Pane::Pane(const SessionRequest &request, QWidget *parent)
     connect(statusBar_, &PaneStatusBar::closeRequested, this,
             [this]() { emit closeRequested(this); });
     connect(view_, &TerminalView::stateChanged, this, &Pane::onViewStateChanged);
+    connect(view_, &TerminalView::sessionEstablished, this, [this]() {
+        if (!hasPendingSftpSpec_)
+            return;
+        const SftpLaunchSpec pending = pendingSftpSpec_;
+        hasPendingSftpSpec_ = false;
+        pendingSftpSpec_ = SftpLaunchSpec();
+        if (!sftpPanel_)
+            return;
+        sftpSpec_ = pending;
+        sftpPanel_->updateLaunchSpec(pending);
+    });
     connect(view_, &TerminalView::inputRejected, this, [this](const QString &message) {
         ZDialog::warning(this, QStringLiteral("终端输入"), message);
     });
@@ -684,7 +695,9 @@ void Pane::openSftpPanel(const SftpLaunchSpec &spec)
 {
     if (local_)
         return;
+    sftpSpec_ = spec;
     if (sftpPanel_) {
+        sftpPanel_->updateLaunchSpec(spec);
         sftpPanel_->show();
         return;
     }
@@ -723,6 +736,9 @@ void Pane::closeSftpPanel()
 {
     if (!sftpPanel_)
         return;
+    hasPendingSftpSpec_ = false;
+    pendingSftpSpec_ = SftpLaunchSpec();
+    sftpSpec_ = SftpLaunchSpec();
     statusBar_->setSftpOpen(false);
     SftpPanel *panel = sftpPanel_;
     sftpPanel_ = nullptr;
@@ -756,7 +772,10 @@ void Pane::uploadLocalFiles(const QStringList &files)
     if (!launch.hasSshSnapshot)
         return;
     const QString targetDirectory = currentDirectory();
-    const SftpLaunchSpec spec = sftpLaunchSpecForSession(launch, targetDirectory);
+    SftpLaunchSpec spec = sftpLaunchSpecForSession(launch, targetDirectory);
+    spec.autoReconnect = sftpAutoReconnect_;
+    spec.reconnectMaxAttempts = sftpReconnectMaxAttempts_;
+    spec.reconnectIntervalMs = sftpReconnectIntervalMs_;
     openSftpPanel(spec);
     if (sftpPanel_)
         sftpPanel_->uploadLocalFilesToDirectory(files, targetDirectory);
@@ -871,10 +890,25 @@ void Pane::layoutBanner()
 
 bool Pane::startSession(const LaunchSpec &spec)
 {
-    // Reconnecting can change the SSH endpoint.  Never leave an SFTP sidebar
-    // attached to the previous target while the terminal moves to the new one.
-    if (sftpPanel_)
-        closeSftpPanel();
+    // Reconnecting can change the SSH endpoint.  Keep the sidebar only when
+    // the new session still targets the same host, jump chain and backend;
+    // otherwise never leave it attached to the previous target.
+    if (sftpPanel_) {
+        SftpLaunchSpec candidate =
+            sftpLaunchSpecForSession(spec, sftpPanel_->remoteDirectory());
+        candidate.autoReconnect = sftpSpec_.autoReconnect;
+        candidate.reconnectMaxAttempts = sftpSpec_.reconnectMaxAttempts;
+        candidate.reconnectIntervalMs = sftpSpec_.reconnectIntervalMs;
+        if (sftpPanel_->canReuseEndpoint(candidate)) {
+            pendingSftpSpec_ = candidate;
+            hasPendingSftpSpec_ = true;
+        } else {
+            closeSftpPanel();
+        }
+    } else {
+        hasPendingSftpSpec_ = false;
+        pendingSftpSpec_ = SftpLaunchSpec();
+    }
     updateMetadata(spec);
     const bool started = view_->startSession(spec);
     updateStatusBar();
@@ -912,6 +946,24 @@ void Pane::applySftpSettings(const SftpSettings &settings)
     sftpSettings_ = settings;
     if (sftpPanel_)
         sftpPanel_->applySftpSettings(settings);
+}
+
+void Pane::setSftpReconnectPolicy(bool enabled, int maxAttempts, int intervalMs)
+{
+    sftpAutoReconnect_ = enabled;
+    sftpReconnectMaxAttempts_ = qBound(1, maxAttempts, 10);
+    sftpReconnectIntervalMs_ = qMax(1, intervalMs);
+    sftpSpec_.autoReconnect = sftpAutoReconnect_;
+    sftpSpec_.reconnectMaxAttempts = sftpReconnectMaxAttempts_;
+    sftpSpec_.reconnectIntervalMs = sftpReconnectIntervalMs_;
+    if (hasPendingSftpSpec_) {
+        pendingSftpSpec_.autoReconnect = sftpAutoReconnect_;
+        pendingSftpSpec_.reconnectMaxAttempts = sftpReconnectMaxAttempts_;
+        pendingSftpSpec_.reconnectIntervalMs = sftpReconnectIntervalMs_;
+    }
+    if (sftpPanel_)
+        sftpPanel_->setReconnectPolicy(sftpAutoReconnect_, sftpReconnectMaxAttempts_,
+                                       sftpReconnectIntervalMs_);
 }
 
 void Pane::setActive(bool active)

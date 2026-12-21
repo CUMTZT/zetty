@@ -1030,6 +1030,9 @@ Pane *MainWindow::createBlankPane(const SessionRequest &request)
     pane->applySettings(data_.appearance, data_.terminal);
     pane->applyShortcutSettings(data_.shortcuts);
     pane->applySftpSettings(data_.sftp);
+    pane->setSftpReconnectPolicy(data_.session.autoReconnectOnDisconnect,
+                                 data_.session.reconnectAttempts,
+                                 qBound(1, data_.session.reconnectInterval, 60) * 1000);
     return pane;
 }
 
@@ -1332,8 +1335,12 @@ void MainWindow::openSftpPanelAt(Pane *pane, const QString &remoteDirectory)
                   QStringLiteral("当前会话没有可用的 SSH 连接信息，请先重新连接后再打开 SFTP。"));
         return;
     }
-    const SftpLaunchSpec spec =
+    SftpLaunchSpec spec =
         sftpLaunchSpecForSession(launch, remoteDirectory);
+    spec.autoReconnect = data_.session.autoReconnectOnDisconnect;
+    spec.reconnectMaxAttempts = qBound(1, data_.session.reconnectAttempts, 10);
+    spec.reconnectIntervalMs =
+        qBound(1, data_.session.reconnectInterval, 60) * 1000;
     pane->openSftpPanel(spec);
 }
 
@@ -1714,8 +1721,13 @@ void MainWindow::applySettingsData(const AppConfigData &data)
     ThemeManager::instance().setTheme(data_.appearance.themeId);
     for (TabPage *tab : tabs_) {
         tab->applySettings(data_.appearance, data_.terminal);
-        for (Pane *pane : tab->panes())
+        for (Pane *pane : tab->panes()) {
             pane->applySftpSettings(data_.sftp);
+            pane->setSftpReconnectPolicy(
+                data_.session.autoReconnectOnDisconnect,
+                data_.session.reconnectAttempts,
+                qBound(1, data_.session.reconnectInterval, 60) * 1000);
+        }
     }
     refreshShortcutBindings();
     saveNow(true);

@@ -70,6 +70,13 @@ public:
                                 const QString &remoteDirectory);
     /// Applies the persisted SFTP preferences without emitting settingsChanged.
     void applySftpSettings(const SftpSettings &settings);
+    /// Current remote directory shown by the sidebar.
+    QString remoteDirectory() const { return currentPath_; }
+    /// True when `spec` still targets the endpoint this panel is attached to.
+    bool canReuseEndpoint(const SftpLaunchSpec &spec) const;
+    /// Updates the endpoint snapshot used for automatic reconnects.
+    void updateLaunchSpec(const SftpLaunchSpec &spec);
+    void setReconnectPolicy(bool enabled, int maxAttempts, int intervalMs);
 
 signals:
     void closed();
@@ -150,6 +157,11 @@ private:
     void renderNextPage();
     void updateLoadMoreButton();
     void cancelDisplayRefresh();
+    void handleConnectionLost(const QString &message);
+    void handleReconnectScheduled(int attempt, int maxAttempts, int delayMs,
+                                  const QString &reason);
+    void handleConnectionRecovered(const QString &homePath);
+    bool hasActiveWork() const;
     void captureCurrentViewState(const QString &path);
     void restorePendingViewState();
     void collectCurrentRemoteEntryNames(QSet<QString> *files,
@@ -254,6 +266,7 @@ private:
     }
 
     SftpClient *client_ = nullptr;
+    SftpLaunchSpec spec_;
     QWidget *header_ = nullptr;
     QWidget *crumbBar_ = nullptr;
     QHBoxLayout *crumbLayout_ = nullptr;
@@ -355,7 +368,9 @@ private:
     int deleteScanNonEmptySelectedDirs_ = 0;
     QList<EntrySelection> deleteRequestedEntries_;
     bool ready_ = false;
+    bool everReady_ = false;
     bool connectionClosed_ = false;
+    bool reconnecting_ = false;
     bool busy_ = false;
     bool closedByUser_ = false;
     bool shutdownRequested_ = false;

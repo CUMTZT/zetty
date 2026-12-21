@@ -27,6 +27,7 @@
 #include <QtConcurrent>
 
 #include <atomic>
+#include <optional>
 #include <cerrno>
 #include <cstring>
 #include <fcntl.h>
@@ -337,17 +338,22 @@ std::shared_ptr<QFile> materializeConfig(const QString &text, QString *error)
 
 class Libssh2SftpClient : public SftpClient {
 public:
-    Libssh2SftpClient(const BuiltinSshPlan &plan, SftpPromptHandler handler, QObject *parent)
+    Libssh2SftpClient(const SftpLaunchSpec &spec, SftpPromptHandler handler, QObject *parent)
         : SftpClient(parent)
-        , plan_(plan)
+        , spec_(spec)
+        , plan_(spec.builtinPlan)
         , backend_(new BuiltinSshBackend(this))
     {
         backend_->setPromptHandler(std::move(handler));
+        reconnectTimer_ = new QTimer(this);
+        reconnectTimer_->setSingleShot(true);
+        connect(reconnectTimer_, &QTimer::timeout, this,
+                [this]() { reconnectTimerFired(); });
         connect(backend_, &BuiltinSshBackend::sftpReady, this,
-                [this](const QString &home) { emit ready(home); });
+                [this](const QString &home) { handleSftpReady(home); });
         connect(backend_, &BuiltinSshBackend::sftpDirectoryListed, this,
                 [this](const QString &path, const SftpEntryList &entries, const QString &error) {
-                    emit directoryListed(path, entries, error);
+                    handleListFinished(path, entries, error);
                 });
         connect(backend_, &BuiltinSshBackend::sftpPathResolved, this,
                 [this](const QString &path, bool isDirectory, const QString &error) {
@@ -360,7 +366,7 @@ public:
         connect(backend_, &BuiltinSshBackend::sftpTransferFinished, this,
                 [this](bool success, const QString &local, const QString &remote,
                        const QString &error) {
-                    emit transferFinished(success, local, remote, error);
+                    handleTransferFinished(success, local, remote, error);
                 });
         connect(backend_, &BuiltinSshBackend::sftpTransferRetrying, this,
                 [this](const QString &local, const QString &remote, int attempt,
@@ -371,29 +377,143 @@ public:
                 [this](const QString &action, bool success, const QString &path,
                        const QString &error) {
                     emit operationFinished(action, success, path, error);
+                    if (!success && isTransientSftpConnectionError(error)
+                        && spec_.autoReconnect && !stopping_ && !reconnectActive_) {
+                        saveCurrentListForReconnect();
+                        saveCurrentTransferForReconnect();
+                        beginReconnect(error);
+                    }
                 });
         connect(backend_, &BuiltinSshBackend::finished, this,
-                [this](int, bool, const QString &message) { emit connectionClosed(message); });
+                [this](int, bool, const QString &message) {
+                    handleBackendFinished(message);
+                });
+        connect(backend_, &BuiltinSshBackend::stopped, this,
+                [this]() { handleBackendStopped(); });
     }
 
-    bool start(QString *error) override { return backend_->startSftp(plan_, error); }
-    void stop() override { backend_->stop(); }
-    void cancelTransfers() override { backend_->cancelSftpTransfers(); }
+    bool start(QString *error) override
+    {
+        if (error)
+            error->clear();
+        if (backend_->isRunning()) {
+            if (error)
+                *error = QStringLiteral("内置 SSH 连接仍在进行中");
+            return false;
+        }
+        stopping_ = false;
+        resetReconnectState();
+        everReady_ = false;
+        homePath_.clear();
+        clearPendingTransferTemps();
+        transferQueue_.clear();
+        currentTransfer_.reset();
+        listQueue_.clear();
+        currentList_.reset();
+        listActive_ = false;
+        return backend_->startSftp(plan_, error);
+    }
+
+    void stop() override
+    {
+        stopping_ = true;
+        resetReconnectState();
+        clearPendingTransferTemps();
+        transferQueue_.clear();
+        currentTransfer_.reset();
+        listQueue_.clear();
+        currentList_.reset();
+        listActive_ = false;
+        everReady_ = false;
+        connected_ = false;
+        backend_->stop();
+    }
+
+    bool reconnect(QString *error) override
+    {
+        if (error)
+            error->clear();
+        if (stopping_) {
+            if (error)
+                *error = QStringLiteral("SFTP 会话已停止");
+            return false;
+        }
+        if (!everReady_ && !backend_->isRunning())
+            return start(error);
+        reconnectActive_ = true;
+        reconnectPending_ = true;
+        reconnectStarting_ = false;
+        backendStopWait_ = false;
+        reconnectAttempt_ = 0;
+        reconnectAnnounced_ = everReady_;
+        lastConnectionError_ = QStringLiteral("手动重新连接");
+        if (backend_->isRunning()) {
+            backendStopWait_ = true;
+            backend_->stop();
+        } else {
+            reconnectTimerFired();
+        }
+        return true;
+    }
+
+    void updateLaunchSpec(const SftpLaunchSpec &spec) override
+    {
+        spec_ = spec;
+        plan_ = spec.builtinPlan;
+        if (reconnectActive_ && reconnectPending_ && !backendStopWait_
+            && !reconnectStarting_ && reconnectTimer_ && reconnectTimer_->isActive()) {
+            reconnectTimer_->start(0);
+        }
+    }
+
+    void cancelTransfers() override
+    {
+        while (!transferQueue_.isEmpty()) {
+            const PendingTransfer pending = transferQueue_.dequeue();
+            emit transferFinished(false, pending.localPath, pending.remotePath,
+                                  QStringLiteral("传输已取消"));
+        }
+        if (currentTransfer_) {
+            if (backend_->isRunning()) {
+                backend_->cancelSftpTransfers();
+            } else {
+                const PendingTransfer pending = *currentTransfer_;
+                currentTransfer_.reset();
+                emit transferFinished(false, pending.localPath, pending.remotePath,
+                                      QStringLiteral("传输已取消"));
+            }
+        }
+    }
+
     void listDirectory(const QString &path, bool resolveSymlinks) override
     {
-        backend_->listSftpDirectory(path, resolveSymlinks);
+        listQueue_.enqueue(PendingList{path, resolveSymlinks});
+        startNextList();
     }
     void resolveSymlink(const QString &path) override { backend_->resolveSftpPath(path); }
     void uploadFile(const QString &localPath, const QString &remotePath,
                     bool allowOverwrite) override
     {
-        backend_->uploadSftpFile(localPath, remotePath, allowOverwrite);
+        PendingTransfer pending;
+        pending.upload = true;
+        pending.localPath = localPath;
+        pending.remotePath = remotePath;
+        pending.allowOverwrite = allowOverwrite;
+        pending.tempPath = transferTempPath(remotePath);
+        transferQueue_.enqueue(pending);
+        startNextTransfer();
     }
     void downloadFile(const QString &remotePath, const QString &localPath, qint64 totalSize,
                       bool allowOverwrite) override
     {
-        Q_UNUSED(totalSize);
-        backend_->downloadSftpFile(remotePath, localPath, allowOverwrite);
+        PendingTransfer pending;
+        pending.totalSize = totalSize;
+        pending.localPath = localPath;
+        pending.remotePath = remotePath;
+        pending.allowOverwrite = allowOverwrite;
+        pending.tempPath = transferTempPath(localPath);
+        transferQueue_.enqueue(pending);
+        startNextTransfer();
     }
     void createDirectory(const QString &path) override { backend_->createSftpDirectory(path); }
     void removeFile(const QString &path) override { backend_->removeSftpFile(path); }
@@ -408,8 +528,301 @@ public:
     }
 
 private:
+    struct PendingTransfer {
+        bool upload = false;
+        QString localPath;
+        QString remotePath;
+        qint64 totalSize = -1;
+        bool allowOverwrite = false;
+        QString tempPath;
+        bool resume = false;
+    };
+
+    struct PendingList {
+        QString path;
+        bool resolveSymlinks = true;
+    };
+
+    void resetReconnectState()
+    {
+        if (reconnectTimer_)
+            reconnectTimer_->stop();
+        reconnectActive_ = false;
+        reconnectPending_ = false;
+        reconnectStarting_ = false;
+        backendStopWait_ = false;
+        reconnectAttempt_ = 0;
+        reconnectAnnounced_ = false;
+        connected_ = false;
+        lastConnectionError_.clear();
+    }
+
+    void handleSftpReady(const QString &homePath)
+    {
+        connected_ = true;
+        const bool recovered = everReady_;
+        everReady_ = true;
+        homePath_ = homePath;
+        reconnectActive_ = false;
+        reconnectPending_ = false;
+        reconnectStarting_ = false;
+        backendStopWait_ = false;
+        reconnectAttempt_ = 0;
+        reconnectAnnounced_ = false;
+        reconnectTimer_->stop();
+        if (recovered)
+            emit connectionRecovered(homePath);
+        else
+            emit ready(homePath);
+        startNextList();
+        startNextTransfer();
+    }
+
+    void startNextList()
+    {
+        if (stopping_ || !connected_ || listActive_ || currentList_
+            || listQueue_.isEmpty()) {
+            return;
+        }
+        currentList_ = listQueue_.dequeue();
+        listActive_ = true;
+        backend_->listSftpDirectory(currentList_->path, currentList_->resolveSymlinks);
+    }
+
+    void handleListFinished(const QString &path, const SftpEntryList &entries,
+                            const QString &error)
+    {
+        if (!currentList_ || currentList_->path != path)
+            return;
+        const PendingList request = *currentList_;
+        currentList_.reset();
+        listActive_ = false;
+        if (!error.isEmpty() && isTransientSftpConnectionError(error)
+            && spec_.autoReconnect && !stopping_) {
+            listQueue_.prepend(request);
+            saveCurrentTransferForReconnect();
+            beginReconnect(error);
+            return;
+        }
+        emit directoryListed(path, entries, error);
+        startNextList();
+    }
+
+    void startNextTransfer()
+    {
+        if (stopping_ || !connected_ || currentTransfer_ || transferQueue_.isEmpty())
+            return;
+        currentTransfer_ = transferQueue_.dequeue();
+        const PendingTransfer pending = *currentTransfer_;
+        if (pending.upload) {
+            backend_->uploadSftpFile(pending.localPath, pending.remotePath,
+                                     pending.allowOverwrite, pending.tempPath,
+                                     pending.resume, true);
+        } else {
+            backend_->downloadSftpFile(pending.remotePath, pending.localPath,
+                                       pending.allowOverwrite, pending.tempPath,
+                                       pending.resume, true);
+        }
+    }
+
+    void handleTransferFinished(bool success, const QString &localPath,
+                                const QString &remotePath, const QString &error)
+    {
+        if (!currentTransfer_ || currentTransfer_->localPath != localPath
+            || currentTransfer_->remotePath != remotePath) {
+            return;
+        }
+        PendingTransfer finished = *currentTransfer_;
+        currentTransfer_.reset();
+        if (success) {
+            emit transferFinished(true, localPath, remotePath, QString());
+            startNextTransfer();
+            return;
+        }
+        if (!error.isEmpty() && isTransientSftpConnectionError(error)
+            && spec_.autoReconnect && !stopping_) {
+            finished.resume = true;
+            transferQueue_.prepend(finished);
+            saveCurrentListForReconnect();
+            beginReconnect(error);
+            return;
+        }
+        emit transferFinished(false, localPath, remotePath, error);
+        startNextTransfer();
+    }
+
+    void saveCurrentListForReconnect()
+    {
+        if (!currentList_)
+            return;
+        listQueue_.prepend(*currentList_);
+        currentList_.reset();
+        listActive_ = false;
+    }
+
+    void saveCurrentTransferForReconnect()
+    {
+        if (!currentTransfer_)
+            return;
+        PendingTransfer pending = *currentTransfer_;
+        pending.resume = true;
+        transferQueue_.prepend(pending);
+        currentTransfer_.reset();
+    }
+
+    void beginReconnect(const QString &reason)
+    {
+        if (stopping_)
+            return;
+        if (!reconnectActive_) {
+            reconnectActive_ = true;
+            lastConnectionError_ = reason;
+            if (everReady_ && !reconnectAnnounced_) {
+                reconnectAnnounced_ = true;
+                emit connectionLost(reason);
+            }
+        }
+        connected_ = false;
+        reconnectPending_ = true;
+        reconnectStarting_ = false;
+        if (!spec_.autoReconnect) {
+            finalizeConnection(lastConnectionError_);
+            return;
+        }
+        if (backend_->isRunning()) {
+            backendStopWait_ = true;
+            backend_->stop();
+        } else {
+            backendStopWait_ = false;
+            scheduleReconnectAttempt();
+        }
+    }
+
+    void scheduleReconnectAttempt()
+    {
+        if (stopping_ || !reconnectActive_)
+            return;
+        const int maxAttempts = qMax(1, spec_.reconnectMaxAttempts);
+        if (reconnectAttempt_ >= maxAttempts) {
+            finalizeConnection(lastConnectionError_);
+            return;
+        }
+        ++reconnectAttempt_;
+        const int base = qMax(1, spec_.reconnectIntervalMs);
+        int delay = base;
+        for (int i = 1; i < reconnectAttempt_ && delay < 60000; ++i)
+            delay = qMin(60000, delay * 2);
+        reconnectPending_ = true;
+        emit reconnectScheduled(reconnectAttempt_, maxAttempts, delay,
+                                lastConnectionError_);
+        reconnectTimer_->start(delay);
+    }
+
+    void reconnectTimerFired()
+    {
+        if (stopping_ || !reconnectActive_)
+            return;
+        if (backend_->isRunning()) {
+            backendStopWait_ = true;
+            backend_->stop();
+            return;
+        }
+        reconnectPending_ = false;
+        reconnectStarting_ = true;
+        QString error;
+        if (!backend_->startSftp(plan_, &error)) {
+            reconnectStarting_ = false;
+            lastConnectionError_ = error;
+            reconnectPending_ = true;
+            scheduleReconnectAttempt();
+        }
+    }
+
+    void handleBackendStopped()
+    {
+        if (stopping_ || !reconnectActive_ || !backendStopWait_)
+            return;
+        backendStopWait_ = false;
+        scheduleReconnectAttempt();
+    }
+
+    void handleBackendFinished(const QString &message)
+    {
+        if (stopping_)
+            return;
+        connected_ = false;
+        if (reconnectActive_) {
+            reconnectStarting_ = false;
+            lastConnectionError_ = message;
+            if (isTransientSftpConnectionError(message) && spec_.autoReconnect) {
+                reconnectPending_ = true;
+                scheduleReconnectAttempt();
+            } else {
+                finalizeConnection(message);
+            }
+            return;
+        }
+        saveCurrentListForReconnect();
+        saveCurrentTransferForReconnect();
+        if (isTransientSftpConnectionError(message) && spec_.autoReconnect) {
+            beginReconnect(message);
+        } else {
+            finalizeConnection(message);
+        }
+    }
+
+    void clearPendingTransferTemps()
+    {
+        if (currentTransfer_ && !currentTransfer_->upload)
+            QFile::remove(currentTransfer_->tempPath);
+        for (const PendingTransfer &pending : transferQueue_) {
+            if (!pending.upload)
+                QFile::remove(pending.tempPath);
+        }
+    }
+
+    void finalizeConnection(const QString &message)
+    {
+        if (reconnectTimer_)
+            reconnectTimer_->stop();
+        reconnectActive_ = false;
+        reconnectPending_ = false;
+        reconnectStarting_ = false;
+        backendStopWait_ = false;
+        connected_ = false;
+        reconnectAttempt_ = 0;
+        reconnectAnnounced_ = false;
+        if (backend_->isRunning())
+            backend_->stop();
+        clearPendingTransferTemps();
+        transferQueue_.clear();
+        currentTransfer_.reset();
+        listQueue_.clear();
+        currentList_.reset();
+        listActive_ = false;
+        emit connectionClosed(message);
+    }
+
+    SftpLaunchSpec spec_;
     BuiltinSshPlan plan_;
     BuiltinSshBackend *backend_ = nullptr;
+    QQueue<PendingTransfer> transferQueue_;
+    std::optional<PendingTransfer> currentTransfer_;
+    QQueue<PendingList> listQueue_;
+    std::optional<PendingList> currentList_;
+    bool listActive_ = false;
+    bool connected_ = false;
+    bool everReady_ = false;
+    QString homePath_;
+    bool stopping_ = false;
+    bool reconnectActive_ = false;
+    bool reconnectPending_ = false;
+    bool reconnectStarting_ = false;
+    bool backendStopWait_ = false;
+    bool reconnectAnnounced_ = false;
+    int reconnectAttempt_ = 0;
+    QString lastConnectionError_;
+    QTimer *reconnectTimer_ = nullptr;
 };
 
 class SystemSftpClient : public SftpClient {
@@ -422,6 +835,11 @@ public:
         transferTimer_->setInterval(300);
         connect(transferTimer_, &QTimer::timeout, this,
                 [this]() { pollTransferProgress(); });
+        reconnectTimer_ = new QTimer(this);
+        reconnectTimer_->setSingleShot(true);
+        connect(reconnectTimer_, &QTimer::timeout, this, [this]() {
+            reconnectTimerFired();
+        });
     }
     ~SystemSftpClient() override { stop(); }
 
@@ -489,16 +907,48 @@ public:
         args_ = args;
         started_ = true;
         stopping_ = false;
+        reconnectPending_ = false;
+        reconnectTimer_->stop();
+        reconnectAttempt_ = 0;
+        reconnectAnnounced_ = false;
+        everReady_ = false;
+        homePath_.clear();
         queue_.clear();
         queue_.enqueue(Job{JobType::Pwd, QString(), QString(), QString()});
         runNext();
         return true;
     }
 
+    bool reconnect(QString *error) override
+    {
+        if (error)
+            error->clear();
+        if (!started_)
+            return start(error);
+        if (reconnectPending_) {
+            reconnectAttempt_ = 0;
+            reconnectTimer_->start(0);
+        }
+        return true;
+    }
+
+    void updateLaunchSpec(const SftpLaunchSpec &spec) override
+    {
+        spec_ = spec;
+        if (reconnectPending_ && reconnectTimer_)
+            reconnectTimer_->start(0);
+    }
+
     void stop() override
     {
         if (stopping_)
             return;
+        reconnectPending_ = false;
+        if (reconnectTimer_)
+            reconnectTimer_->stop();
+        reconnectAttempt_ = 0;
+        reconnectAnnounced_ = false;
+        everReady_ = false;
         QStringList canceledDownloadTemps;
         auto collectDownloadTemp = [&canceledDownloadTemps](const QString &path) {
             if (!path.isEmpty() && !canceledDownloadTemps.contains(path))
@@ -798,6 +1248,7 @@ private:
         int symlinkIndex = 0;
         quint64 transferId = 0;
         int transferRetry = 0;
+        bool reconnectProbe = false;
     };
 
     void enqueue(const Job &job)
@@ -930,7 +1381,8 @@ private:
 
     void runNext()
     {
-        if (stopping_ || process_ || jobActive_ || stageInProgress_ || queue_.isEmpty())
+        if (stopping_ || process_ || jobActive_ || stageInProgress_ || reconnectPending_
+            || queue_.isEmpty())
             return;
         currentJob_ = queue_.dequeue();
         jobActive_ = true;
@@ -1176,6 +1628,75 @@ private:
         queue_.enqueue(resolve);
     }
 
+    bool retryJobAfterConnectionLoss(const Job &job) const
+    {
+        switch (job.type) {
+        case JobType::Pwd:
+        case JobType::List:
+        case JobType::ResolveSymlinks:
+        case JobType::ResolveSymlink:
+        case JobType::UploadPut:
+        case JobType::UploadCheck:
+        case JobType::UploadRename:
+        case JobType::Download:
+            return true;
+        default:
+            return false;
+        }
+    }
+
+    int reconnectDelayMs(int attempt) const
+    {
+        const int base = qMax(1, spec_.reconnectIntervalMs);
+        int delay = base;
+        for (int i = 1; i < attempt && delay < 60000; ++i)
+            delay = qMin(60000, delay * 2);
+        return delay;
+    }
+
+    void reconnectTimerFired()
+    {
+        if (!started_ || stopping_ || !reconnectPending_)
+            return;
+        reconnectPending_ = false;
+        runNext();
+    }
+
+    void giveUpConnection(const QString &reason)
+    {
+        reconnectPending_ = false;
+        reconnectAttempt_ = 0;
+        reconnectAnnounced_ = false;
+        if (reconnectTimer_)
+            reconnectTimer_->stop();
+        if (started_ || process_ || jobActive_ || !queue_.isEmpty())
+            stop();
+        stopping_ = false;
+        started_ = false;
+        jobActive_ = false;
+        everReady_ = false;
+        emit connectionClosed(reason);
+    }
+
+    void scheduleReconnect(const QString &reason)
+    {
+        const int maxAttempts = qMax(1, spec_.reconnectMaxAttempts);
+        if (everReady_ && !reconnectAnnounced_) {
+            reconnectAnnounced_ = true;
+            emit connectionLost(reason);
+        }
+        if (!spec_.autoReconnect || stopping_ || !started_
+            || reconnectAttempt_ >= maxAttempts) {
+            giveUpConnection(reason);
+            return;
+        }
+        ++reconnectAttempt_;
+        reconnectPending_ = true;
+        const int delay = reconnectDelayMs(reconnectAttempt_);
+        emit reconnectScheduled(reconnectAttempt_, maxAttempts, delay, reason);
+        reconnectTimer_->start(delay);
+    }
+
     void finishJob(bool success, const QByteArray &out, const QByteArray &err, int exitCode)
     {
         QString error = success ? QString() : sftpFailureText(out, err, exitCode);
@@ -1196,6 +1717,33 @@ private:
         const bool retryTransfer = !success && !transferCanceled && !stopping_
             && retryableType
             && currentJob_.transferRetry < kSftpTransferMaxRetries;
+        const bool transientConnectionFailure = !success && !transferCanceled
+            && isTransientSftpConnectionError(error);
+        const bool retryAfterReconnect = transientConnectionFailure
+            && spec_.autoReconnect && started_ && !stopping_ && !retryTransfer
+            && retryJobAfterConnectionLoss(currentJob_);
+        if (retryAfterReconnect) {
+            Job failed = currentJob_;
+            if (failed.type == JobType::UploadPut || failed.type == JobType::Download)
+                failed.resumeTransfer = true;
+            jobActive_ = false;
+            currentJob_ = Job();
+            if (failed.type == JobType::Pwd || !everReady_) {
+                queue_.prepend(failed);
+            } else {
+                Job probe;
+                probe.type = JobType::Pwd;
+                probe.reconnectProbe = true;
+                queue_.prepend(failed);
+                queue_.prepend(probe);
+            }
+            scheduleReconnect(error);
+            return;
+        }
+        if (currentJob_.reconnectProbe && !success) {
+            giveUpConnection(error);
+            return;
+        }
         if (currentJob_.type == JobType::Download) {
             const QString downloadTemp = currentJob_.tempLocalPath;
             currentJob_.downloadCommandSent = false;
@@ -1252,7 +1800,19 @@ private:
                 return;
             }
             const QString home = parsePwd(out);
-            emit ready(home.isEmpty() ? QStringLiteral("/") : home);
+            const QString homePath =
+                home.isEmpty() ? QStringLiteral("/") : home;
+            homePath_ = homePath;
+            reconnectAttempt_ = 0;
+            reconnectPending_ = false;
+            if (currentJob_.reconnectProbe) {
+                reconnectAnnounced_ = false;
+                emit connectionRecovered(homePath);
+                jobActive_ = false;
+                return;
+            }
+            everReady_ = true;
+            emit ready(homePath);
             jobActive_ = false;
             return;
         }
@@ -1463,6 +2023,12 @@ private:
     QStringList args_;
     QQueue<Job> queue_;
     QProcess *process_ = nullptr;
+    QTimer *reconnectTimer_ = nullptr;
+    bool reconnectPending_ = false;
+    int reconnectAttempt_ = 0;
+    bool reconnectAnnounced_ = false;
+    bool everReady_ = false;
+    QString homePath_;
     Job currentJob_;
     QTimer *transferTimer_ = nullptr;
     QProcess *pollProcess_ = nullptr;
@@ -1491,7 +2057,7 @@ SftpClient *SftpClient::create(const SftpLaunchSpec &spec, SftpPromptHandler pro
     qRegisterMetaType<SftpEntryList>("zerminal::SftpEntryList");
     if (spec.useSystemSftp)
         return new SystemSftpClient(spec, parent);
-    return new Libssh2SftpClient(spec.builtinPlan, std::move(promptHandler), parent);
+    return new Libssh2SftpClient(spec, std::move(promptHandler), parent);
 }
 
 int pendingRemoteCleanupCount()

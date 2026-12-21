@@ -702,9 +702,13 @@ public slots:
     void listSftpDirectory(const QString &path, bool resolveSymlinks);
     void resolveSftpPath(const QString &path);
     void uploadSftpFile(const QString &localPath, const QString &remotePath,
-                        bool allowOverwrite, quint64 transferId);
+                        bool allowOverwrite, quint64 transferId,
+                        const QString &tempRemotePath, bool resume,
+                        bool keepTempOnFailure);
     void downloadSftpFile(const QString &remotePath, const QString &localPath,
-                          bool allowOverwrite, quint64 transferId);
+                          bool allowOverwrite, quint64 transferId,
+                          const QString &tempLocalPath, bool resume,
+                          bool keepTempOnFailure);
     void createSftpDirectory(const QString &path);
     void removeSftpFile(const QString &path);
     void removeSftpDirectory(const QString &path);
@@ -1074,6 +1078,7 @@ bool BuiltinSshBackend::startWorker(const BuiltinSshPlan &plan, int cols, int ro
                 session_.reset();
                 if (!session->cancelled.load())
                     emit finished(exitCode, normalExit, message);
+                emit stopped();
             });
     thread->start();
     return true;
@@ -1097,20 +1102,26 @@ void BuiltinSshBackend::resolveSftpPath(const QString &path)
 }
 
 void BuiltinSshBackend::uploadSftpFile(const QString &localPath, const QString &remotePath,
-                                       bool allowOverwrite)
+                                       bool allowOverwrite,
+                                       const QString &tempRemotePath, bool resume,
+                                       bool keepTempOnFailure)
 {
     if (acceptsRequests()) {
         emit uploadRequested(localPath, remotePath, allowOverwrite,
-                             ++nextSftpTransferId_);
+                             ++nextSftpTransferId_, tempRemotePath, resume,
+                             keepTempOnFailure);
     }
 }
 
 void BuiltinSshBackend::downloadSftpFile(const QString &remotePath, const QString &localPath,
-                                         bool allowOverwrite)
+                                         bool allowOverwrite,
+                                         const QString &tempLocalPath, bool resume,
+                                         bool keepTempOnFailure)
 {
     if (acceptsRequests()) {
         emit downloadRequested(remotePath, localPath, allowOverwrite,
-                               ++nextSftpTransferId_);
+                               ++nextSftpTransferId_, tempLocalPath, resume,
+                               keepTempOnFailure);
     }
 }
 
@@ -2786,7 +2797,9 @@ void BuiltinSshWorker::resolveSftpPath(const QString &path)
 }
 
 void BuiltinSshWorker::uploadSftpFile(const QString &localPath, const QString &remotePath,
-                                      bool allowOverwrite, quint64 transferId)
+                                      bool allowOverwrite, quint64 transferId,
+                                      const QString &tempRemotePath, bool resume,
+                                      bool keepTempOnFailure)
 {
     if (finished_ || session_->cancelled.load())
         return;
@@ -2872,7 +2885,8 @@ void BuiltinSshWorker::uploadSftpFile(const QString &localPath, const QString &r
     const qint64 total = qMax<qint64>(0, static_cast<qint64>(sourceStat.st_size));
     const long tempMode = targetExists
         ? static_cast<long>(targetAttrs.permissions & 07777) : 0644L;
-    const QString tempRemote = transferTempPath(remotePath);
+    const QString tempRemote =
+        tempRemotePath.isEmpty() ? transferTempPath(remotePath) : tempRemotePath;
     const QByteArray encodedTempRemote = tempRemote.toUtf8();
     auto cleanupTemp = [this, &encodedTempRemote]() {
         libssh2_sftp_unlink_ex(sftp_, encodedTempRemote.constData(),
@@ -2893,7 +2907,7 @@ void BuiltinSshWorker::uploadSftpFile(const QString &localPath, const QString &r
         bool attemptSuccess = true;
         bool retryable = false;
         qint64 offset = 0;
-        if (attempt > 0) {
+        if (resume || attempt > 0) {
             LIBSSH2_SFTP_ATTRIBUTES tempAttrs;
             std::memset(&tempAttrs, 0, sizeof(tempAttrs));
             const int rc = libssh2_sftp_stat_ex(
@@ -3035,7 +3049,8 @@ void BuiltinSshWorker::uploadSftpFile(const QString &localPath, const QString &r
         error = QStringLiteral("传输已取消");
     }
     if (!success) {
-        cleanupTemp();
+        if (!keepTempOnFailure || !isTransientSftpConnectionError(error))
+            cleanupTemp();
         emit sftpTransferFinished(false, localPath, remotePath, error);
         return;
     }
@@ -3094,7 +3109,8 @@ void BuiltinSshWorker::uploadSftpFile(const QString &localPath, const QString &r
         }
     }
     if (!success) {
-        cleanupTemp();
+        if (!keepTempOnFailure || !isTransientSftpConnectionError(error))
+            cleanupTemp();
         emit sftpTransferFinished(false, localPath, remotePath, error);
         return;
     }
@@ -3103,7 +3119,9 @@ void BuiltinSshWorker::uploadSftpFile(const QString &localPath, const QString &r
 }
 
 void BuiltinSshWorker::downloadSftpFile(const QString &remotePath, const QString &localPath,
-                                        bool allowOverwrite, quint64 transferId)
+                                        bool allowOverwrite, quint64 transferId,
+                                        const QString &tempLocalPath, bool resume,
+                                        bool keepTempOnFailure)
 {
     if (finished_ || session_->cancelled.load())
         return;
@@ -3123,7 +3141,8 @@ void BuiltinSshWorker::downloadSftpFile(const QString &remotePath, const QString
         return;
     }
     const QByteArray encodedRemote = remotePath.toUtf8();
-    const QString tempLocal = transferTempPath(localPath);
+    const QString tempLocal =
+        tempLocalPath.isEmpty() ? transferTempPath(localPath) : tempLocalPath;
     auto transferCanceled = [this, transferId]() {
         return finished_ || session_->cancelled.load()
             || sftpTransferCanceled(transferId);
@@ -3161,7 +3180,7 @@ void BuiltinSshWorker::downloadSftpFile(const QString &remotePath, const QString
         }
 
         QFile local(tempLocal);
-        if (attemptSuccess && attempt > 0) {
+        if (attemptSuccess && (resume || attempt > 0)) {
             const QFileInfo tempInfo(tempLocal);
             if (tempInfo.exists()) {
                 if (tempInfo.isSymLink() || !tempInfo.isFile()) {
@@ -3179,14 +3198,14 @@ void BuiltinSshWorker::downloadSftpFile(const QString &remotePath, const QString
             }
         }
         if (attemptSuccess) {
-            const bool resume = attempt > 0 && offset > 0;
-            const QIODevice::OpenMode mode = resume
+            const bool resumeFile = (resume || attempt > 0) && offset > 0;
+            const QIODevice::OpenMode mode = resumeFile
                 ? QIODevice::ReadWrite : (QIODevice::WriteOnly | QIODevice::Truncate);
             if (!local.open(mode)) {
                 error = QStringLiteral("无法写入本地文件：%1").arg(local.errorString());
                 attemptSuccess = false;
                 retryable = false;
-            } else if (resume) {
+            } else if (resumeFile) {
                 if (!local.seek(offset)) {
                     error = QStringLiteral("无法定位本地临时文件：%1").arg(local.errorString());
                     attemptSuccess = false;
@@ -3272,7 +3291,8 @@ void BuiltinSshWorker::downloadSftpFile(const QString &remotePath, const QString
         }
         break;
     }
-    QFile::remove(tempLocal);
+    if (!keepTempOnFailure || !isTransientSftpConnectionError(error))
+        QFile::remove(tempLocal);
     emit sftpTransferFinished(false, localPath, remotePath, error);
 }
 

@@ -52,6 +52,8 @@ public:
     }
 
     void stop() override {}
+    bool reconnect(QString *error) override { return start(error); }
+    void updateLaunchSpec(const SftpLaunchSpec &) override {}
     void cancelTransfers() override {}
 
     void listDirectory(const QString &path, bool resolveSymlinks = true) override

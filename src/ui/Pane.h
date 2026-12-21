@@ -1,6 +1,7 @@
 #pragma once
 
 #include "core/Models.h"
+#include "core/SftpClient.h"
 #include "ui/TerminalView.h"
 #include "ui/ZTabBar.h"
 
@@ -15,7 +16,6 @@ class PaneStatusBar;
 class PaneBanner;
 class TerminalSearchBar;
 class SftpPanel;
-struct SftpLaunchSpec;
 
 /// One terminal pane consisting of a status bar and a TerminalView. The
 /// pane owns the session request so splitting can duplicate the same host.
@@ -47,6 +47,7 @@ public:
                        const TerminalSettings &terminal);
     void applyShortcutSettings(const QMap<QString, ShortcutState> &shortcuts);
     void applySftpSettings(const SftpSettings &settings);
+    void setSftpReconnectPolicy(bool enabled, int maxAttempts, int intervalMs);
 
     void setActive(bool active);
     void setFramed(bool framed);
@@ -113,6 +114,12 @@ private:
     bool builtinSsh_ = false;
     QMap<QString, ShortcutState> shortcuts_;
     SftpSettings sftpSettings_;
+    SftpLaunchSpec sftpSpec_;
+    SftpLaunchSpec pendingSftpSpec_;
+    bool hasPendingSftpSpec_ = false;
+    bool sftpAutoReconnect_ = true;
+    int sftpReconnectMaxAttempts_ = 3;
+    int sftpReconnectIntervalMs_ = 2000;
     bool active_ = false;
     bool framed_ = false;
 };

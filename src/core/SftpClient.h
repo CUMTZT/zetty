@@ -26,6 +26,10 @@ struct SftpLaunchSpec {
     /// Initial remote directory reported by the terminal (OSC 7 / OSC 1337).
     /// Empty means fall back to the SFTP home directory.
     QString initialDirectory;
+    /// Automatic reconnection policy for transient connection failures.
+    bool autoReconnect = false;
+    int reconnectMaxAttempts = 3;
+    int reconnectIntervalMs = 2000;
 };
 
 using SftpPromptHandler = std::function<SshPromptResponse(const SshPromptRequest &)>;
@@ -43,6 +47,11 @@ public:
 
     virtual bool start(QString *error = nullptr) = 0;
     virtual void stop() = 0;
+    /// Reconnects after a connection loss, retaining queued transfers and
+    /// their staging files so interrupted transfers can resume.
+    virtual bool reconnect(QString *error = nullptr) = 0;
+    /// Replaces the endpoint snapshot used by a later reconnect attempt.
+    virtual void updateLaunchSpec(const SftpLaunchSpec &spec) = 0;
     /// Cancels the in-flight and queued upload/download requests without
     /// closing the SFTP session.  Cancelled requests still finish through
     /// transferFinished(false, ..., "传输已取消").
@@ -84,6 +93,13 @@ signals:
                           int attempt, int maxAttempts, const QString &error);
     void operationFinished(const QString &action, bool success, const QString &path,
                            const QString &error);
+    /// The live SFTP connection was lost; automatic reconnection is pending.
+    void connectionLost(const QString &message);
+    /// An automatic reconnect attempt has been scheduled.
+    void reconnectScheduled(int attempt, int maxAttempts, int delayMs,
+                            const QString &reason);
+    /// A reconnect attempt succeeded; queued work resumes automatically.
+    void connectionRecovered(const QString &homePath);
     void connectionClosed(const QString &message);
 };
 

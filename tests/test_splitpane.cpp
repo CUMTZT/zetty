@@ -50,6 +50,7 @@ private slots:
     void sftpButtonTogglesPanel();
     void openTerminalAtSftpDirectory();
     void reconnectClosesSftpPanel();
+    void reconnectKeepsSftpPanelForSameEndpoint();
     void reconnectStopsInFlightSftp();
     void closeWaitsForPendingSftpCleanup();
     void closeCleanupWaitUsesSharedDeadline();
@@ -662,6 +663,56 @@ void TestSplitPane::reconnectClosesSftpPanel()
     QVERIFY(panel && panel->isShuttingDown());
     QCoreApplication::sendPostedEvents(nullptr, QEvent::DeferredDelete);
     QVERIFY(panel.isNull());
+}
+
+void TestSplitPane::reconnectKeepsSftpPanelForSameEndpoint()
+{
+    QTemporaryDir dir;
+    QVERIFY(dir.isValid());
+    const QString fakeSsh = dir.filePath(QStringLiteral("ssh-keep-sftp"));
+    {
+        QFile program(fakeSsh);
+        QVERIFY(program.open(QIODevice::WriteOnly | QIODevice::Truncate));
+        program.write(R"SCRIPT(#!/bin/sh
+: > "$ZERMINAL_TEST_SOCKET"
+printf 'fake ssh output\n'
+sleep 5
+)SCRIPT");
+    }
+    QVERIFY(QFile::setPermissions(fakeSsh, QFileDevice::ReadOwner | QFileDevice::WriteOwner
+                                            | QFileDevice::ExeOwner));
+    const QString fakeSftp = dir.filePath(QStringLiteral("sftp-keep"));
+    {
+        QFile program(fakeSftp);
+        QVERIFY(program.open(QIODevice::WriteOnly | QIODevice::Truncate));
+        program.write("#!/bin/sh\nsleep 30\n");
+    }
+    QVERIFY(QFile::setPermissions(fakeSftp, QFileDevice::ReadOwner | QFileDevice::WriteOwner
+                                             | QFileDevice::ExeOwner));
+
+    Pane pane(SessionRequest::ssh(QStringLiteral("unused")));
+    SftpLaunchSpec sftp;
+    sftp.useSystemSftp = true;
+    sftp.profile.host = QStringLiteral("127.0.0.1");
+    sftp.profile.user = QStringLiteral("user");
+    sftp.profile.port = 22;
+    sftp.sftpProgram = fakeSftp;
+    sftp.autoReconnect = true;
+    pane.openSftpPanel(sftp);
+    SftpPanel *panel = pane.findChild<SftpPanel *>();
+    QVERIFY(panel);
+    QPointer<SftpPanel> guard(panel);
+
+    LaunchSpec launch =
+        fakeOpenSshLaunchSpec(fakeSsh, dir.filePath(QStringLiteral("keep.sock")));
+    launch.sshProfile.host = QStringLiteral("127.0.0.1");
+    launch.sshProfile.user = QStringLiteral("user");
+    launch.sshProfile.port = 22;
+    QSignalSpy established(pane.view(), &TerminalView::sessionEstablished);
+    QVERIFY(pane.startSession(launch));
+    QTRY_COMPARE_WITH_TIMEOUT(established.count(), 1, 5000);
+    QVERIFY(guard && !guard->isShuttingDown());
+    QCOMPARE(pane.findChild<SftpPanel *>(), guard.data());
 }
 
 void TestSplitPane::reconnectStopsInFlightSftp()
