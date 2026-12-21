@@ -16,6 +16,7 @@ class QMenu;
 class QProgressBar;
 class QPushButton;
 class QShortcut;
+class QTimer;
 class QTreeWidget;
 class QTreeWidgetItem;
 class QVBoxLayout;
@@ -142,15 +143,20 @@ private:
     void navigate(const QString &path);
     void activateItem(QTreeWidgetItem *item);
     QTreeWidgetItem *findItemForRemotePath(const QString &remotePath) const;
-    void continuePopulate(quint64 generation);
-    void finishPopulate();
-    void cancelPendingPopulate();
+    void populate(const QString &path,
+                  const std::shared_ptr<const QVector<SftpEntry>> &entries,
+                  bool holdBusy = false);
+    void applyDisplayResult(const QString &path, QVector<SftpEntry> entries);
+    void renderNextPage();
+    void updateLoadMoreButton();
+    void cancelDisplayRefresh();
+    void captureCurrentViewState(const QString &path);
+    void restorePendingViewState();
     void collectCurrentRemoteEntryNames(QSet<QString> *files,
                                         QSet<QString> *directories) const;
     bool currentDirectoryHasEntry(const QString &name,
                                   const QString &exceptName = QString()) const;
     void navigateHistory(int delta);
-    void populate(const QString &path, const QVector<SftpEntry> &entries);
     void clearPendingViewState();
     QTreeWidgetItem *addEntryItem(const QString &displayName, const SftpEntry &entry,
                                   const QString &remotePath);
@@ -159,12 +165,10 @@ private:
     void setDirectoriesFirst(bool enabled);
     void applySort();
     SftpSettings currentSettings() const;
-    bool entryLess(const SftpEntry &a, const SftpEntry &b) const;
     bool searchHitLess(const SearchHit &a, const SearchHit &b) const;
     void updateBreadcrumb();
     void showBookmarkMenu();
     void toggleCurrentDirectoryBookmark();
-    void applyFilter();
     void openAdvancedSearch();
     void startSearch(const QString &pattern, SearchMode mode, bool recursive);
     void requestNextSearchDirectory();
@@ -275,6 +279,7 @@ private:
     QLabel *statusLabel_ = nullptr;
     QProgressBar *progressBar_ = nullptr;
     QPushButton *cancelButton_ = nullptr;
+    QPushButton *loadMoreButton_ = nullptr;
     IconButton *refreshButton_ = nullptr;
     IconButton *filterButton_ = nullptr;
     IconButton *searchButton_ = nullptr;
@@ -289,13 +294,18 @@ private:
     QString currentPath_;
     QStringList bookmarks_;
     QString resolvingSymlinkPath_;
-    QVector<SftpEntry> pendingPopulateEntries_;
-    QString pendingPopulatePath_;
-    int nextPopulateIndex_ = 0;
-    quint64 populateGeneration_ = 0;
-    bool populateInProgress_ = false;
-    bool populateUserInteracted_ = false;
-    QVector<SftpEntry> currentEntries_;
+    QVector<SftpEntry> displayEntries_;
+    QString displayPath_;
+    int renderedEntryCount_ = 0;
+    quint64 displayGeneration_ = 0;
+    // A display refresh owns busy unless it was started by a listing request
+    // that already held busy; in both cases it releases busy when it applies.
+    bool displayRefreshActive_ = false;
+    bool displayRefreshOwnsBusy_ = false;
+    bool displayRefreshReleasesBusy_ = false;
+    bool filterRefreshPending_ = false;
+    QTimer *filterRefreshTimer_ = nullptr;
+    std::shared_ptr<const QVector<SftpEntry>> currentEntries_;
     SortColumn sortColumn_ = SortColumn::Name;
     bool sortAscending_ = true;
     bool directoriesFirst_ = true;

@@ -54,6 +54,7 @@ private slots:
     void openTerminalAtCurrentDirectory();
     void bookmarkCurrentDirectory();
     void sortEntries();
+    void sortAndFilterPreserveSelection();
     void applySftpPreferences();
     void copyRemotePaths();
     void changePermissions();
@@ -690,7 +691,9 @@ static bool triggerSortAction(SftpPanel &panel, const QString &label)
     bool triggered = false;
     scheduleTreeSubMenuAction(tree, item, QStringLiteral("排序"), label, &triggered,
                               false);
-    return QTest::qWaitFor([&triggered]() { return triggered; }, 2000);
+    if (!QTest::qWaitFor([&triggered]() { return triggered; }, 2000))
+        return false;
+    return QTest::qWaitFor([tree]() { return tree->isEnabled(); }, 5000);
 }
 
 static void armDialogButtonClick(QTimer &timer, const QString &text,
@@ -1109,18 +1112,44 @@ void TestSftpSearch::largeDirectoryLoadsCompletely()
     QVERIFY(QTest::qWaitForWindowExposed(panel.get()));
     auto *tree = panel->findChild<QTreeWidget *>(QStringLiteral("sftpList"));
     QVERIFY(tree);
-    QTRY_COMPARE_WITH_TIMEOUT(tree->topLevelItemCount(), 1201, 15000);
-    QCOMPARE(tree->topLevelItem(1)->text(0), QStringLiteral("entry-000.txt"));
-    QCOMPARE(tree->topLevelItem(1200)->text(0), QStringLiteral("entry-999.txt"));
-
+    auto *loadMoreButton = panel->findChild<QPushButton *>(QStringLiteral("sftpLoadMoreButton"));
+    QVERIFY(loadMoreButton);
     auto *filterEdit = panel->findChild<QLineEdit *>(QStringLiteral("sftpFilter"));
     QVERIFY(filterEdit);
-    filterEdit->setText(QStringLiteral("entry-119"));
-    QTRY_VERIFY(treeItemNamed(tree, QStringLiteral("entry-000.txt"))->isHidden());
-    QVERIFY(!treeItemNamed(tree, QStringLiteral("entry-1190.txt"))->isHidden());
-    QVERIFY(!treeItemNamed(tree, QStringLiteral("entry-1199.txt"))->isHidden());
+    QTRY_COMPARE_WITH_TIMEOUT(tree->topLevelItemCount(), 501, 15000);
+    QCOMPARE(tree->topLevelItem(1)->text(0), QStringLiteral("entry-000.txt"));
+    QVERIFY(loadMoreButton->isVisible());
+    QVERIFY(loadMoreButton->text().contains(QStringLiteral("700")));
+    QVERIFY(!treeItemNamed(tree, QStringLiteral("entry-900.txt")));
+    filterEdit->setText(QStringLiteral("entry-9"));
+    QTRY_COMPARE_WITH_TIMEOUT(tree->topLevelItemCount(), 101, 5000);
+    QVERIFY(treeItemNamed(tree, QStringLiteral("entry-900.txt")));
+    QVERIFY(treeItemNamed(tree, QStringLiteral("entry-999.txt")));
+    QVERIFY(!loadMoreButton->isVisible());
     filterEdit->clear();
-    QTRY_VERIFY(!treeItemNamed(tree, QStringLiteral("entry-000.txt"))->isHidden());
+    QTRY_COMPARE_WITH_TIMEOUT(tree->topLevelItemCount(), 501, 5000);
+    QVERIFY(treeItemNamed(tree, QStringLiteral("entry-000.txt")));
+    QVERIFY(!treeItemNamed(tree, QStringLiteral("entry-900.txt")));
+    QVERIFY(loadMoreButton->isVisible());
+    loadMoreButton->click();
+    QTRY_COMPARE(tree->topLevelItemCount(), 1001);
+    QVERIFY(loadMoreButton->isVisible());
+    QVERIFY(loadMoreButton->text().contains(QStringLiteral("200")));
+    loadMoreButton->click();
+    QTRY_COMPARE(tree->topLevelItemCount(), 1201);
+    QCOMPARE(tree->topLevelItem(1200)->text(0), QStringLiteral("entry-999.txt"));
+    QVERIFY(!loadMoreButton->isVisible());
+
+    filterEdit->setText(QStringLiteral("entry-119"));
+    QTRY_COMPARE_WITH_TIMEOUT(tree->topLevelItemCount(), 12, 5000);
+    QVERIFY(!treeItemNamed(tree, QStringLiteral("entry-000.txt")));
+    QVERIFY(treeItemNamed(tree, QStringLiteral("entry-1190.txt")));
+    QVERIFY(treeItemNamed(tree, QStringLiteral("entry-1199.txt")));
+    QVERIFY(!loadMoreButton->isVisible());
+    filterEdit->clear();
+    QTRY_COMPARE_WITH_TIMEOUT(tree->topLevelItemCount(), 501, 5000);
+    QVERIFY(treeItemNamed(tree, QStringLiteral("entry-000.txt")));
+    QVERIFY(loadMoreButton->isVisible());
     panel->close();
 }
 
@@ -1139,6 +1168,7 @@ void TestSftpSearch::keyboardSelectAllAndDelete()
     QVERIFY(tree);
     QVERIFY(filterEdit);
     filterEdit->setText(QStringLiteral("txt"));
+    QTRY_COMPARE_WITH_TIMEOUT(tree->topLevelItemCount(), 3, 5000);
 
     QTreeWidgetItem *parent = treeItemNamed(tree, QStringLiteral("上一级"));
     QVERIFY(parent);
@@ -1774,37 +1804,37 @@ void TestSftpSearch::sortEntries()
     auto panel = createPanel(program);
     QVERIFY(QTest::qWaitForWindowExposed(panel.get()));
     QTRY_VERIFY(resultNames(*panel).contains(QStringLiteral("a.txt")));
-    QCOMPARE(visibleEntryNames(*panel),
+    QTRY_COMPARE(visibleEntryNames(*panel),
              QStringList({QStringLiteral("dir"), QStringLiteral("a.txt"),
                           QStringLiteral("b.txt"), QStringLiteral("c.txt")}));
 
     QVERIFY(triggerSortAction(*panel, QStringLiteral("大小")));
-    QCOMPARE(visibleEntryNames(*panel),
+    QTRY_COMPARE(visibleEntryNames(*panel),
              QStringList({QStringLiteral("dir"), QStringLiteral("a.txt"),
                           QStringLiteral("c.txt"), QStringLiteral("b.txt")}));
     QVERIFY(triggerSortAction(*panel, QStringLiteral("降序")));
-    QCOMPARE(visibleEntryNames(*panel),
+    QTRY_COMPARE(visibleEntryNames(*panel),
              QStringList({QStringLiteral("dir"), QStringLiteral("b.txt"),
                           QStringLiteral("c.txt"), QStringLiteral("a.txt")}));
     QVERIFY(triggerSortAction(*panel, QStringLiteral("修改时间")));
-    QCOMPARE(visibleEntryNames(*panel),
+    QTRY_COMPARE(visibleEntryNames(*panel),
              QStringList({QStringLiteral("dir"), QStringLiteral("c.txt"),
                           QStringLiteral("a.txt"), QStringLiteral("b.txt")}));
     QVERIFY(triggerSortAction(*panel, QStringLiteral("升序")));
-    QCOMPARE(visibleEntryNames(*panel),
+    QTRY_COMPARE(visibleEntryNames(*panel),
              QStringList({QStringLiteral("dir"), QStringLiteral("b.txt"),
                           QStringLiteral("a.txt"), QStringLiteral("c.txt")}));
     QVERIFY(triggerSortAction(*panel, QStringLiteral("名称")));
-    QCOMPARE(visibleEntryNames(*panel),
+    QTRY_COMPARE(visibleEntryNames(*panel),
              QStringList({QStringLiteral("dir"), QStringLiteral("a.txt"),
                           QStringLiteral("b.txt"), QStringLiteral("c.txt")}));
 
     QVERIFY(triggerSortAction(*panel, QStringLiteral("目录优先")));
-    QCOMPARE(visibleEntryNames(*panel),
+    QTRY_COMPARE(visibleEntryNames(*panel),
              QStringList({QStringLiteral("a.txt"), QStringLiteral("b.txt"),
                           QStringLiteral("c.txt"), QStringLiteral("dir")}));
     QVERIFY(triggerSortAction(*panel, QStringLiteral("目录优先")));
-    QCOMPARE(visibleEntryNames(*panel),
+    QTRY_COMPARE(visibleEntryNames(*panel),
              QStringList({QStringLiteral("dir"), QStringLiteral("a.txt"),
                           QStringLiteral("b.txt"), QStringLiteral("c.txt")}));
 
@@ -1824,6 +1854,46 @@ void TestSftpSearch::sortEntries()
     panel->close();
 }
 
+void TestSftpSearch::sortAndFilterPreserveSelection()
+{
+    QTemporaryDir dir;
+    QVERIFY(dir.isValid());
+    const QString program = writeSortFakeSftp(dir.path());
+    QVERIFY(!program.isEmpty());
+
+    auto panel = createPanel(program);
+    QVERIFY(QTest::qWaitForWindowExposed(panel.get()));
+    auto *tree = panel->findChild<QTreeWidget *>(QStringLiteral("sftpList"));
+    QVERIFY(tree);
+    QTRY_VERIFY(resultNames(*panel).contains(QStringLiteral("b.txt")));
+    QTreeWidgetItem *beta = treeItemNamed(tree, QStringLiteral("b.txt"));
+    QVERIFY(beta);
+    tree->setCurrentItem(beta);
+    tree->clearSelection();
+    beta->setSelected(true);
+
+    SftpSettings preferences;
+    preferences.sortField = QStringLiteral("size");
+    preferences.sortAscending = true;
+    preferences.directoriesFirst = true;
+    panel->applySftpSettings(preferences);
+    QTRY_COMPARE(visibleEntryNames(*panel),
+                 QStringList({QStringLiteral("dir"), QStringLiteral("a.txt"),
+                              QStringLiteral("c.txt"), QStringLiteral("b.txt")}));
+    QTRY_COMPARE(tree->selectedItems().size(), 1);
+    QCOMPARE(tree->selectedItems().first()->text(0), QStringLiteral("b.txt"));
+    QVERIFY(tree->currentItem());
+    QCOMPARE(tree->currentItem()->text(0), QStringLiteral("b.txt"));
+
+    auto *filterEdit = panel->findChild<QLineEdit *>(QStringLiteral("sftpFilter"));
+    QVERIFY(filterEdit);
+    filterEdit->setText(QStringLiteral("b"));
+    QTRY_COMPARE_WITH_TIMEOUT(tree->topLevelItemCount(), 2, 5000);
+    QTRY_COMPARE(tree->selectedItems().size(), 1);
+    QCOMPARE(tree->selectedItems().first()->text(0), QStringLiteral("b.txt"));
+    panel->close();
+}
+
 void TestSftpSearch::applySftpPreferences()
 {
     QTemporaryDir dir;
@@ -1834,6 +1904,8 @@ void TestSftpSearch::applySftpPreferences()
     auto panel = createPanel(program);
     QVERIFY(QTest::qWaitForWindowExposed(panel.get()));
     QTRY_VERIFY(resultNames(*panel).contains(QStringLiteral("a.txt")));
+    auto *tree = panel->findChild<QTreeWidget *>(QStringLiteral("sftpList"));
+    QVERIFY(tree);
 
     SftpSettings last;
     int changes = 0;
@@ -1853,7 +1925,7 @@ void TestSftpSearch::applySftpPreferences()
     preferences.bookmarks = QStringList{QStringLiteral("/searchroot")};
     panel->applySftpSettings(preferences);
     QCOMPARE(changes, 0);
-    QCOMPARE(visibleEntryNames(*panel),
+    QTRY_COMPARE(visibleEntryNames(*panel),
              QStringList({QStringLiteral("dir"), QStringLiteral("b.txt"),
                           QStringLiteral("c.txt"), QStringLiteral("a.txt")}));
 
@@ -1874,6 +1946,7 @@ void TestSftpSearch::applySftpPreferences()
     SftpSettings limited;
     limited.searchMaxResults = 1;
     panel->applySftpSettings(limited);
+    QTRY_VERIFY(tree->isEnabled());
     QCOMPARE(changes, 2);
     submitAdvancedSearch(*panel, QStringLiteral(".txt"), false, false);
     waitForSearchResult(*panel);

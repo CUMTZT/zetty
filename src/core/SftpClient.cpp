@@ -558,6 +558,11 @@ public:
             stageWatcher_->deleteLater();
             stageWatcher_ = nullptr;
         }
+        if (listParseWatcher_) {
+            listParseWatcher_->disconnect(this);
+            listParseWatcher_->deleteLater();
+            listParseWatcher_ = nullptr;
+        }
         stageInProgress_ = false;
         stageState_.reset();
         if (process_) {
@@ -1147,6 +1152,30 @@ private:
         transferDone_ = 0;
     }
 
+    void deliverListedEntries(const Job &job, SftpEntryList entries)
+    {
+        if (!job.resolveSymlinks) {
+            emit directoryListed(job.path, entries, QString());
+            return;
+        }
+        Job resolve;
+        resolve.type = JobType::ResolveSymlinks;
+        resolve.path = job.path;
+        resolve.listEntries = std::move(entries);
+        for (int i = 0; i < resolve.listEntries.size(); ++i) {
+            const SftpEntry &entry = resolve.listEntries.at(i);
+            if (!entry.isSymlink)
+                continue;
+            resolve.symlinkPaths.append(remoteChildPath(resolve.path, entry.name));
+            resolve.symlinkEntryIndexes.append(i);
+        }
+        if (resolve.symlinkPaths.isEmpty()) {
+            emit directoryListed(job.path, resolve.listEntries, QString());
+            return;
+        }
+        queue_.enqueue(resolve);
+    }
+
     void finishJob(bool success, const QByteArray &out, const QByteArray &err, int exitCode)
     {
         QString error = success ? QString() : sftpFailureText(out, err, exitCode);
@@ -1232,28 +1261,23 @@ private:
                 emit directoryListed(currentJob_.path, SftpEntryList(), error);
                 break;
             }
-            SftpEntryList entries = parseListing(out);
-            if (!currentJob_.resolveSymlinks) {
-                emit directoryListed(currentJob_.path, entries, QString());
-                break;
-            }
-            Job resolve;
-            resolve.type = JobType::ResolveSymlinks;
-            resolve.path = currentJob_.path;
-            resolve.listEntries = std::move(entries);
-            for (int i = 0; i < resolve.listEntries.size(); ++i) {
-                const SftpEntry &entry = resolve.listEntries.at(i);
-                if (!entry.isSymlink)
-                    continue;
-                resolve.symlinkPaths.append(remoteChildPath(resolve.path, entry.name));
-                resolve.symlinkEntryIndexes.append(i);
-            }
-            if (resolve.symlinkPaths.isEmpty()) {
-                emit directoryListed(currentJob_.path, resolve.listEntries, QString());
-                break;
-            }
-            queue_.enqueue(resolve);
-            break;
+            const Job listJob = currentJob_;
+            auto *watcher = new QFutureWatcher<SftpEntryList>(this);
+            listParseWatcher_ = watcher;
+            connect(watcher, &QFutureWatcherBase::finished, this,
+                    [this, watcher, listJob]() {
+                        if (listParseWatcher_ != watcher)
+                            return;
+                        watcher->deleteLater();
+                        listParseWatcher_ = nullptr;
+                        if (stopping_)
+                            return;
+                        deliverListedEntries(listJob, watcher->result());
+                        jobActive_ = false;
+                        runNext();
+                    });
+            watcher->setFuture(QtConcurrent::run([out]() { return parseListing(out); }));
+            return;
         }
         case JobType::ResolveSymlinks: {
             if (success
@@ -1453,6 +1477,7 @@ private:
     quint64 transferCancelUpTo_ = 0;
     std::shared_ptr<LocalStageState> stageState_;
     QFutureWatcher<void> *stageWatcher_ = nullptr;
+    QFutureWatcher<SftpEntryList> *listParseWatcher_ = nullptr;
     QSet<QString> localUploadStages_;
     std::shared_ptr<QFile> configFile_;
 };

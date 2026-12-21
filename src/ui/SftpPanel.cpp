@@ -22,6 +22,7 @@
 #include <QDropEvent>
 #include <QFileDialog>
 #include <QFileInfo>
+#include <QFutureWatcher>
 #include <QHBoxLayout>
 #include <QHeaderView>
 #include <QItemSelectionModel>
@@ -47,6 +48,7 @@
 #include <QTemporaryDir>
 #include <QTemporaryFile>
 #include <QVBoxLayout>
+#include <QtConcurrent>
 
 #include <sys/stat.h>
 
@@ -69,7 +71,8 @@ enum Role {
     RemotePathRole,
 };
 
-constexpr int kSftpPopulateChunkSize = 500;
+constexpr int kSftpDisplayPageSize = 500;
+constexpr int kSftpFilterDebounceMs = 120;
 
 QString joinRemotePath(const QString &directory, const QString &name)
 {
@@ -409,7 +412,8 @@ SftpPanel::SftpPanel(const SftpLaunchSpec &spec, SftpPromptHandler promptHandler
                 }
                 pendingHistoryIndex_ = -1;
                 currentPath_ = normalized;
-                populate(path, entries);
+                populate(path,
+                         std::make_shared<QVector<SftpEntry>>(entries), true);
                 updateBreadcrumb();
                 if (pendingNavigationStatus_.isEmpty())
                     setStatus(QStringLiteral("已连接 · %1 项").arg(entries.size()));
@@ -417,7 +421,8 @@ SftpPanel::SftpPanel(const SftpLaunchSpec &spec, SftpPromptHandler promptHandler
                     setStatus(pendingNavigationStatus_);
                     pendingNavigationStatus_.clear();
                 }
-                setBusy(false);
+                if (!displayRefreshReleasesBusy_)
+                    setBusy(false);
             });
     connect(client_, &SftpClient::symlinkResolved, this,
             [this](const QString &path, bool isDirectory, const QString &error) {
@@ -728,7 +733,7 @@ SftpPanel::SftpPanel(const SftpLaunchSpec &spec, SftpPromptHandler promptHandler
             finishPathEdit();
         moveInProgress_ = false;
         resolvingSymlinkPath_.clear();
-        cancelPendingPopulate();
+        cancelDisplayRefresh();
         clearDirectoryDownloadScan();
         directoryDownloadBatch_ = false;
         directoryDownloadBatchSkipped_ = 0;
@@ -800,7 +805,7 @@ void SftpPanel::shutdown()
         return;
     shutdownRequested_ = true;
     closedByUser_ = true;
-    cancelPendingPopulate();
+    cancelDisplayRefresh();
     if (copyJob_) {
         copyJob_->abort();
         copyJob_->deleteLater();
@@ -1012,6 +1017,20 @@ void SftpPanel::buildUi(const QString &host)
     filterEdit_->hide();
     root->addWidget(filterEdit_);
 
+    filterRefreshTimer_ = new QTimer(this);
+    filterRefreshTimer_->setSingleShot(true);
+    filterRefreshTimer_->setInterval(kSftpFilterDebounceMs);
+    connect(filterRefreshTimer_, &QTimer::timeout, this, [this]() {
+        if (searchActive_ || currentPath_.isEmpty() || !tree_
+            || !requestedPath_.isEmpty()) {
+            return;
+        }
+        if (busy_ && !displayRefreshOwnsBusy_)
+            return;
+        filterRefreshPending_ = false;
+        populate(currentPath_, currentEntries_, false);
+    });
+
     searchSummaryBar_ = new QWidget(this);
     searchSummaryBar_->setObjectName(QStringLiteral("sftpSearchSummary"));
     auto *summaryLayout = new QHBoxLayout(searchSummaryBar_);
@@ -1066,6 +1085,15 @@ void SftpPanel::buildUi(const QString &host)
     statusLabel_->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Preferred);
     statusLabel_->setObjectName(QStringLiteral("sftpStatus"));
     footerLayout->addWidget(statusLabel_, 1);
+    loadMoreButton_ = new QPushButton(QStringLiteral("加载更多"), footer);
+    loadMoreButton_->setObjectName(QStringLiteral("sftpLoadMoreButton"));
+    loadMoreButton_->setProperty("role", "small");
+    loadMoreButton_->setFixedHeight(24);
+    loadMoreButton_->setFocusPolicy(Qt::NoFocus);
+    loadMoreButton_->setCursor(Qt::PointingHandCursor);
+    loadMoreButton_->setAccessibleName(QStringLiteral("加载更多目录条目"));
+    loadMoreButton_->hide();
+    footerLayout->addWidget(loadMoreButton_);
     progressBar_ = new QProgressBar(footer);
     progressBar_->setObjectName(QStringLiteral("sftpProgress"));
     progressBar_->setTextVisible(false);
@@ -1094,17 +1122,29 @@ void SftpPanel::buildUi(const QString &host)
         } else {
             filterEdit_->clear();
             filterText_.clear();
-            applyFilter();
         }
     });
     connect(filterEdit_, &QLineEdit::textChanged, this, [this](const QString &text) {
-        if (populateInProgress_)
-            populateUserInteracted_ = true;
         filterText_ = text.trimmed();
-        applyFilter();
+        if (searchActive_ || currentPath_.isEmpty() || !requestedPath_.isEmpty())
+            return;
+        if (busy_ && !displayRefreshOwnsBusy_) {
+            filterRefreshPending_ = true;
+            displayRefreshActive_ = true;
+            ++displayGeneration_;
+            updateLoadMoreButton();
+            return;
+        }
+        filterRefreshPending_ = true;
+        ++displayGeneration_;
+        displayRefreshActive_ = true;
+        updateLoadMoreButton();
+        if (filterRefreshTimer_)
+            filterRefreshTimer_->start();
     });
     connect(searchButton_, &QAbstractButton::clicked, this, [this]() { openAdvancedSearch(); });
     connect(cancelButton_, &QPushButton::clicked, this, [this]() { cancelActiveTransfers(); });
+    connect(loadMoreButton_, &QPushButton::clicked, this, [this]() { renderNextPage(); });
     connect(searchReturnButton_, &QPushButton::clicked, this, [this]() { stopOrLeaveSearch(); });
     connect(newDirButton_, &QAbstractButton::clicked, this, [this]() { createDirectory(); });
     connect(newFileButton_, &QAbstractButton::clicked, this, [this]() { createFile(); });
@@ -1352,32 +1392,12 @@ void SftpPanel::navigate(const QString &path)
 {
     if (!canOperate())
         return;
-    cancelPendingPopulate();
+    cancelDisplayRefresh();
     if (editingPath_)
         finishPathEdit();
     const QString target = normalizedRemotePath(path);
     if (!searchActive_ && !target.isEmpty() && target == currentPath_ && tree_) {
-        pendingViewRestore_ = true;
-        pendingViewPath_ = target;
-        pendingSelectedPaths_.clear();
-        pendingCurrentPath_.clear();
-        pendingScrollValue_ =
-            tree_->verticalScrollBar() ? tree_->verticalScrollBar()->value() : 0;
-        for (QTreeWidgetItem *item : tree_->selectedItems()) {
-            if (!item || item->data(0, IsParentRole).toBool()
-                || item->data(0, IsNewEntryRole).toBool()) {
-                continue;
-            }
-            const QString remotePath = item->data(0, RemotePathRole).toString();
-            if (!remotePath.isEmpty())
-                pendingSelectedPaths_.append(remotePath);
-        }
-        if (QTreeWidgetItem *current = tree_->currentItem()) {
-            if (!current->data(0, IsParentRole).toBool()
-                && !current->data(0, IsNewEntryRole).toBool()) {
-                pendingCurrentPath_ = current->data(0, RemotePathRole).toString();
-            }
-        }
+        captureCurrentViewState(target);
     } else {
         clearPendingViewState();
     }
@@ -1433,7 +1453,9 @@ QTreeWidgetItem *SftpPanel::findItemForRemotePath(const QString &remotePath) con
 void SftpPanel::collectCurrentRemoteEntryNames(QSet<QString> *files,
                                                QSet<QString> *directories) const
 {
-    for (const SftpEntry &entry : currentEntries_) {
+    if (!currentEntries_)
+        return;
+    for (const SftpEntry &entry : *currentEntries_) {
         if (entry.isDirectory) {
             if (directories)
                 directories->insert(entry.name);
@@ -1446,7 +1468,9 @@ void SftpPanel::collectCurrentRemoteEntryNames(QSet<QString> *files,
 bool SftpPanel::currentDirectoryHasEntry(const QString &name,
                                          const QString &exceptName) const
 {
-    for (const SftpEntry &entry : currentEntries_) {
+    if (!currentEntries_)
+        return false;
+    for (const SftpEntry &entry : *currentEntries_) {
         if (!exceptName.isEmpty() && entry.name == exceptName)
             continue;
         if (entry.name == name)
@@ -1477,14 +1501,106 @@ void SftpPanel::navigateHistory(int delta)
     navigate(navigationHistory_.at(target));
 }
 
-void SftpPanel::populate(const QString &path, const QVector<SftpEntry> &entries)
+void SftpPanel::populate(const QString &path,
+                         const std::shared_ptr<const QVector<SftpEntry>> &entries,
+                         bool holdBusy)
 {
-    cancelPendingPopulate();
+    if (!tree_)
+        return;
+    if (filterRefreshTimer_)
+        filterRefreshTimer_->stop();
+    filterRefreshPending_ = false;
+    if (currentEntries_.get() != entries.get())
+        currentEntries_ = entries;
+    const quint64 generation = ++displayGeneration_;
+    displayRefreshActive_ = true;
+
+    // Listings already hold busy; interactive sort/filter refreshes acquire it
+    // and keep the filter editor enabled until the current generation applies.
+    if (holdBusy) {
+        displayRefreshOwnsBusy_ = false;
+        displayRefreshReleasesBusy_ = true;
+    } else if (!busy_ && !displayRefreshOwnsBusy_) {
+        displayRefreshOwnsBusy_ = true;
+        displayRefreshReleasesBusy_ = true;
+        setBusy(true);
+    } else if (displayRefreshOwnsBusy_) {
+        displayRefreshReleasesBusy_ = true;
+    } else {
+        displayRefreshReleasesBusy_ = false;
+    }
+    updateLoadMoreButton();
+
+    const QString needle = filterText_.trimmed();
+    const bool directoriesFirst = directoriesFirst_;
+    const SortColumn sortColumn = sortColumn_;
+    const bool sortAscending = sortAscending_;
+    auto *watcher = new QFutureWatcher<QVector<SftpEntry>>(this);
+    connect(watcher, &QFutureWatcherBase::finished, this,
+            [this, watcher, path, generation]() {
+                watcher->deleteLater();
+                if (generation != displayGeneration_)
+                    return;
+                if (closedByUser_ || shutdownRequested_)
+                    return;
+                QVector<SftpEntry> sorted = watcher->result();
+                applyDisplayResult(path, std::move(sorted));
+            });
+    watcher->setFuture(QtConcurrent::run(
+        [entries, needle, directoriesFirst, sortColumn, sortAscending]() {
+            if (!entries)
+                return QVector<SftpEntry>();
+            QVector<SftpEntry> filtered;
+            filtered.reserve(entries->size());
+            for (const SftpEntry &entry : *entries) {
+                if (needle.isEmpty()
+                    || entry.name.contains(needle, Qt::CaseInsensitive)) {
+                    filtered.append(entry);
+                }
+            }
+            std::sort(filtered.begin(), filtered.end(),
+                      [directoriesFirst, sortColumn, sortAscending](
+                          const SftpEntry &a, const SftpEntry &b) {
+                          if (directoriesFirst && a.isDirectory != b.isDirectory)
+                              return a.isDirectory;
+                          int order = 0;
+                          switch (sortColumn) {
+                          case SortColumn::Name:
+                              order = a.name.compare(b.name, Qt::CaseInsensitive);
+                              break;
+                          case SortColumn::Size:
+                              order = a.size < b.size
+                                  ? -1
+                                  : (a.size > b.size ? 1 : 0);
+                              break;
+                          case SortColumn::Modified:
+                              order = a.mtime < b.mtime
+                                  ? -1
+                                  : (a.mtime > b.mtime ? 1 : 0);
+                              break;
+                          }
+                          if (order == 0)
+                              order = a.name.compare(b.name, Qt::CaseInsensitive);
+                          return sortAscending ? order < 0 : order > 0;
+                      });
+            return filtered;
+        }));
+}
+
+void SftpPanel::applyDisplayResult(const QString &path, QVector<SftpEntry> entries)
+{
+    if (!tree_)
+        return;
     renamingItem_ = nullptr;
     renamingSourcePath_.clear();
     renamingOriginalName_.clear();
     creatingEntry_ = false;
     creatingFile_ = false;
+    const QString normalized = normalizedRemotePath(path);
+    if (!(pendingViewRestore_ && pendingViewPath_ == normalized)
+        && displayPath_ == path) {
+        captureCurrentViewState(path);
+    }
     tree_->clear();
     auto *parent = new QTreeWidgetItem(tree_);
     parent->setText(0, QStringLiteral("上一级"));
@@ -1494,91 +1610,128 @@ void SftpPanel::populate(const QString &path, const QVector<SftpEntry> &entries)
     parent->setToolTip(0, QStringLiteral("上一级"));
     parent->setHidden(!filterText_.isEmpty() || currentPath_ == QLatin1String("/"));
 
-    currentEntries_ = entries;
-    QVector<SftpEntry> sorted = entries;
-    std::sort(sorted.begin(), sorted.end(),
-              [this](const SftpEntry &a, const SftpEntry &b) {
-                  return entryLess(a, b);
-              });
-    pendingPopulateEntries_ = std::move(sorted);
-    pendingPopulatePath_ = path;
-    nextPopulateIndex_ = 0;
-    populateInProgress_ = true;
-    populateUserInteracted_ = false;
-    const quint64 generation = ++populateGeneration_;
-    if (filterText_.isEmpty())
+    displayPath_ = path;
+    displayEntries_ = std::move(entries);
+    renderedEntryCount_ = 0;
+    displayRefreshActive_ = false;
+    renderNextPage();
+    if (pendingViewRestore_ && pendingViewPath_ == normalized)
+        restorePendingViewState();
+    else if (filterText_.isEmpty())
         tree_->scrollToTop();
-    continuePopulate(generation);
-}
-
-void SftpPanel::continuePopulate(quint64 generation)
-{
-    if (!populateInProgress_ || generation != populateGeneration_ || !tree_)
-        return;
-    const int end = qMin(nextPopulateIndex_ + kSftpPopulateChunkSize,
-                         pendingPopulateEntries_.size());
-    tree_->setUpdatesEnabled(false);
-    for (; nextPopulateIndex_ < end; ++nextPopulateIndex_) {
-        const SftpEntry &entry = pendingPopulateEntries_.at(nextPopulateIndex_);
-        QTreeWidgetItem *item =
-            addEntryItem(entry.name, entry, joinRemotePath(pendingPopulatePath_, entry.name));
-        item->setHidden(!filterText_.isEmpty()
-                        && !item->text(0).contains(filterText_, Qt::CaseInsensitive));
-    }
-    tree_->setUpdatesEnabled(true);
-    if (nextPopulateIndex_ < pendingPopulateEntries_.size()) {
-        QTimer::singleShot(0, this, [this, generation]() { continuePopulate(generation); });
-        return;
-    }
-    finishPopulate();
-}
-
-void SftpPanel::finishPopulate()
-{
-    populateInProgress_ = false;
-    pendingPopulateEntries_.clear();
-    pendingPopulatePath_.clear();
-    nextPopulateIndex_ = 0;
-    applyFilter();
-    const QString normalized = normalizedRemotePath(currentPath_);
-    if (!populateUserInteracted_ && pendingViewRestore_ && pendingViewPath_ == normalized) {
-        QTreeWidgetItem *current = nullptr;
-        QList<QTreeWidgetItem *> selectedItems;
-        for (int i = 0; i < tree_->topLevelItemCount(); ++i) {
-            QTreeWidgetItem *item = tree_->topLevelItem(i);
-            if (!item || item->data(0, IsParentRole).toBool()
-                || item->data(0, IsNewEntryRole).toBool()) {
-                continue;
-            }
-            const QString remotePath = item->data(0, RemotePathRole).toString();
-            if (pendingSelectedPaths_.contains(remotePath))
-                selectedItems.append(item);
-            if (!pendingCurrentPath_.isEmpty() && remotePath == pendingCurrentPath_)
-                current = item;
-        }
-        {
-            QSignalBlocker blocker(tree_);
-            if (current)
-                tree_->setCurrentItem(current, 0, QItemSelectionModel::NoUpdate);
-            for (QTreeWidgetItem *item : selectedItems)
-                item->setSelected(true);
-        }
-        if (QScrollBar *bar = tree_->verticalScrollBar()) {
-            bar->setValue(qBound(bar->minimum(), pendingScrollValue_, bar->maximum()));
-        }
-    }
-    populateUserInteracted_ = false;
     clearPendingViewState();
+
+    const bool releaseBusy = displayRefreshReleasesBusy_;
+    displayRefreshOwnsBusy_ = false;
+    displayRefreshReleasesBusy_ = false;
+    if (releaseBusy)
+        setBusy(false);
+    else if (busy_)
+        setBusy(true);
+    updateLoadMoreButton();
 }
 
-void SftpPanel::cancelPendingPopulate()
+void SftpPanel::renderNextPage()
 {
-    ++populateGeneration_;
-    populateInProgress_ = false;
-    pendingPopulateEntries_.clear();
-    pendingPopulatePath_.clear();
-    nextPopulateIndex_ = 0;
-    populateUserInteracted_ = false;
+    if (!tree_ || displayPath_.isEmpty())
+        return;
+    const int end = qMin(renderedEntryCount_ + kSftpDisplayPageSize,
+                         displayEntries_.size());
+    if (end > renderedEntryCount_) {
+        tree_->setUpdatesEnabled(false);
+        for (; renderedEntryCount_ < end; ++renderedEntryCount_) {
+            const SftpEntry &entry = displayEntries_.at(renderedEntryCount_);
+            addEntryItem(entry.name, entry, joinRemotePath(displayPath_, entry.name));
+        }
+        tree_->setUpdatesEnabled(true);
+    }
+    updateLoadMoreButton();
+}
+
+void SftpPanel::updateLoadMoreButton()
+{
+    if (!loadMoreButton_)
+        return;
+    const int remaining = displayEntries_.size() - renderedEntryCount_;
+    const bool visible = !searchActive_ && !displayRefreshActive_ && !busy_
+        && remaining > 0 && !displayPath_.isEmpty() && displayPath_ == currentPath_;
+    loadMoreButton_->setVisible(visible);
+    if (!visible)
+        return;
+    loadMoreButton_->setText(
+        QStringLiteral("加载更多（剩余 %1 项）").arg(remaining));
+    loadMoreButton_->setEnabled(true);
+}
+
+void SftpPanel::captureCurrentViewState(const QString &path)
+{
+    if (!tree_)
+        return;
+    pendingViewRestore_ = true;
+    pendingViewPath_ = normalizedRemotePath(path);
+    pendingSelectedPaths_.clear();
+    pendingCurrentPath_.clear();
+    pendingScrollValue_ =
+        tree_->verticalScrollBar() ? tree_->verticalScrollBar()->value() : 0;
+    QTreeWidgetItem *current = tree_->currentItem();
+    if (current && !current->data(0, IsParentRole).toBool()
+        && !current->data(0, IsNewEntryRole).toBool()) {
+        pendingCurrentPath_ = current->data(0, RemotePathRole).toString();
+    }
+    for (QTreeWidgetItem *item : tree_->selectedItems()) {
+        if (!item || item->data(0, IsParentRole).toBool()
+            || item->data(0, IsNewEntryRole).toBool()) {
+            continue;
+        }
+        const QString remotePath = item->data(0, RemotePathRole).toString();
+        if (!remotePath.isEmpty())
+            pendingSelectedPaths_.append(remotePath);
+    }
+}
+
+void SftpPanel::restorePendingViewState()
+{
+    if (!tree_ || !pendingViewRestore_
+        || pendingViewPath_ != normalizedRemotePath(currentPath_)) {
+        return;
+    }
+    QTreeWidgetItem *current = nullptr;
+    QList<QTreeWidgetItem *> selectedItems;
+    for (int i = 0; i < tree_->topLevelItemCount(); ++i) {
+        QTreeWidgetItem *item = tree_->topLevelItem(i);
+        if (!item || item->data(0, IsParentRole).toBool()
+            || item->data(0, IsNewEntryRole).toBool()) {
+            continue;
+        }
+        const QString remotePath = item->data(0, RemotePathRole).toString();
+        if (pendingSelectedPaths_.contains(remotePath))
+            selectedItems.append(item);
+        if (!pendingCurrentPath_.isEmpty() && remotePath == pendingCurrentPath_)
+            current = item;
+    }
+    {
+        QSignalBlocker blocker(tree_);
+        if (current)
+            tree_->setCurrentItem(current, 0, QItemSelectionModel::NoUpdate);
+        for (QTreeWidgetItem *item : selectedItems)
+            item->setSelected(true);
+    }
+    if (QScrollBar *bar = tree_->verticalScrollBar()) {
+        bar->setValue(qBound(bar->minimum(), pendingScrollValue_, bar->maximum()));
+    }
+}
+
+void SftpPanel::cancelDisplayRefresh()
+{
+    ++displayGeneration_;
+    displayRefreshActive_ = false;
+    displayRefreshOwnsBusy_ = false;
+    displayRefreshReleasesBusy_ = false;
+    filterRefreshPending_ = false;
+    if (filterRefreshTimer_)
+        filterRefreshTimer_->stop();
+    if (loadMoreButton_)
+        loadMoreButton_->hide();
 }
 
 void SftpPanel::applySftpSettings(const SftpSettings &settings)
@@ -1701,7 +1854,7 @@ void SftpPanel::applySort()
     if (searchActive_) {
         if (searchRunning_)
             return;
-        cancelPendingPopulate();
+        cancelDisplayRefresh();
         std::sort(searchHits_.begin(), searchHits_.end(),
                   [this](const SearchHit &a, const SearchHit &b) {
                       return searchHitLess(a, b);
@@ -1712,29 +1865,16 @@ void SftpPanel::applySort()
         tree_->scrollToTop();
         return;
     }
-    if (!currentPath_.isEmpty())
-        populate(currentPath_, currentEntries_);
-}
-
-bool SftpPanel::entryLess(const SftpEntry &a, const SftpEntry &b) const
-{
-    if (directoriesFirst_ && a.isDirectory != b.isDirectory)
-        return a.isDirectory;
-    int order = 0;
-    switch (sortColumn_) {
-    case SortColumn::Name:
-        order = a.name.compare(b.name, Qt::CaseInsensitive);
-        break;
-    case SortColumn::Size:
-        order = a.size < b.size ? -1 : (a.size > b.size ? 1 : 0);
-        break;
-    case SortColumn::Modified:
-        order = a.mtime < b.mtime ? -1 : (a.mtime > b.mtime ? 1 : 0);
-        break;
+    if (!currentPath_.isEmpty()) {
+        if (busy_ && !displayRefreshOwnsBusy_) {
+            filterRefreshPending_ = true;
+            displayRefreshActive_ = true;
+            ++displayGeneration_;
+            updateLoadMoreButton();
+            return;
+        }
+        populate(currentPath_, currentEntries_, false);
     }
-    if (order == 0)
-        order = a.name.compare(b.name, Qt::CaseInsensitive);
-    return sortAscending_ ? order < 0 : order > 0;
 }
 
 bool SftpPanel::searchHitLess(const SearchHit &a, const SearchHit &b) const
@@ -1791,24 +1931,6 @@ QTreeWidgetItem *SftpPanel::addEntryItem(const QString &displayName, const SftpE
     item->setData(0, RemotePathRole, remotePath);
     item->setToolTip(0, remotePath);
     return item;
-}
-
-void SftpPanel::applyFilter()
-{
-    const QString needle = filterText_.trimmed();
-    for (int i = 0; i < tree_->topLevelItemCount(); ++i) {
-        QTreeWidgetItem *item = tree_->topLevelItem(i);
-        if (item->data(0, IsParentRole).toBool()) {
-            item->setHidden(!needle.isEmpty() || currentPath_ == QLatin1String("/"));
-            continue;
-        }
-        if (item->data(0, IsNewEntryRole).toBool()) {
-            item->setHidden(false);
-            continue;
-        }
-        item->setHidden(!needle.isEmpty()
-                        && !item->text(0).contains(needle, Qt::CaseInsensitive));
-    }
 }
 
 void SftpPanel::openAdvancedSearch()
@@ -1937,9 +2059,10 @@ void SftpPanel::startSearch(const QString &pattern, SearchMode mode, bool recurs
 {
     if (!canOperate() || pattern.trimmed().isEmpty())
         return;
-    cancelPendingPopulate();
+    cancelDisplayRefresh();
     if (filterButton_ && filterButton_->isChecked())
         filterButton_->setChecked(false);
+    cancelDisplayRefresh();
 
     searchActive_ = true;
     searchRunning_ = true;
@@ -2077,7 +2200,7 @@ void SftpPanel::handleSearchDirectoryListed(const QString &path,
 
 void SftpPanel::finishSearch()
 {
-    cancelPendingPopulate();
+    cancelDisplayRefresh();
     searchRunning_ = false;
     searchPendingPath_.clear();
     searchCancelRequested_ = false;
@@ -2346,8 +2469,6 @@ void SftpPanel::toggleCurrentDirectoryBookmark()
 void SftpPanel::setBusy(bool busy)
 {
     busy_ = busy;
-    if (busy && populateInProgress_)
-        populateUserInteracted_ = true;
     if (refreshButton_)
         refreshButton_->setEnabled(!busy && ready_);
     if (newDirButton_)
@@ -2360,8 +2481,10 @@ void SftpPanel::setBusy(bool busy)
         uploadDirButton_->setEnabled(!busy && ready_);
     if (downloadButton_)
         downloadButton_->setEnabled(!busy && ready_);
+    if (filterEdit_)
+        filterEdit_->setEnabled(!busy || displayRefreshOwnsBusy_);
     if (filterButton_)
-        filterButton_->setEnabled(!searchActive_);
+        filterButton_->setEnabled(!searchActive_ && (!busy || displayRefreshOwnsBusy_));
     if (searchButton_)
         searchButton_->setEnabled(!searchActive_ && !busy && ready_);
     if (bookmarkButton_)
@@ -2373,8 +2496,14 @@ void SftpPanel::setBusy(bool busy)
     crumbBar_->setEnabled(!busy);
     if (pathEditBar_)
         pathEditBar_->setEnabled(!busy);
+    updateLoadMoreButton();
     if (!busy_ && !pendingUploads_.isEmpty()) {
         QTimer::singleShot(0, this, [this]() { maybeStartPendingUpload(); });
+    }
+    if (!busy_ && filterRefreshPending_ && !searchActive_
+        && !currentPath_.isEmpty() && requestedPath_.isEmpty()
+        && filterRefreshTimer_) {
+        filterRefreshTimer_->start();
     }
 }
 
@@ -3071,13 +3200,6 @@ void SftpPanel::dropEvent(QDropEvent *event)
 
 bool SftpPanel::eventFilter(QObject *watched, QEvent *event)
 {
-    if (populateInProgress_ && tree_
-        && (watched == tree_ || watched == tree_->viewport())
-        && (event->type() == QEvent::MouseButtonPress
-            || event->type() == QEvent::MouseButtonDblClick
-            || event->type() == QEvent::KeyPress || event->type() == QEvent::Wheel)) {
-        populateUserInteracted_ = true;
-    }
     if (event->type() == QEvent::MouseButtonPress
         && tree_ && (watched == tree_ || watched == tree_->viewport())) {
         auto *mouseEvent = static_cast<QMouseEvent *>(event);
@@ -3252,8 +3374,10 @@ void SftpPanel::pasteClipboard()
     }
 
     QSet<QString> usedNames;
-    for (const SftpEntry &entry : currentEntries_)
-        usedNames.insert(entry.name);
+    if (currentEntries_) {
+        for (const SftpEntry &entry : *currentEntries_)
+            usedNames.insert(entry.name);
+    }
 
     QVector<SftpCopyJob::Source> sources;
     int skipped = 0;
