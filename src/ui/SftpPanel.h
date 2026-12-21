@@ -9,8 +9,10 @@
 #include <QWidget>
 
 #include <memory>
+#include <optional>
 
 class QAction;
+class QDialog;
 class QLabel;
 class QLineEdit;
 class QMenu;
@@ -82,6 +84,7 @@ signals:
     void closed();
     void settingsChanged(const SftpSettings &settings);
     void openTerminalRequested(const QString &remoteDirectory);
+    void transferQueueChanged();
 
 protected:
     void keyPressEvent(QKeyEvent *event) override;
@@ -133,12 +136,22 @@ private:
     };
 
     struct TransferTask {
+        enum class State {
+            Pending,
+            Active,
+            Succeeded,
+            Failed,
+            Canceled,
+        };
+
+        quint64 id = 0;
         bool upload = false;
         QString localPath;
         QString remotePath;
         qint64 totalSize = -1;
         bool allowOverwrite = false;
         QString error;
+        State state = State::Pending;
     };
 
     enum class SearchMode {
@@ -255,6 +268,15 @@ private:
     void cancelActiveTransfers();
     void submitTransferBatch(const QVector<TransferTask> &tasks, const QString &status,
                              bool clearFailed);
+    void startNextTransferTask();
+    void finishTransferBatch(bool canceled);
+    void setTransferPaused(bool paused);
+    void updateTransferControls();
+    void showTransferQueueDialog();
+    void refreshTransferQueueDialog();
+    quint64 selectedTransferTaskId() const;
+    void movePendingTransfer(quint64 id, int delta);
+    void removePendingTransfer(quint64 id);
     void updateRetryFailedButton();
     void retryFailedTransfers(const QVector<TransferTask> &tasks);
     void showFailedTransfersMenu();
@@ -311,6 +333,8 @@ private:
     QPushButton *loadMoreButton_ = nullptr;
     QPushButton *reconnectButton_ = nullptr;
     QPushButton *retryFailedButton_ = nullptr;
+    QPushButton *pauseButton_ = nullptr;
+    QPushButton *queueButton_ = nullptr;
     IconButton *refreshButton_ = nullptr;
     IconButton *filterButton_ = nullptr;
     IconButton *searchButton_ = nullptr;
@@ -385,8 +409,14 @@ private:
     QSet<QString> deleteScanTopLevelDirs_;
     int deleteScanNonEmptySelectedDirs_ = 0;
     QList<EntrySelection> deleteRequestedEntries_;
-    QVector<TransferTask> activeTransferTasks_;
+    std::optional<TransferTask> currentTransferTask_;
+    QVector<TransferTask> pendingTransferTasks_;
+    QVector<TransferTask> finishedTransferTasks_;
     QVector<TransferTask> failedTransferTasks_;
+    quint64 nextTransferTaskId_ = 1;
+    bool transferPaused_ = false;
+    int transferRemovedCount_ = 0;
+    QDialog *transferQueueDialog_ = nullptr;
     bool ready_ = false;
     bool everReady_ = false;
     bool connectionClosed_ = false;

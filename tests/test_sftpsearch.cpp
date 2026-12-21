@@ -11,6 +11,7 @@
 #include <QFileInfo>
 #include <QLabel>
 #include <QLineEdit>
+#include <QListWidget>
 #include <QMenu>
 #include <QPushButton>
 #include <QScrollBar>
@@ -56,6 +57,7 @@ private slots:
     void directoryUploadSurvivesMkdirReconnect();
     void retryFailedCopy();
     void retryFailedMove();
+    void transferQueuePauseReorder();
     void historyNavigation();
     void openTerminalAtCurrentDirectory();
     void bookmarkCurrentDirectory();
@@ -524,6 +526,71 @@ done
     script.replace(QStringLiteral("@REMOTE@"), remoteRoot);
     script.replace(QStringLiteral("@ALLOW@"), allowMarker);
     script.replace(QStringLiteral("@MKFAIL@"), mkdirFailMarker);
+    program.write(script.toUtf8());
+    program.close();
+    if (!program.setPermissions(QFileDevice::ReadOwner | QFileDevice::WriteOwner
+                                    | QFileDevice::ExeOwner)) {
+        return QString();
+    }
+    return path;
+}
+
+static QString writeQueuedUploadFakeSftp(const QString &dir, const QString &remoteRoot,
+                                         const QString &releaseMarker,
+                                         const QString &commitLog)
+{
+    const QString path = QDir(dir).filePath(QStringLiteral("fake-sftp-queue"));
+    QFile program(path);
+    if (!program.open(QIODevice::WriteOnly))
+        return QString();
+    QString script = QString::fromUtf8(R"SCRIPT(#!/bin/sh
+export LC_ALL=C
+release='@RELEASE@'
+commitlog='@COMMITLOG@'
+putlog="$(dirname "$0")/queue-put.log"
+while IFS= read -r command; do
+    case "$command" in
+        pwd)
+            echo "Remote working directory: @REMOTE@"
+            ;;
+        ls\ -la\ *)
+            path=$(printf '%s\n' "$command" | sed -E 's/^[^"]*"([^"]*)"$/\1/')
+            /bin/ls -la "$path"
+            ;;
+        put\ -p*)
+            first=$(printf '%s\n' "$command" | sed -E 's/^[^"]*"([^"]*)" "([^"]*)"$/\1/')
+            second=$(printf '%s\n' "$command" | sed -E 's/^[^"]*"([^"]*)" "([^"]*)"$/\2/')
+            printf '%s\n' "$command" >> "$putlog"
+            while [ ! -f "$release" ]; do sleep 0.05; done
+            mkdir -p "$(dirname "$second")"
+            cp "$first" "$second" || exit 1
+            ;;
+        chmod\ *)
+            ;;
+        ln\ *|rename\ *)
+            first=$(printf '%s\n' "$command" | sed -E 's/^[^"]*"([^"]*)" "([^"]*)"$/\1/')
+            second=$(printf '%s\n' "$command" | sed -E 's/^[^"]*"([^"]*)" "([^"]*)"$/\2/')
+            printf '%s\n' "$second" >> "$commitlog"
+            cp "$first" "$second" || exit 1
+            rm -f "$first"
+            ;;
+        rm\ *)
+            path=$(printf '%s\n' "$command" | sed -E 's/^[^"]*"([^"]*)"$/\1/')
+            rm -f "$path"
+            ;;
+        mkdir\ *)
+            path=$(printf '%s\n' "$command" | sed -E 's/^[^"]*"([^"]*)"$/\1/')
+            mkdir -p "$path"
+            ;;
+        *)
+            exit 1
+            ;;
+    esac
+done
+)SCRIPT");
+    script.replace(QStringLiteral("@REMOTE@"), remoteRoot);
+    script.replace(QStringLiteral("@RELEASE@"), releaseMarker);
+    script.replace(QStringLiteral("@COMMITLOG@"), commitLog);
     program.write(script.toUtf8());
     program.close();
     if (!program.setPermissions(QFileDevice::ReadOwner | QFileDevice::WriteOwner
@@ -2142,6 +2209,136 @@ void TestSftpSearch::retryFailedMove()
     QVERIFY(!QFileInfo::exists(remoteRoot + QStringLiteral("/alpha.txt")));
     QCOMPARE(fileContents(destination), QByteArray("alpha"));
     QVERIFY(QFileInfo::exists(renameFailMarker));
+    panel->shutdown();
+    QTest::qWait(100);
+    panel->close();
+}
+
+void TestSftpSearch::transferQueuePauseReorder()
+{
+    QTemporaryDir dir;
+    QVERIFY(dir.isValid());
+    const QString remoteRoot = dir.filePath(QStringLiteral("remote"));
+    QVERIFY(QDir().mkpath(remoteRoot));
+    const QString releaseMarker = dir.filePath(QStringLiteral("release"));
+    const QString commitLog = dir.filePath(QStringLiteral("commits.log"));
+    QStringList localFiles;
+    for (const QString &name : {QStringLiteral("one.txt"), QStringLiteral("two.txt"),
+                                QStringLiteral("three.txt"), QStringLiteral("four.txt")}) {
+        const QString path = dir.filePath(name);
+        QVERIFY(writeTestFile(path, name.toUtf8()));
+        localFiles.append(path);
+    }
+    const QString program =
+        writeQueuedUploadFakeSftp(dir.path(), remoteRoot, releaseMarker, commitLog);
+    QVERIFY(!program.isEmpty());
+    auto panel = createPanel(program);
+    QVERIFY(QTest::qWaitForWindowExposed(panel.get()));
+    auto *status = panel->findChild<QLabel *>(QStringLiteral("sftpStatus"));
+    QVERIFY(status);
+    QTRY_VERIFY_WITH_TIMEOUT(
+        status->text().contains(QStringLiteral("已连接")), 10000);
+
+    panel->uploadLocalFilesToDirectory(localFiles, remoteRoot);
+    const QString putLog = QStringLiteral("%1/queue-put.log")
+                               .arg(QFileInfo(program).absolutePath());
+    QTRY_VERIFY_WITH_TIMEOUT(QFileInfo::exists(putLog), 10000);
+    auto *queueButton = panel->findChild<QPushButton *>(
+        QStringLiteral("sftpQueueButton"));
+    auto *pauseButton =
+        panel->findChild<QPushButton *>(QStringLiteral("sftpPauseButton"));
+    QVERIFY(queueButton);
+    QVERIFY(pauseButton);
+    QTRY_VERIFY_WITH_TIMEOUT(queueButton->isVisible() && queueButton->isEnabled(),
+                             5000);
+    QVERIFY(pauseButton->isVisible());
+    QCOMPARE(pauseButton->text(), QStringLiteral("暂停"));
+    queueButton->click();
+
+    auto *dialog = panel->findChild<QDialog *>(
+        QStringLiteral("sftpTransferQueueDialog"));
+    QVERIFY(dialog);
+    QTRY_VERIFY(dialog->isVisible());
+    auto *list = dialog->findChild<QListWidget *>(
+        QStringLiteral("sftpTransferQueueList"));
+    auto *summary = dialog->findChild<QLabel *>(
+        QStringLiteral("sftpTransferQueueSummary"));
+    auto *moveUp = dialog->findChild<QPushButton *>(
+        QStringLiteral("sftpQueueMoveUpButton"));
+    auto *remove = dialog->findChild<QPushButton *>(
+        QStringLiteral("sftpQueueRemoveButton"));
+    auto *queuePause = dialog->findChild<QPushButton *>(
+        QStringLiteral("sftpQueuePauseButton"));
+    QVERIFY(list);
+    QVERIFY(summary);
+    QVERIFY(moveUp);
+    QVERIFY(remove);
+    QVERIFY(queuePause);
+    auto findTaskItem = [list](const QString &name) {
+        const QList<QListWidgetItem *> items =
+            list->findItems(name, Qt::MatchContains);
+        return items.isEmpty() ? nullptr : items.first();
+    };
+    QTRY_VERIFY_WITH_TIMEOUT(summary->text().contains(QStringLiteral("传输中 1")),
+                             5000);
+    QTRY_VERIFY(summary->text().contains(QStringLiteral("等待 3")));
+    QVERIFY(findTaskItem(QStringLiteral("one.txt")));
+    QVERIFY(findTaskItem(QStringLiteral("one.txt"))
+                ->text().contains(QStringLiteral("传输中")));
+    QVERIFY(findTaskItem(QStringLiteral("four.txt"))
+                ->text().contains(QStringLiteral("等待中")));
+
+    QVERIFY(queuePause->isEnabled());
+    queuePause->click();
+    QTRY_COMPARE(queuePause->text(), QStringLiteral("继续"));
+    QVERIFY(writeTestFile(releaseMarker, "release"));
+    QTRY_VERIFY_WITH_TIMEOUT(
+        summary->text().contains(QStringLiteral("传输中 0"))
+            && summary->text().contains(QStringLiteral("等待 3"))
+            && summary->text().contains(QStringLiteral("成功 1")),
+        15000);
+    QVERIFY(findTaskItem(QStringLiteral("one.txt"))
+                ->text().contains(QStringLiteral("成功")));
+    QVERIFY(!QFileInfo::exists(remoteRoot + QStringLiteral("/two.txt")));
+
+    list->setCurrentItem(findTaskItem(QStringLiteral("four.txt")));
+    QTRY_VERIFY(moveUp->isEnabled());
+    moveUp->click();
+    QTRY_VERIFY(moveUp->isEnabled());
+    moveUp->click();
+    list->setCurrentItem(findTaskItem(QStringLiteral("two.txt")));
+    QTRY_VERIFY(remove->isEnabled());
+    remove->click();
+    QTRY_VERIFY(summary->text().contains(QStringLiteral("等待 2")));
+    QVERIFY(summary->text().contains(QStringLiteral("已取消 1")));
+    QVERIFY(findTaskItem(QStringLiteral("two.txt"))
+                ->text().contains(QStringLiteral("已取消")));
+    QVERIFY(list->row(findTaskItem(QStringLiteral("four.txt")))
+            < list->row(findTaskItem(QStringLiteral("three.txt"))));
+
+    QTRY_COMPARE(queuePause->text(), QStringLiteral("继续"));
+    QVERIFY(queuePause->isEnabled());
+    queuePause->click();
+    QTRY_VERIFY_WITH_TIMEOUT(
+        summary->text().contains(QStringLiteral("传输中 0"))
+            && summary->text().contains(QStringLiteral("等待 0"))
+            && summary->text().contains(QStringLiteral("成功 3")),
+        15000);
+    QFile commitFile(commitLog);
+    QVERIFY(commitFile.open(QIODevice::ReadOnly));
+    const QList<QByteArray> lines = commitFile.readAll().trimmed().split('\n');
+    QCOMPARE(lines.size(), 3);
+    QCOMPARE(QFileInfo(QString::fromUtf8(lines.at(0))).fileName(),
+             QStringLiteral("one.txt"));
+    QCOMPARE(QFileInfo(QString::fromUtf8(lines.at(1))).fileName(),
+             QStringLiteral("four.txt"));
+    QCOMPARE(QFileInfo(QString::fromUtf8(lines.at(2))).fileName(),
+             QStringLiteral("three.txt"));
+    QVERIFY(QFileInfo::exists(remoteRoot + QStringLiteral("/one.txt")));
+    QVERIFY(QFileInfo::exists(remoteRoot + QStringLiteral("/four.txt")));
+    QVERIFY(QFileInfo::exists(remoteRoot + QStringLiteral("/three.txt")));
+    QVERIFY(!QFileInfo::exists(remoteRoot + QStringLiteral("/two.txt")));
+    dialog->close();
     panel->shutdown();
     QTest::qWait(100);
     panel->close();

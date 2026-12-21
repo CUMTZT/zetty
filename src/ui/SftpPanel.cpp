@@ -16,6 +16,7 @@
 #include <QClipboard>
 #include <QComboBox>
 #include <QDateTime>
+#include <QDialog>
 #include <QDir>
 #include <QDragEnterEvent>
 #include <QDragMoveEvent>
@@ -29,6 +30,7 @@
 #include <QKeyEvent>
 #include <QLabel>
 #include <QLineEdit>
+#include <QListWidget>
 #include <QMenu>
 #include <QMouseEvent>
 #include <QPainter>
@@ -47,6 +49,7 @@
 #include <QTreeWidgetItem>
 #include <QTemporaryDir>
 #include <QTemporaryFile>
+#include <QVariant>
 #include <QVBoxLayout>
 #include <QtConcurrent>
 
@@ -482,6 +485,8 @@ SftpPanel::SftpPanel(const SftpLaunchSpec &spec, SftpPromptHandler promptHandler
                 const QString name = QFileInfo(remote).fileName();
                 const QString direction = transfersAreUploads_
                     ? QStringLiteral("正在上传") : QStringLiteral("正在下载");
+                const QString queueSuffix =
+                    transferPaused_ ? QStringLiteral(" · 队列已暂停") : QString();
                 if (total > 0) {
                     const qint64 bounded = qBound<qint64>(0, done, total);
                     const int percent = static_cast<int>(100.0 * bounded / total);
@@ -493,11 +498,13 @@ SftpPanel::SftpPanel(const SftpLaunchSpec &spec, SftpPromptHandler promptHandler
                     setStatus(QStringLiteral("%1 · %2% · %3 / %4")
                                   .arg(label, QString::number(percent),
                                        formatSize(static_cast<quint64>(qMax<qint64>(0, done))),
-                                       formatSize(static_cast<quint64>(total))));
+                                       formatSize(static_cast<quint64>(total)))
+                              + queueSuffix);
                 } else {
                     progressBar_->setRange(0, 0);
-                    setStatus(name.isEmpty() ? direction
-                                             : QStringLiteral("%1 %2").arg(direction, name));
+                    setStatus((name.isEmpty() ? direction
+                                              : QStringLiteral("%1 %2").arg(direction, name))
+                              + queueSuffix);
                 }
             });
     connect(client_, &SftpClient::transferFinished, this,
@@ -507,38 +514,37 @@ SftpPanel::SftpPanel(const SftpLaunchSpec &spec, SftpPromptHandler promptHandler
                     return;
                 }
                 const bool cancelRequested = transferCancelRequested_;
-                TransferTask finishedTask;
-                bool taskFound = false;
-                for (int i = 0; i < activeTransferTasks_.size(); ++i) {
-                    const TransferTask &candidate = activeTransferTasks_.at(i);
-                    if (candidate.upload == transfersAreUploads_
-                        && candidate.localPath == local
-                        && candidate.remotePath == remote) {
-                        finishedTask = candidate;
-                        activeTransferTasks_.removeAt(i);
-                        taskFound = true;
-                        break;
-                    }
+                if (!currentTransferTask_
+                    || currentTransferTask_->upload != transfersAreUploads_
+                    || currentTransferTask_->localPath != local
+                    || currentTransferTask_->remotePath != remote) {
+                    return;
                 }
-                if (!success && !cancelRequested) {
-                    if (!taskFound) {
-                        finishedTask.upload = transfersAreUploads_;
-                        finishedTask.localPath = local;
-                        finishedTask.remotePath = remote;
-                    }
-                    finishedTask.error = error.isEmpty()
-                        ? QStringLiteral("传输失败")
-                        : error;
-                    failedTransferTasks_.append(finishedTask);
-                }
-                if (success)
+                TransferTask finished = *currentTransferTask_;
+                currentTransferTask_.reset();
+                if (success) {
+                    finished.state = TransferTask::State::Succeeded;
                     ++transferSucceeded_;
-                else if (!error.isEmpty() && !cancelRequested)
-                    transferError_ = error;
+                } else {
+                    finished.state = cancelRequested ? TransferTask::State::Canceled
+                                                     : TransferTask::State::Failed;
+                    finished.error = error;
+                    if (!cancelRequested) {
+                        if (finished.error.isEmpty())
+                            finished.error = QStringLiteral("传输失败");
+                        transferError_ = finished.error;
+                        failedTransferTasks_.append(finished);
+                    }
+                }
+                finishedTransferTasks_.append(finished);
                 --transferRemaining_;
                 if (transferRemaining_ > 0) {
                     if (transferCancelRequested_) {
                         setStatus(QStringLiteral("正在取消传输 · 剩余 %1 / %2")
+                                      .arg(transferRemaining_)
+                                      .arg(transferTotal_));
+                    } else if (transferPaused_) {
+                        setStatus(QStringLiteral("传输已暂停 · 剩余 %1 / %2")
                                       .arg(transferRemaining_)
                                       .arg(transferTotal_));
                     } else if (transferTotal_ > 1) {
@@ -548,94 +554,13 @@ SftpPanel::SftpPanel(const SftpLaunchSpec &spec, SftpPromptHandler promptHandler
                                       .arg(transferRemaining_)
                                       .arg(transferTotal_));
                     }
+                    updateTransferControls();
+                    emit transferQueueChanged();
+                    if (!transferPaused_ && !transferCancelRequested_)
+                        startNextTransferTask();
                     return;
                 }
-                progressBar_->hide();
-                if (cancelButton_)
-                    cancelButton_->hide();
-                const QString errorText = transferError_;
-                const bool directoryDownload = directoryDownloadBatch_;
-                const int skippedEntries = directoryDownloadBatchSkipped_;
-                directoryDownloadBatch_ = false;
-                directoryDownloadBatchSkipped_ = 0;
-                const bool directoryUpload = uploadDirectoryBatch_;
-                const int skippedUploads = uploadDirectoryBatchSkipped_;
-                uploadDirectoryBatch_ = false;
-                uploadDirectoryBatchSkipped_ = 0;
-                uploadPlanHasDirectories_ = false;
-                setBusy(false);
-                const bool wasCanceled = transferCancelRequested_;
-                const bool customSuccessStatus = !transferSuccessStatus_.isEmpty();
-                const QString customSuccessText = transferSuccessStatus_;
-                transferSuccessStatus_.clear();
-                transferCancelRequested_ = false;
-                transferTotal_ = 0;
-                QString completionStatus;
-                if (wasCanceled) {
-                    if (directoryUpload)
-                        completionStatus = QStringLiteral("目录上传已取消");
-                    else if (directoryDownload)
-                        completionStatus = QStringLiteral("目录下载已取消");
-                    else
-                        completionStatus =
-                            transfersAreUploads_ ? QStringLiteral("上传已取消")
-                                                 : QStringLiteral("下载已取消");
-                    if (transferSucceeded_ > 0) {
-                        completionStatus += QStringLiteral("（已完成 %1 个文件）")
-                                                .arg(transferSucceeded_);
-                    }
-                } else {
-                    completionStatus =
-                        transfersAreUploads_ ? QStringLiteral("上传完成")
-                                             : QStringLiteral("下载完成");
-                    if (directoryUpload) {
-                        completionStatus = QStringLiteral("目录上传完成");
-                        if (skippedUploads > 0) {
-                            completionStatus +=
-                                QStringLiteral("（跳过 %1 个符号链接或特殊文件）")
-                                    .arg(skippedUploads);
-                        }
-                    } else if (directoryDownload) {
-                        completionStatus = QStringLiteral("目录下载完成");
-                        if (skippedEntries > 0) {
-                            completionStatus +=
-                                QStringLiteral("（跳过 %1 个符号链接或特殊文件）")
-                                    .arg(skippedEntries);
-                        }
-                    }
-                    if (!errorText.isEmpty()) {
-                        if (directoryUpload)
-                            completionStatus = QStringLiteral("目录上传失败");
-                        else if (directoryDownload)
-                            completionStatus = QStringLiteral("目录下载失败");
-                        else
-                            completionStatus =
-                                transfersAreUploads_ ? QStringLiteral("上传失败")
-                                                     : QStringLiteral("下载失败");
-                        if (transferSucceeded_ > 0) {
-                            completionStatus +=
-                                QStringLiteral("（已完成 %1 个文件）")
-                                    .arg(transferSucceeded_);
-                        }
-                    } else if (customSuccessStatus) {
-                        completionStatus = customSuccessText;
-                    }
-                }
-                const bool refresh =
-                    (transfersAreUploads_ && transferSucceeded_ > 0)
-                    || directoryUpload;
-                QPointer<SftpPanel> guard(this);
-                if (!wasCanceled && !errorText.isEmpty())
-                    showError(QStringLiteral("传输失败"), errorText);
-                if (guard && refresh
-                    && (wasCanceled || !errorText.isEmpty() || customSuccessStatus)) {
-                    guard->pendingNavigationStatus_ = completionStatus;
-                }
-                if (guard && refresh) {
-                    guard->navigate(guard->currentPath_);
-                } else if (guard) {
-                    guard->setStatus(completionStatus);
-                }
+                finishTransferBatch(cancelRequested);
             });
     connect(client_, &SftpClient::operationFinished, this,
             [this](const QString &action, bool success, const QString &path, const QString &error) {
@@ -783,11 +708,17 @@ SftpPanel::SftpPanel(const SftpLaunchSpec &spec, SftpPromptHandler promptHandler
         }
         progressBar_->hide();
         cancelButton_->hide();
-        activeTransferTasks_.clear();
+        currentTransferTask_.reset();
+        pendingTransferTasks_.clear();
+        finishedTransferTasks_.clear();
         failedTransferTasks_.clear();
         transferRemaining_ = 0;
         transferTotal_ = 0;
         transferCancelRequested_ = false;
+        transferPaused_ = false;
+        transferRemovedCount_ = 0;
+        if (transferQueueDialog_)
+            transferQueueDialog_->close();
         transferSuccessStatus_.clear();
         directoryDownloadCancelRequested_ = false;
         uploadDirectoryCancelRequested_ = false;
@@ -867,6 +798,11 @@ SftpPanel::SftpPanel(const SftpLaunchSpec &spec, SftpPromptHandler promptHandler
 
 SftpPanel::~SftpPanel()
 {
+    if (transferQueueDialog_) {
+        QObject::disconnect(transferQueueDialog_, nullptr, this, nullptr);
+        transferQueueDialog_->close();
+        transferQueueDialog_ = nullptr;
+    }
     shutdown();
 }
 
@@ -876,6 +812,8 @@ void SftpPanel::shutdown()
         return;
     shutdownRequested_ = true;
     closedByUser_ = true;
+    if (transferQueueDialog_)
+        transferQueueDialog_->close();
     cancelDisplayRefresh();
     if (copyJob_) {
         copyJob_->abort();
@@ -1182,6 +1120,25 @@ void SftpPanel::buildUi(const QString &host)
     retryFailedButton_->setCursor(Qt::PointingHandCursor);
     retryFailedButton_->hide();
     footerLayout->addWidget(retryFailedButton_);
+    queueButton_ = new QPushButton(QStringLiteral("队列"), footer);
+    queueButton_->setObjectName(QStringLiteral("sftpQueueButton"));
+    queueButton_->setProperty("role", "small");
+    queueButton_->setFixedHeight(24);
+    queueButton_->setFocusPolicy(Qt::NoFocus);
+    queueButton_->setCursor(Qt::PointingHandCursor);
+    queueButton_->setAccessibleName(QStringLiteral("打开传输队列"));
+    queueButton_->hide();
+    footerLayout->addWidget(queueButton_);
+    pauseButton_ = new QPushButton(QStringLiteral("暂停"), footer);
+    pauseButton_->setObjectName(QStringLiteral("sftpPauseButton"));
+    pauseButton_->setProperty("role", "small");
+    pauseButton_->setFixedHeight(24);
+    pauseButton_->setFocusPolicy(Qt::NoFocus);
+    pauseButton_->setCursor(Qt::PointingHandCursor);
+    pauseButton_->setToolTip(QStringLiteral("当前文件完成后暂停队列"));
+    pauseButton_->setAccessibleName(QStringLiteral("暂停传输队列"));
+    pauseButton_->hide();
+    footerLayout->addWidget(pauseButton_);
     progressBar_ = new QProgressBar(footer);
     progressBar_->setObjectName(QStringLiteral("sftpProgress"));
     progressBar_->setTextVisible(false);
@@ -1236,6 +1193,10 @@ void SftpPanel::buildUi(const QString &host)
     connect(reconnectButton_, &QPushButton::clicked, this, [this]() { manualReconnect(); });
     connect(retryFailedButton_, &QPushButton::clicked, this,
             [this]() { showFailedTransfersMenu(); });
+    connect(queueButton_, &QPushButton::clicked, this,
+            [this]() { showTransferQueueDialog(); });
+    connect(pauseButton_, &QPushButton::clicked, this,
+            [this]() { setTransferPaused(!transferPaused_); });
     connect(searchReturnButton_, &QPushButton::clicked, this, [this]() { stopOrLeaveSearch(); });
     connect(newDirButton_, &QAbstractButton::clicked, this, [this]() { createDirectory(); });
     connect(newFileButton_, &QAbstractButton::clicked, this, [this]() { createFile(); });
@@ -1967,6 +1928,7 @@ void SftpPanel::handleConnectionRecovered(const QString &homePath)
     if (hasActiveWork()) {
         setBusy(true);
         setStatus(QStringLiteral("SFTP 连接已恢复，继续当前操作…"));
+        startNextTransferTask();
         return;
     }
     setBusy(false);
@@ -2754,7 +2716,7 @@ void SftpPanel::setBusy(bool busy)
         && filterRefreshTimer_) {
         filterRefreshTimer_->start();
     }
-    updateRetryFailedButton();
+    updateTransferControls();
 }
 
 void SftpPanel::setStatus(const QString &text, bool error)
@@ -2804,8 +2766,21 @@ void SftpPanel::cancelActiveTransfers()
     if (transferRemaining_ > 0) {
         cancelButton_->setEnabled(false);
         transferCancelRequested_ = true;
+        transferPaused_ = false;
+        const int canceledPending = pendingTransferTasks_.size();
+        for (TransferTask &task : pendingTransferTasks_) {
+            task.state = TransferTask::State::Canceled;
+            finishedTransferTasks_.append(task);
+        }
+        pendingTransferTasks_.clear();
+        transferRemaining_ -= canceledPending;
         setStatus(QStringLiteral("正在取消传输…"));
-        client_->cancelTransfers();
+        updateTransferControls();
+        emit transferQueueChanged();
+        if (currentTransferTask_)
+            client_->cancelTransfers();
+        else if (transferRemaining_ == 0)
+            finishTransferBatch(true);
         return;
     }
 }
@@ -2815,31 +2790,157 @@ void SftpPanel::submitTransferBatch(const QVector<TransferTask> &tasks,
 {
     if (!client_ || tasks.isEmpty())
         return;
-    activeTransferTasks_ = tasks;
-    transfersAreUploads_ = tasks.first().upload;
+    pendingTransferTasks_ = tasks;
+    for (TransferTask &task : pendingTransferTasks_) {
+        if (task.id == 0)
+            task.id = nextTransferTaskId_++;
+        task.state = TransferTask::State::Pending;
+        task.error.clear();
+    }
+    currentTransferTask_.reset();
+    finishedTransferTasks_.clear();
+    transfersAreUploads_ = pendingTransferTasks_.first().upload;
     if (clearFailed)
         failedTransferTasks_.clear();
-    transferRemaining_ = tasks.size();
-    transferTotal_ = tasks.size();
+    transferRemaining_ = pendingTransferTasks_.size();
+    transferTotal_ = pendingTransferTasks_.size();
     transferSucceeded_ = 0;
     transferError_.clear();
     transferCancelRequested_ = false;
+    transferPaused_ = false;
+    transferRemovedCount_ = 0;
     cancelButton_->setEnabled(true);
     cancelButton_->show();
     setBusy(true);
     progressBar_->setRange(0, 0);
     progressBar_->show();
     setStatus(status);
-    for (const TransferTask &task : tasks) {
-        if (task.upload)
-            client_->uploadFile(task.localPath, task.remotePath, task.allowOverwrite);
-        else
-            client_->downloadFile(task.remotePath, task.localPath, task.totalSize,
-                                  task.allowOverwrite);
-        if (closedByUser_ || shutdownRequested_)
-            return;
+    updateTransferControls();
+    emit transferQueueChanged();
+    startNextTransferTask();
+}
+
+void SftpPanel::startNextTransferTask()
+{
+    if (!client_ || currentTransferTask_ || pendingTransferTasks_.isEmpty()
+        || transferCancelRequested_ || transferPaused_ || !ready_ || reconnecting_
+        || connectionClosed_ || closedByUser_ || shutdownRequested_) {
+        return;
     }
-    updateRetryFailedButton();
+    TransferTask task = pendingTransferTasks_.takeFirst();
+    task.state = TransferTask::State::Active;
+    transfersAreUploads_ = task.upload;
+    currentTransferTask_ = task;
+    const QString source = task.upload ? task.localPath : task.remotePath;
+    const QString name = QFileInfo(source).fileName();
+    setStatus(name.isEmpty()
+                  ? (task.upload ? QStringLiteral("正在上传…")
+                                 : QStringLiteral("正在下载…"))
+                  : QStringLiteral("正在%1 %2…")
+                        .arg(task.upload ? QStringLiteral("上传") : QStringLiteral("下载"),
+                             name));
+    if (task.upload)
+        client_->uploadFile(task.localPath, task.remotePath, task.allowOverwrite);
+    else
+        client_->downloadFile(task.remotePath, task.localPath, task.totalSize,
+                              task.allowOverwrite);
+    updateTransferControls();
+    emit transferQueueChanged();
+}
+
+void SftpPanel::finishTransferBatch(bool canceled)
+{
+    progressBar_->hide();
+    if (cancelButton_)
+        cancelButton_->hide();
+    const QString errorText = transferError_;
+    const bool directoryDownload = directoryDownloadBatch_;
+    const int skippedEntries = directoryDownloadBatchSkipped_;
+    directoryDownloadBatch_ = false;
+    directoryDownloadBatchSkipped_ = 0;
+    const bool directoryUpload = uploadDirectoryBatch_;
+    const int skippedUploads = uploadDirectoryBatchSkipped_;
+    uploadDirectoryBatch_ = false;
+    uploadDirectoryBatchSkipped_ = 0;
+    uploadPlanHasDirectories_ = false;
+    const bool customSuccessStatus = !transferSuccessStatus_.isEmpty();
+    const QString customSuccessText = transferSuccessStatus_;
+    transferSuccessStatus_.clear();
+    transferCancelRequested_ = false;
+    transferPaused_ = false;
+    transferRemaining_ = 0;
+    transferTotal_ = 0;
+    currentTransferTask_.reset();
+    setBusy(false);
+    QString completionStatus;
+    if (canceled) {
+        if (directoryUpload)
+            completionStatus = QStringLiteral("目录上传已取消");
+        else if (directoryDownload)
+            completionStatus = QStringLiteral("目录下载已取消");
+        else
+            completionStatus =
+                transfersAreUploads_ ? QStringLiteral("上传已取消")
+                                     : QStringLiteral("下载已取消");
+        if (transferSucceeded_ > 0) {
+            completionStatus += QStringLiteral("（已完成 %1 个文件）")
+                                    .arg(transferSucceeded_);
+        }
+    } else {
+        completionStatus =
+            transfersAreUploads_ ? QStringLiteral("上传完成")
+                                 : QStringLiteral("下载完成");
+        if (directoryUpload) {
+            completionStatus = QStringLiteral("目录上传完成");
+            if (skippedUploads > 0) {
+                completionStatus +=
+                    QStringLiteral("（跳过 %1 个符号链接或特殊文件）")
+                        .arg(skippedUploads);
+            }
+        } else if (directoryDownload) {
+            completionStatus = QStringLiteral("目录下载完成");
+            if (skippedEntries > 0) {
+                completionStatus +=
+                    QStringLiteral("（跳过 %1 个符号链接或特殊文件）")
+                        .arg(skippedEntries);
+            }
+        }
+        if (!errorText.isEmpty()) {
+            if (directoryUpload)
+                completionStatus = QStringLiteral("目录上传失败");
+            else if (directoryDownload)
+                completionStatus = QStringLiteral("目录下载失败");
+            else
+                completionStatus =
+                    transfersAreUploads_ ? QStringLiteral("上传失败")
+                                         : QStringLiteral("下载失败");
+            if (transferSucceeded_ > 0) {
+                completionStatus +=
+                    QStringLiteral("（已完成 %1 个文件）")
+                        .arg(transferSucceeded_);
+            }
+        } else if (customSuccessStatus) {
+            completionStatus = customSuccessText;
+        }
+    }
+    if (!canceled && transferRemovedCount_ > 0) {
+        completionStatus += QStringLiteral("（已移除 %1 个等待项）")
+                                .arg(transferRemovedCount_);
+    }
+    transferRemovedCount_ = 0;
+    const bool refresh =
+        (transfersAreUploads_ && transferSucceeded_ > 0) || directoryUpload;
+    QPointer<SftpPanel> guard(this);
+    if (!canceled && !errorText.isEmpty())
+        showError(QStringLiteral("传输失败"), errorText);
+    if (guard && refresh && (canceled || !errorText.isEmpty() || customSuccessStatus))
+        guard->pendingNavigationStatus_ = completionStatus;
+    if (guard && refresh)
+        guard->navigate(guard->currentPath_);
+    else if (guard)
+        guard->setStatus(completionStatus);
+    updateTransferControls();
+    emit transferQueueChanged();
 }
 
 void SftpPanel::updateRetryFailedButton()
@@ -2879,11 +2980,7 @@ void SftpPanel::retryFailedTransfers(const QVector<TransferTask> &tasks)
     const QVector<TransferTask> selected = tasks;
     for (const TransferTask &task : selected) {
         for (int i = 0; i < failedTransferTasks_.size(); ++i) {
-            const TransferTask &candidate = failedTransferTasks_.at(i);
-            if (candidate.upload == task.upload
-                && candidate.localPath == task.localPath
-                && candidate.remotePath == task.remotePath
-                && candidate.allowOverwrite == task.allowOverwrite) {
+            if (failedTransferTasks_.at(i).id == task.id) {
                 failedTransferTasks_.removeAt(i);
                 break;
             }
@@ -2929,6 +3026,345 @@ void SftpPanel::showFailedTransfersMenu()
     connect(retryAll, &QAction::triggered, this,
             [this]() { retryFailedTransfers(failedTransferTasks_); });
     menu.exec(retryFailedButton_->mapToGlobal(QPoint(0, retryFailedButton_->height())));
+}
+
+void SftpPanel::updateTransferControls()
+{
+    const bool hasActiveBatch = transferRemaining_ > 0 && !copyJob_;
+    if (pauseButton_) {
+        pauseButton_->setVisible(hasActiveBatch && !connectionClosed_ && !closedByUser_
+                                 && !shutdownRequested_);
+        pauseButton_->setText(transferPaused_ ? QStringLiteral("继续")
+                                              : QStringLiteral("暂停"));
+        pauseButton_->setEnabled(hasActiveBatch && !transferCancelRequested_);
+        pauseButton_->setToolTip(transferPaused_
+                                     ? QStringLiteral("继续传输队列")
+                                     : QStringLiteral("当前文件完成后暂停队列"));
+    }
+    if (queueButton_) {
+        const bool hasQueue = hasActiveBatch || !failedTransferTasks_.isEmpty()
+            || !finishedTransferTasks_.isEmpty() || transferQueueDialog_;
+        queueButton_->setVisible(hasQueue && !connectionClosed_ && !closedByUser_
+                                 && !shutdownRequested_);
+        const int pending =
+            pendingTransferTasks_.size() + (currentTransferTask_ ? 1 : 0);
+        queueButton_->setText(pending > 0
+                                  ? QStringLiteral("队列（%1）").arg(pending)
+                                  : QStringLiteral("队列"));
+        queueButton_->setEnabled(!closedByUser_ && !shutdownRequested_);
+    }
+    updateRetryFailedButton();
+}
+
+void SftpPanel::setTransferPaused(bool paused)
+{
+    if (transferRemaining_ == 0)
+        return;
+    if (transferPaused_ == paused) {
+        updateTransferControls();
+        return;
+    }
+    transferPaused_ = paused;
+    updateTransferControls();
+    emit transferQueueChanged();
+    if (paused) {
+        if (currentTransferTask_) {
+            setStatus(QStringLiteral("当前文件完成后暂停队列…"));
+        } else {
+            setStatus(QStringLiteral("传输已暂停 · 剩余 %1 / %2")
+                          .arg(transferRemaining_)
+                          .arg(transferTotal_));
+        }
+    } else if (currentTransferTask_) {
+        setStatus(QStringLiteral("继续传输队列…"));
+    } else if (ready_ && !reconnecting_ && !connectionClosed_) {
+        startNextTransferTask();
+    } else {
+        setStatus(QStringLiteral("等待连接恢复后继续传输…"));
+    }
+}
+
+void SftpPanel::movePendingTransfer(quint64 id, int delta)
+{
+    if (transferCancelRequested_)
+        return;
+    int index = -1;
+    for (int i = 0; i < pendingTransferTasks_.size(); ++i) {
+        if (pendingTransferTasks_.at(i).id == id) {
+            index = i;
+            break;
+        }
+    }
+    if (index < 0)
+        return;
+    const int target = index + delta;
+    if (target < 0 || target >= pendingTransferTasks_.size())
+        return;
+    const TransferTask task = pendingTransferTasks_.takeAt(index);
+    pendingTransferTasks_.insert(target, task);
+    updateTransferControls();
+    emit transferQueueChanged();
+}
+
+void SftpPanel::removePendingTransfer(quint64 id)
+{
+    if (transferCancelRequested_)
+        return;
+    int index = -1;
+    for (int i = 0; i < pendingTransferTasks_.size(); ++i) {
+        if (pendingTransferTasks_.at(i).id == id) {
+            index = i;
+            break;
+        }
+    }
+    if (index < 0)
+        return;
+    TransferTask task = pendingTransferTasks_.takeAt(index);
+    task.state = TransferTask::State::Canceled;
+    task.error.clear();
+    finishedTransferTasks_.append(task);
+    --transferRemaining_;
+    ++transferRemovedCount_;
+    if (transferRemaining_ == 0) {
+        finishTransferBatch(true);
+        return;
+    }
+    if (transferPaused_) {
+        setStatus(QStringLiteral("传输已暂停 · 剩余 %1 / %2")
+                      .arg(transferRemaining_)
+                      .arg(transferTotal_));
+    } else if (!currentTransferTask_) {
+        startNextTransferTask();
+    }
+    updateTransferControls();
+    emit transferQueueChanged();
+}
+
+quint64 SftpPanel::selectedTransferTaskId() const
+{
+    if (!transferQueueDialog_)
+        return 0;
+    auto *list =
+        transferQueueDialog_->findChild<QListWidget *>(QStringLiteral("sftpTransferQueueList"));
+    if (!list || !list->currentItem())
+        return 0;
+    return list->currentItem()->data(Qt::UserRole).toULongLong();
+}
+
+void SftpPanel::refreshTransferQueueDialog()
+{
+    if (!transferQueueDialog_)
+        return;
+    auto *list =
+        transferQueueDialog_->findChild<QListWidget *>(QStringLiteral("sftpTransferQueueList"));
+    auto *summary = transferQueueDialog_->findChild<QLabel *>(
+        QStringLiteral("sftpTransferQueueSummary"));
+    if (!list)
+        return;
+    const quint64 selectedId = selectedTransferTaskId();
+    QSignalBlocker blocker(list);
+    list->clear();
+    QSet<quint64> shownIds;
+    int activeCount = 0;
+    int pendingCount = 0;
+    int successCount = 0;
+    int canceledCount = 0;
+    auto addTask = [&](const TransferTask &task) {
+        if (task.id != 0)
+            shownIds.insert(task.id);
+        QString stateText;
+        switch (task.state) {
+        case TransferTask::State::Pending:
+            stateText = QStringLiteral("等待中");
+            break;
+        case TransferTask::State::Active:
+            stateText = QStringLiteral("传输中");
+            break;
+        case TransferTask::State::Succeeded:
+            stateText = QStringLiteral("成功");
+            break;
+        case TransferTask::State::Failed:
+            stateText = QStringLiteral("失败");
+            break;
+        case TransferTask::State::Canceled:
+            stateText = QStringLiteral("已取消");
+            break;
+        }
+        const QString source = task.upload ? task.localPath : task.remotePath;
+        const QString target = task.upload ? task.remotePath : task.localPath;
+        const QString name = QFileInfo(source).fileName();
+        auto *item = new QListWidgetItem(
+            QStringLiteral("%1  %2  %3")
+                .arg(stateText,
+                     task.upload ? QStringLiteral("上传") : QStringLiteral("下载"),
+                     name.isEmpty() ? target : name),
+            list);
+        item->setData(Qt::UserRole, QVariant::fromValue<qulonglong>(task.id));
+        QString tip = task.upload
+            ? QStringLiteral("本地：%1\n远端：%2").arg(task.localPath, task.remotePath)
+            : QStringLiteral("远端：%1\n本地：%2").arg(task.remotePath, task.localPath);
+        if (!task.error.isEmpty())
+            tip += QStringLiteral("\n错误：%1").arg(task.error);
+        item->setToolTip(tip);
+        if (task.id == selectedId)
+            list->setCurrentItem(item);
+    };
+    if (currentTransferTask_) {
+        ++activeCount;
+        addTask(*currentTransferTask_);
+    }
+    for (const TransferTask &task : pendingTransferTasks_) {
+        ++pendingCount;
+        addTask(task);
+    }
+    for (const TransferTask &task : finishedTransferTasks_) {
+        if (task.state == TransferTask::State::Succeeded)
+            ++successCount;
+        else if (task.state == TransferTask::State::Canceled)
+            ++canceledCount;
+        addTask(task);
+    }
+    for (const TransferTask &task : failedTransferTasks_) {
+        if (!shownIds.contains(task.id))
+            addTask(task);
+    }
+    if (summary) {
+        QString text =
+            QStringLiteral("传输中 %1 · 等待 %2 · 成功 %3 · 失败 %4")
+                .arg(activeCount)
+                .arg(pendingCount)
+                .arg(successCount)
+                .arg(failedTransferTasks_.size());
+        if (canceledCount > 0)
+            text += QStringLiteral(" · 已取消 %1").arg(canceledCount);
+        summary->setText(text);
+    }
+
+    int pendingIndex = -1;
+    for (int i = 0; i < pendingTransferTasks_.size(); ++i) {
+        if (pendingTransferTasks_.at(i).id == selectedId) {
+            pendingIndex = i;
+            break;
+        }
+    }
+    const bool canModify =
+        !transferCancelRequested_ && !closedByUser_ && !shutdownRequested_;
+    auto *moveUp =
+        transferQueueDialog_->findChild<QPushButton *>(QStringLiteral("sftpQueueMoveUpButton"));
+    auto *moveDown =
+        transferQueueDialog_->findChild<QPushButton *>(QStringLiteral("sftpQueueMoveDownButton"));
+    auto *remove =
+        transferQueueDialog_->findChild<QPushButton *>(QStringLiteral("sftpQueueRemoveButton"));
+    auto *pause =
+        transferQueueDialog_->findChild<QPushButton *>(QStringLiteral("sftpQueuePauseButton"));
+    auto *retry =
+        transferQueueDialog_->findChild<QPushButton *>(QStringLiteral("sftpQueueRetryButton"));
+    if (moveUp)
+        moveUp->setEnabled(canModify && pendingIndex > 0);
+    if (moveDown)
+        moveDown->setEnabled(canModify && pendingIndex >= 0
+                             && pendingIndex + 1 < pendingTransferTasks_.size());
+    if (remove)
+        remove->setEnabled(canModify && pendingIndex >= 0);
+    if (pause) {
+        pause->setText(transferPaused_ ? QStringLiteral("继续")
+                                       : QStringLiteral("暂停"));
+        pause->setEnabled(canModify && transferRemaining_ > 0);
+    }
+    if (retry) {
+        retry->setText(QStringLiteral("重试失败项（%1）")
+                           .arg(failedTransferTasks_.size()));
+        retry->setEnabled(!failedTransferTasks_.isEmpty() && ready_ && !busy_
+                          && !reconnecting_ && !connectionClosed_ && !closedByUser_
+                          && !shutdownRequested_);
+    }
+}
+
+void SftpPanel::showTransferQueueDialog()
+{
+    if (closedByUser_ || shutdownRequested_)
+        return;
+    if (!transferQueueDialog_) {
+        auto *dialog = new QDialog(this);
+        dialog->setObjectName(QStringLiteral("sftpTransferQueueDialog"));
+        dialog->setWindowTitle(QStringLiteral("传输队列"));
+        dialog->setModal(false);
+        dialog->setAttribute(Qt::WA_DeleteOnClose);
+        dialog->resize(620, 360);
+        auto *layout = new QVBoxLayout(dialog);
+        layout->setContentsMargins(14, 12, 14, 12);
+        layout->setSpacing(8);
+        auto *summary = new QLabel(dialog);
+        summary->setObjectName(QStringLiteral("sftpTransferQueueSummary"));
+        summary->setTextFormat(Qt::PlainText);
+        layout->addWidget(summary);
+        auto *list = new QListWidget(dialog);
+        list->setObjectName(QStringLiteral("sftpTransferQueueList"));
+        list->setAlternatingRowColors(true);
+        layout->addWidget(list, 1);
+        auto *buttons = new QHBoxLayout;
+        buttons->setSpacing(8);
+        auto makeButton = [&](const QString &text, const QString &name) {
+            auto *button = new QPushButton(text, dialog);
+            button->setObjectName(name);
+            button->setProperty("role", "small");
+            button->setFixedHeight(24);
+            button->setFocusPolicy(Qt::NoFocus);
+            button->setCursor(Qt::PointingHandCursor);
+            buttons->addWidget(button);
+            return button;
+        };
+        auto *moveUp = makeButton(QStringLiteral("上移"),
+                                  QStringLiteral("sftpQueueMoveUpButton"));
+        auto *moveDown = makeButton(QStringLiteral("下移"),
+                                    QStringLiteral("sftpQueueMoveDownButton"));
+        auto *remove = makeButton(QStringLiteral("移除等待项"),
+                                  QStringLiteral("sftpQueueRemoveButton"));
+        auto *retry = makeButton(QStringLiteral("重试失败项"),
+                                 QStringLiteral("sftpQueueRetryButton"));
+        buttons->addStretch(1);
+        auto *pause = makeButton(QStringLiteral("暂停"),
+                                 QStringLiteral("sftpQueuePauseButton"));
+        auto *close = makeButton(QStringLiteral("关闭"),
+                                 QStringLiteral("sftpQueueCloseButton"));
+        layout->addLayout(buttons);
+        transferQueueDialog_ = dialog;
+        connect(list, &QListWidget::itemSelectionChanged, this,
+                [this]() { refreshTransferQueueDialog(); });
+        connect(moveUp, &QPushButton::clicked, this, [this]() {
+            const quint64 id = selectedTransferTaskId();
+            if (id != 0)
+                movePendingTransfer(id, -1);
+        });
+        connect(moveDown, &QPushButton::clicked, this, [this]() {
+            const quint64 id = selectedTransferTaskId();
+            if (id != 0)
+                movePendingTransfer(id, 1);
+        });
+        connect(remove, &QPushButton::clicked, this, [this]() {
+            const quint64 id = selectedTransferTaskId();
+            if (id != 0)
+                removePendingTransfer(id);
+        });
+        connect(retry, &QPushButton::clicked, this, [this]() {
+            if (!failedTransferTasks_.isEmpty())
+                retryFailedTransfers(failedTransferTasks_);
+        });
+        connect(pause, &QPushButton::clicked, this,
+                [this]() { setTransferPaused(!transferPaused_); });
+        connect(close, &QPushButton::clicked, dialog, &QDialog::close);
+        connect(dialog, &QObject::destroyed, this, [this]() {
+            transferQueueDialog_ = nullptr;
+            updateTransferControls();
+        });
+        connect(this, &SftpPanel::transferQueueChanged, dialog,
+                [this]() { refreshTransferQueueDialog(); });
+        updateTransferControls();
+    }
+    transferQueueDialog_->show();
+    transferQueueDialog_->raise();
+    transferQueueDialog_->activateWindow();
+    refreshTransferQueueDialog();
 }
 
 bool SftpPanel::confirmCloseWithPendingEdits()
