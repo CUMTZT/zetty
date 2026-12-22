@@ -4,8 +4,11 @@
 #include "core/KnownHostsStore.h"
 #include "core/PromptDirectoryParser.h"
 #include "core/Result.h"
+#include "core/SftpDeleteScan.h"
 #include "core/SftpError.h"
 #include "core/SftpPathUtils.h"
+#include "core/SftpSearchEngine.h"
+#include "core/SftpTransferQueue.h"
 #include "core/SplitTreeModel.h"
 #include "core/SshEndpointKey.h"
 #include "core/TerminalEmulator.h"
@@ -32,6 +35,8 @@ private slots:
     void sshEndpointKeyMatchesAndDigests();
     void splitTreeModelHelpers();
     void sftpPathUtilsAndErrors();
+    void sftpTransferQueueLifecycle();
+    void sftpDeleteScanAndSearchEngine();
     void promptDirectoryParserCases();
     void knownHostsStoreCreatesPrivateFile();
     void configRepositoryDomainSignalsAndEphemeral();
@@ -139,6 +144,108 @@ void TestArchitecture::sftpPathUtilsAndErrors()
              SftpErrorCode::Timeout);
     QCOMPARE(classifySftpError(QStringLiteral("认证失败")).code,
              SftpErrorCode::AuthFailed);
+}
+
+void TestArchitecture::sftpTransferQueueLifecycle()
+{
+    SftpTransferQueue queue;
+    SftpTransferTask a;
+    a.upload = true;
+    a.localPath = QStringLiteral("/tmp/a");
+    a.remotePath = QStringLiteral("/root/a");
+    SftpTransferTask b = a;
+    b.localPath = QStringLiteral("/tmp/b");
+    b.remotePath = QStringLiteral("/root/b");
+    SftpTransferTask c = a;
+    c.localPath = QStringLiteral("/tmp/c");
+    c.remotePath = QStringLiteral("/root/c");
+
+    queue.submitBatch({a, b, c}, true);
+    QCOMPARE(queue.pendingCount(), 3);
+    QVERIFY(!queue.hasCurrent());
+    const quint64 idA = queue.pending().at(0).id;
+    const quint64 idB = queue.pending().at(1).id;
+    const quint64 idC = queue.pending().at(2).id;
+    QVERIFY(idA != 0 && idB != idA && idC != idB);
+
+    QVERIFY(queue.movePending(idC, -2));
+    QCOMPARE(queue.pending().at(0).id, idC);
+    QVERIFY(!queue.movePending(idC, -1));
+
+    const auto removed = queue.removePending(idB);
+    QVERIFY(removed.has_value());
+    QCOMPARE(removed->state, SftpTransferTask::State::Canceled);
+    QCOMPARE(queue.pendingCount(), 2);
+
+    const auto active = queue.takeNextPending();
+    QVERIFY(active.has_value());
+    QCOMPARE(active->id, idC);
+    QCOMPARE(active->state, SftpTransferTask::State::Active);
+    QCOMPARE(queue.activeOrPendingCount(), 2);
+
+    const auto failed =
+        queue.finishCurrent(SftpTransferTask::State::Failed, QStringLiteral("boom"));
+    QVERIFY(failed.has_value());
+    QCOMPARE(queue.failedCount(), 1);
+    queue.removeFailedMatching({*failed});
+    QCOMPARE(queue.failedCount(), 0);
+
+    QCOMPARE(queue.cancelAllPending(), 1);
+    QCOMPARE(queue.pendingCount(), 0);
+    QVERIFY(queue.hasHistory());
+
+    for (int i = 0; i < SftpTransferQueue::kMaxHistoryEntries + 10; ++i) {
+        SftpTransferTask h = a;
+        h.id = static_cast<quint64>(1000 + i);
+        queue.appendFinished(h);
+    }
+    QCOMPARE(queue.finished().size(), SftpTransferQueue::kMaxHistoryEntries);
+}
+
+void TestArchitecture::sftpDeleteScanAndSearchEngine()
+{
+    SftpDeleteScan del;
+    del.start({SftpDeleteScan::Seed{QStringLiteral("/root/dir"), true, false}});
+    QCOMPARE(del.takeNextDirectory(), QStringLiteral("/root/dir"));
+    SftpEntry sub;
+    sub.name = QStringLiteral("sub");
+    sub.isDirectory = true;
+    SftpEntry bad;
+    bad.name = QStringLiteral("../escape");
+    SftpEntry file;
+    file.name = QStringLiteral("a.txt");
+    file.isRegularFile = true;
+    QVERIFY(del.processListing(QStringLiteral("/root/dir"), {sub, bad, file}));
+    QCOMPARE(del.nonEmptyTopLevelDirCount(), 1);
+    QCOMPARE(del.files(), QStringList{QStringLiteral("/root/dir/a.txt")});
+    QCOMPARE(del.takeNextDirectory(), QStringLiteral("/root/dir/sub"));
+    QVERIFY(del.processListing(QStringLiteral("/root/dir/sub"), {}));
+    QVERIFY(del.takeNextDirectory().isEmpty());
+
+    SftpSearchEngine search;
+    SftpSearchLimits limits;
+    limits.maxDirectories = 4;
+    limits.maxEntries = 10;
+    limits.maxResults = 2;
+    search.setLimits(limits);
+    search.start(QStringLiteral("/root"), QStringLiteral("*.txt"),
+                 SftpSearchMode::Glob, true);
+    QString next;
+    QCOMPARE(search.takeNextDirectory(&next), SftpSearchEngine::NextStep::List);
+    QCOMPARE(next, QStringLiteral("/root"));
+    SftpEntry f2 = file;
+    f2.name = QStringLiteral("b.txt");
+    SftpEntry f3 = file;
+    f3.name = QStringLiteral("c.txt");
+    // Hits cap at 2 and stop cleanly.
+    QVERIFY(!search.processListing(QStringLiteral("/root"), {sub, file, f2, f3}));
+    QVERIFY(search.isTruncated());
+    QCOMPARE(search.hits().size(), 2);
+    search.finish();
+    QVERIFY(!search.isRunning());
+    QVERIFY(search.isActive());
+    search.reset();
+    QVERIFY(!search.isActive());
 }
 
 void TestArchitecture::promptDirectoryParserCases()

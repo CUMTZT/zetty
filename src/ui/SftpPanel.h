@@ -2,6 +2,9 @@
 
 #include "core/SftpClient.h"
 #include "core/SftpCopyJob.h"
+#include "core/SftpDeleteScan.h"
+#include "core/SftpSearchEngine.h"
+#include "core/SftpTransferQueue.h"
 
 #include <QList>
 #include <QPointer>
@@ -35,14 +38,7 @@ namespace zerminal {
 
 class IconButton;
 class SftpEditManager;
-
-/// Traversal and result budgets for the SFTP advanced search.  Values are
-/// clamped to at least one so every search has a well-defined finite bound.
-struct SftpSearchLimits {
-    int maxDirectories = 2000;
-    int maxEntries = 100000;
-    int maxResults = 2000;
-};
+class SftpTransferQueueDialog;
 
 /// Remote file browser for both SFTP backends, embedded beside the terminal.
 class SftpPanel : public QWidget {
@@ -111,11 +107,7 @@ private:
         bool isRegularFile = false;
     };
 
-    struct SearchHit {
-        SftpEntry entry;
-        QString relativePath;
-        QString remotePath;
-    };
+    using SearchHit = SftpSearchHit;
 
     struct PendingUpload {
         QStringList files;
@@ -140,30 +132,9 @@ private:
         bool allowOverwrite = false;
     };
 
-    struct TransferTask {
-        enum class State {
-            Pending,
-            Active,
-            Succeeded,
-            Failed,
-            Canceled,
-        };
+    using TransferTask = SftpTransferTask;
 
-        quint64 id = 0;
-        bool upload = false;
-        QString localPath;
-        QString remotePath;
-        qint64 totalSize = -1;
-        bool allowOverwrite = false;
-        QString error;
-        State state = State::Pending;
-    };
-
-    enum class SearchMode {
-        Substring,
-        Regex,
-        Glob,
-    };
+    using SearchMode = SftpSearchMode;
 
     enum class SortColumn {
         Name,
@@ -282,7 +253,6 @@ private:
     void showTransferQueueDialog();
     void refreshTransferQueueDialog();
     void updateTransferQueueSelectionControls();
-    quint64 selectedTransferTaskId() const;
     void movePendingTransfer(quint64 id, int delta);
     void removePendingTransfer(quint64 id);
     void updateRetryFailedButton();
@@ -413,24 +383,12 @@ private:
     int permissionSkippedSymlinks_ = 0;
     int permissionFailedCount_ = 0;
     QStringList permissionErrors_;
-    bool deleteScanActive_ = false;
-    QString deleteScanCurrentDir_;
-    QStringList deleteScanPendingDirs_;
-    QStringList deletePlanFiles_;
-    QStringList deleteScanDirectories_;
-    QSet<QString> deleteScanSeenDirs_;
-    QSet<QString> deletePlanFileSet_;
-    QSet<QString> deleteScanTopLevelDirs_;
-    int deleteScanNonEmptySelectedDirs_ = 0;
+    SftpDeleteScan deleteScan_;
     QList<EntrySelection> deleteRequestedEntries_;
-    std::optional<TransferTask> currentTransferTask_;
-    QVector<TransferTask> pendingTransferTasks_;
-    QVector<TransferTask> finishedTransferTasks_;
-    QVector<TransferTask> failedTransferTasks_;
-    quint64 nextTransferTaskId_ = 1;
+    SftpTransferQueue transferQueue_;
     bool transferPaused_ = false;
     int transferRemovedCount_ = 0;
-    QPointer<QDialog> transferQueueDialog_;
+    QPointer<SftpTransferQueueDialog> transferQueueDialog_;
     bool ready_ = false;
     bool everReady_ = false;
     bool connectionClosed_ = false;
@@ -466,23 +424,7 @@ private:
     QString pendingCurrentPath_;
     int pendingScrollValue_ = 0;
 
-    bool searchActive_ = false;
-    bool searchRunning_ = false;
-    bool searchCancelRequested_ = false;
-    SearchMode searchMode_ = SearchMode::Substring;
-    bool searchRecursive_ = false;
-    QString searchPattern_;
-    QString searchRoot_;
-    QString searchPendingPath_;
-    QStringList searchQueue_;
-    int searchQueueIndex_ = 0;
-    QVector<SearchHit> searchHits_;
-    int searchFailedDirs_ = 0;
-    SftpSearchLimits searchLimits_;
-    int searchDirectoriesStarted_ = 0;
-    int searchEntriesChecked_ = 0;
-    bool searchTruncated_ = false;
-    QString searchLimitReason_;
+    SftpSearchEngine searchEngine_;
 };
 
 } // namespace zerminal

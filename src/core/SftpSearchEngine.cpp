@@ -1,0 +1,144 @@
+#include "core/SftpSearchEngine.h"
+
+#include "core/SftpPathUtils.h"
+
+#include <QRegularExpression>
+
+namespace zerminal {
+
+void SftpSearchEngine::setLimits(const SftpSearchLimits &limits)
+{
+    limits_.maxDirectories = qMax(1, limits.maxDirectories);
+    limits_.maxEntries = qMax(1, limits.maxEntries);
+    limits_.maxResults = qMax(1, limits.maxResults);
+}
+
+void SftpSearchEngine::start(const QString &root, const QString &pattern,
+                             SftpSearchMode mode, bool recursive)
+{
+    active_ = true;
+    running_ = true;
+    cancelRequested_ = false;
+    mode_ = mode;
+    recursive_ = recursive;
+    pattern_ = pattern.trimmed();
+    root_ = root;
+    queue_.clear();
+    seenDirs_.clear();
+    queue_.append(root_);
+    seenDirs_.insert(root_);
+    queueIndex_ = 0;
+    pendingPath_.clear();
+    hits_.clear();
+    failedDirs_ = 0;
+    directoriesStarted_ = 0;
+    entriesChecked_ = 0;
+    truncated_ = false;
+    limitReason_.clear();
+}
+
+SftpSearchEngine::NextStep SftpSearchEngine::takeNextDirectory(QString *pathOut)
+{
+    if (pathOut)
+        pathOut->clear();
+    if (!running_)
+        return NextStep::Finished;
+    while (queueIndex_ < queue_.size()) {
+        const QString path = queue_.at(queueIndex_++);
+        if (path.isEmpty())
+            continue;
+        if (directoriesStarted_ >= limits_.maxDirectories) {
+            truncated_ = true;
+            limitReason_ =
+                QStringLiteral("目录数达到上限（%1）").arg(limits_.maxDirectories);
+            return NextStep::Finished;
+        }
+        ++directoriesStarted_;
+        pendingPath_ = path;
+        if (pathOut)
+            *pathOut = path;
+        return NextStep::List;
+    }
+    return NextStep::Finished;
+}
+
+bool SftpSearchEngine::processListing(const QString &path, const QVector<SftpEntry> &entries)
+{
+    const QString parentRelative = relativeRemotePath(root_, path);
+    const QString relativePrefix =
+        parentRelative.isEmpty() ? QString() : parentRelative + QLatin1Char('/');
+    QRegularExpression expression;
+    if (mode_ == SftpSearchMode::Regex) {
+        expression = QRegularExpression(pattern_, QRegularExpression::CaseInsensitiveOption);
+    } else if (mode_ == SftpSearchMode::Glob) {
+        expression = QRegularExpression(QRegularExpression::wildcardToRegularExpression(pattern_),
+                                        QRegularExpression::CaseInsensitiveOption);
+    }
+    for (const SftpEntry &entry : entries) {
+        if (entry.name == QLatin1String(".") || entry.name == QLatin1String(".."))
+            continue;
+        if (entriesChecked_ >= limits_.maxEntries) {
+            truncated_ = true;
+            limitReason_ =
+                QStringLiteral("已检查条目数达到上限（%1）").arg(limits_.maxEntries);
+            break;
+        }
+        ++entriesChecked_;
+        const QString remotePath = joinRemotePath(path, entry.name);
+        const bool matched = mode_ == SftpSearchMode::Substring
+            ? entry.name.contains(pattern_, Qt::CaseInsensitive)
+            : expression.match(entry.name).hasMatch();
+        if (matched) {
+            SftpSearchHit hit;
+            hit.entry = entry;
+            hit.relativePath = relativePrefix + entry.name;
+            hit.remotePath = remotePath;
+            hits_.append(hit);
+            if (hits_.size() >= limits_.maxResults) {
+                truncated_ = true;
+                limitReason_ =
+                    QStringLiteral("结果数达到上限（%1）").arg(limits_.maxResults);
+                break;
+            }
+        }
+        if (recursive_ && entry.isDirectory && !entry.isSymlink
+            && !seenDirs_.contains(remotePath)) {
+            seenDirs_.insert(remotePath);
+            queue_.append(remotePath);
+        }
+    }
+    return !truncated_;
+}
+
+void SftpSearchEngine::finish()
+{
+    running_ = false;
+    pendingPath_.clear();
+    cancelRequested_ = false;
+    queue_.clear();
+    seenDirs_.clear();
+    queueIndex_ = 0;
+}
+
+void SftpSearchEngine::reset()
+{
+    active_ = false;
+    running_ = false;
+    cancelRequested_ = false;
+    mode_ = SftpSearchMode::Substring;
+    recursive_ = false;
+    pattern_.clear();
+    root_.clear();
+    pendingPath_.clear();
+    queue_.clear();
+    seenDirs_.clear();
+    queueIndex_ = 0;
+    hits_.clear();
+    failedDirs_ = 0;
+    directoriesStarted_ = 0;
+    entriesChecked_ = 0;
+    truncated_ = false;
+    limitReason_.clear();
+}
+
+} // namespace zerminal

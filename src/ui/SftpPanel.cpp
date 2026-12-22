@@ -7,6 +7,7 @@
 #include "ui/IconPainter.h"
 #include "ui/LocalFileDrop.h"
 #include "ui/SftpEditManager.h"
+#include "ui/SftpTransferQueueDialog.h"
 #include "ui/Theme.h"
 #include "ui/ZDialog.h"
 
@@ -192,10 +193,7 @@ SftpPanel::SftpPanel(const SftpLaunchSpec &spec, SftpPromptHandler promptHandler
     setAttribute(Qt::WA_StyledBackground, true);
     setAcceptDrops(true);
     setFocusPolicy(Qt::StrongFocus);
-    searchLimits_ = searchLimits;
-    searchLimits_.maxDirectories = qMax(1, searchLimits_.maxDirectories);
-    searchLimits_.maxEntries = qMax(1, searchLimits_.maxEntries);
-    searchLimits_.maxResults = qMax(1, searchLimits_.maxResults);
+    searchEngine_.setLimits(searchLimits);
     spec_ = spec;
     initialDirectory_ = spec.initialDirectory;
     buildUi(spec.profile.host);
@@ -260,7 +258,7 @@ SftpPanel::SftpPanel(const SftpLaunchSpec &spec, SftpPromptHandler promptHandler
                     copyJob_->handleDirectoryListed(path, entries, error);
                     return;
                 }
-                if (deleteScanActive_ && path == deleteScanCurrentDir_) {
+                if (deleteScan_.isActive() && path == deleteScan_.currentDirectory()) {
                     handleDeleteDirectoryListing(path, entries, error);
                     return;
                 }
@@ -269,7 +267,7 @@ SftpPanel::SftpPanel(const SftpLaunchSpec &spec, SftpPromptHandler promptHandler
                     handleDirectoryDownloadListing(path, entries, error);
                     return;
                 }
-                if (!searchPendingPath_.isEmpty() && path == searchPendingPath_) {
+                if (!searchEngine_.pendingPath().isEmpty() && path == searchEngine_.pendingPath()) {
                     handleSearchDirectoryListed(path, entries, error);
                     return;
                 }
@@ -441,31 +439,28 @@ SftpPanel::SftpPanel(const SftpLaunchSpec &spec, SftpPromptHandler promptHandler
                     return;
                 }
                 const bool cancelRequested = transferCancelRequested_;
-                if (!currentTransferTask_
-                    || currentTransferTask_->upload != transfersAreUploads_
-                    || currentTransferTask_->localPath != local
-                    || currentTransferTask_->remotePath != remote) {
+                const auto &active = transferQueue_.current();
+                if (!active
+                    || active->upload != transfersAreUploads_
+                    || active->localPath != local
+                    || active->remotePath != remote) {
                     return;
                 }
-                TransferTask finished = *currentTransferTask_;
-                currentTransferTask_.reset();
+                TransferTask::State finalState = TransferTask::State::Succeeded;
+                QString finalError = error;
                 if (success) {
-                    finished.state = TransferTask::State::Succeeded;
                     ++transferSucceeded_;
+                    finalError.clear();
                 } else {
-                    finished.state = cancelRequested ? TransferTask::State::Canceled
-                                                     : TransferTask::State::Failed;
-                    finished.error = error;
+                    finalState = cancelRequested ? TransferTask::State::Canceled
+                                                 : TransferTask::State::Failed;
                     if (!cancelRequested) {
-                        if (finished.error.isEmpty())
-                            finished.error = QStringLiteral("传输失败");
-                        transferError_ = finished.error;
-                        failedTransferTasks_.append(finished);
-                        if (failedTransferTasks_.size() > 500)
-                            failedTransferTasks_.removeFirst();
+                        if (finalError.isEmpty())
+                            finalError = QStringLiteral("传输失败");
+                        transferError_ = finalError;
                     }
                 }
-                appendFinishedTransfer(finished);
+                transferQueue_.finishCurrent(finalState, finalError);
                 --transferRemaining_;
                 if (transferRemaining_ > 0) {
                     if (transferCancelRequested_) {
@@ -654,10 +649,7 @@ SftpPanel::SftpPanel(const SftpLaunchSpec &spec, SftpPromptHandler promptHandler
         }
         progressBar_->hide();
         cancelButton_->hide();
-        currentTransferTask_.reset();
-        pendingTransferTasks_.clear();
-        finishedTransferTasks_.clear();
-        failedTransferTasks_.clear();
+        transferQueue_.clearAll();
         transferRemaining_ = 0;
         transferTotal_ = 0;
         transferCancelRequested_ = false;
@@ -696,14 +688,14 @@ SftpPanel::SftpPanel(const SftpLaunchSpec &spec, SftpPromptHandler promptHandler
         permissionSkippedSymlinks_ = 0;
         permissionFailedCount_ = 0;
         permissionErrors_.clear();
-        if (deleteScanActive_)
+        if (deleteScan_.isActive())
             progressBar_->hide();
         clearDeleteScanState();
         pendingUploads_.clear();
         navigationHistory_.clear();
         navigationIndex_ = -1;
         pendingHistoryIndex_ = -1;
-        if (searchActive_)
+        if (searchEngine_.isActive())
             resetSearchState();
         const QString pendingNote = pendingItems > 0
             ? QStringLiteral("等待中的 %1 项上传已取消。").arg(pendingItems)
@@ -821,16 +813,12 @@ void SftpPanel::shutdown()
     deleteErrors_.clear();
     permissionErrors_.clear();
     permissionFailedCount_ = 0;
-    pendingTransferTasks_.clear();
-    finishedTransferTasks_.clear();
-    failedTransferTasks_.clear();
-    currentTransferTask_.reset();
+    transferQueue_.clearAll();
     transferRemaining_ = 0;
     transferTotal_ = 0;
     uploadDirectoryPendingDirs_.clear();
     uploadDirectoryFiles_.clear();
-    searchQueue_.clear();
-    searchHits_.clear();
+    searchEngine_.reset();
     navigationHistory_.clear();
     navigationIndex_ = -1;
     if (client_) {
@@ -1036,7 +1024,7 @@ void SftpPanel::buildUi(const QString &host)
     filterRefreshTimer_->setSingleShot(true);
     filterRefreshTimer_->setInterval(kSftpFilterDebounceMs);
     connect(filterRefreshTimer_, &QTimer::timeout, this, [this]() {
-        if (searchActive_ || currentPath_.isEmpty() || !tree_
+        if (searchEngine_.isActive() || currentPath_.isEmpty() || !tree_
             || !requestedPath_.isEmpty()) {
             return;
         }
@@ -1177,7 +1165,7 @@ void SftpPanel::buildUi(const QString &host)
     });
     connect(filterEdit_, &QLineEdit::textChanged, this, [this](const QString &text) {
         filterText_ = text.trimmed();
-        if (searchActive_ || currentPath_.isEmpty() || !requestedPath_.isEmpty())
+        if (searchEngine_.isActive() || currentPath_.isEmpty() || !requestedPath_.isEmpty())
             return;
         if (busy_ && !displayRefreshOwnsBusy_) {
             filterRefreshPending_ = true;
@@ -1235,7 +1223,7 @@ void SftpPanel::buildUi(const QString &host)
         const bool validItem =
             item && !item->data(0, IsParentRole).toBool()
             && !item->data(0, IsNewEntryRole).toBool();
-        const bool canPaste = !clipboardEntries_.isEmpty() && !searchActive_;
+        const bool canPaste = !clipboardEntries_.isEmpty() && !searchEngine_.isActive();
         if (validItem && !tree_->selectedItems().contains(item)) {
             tree_->clearSelection();
             item->setSelected(true);
@@ -1279,7 +1267,7 @@ void SftpPanel::buildUi(const QString &host)
                                            entry.mtime);
                 });
             }
-            if (!searchActive_ && !multipleSelected) {
+            if (!searchEngine_.isActive() && !multipleSelected) {
                 QAction *rename = menu->addAction(makeIcon(IconType::Edit, t.textSecondary, 16),
                                                  QStringLiteral("重命名"));
                 connect(rename, &QAction::triggered, this,
@@ -1292,7 +1280,7 @@ void SftpPanel::buildUi(const QString &host)
                     });
                 });
             }
-            if (!searchActive_) {
+            if (!searchEngine_.isActive()) {
                 QList<EntrySelection> permissionTargets;
                 if (multipleSelected) {
                     for (const EntrySelection &selected : selectedEntries) {
@@ -1465,12 +1453,12 @@ void SftpPanel::navigate(const QString &path)
     if (editingPath_)
         finishPathEdit();
     const QString target = normalizedRemotePath(path);
-    if (!searchActive_ && !target.isEmpty() && target == currentPath_ && tree_) {
+    if (!searchEngine_.isActive() && !target.isEmpty() && target == currentPath_ && tree_) {
         captureCurrentViewState(target);
     } else {
         clearPendingViewState();
     }
-    if (searchActive_)
+    if (searchEngine_.isActive())
         resetSearchState();
     requestedPath_ = target;
     setBusy(true);
@@ -1524,8 +1512,8 @@ QTreeWidgetItem *SftpPanel::findItemForRemotePath(const QString &remotePath)
 
     int targetIndex = -1;
     if (displayShowsSearch_) {
-        for (int i = 0; i < searchHits_.size(); ++i) {
-            if (searchHits_.at(i).remotePath == remotePath) {
+        for (int i = 0; i < searchEngine_.hits().size(); ++i) {
+            if (searchEngine_.hits().at(i).remotePath == remotePath) {
                 targetIndex = i;
                 break;
             }
@@ -1540,7 +1528,7 @@ QTreeWidgetItem *SftpPanel::findItemForRemotePath(const QString &remotePath)
     }
     if (targetIndex < 0)
         return nullptr;
-    const int total = displayShowsSearch_ ? searchHits_.size() : displayEntries_.size();
+    const int total = displayShowsSearch_ ? searchEngine_.hits().size() : displayEntries_.size();
     while (renderedEntryCount_ <= targetIndex && renderedEntryCount_ < total) {
         const int before = renderedEntryCount_;
         renderNextPage();
@@ -1736,7 +1724,7 @@ void SftpPanel::renderNextPage()
 {
     if (!tree_ || (!displayShowsSearch_ && displayPath_.isEmpty()))
         return;
-    const int total = displayShowsSearch_ ? searchHits_.size()
+    const int total = displayShowsSearch_ ? searchEngine_.hits().size()
                                           : displayEntries_.size();
     const int end = qMin(renderedEntryCount_ + kSftpDisplayPageSize,
                          total);
@@ -1744,7 +1732,7 @@ void SftpPanel::renderNextPage()
         tree_->setUpdatesEnabled(false);
         for (; renderedEntryCount_ < end; ++renderedEntryCount_) {
             if (displayShowsSearch_) {
-                const SearchHit &hit = searchHits_.at(renderedEntryCount_);
+                const SearchHit &hit = searchEngine_.hits().at(renderedEntryCount_);
                 addEntryItem(hit.relativePath, hit.entry, hit.remotePath);
             } else {
                 const SftpEntry &entry = displayEntries_.at(renderedEntryCount_);
@@ -1762,7 +1750,7 @@ void SftpPanel::renderAllEntries()
     if (!tree_ || (!displayShowsSearch_ && displayPath_.isEmpty()))
         return;
     for (;;) {
-        const int total = displayShowsSearch_ ? searchHits_.size()
+        const int total = displayShowsSearch_ ? searchEngine_.hits().size()
                                               : displayEntries_.size();
         if (renderedEntryCount_ >= total)
             break;
@@ -1777,13 +1765,13 @@ void SftpPanel::updateLoadMoreButton()
 {
     if (!loadMoreButton_)
         return;
-    const int total = displayShowsSearch_ ? searchHits_.size()
+    const int total = displayShowsSearch_ ? searchEngine_.hits().size()
                                           : displayEntries_.size();
     const int remaining = total - renderedEntryCount_;
     const bool visible = displayShowsSearch_
-        ? searchActive_ && !searchRunning_ && !displayRefreshActive_ && !busy_
+        ? searchEngine_.isActive() && !searchEngine_.isRunning() && !displayRefreshActive_ && !busy_
             && remaining > 0
-        : !searchActive_ && !displayRefreshActive_ && !busy_ && remaining > 0
+        : !searchEngine_.isActive() && !displayRefreshActive_ && !busy_ && remaining > 0
             && !displayPath_.isEmpty() && displayPath_ == currentPath_;
     loadMoreButton_->setVisible(visible);
     if (!visible)
@@ -1825,14 +1813,14 @@ void SftpPanel::restorePendingViewState()
         || pendingViewPath_ != normalizedRemotePath(currentPath_)) {
         return;
     }
-    const int total = displayShowsSearch_ ? searchHits_.size() : displayEntries_.size();
+    const int total = displayShowsSearch_ ? searchEngine_.hits().size() : displayEntries_.size();
     QSet<QString> pendingSelected;
     for (const QString &path : pendingSelectedPaths_)
         pendingSelected.insert(path);
     int targetCount = qMin(renderedEntryCount_, total);
     if (displayShowsSearch_) {
-        for (int i = 0; i < searchHits_.size(); ++i) {
-            const QString &path = searchHits_.at(i).remotePath;
+        for (int i = 0; i < searchEngine_.hits().size(); ++i) {
+            const QString &path = searchEngine_.hits().at(i).remotePath;
             if ((!pendingCurrentPath_.isEmpty() && path == pendingCurrentPath_)
                 || pendingSelected.contains(path)) {
                 targetCount = qMax(targetCount, qMin(i + 1, total));
@@ -1909,12 +1897,14 @@ void SftpPanel::applySftpSettings(const SftpSettings &settings)
         sortColumn_ = SortColumn::Name;
     sortAscending_ = settings.sortAscending;
     directoriesFirst_ = settings.directoriesFirst;
-    searchLimits_.maxDirectories = qBound(1, settings.searchMaxDirectories,
+    SftpSearchLimits boundedLimits;
+    boundedLimits.maxDirectories = qBound(1, settings.searchMaxDirectories,
                                           kSftpSearchDirectoriesLimit);
-    searchLimits_.maxEntries = qBound(1, settings.searchMaxEntries,
+    boundedLimits.maxEntries = qBound(1, settings.searchMaxEntries,
                                       kSftpSearchEntriesLimit);
-    searchLimits_.maxResults = qBound(1, settings.searchMaxResults,
+    boundedLimits.maxResults = qBound(1, settings.searchMaxResults,
                                       kSftpSearchResultsLimit);
+    searchEngine_.setLimits(boundedLimits);
     bookmarks_.clear();
     for (const QString &path : settings.bookmarks) {
         if (!isValidSessionRemoteDirectory(path) || bookmarks_.contains(path))
@@ -1986,7 +1976,7 @@ void SftpPanel::openRemoteDirectory(const QString &remoteDirectory)
         return;
     const QString target =
         normalizedRemotePath(resolveSftpStartPath(trimmed, homePath_));
-    if (!searchActive_ && target == currentPath_)
+    if (!searchEngine_.isActive() && target == currentPath_)
         return;
     navigate(target);
 }
@@ -2065,7 +2055,7 @@ void SftpPanel::handleConnectionRecovered(const QString &homePath)
         return;
     }
     setBusy(false);
-    if (!searchActive_ && !currentPath_.isEmpty()) {
+    if (!searchEngine_.isActive() && !currentPath_.isEmpty()) {
         pendingNavigationStatus_ = QStringLiteral("SFTP 连接已恢复");
         navigate(currentPath_);
     } else {
@@ -2098,13 +2088,13 @@ void SftpPanel::manualReconnect()
 bool SftpPanel::hasActiveWork() const
 {
     return !requestedPath_.isEmpty()
-        || searchRunning_
+        || searchEngine_.isRunning()
         || transferRemaining_ > 0
         || copyJob_
         || directoryDownloadActive_
         || uploadDirectoryActive_
         || deleteBatchActive_
-        || deleteScanActive_
+        || deleteScan_.isActive()
         || permissionBatchActive_
         || !resolvingSymlinkPath_.isEmpty();
 }
@@ -2120,9 +2110,9 @@ SftpSettings SftpPanel::currentSettings() const
         settings.sortField = QStringLiteral("name");
     settings.sortAscending = sortAscending_;
     settings.directoriesFirst = directoriesFirst_;
-    settings.searchMaxDirectories = searchLimits_.maxDirectories;
-    settings.searchMaxEntries = searchLimits_.maxEntries;
-    settings.searchMaxResults = searchLimits_.maxResults;
+    settings.searchMaxDirectories = searchEngine_.limits().maxDirectories;
+    settings.searchMaxEntries = searchEngine_.limits().maxEntries;
+    settings.searchMaxResults = searchEngine_.limits().maxResults;
     settings.bookmarks = bookmarks_;
     return settings;
 }
@@ -2195,11 +2185,11 @@ void SftpPanel::applySort()
 {
     if (!tree_)
         return;
-    if (searchActive_) {
-        if (searchRunning_)
+    if (searchEngine_.isActive()) {
+        if (searchEngine_.isRunning())
             return;
         cancelDisplayRefresh();
-        std::sort(searchHits_.begin(), searchHits_.end(),
+        std::sort(searchEngine_.mutableHits().begin(), searchEngine_.mutableHits().end(),
                   [this](const SearchHit &a, const SearchHit &b) {
                       return searchHitLess(a, b);
                   });
@@ -2280,7 +2270,7 @@ QTreeWidgetItem *SftpPanel::addEntryItem(const QString &displayName, const SftpE
 
 void SftpPanel::openAdvancedSearch()
 {
-    if (!canOperate() || searchActive_)
+    if (!canOperate() || searchEngine_.isActive())
         return;
 
     ZDialog dialog(QStringLiteral("高级搜索"));
@@ -2397,7 +2387,7 @@ void SftpPanel::openAdvancedSearch()
     QPointer<SftpPanel> guard(this);
     if (dialog.exec() != QDialog::Accepted || pattern.isEmpty() || !guard)
         return;
-    if (!guard->canOperate() || guard->searchActive_)
+    if (!guard->canOperate() || guard->searchEngine_.isActive())
         return;
     guard->startSearch(pattern, mode, recursive);
 }
@@ -2411,24 +2401,8 @@ void SftpPanel::startSearch(const QString &pattern, SearchMode mode, bool recurs
         filterButton_->setChecked(false);
     cancelDisplayRefresh();
 
-    searchActive_ = true;
+    searchEngine_.start(currentPath_, pattern, mode, recursive);
     displayShowsSearch_ = false;
-    searchRunning_ = true;
-    searchCancelRequested_ = false;
-    searchMode_ = mode;
-    searchRecursive_ = recursive;
-    searchPattern_ = pattern.trimmed();
-    searchRoot_ = currentPath_;
-    searchQueue_.clear();
-    searchQueue_.append(searchRoot_);
-    searchQueueIndex_ = 0;
-    searchPendingPath_.clear();
-    searchHits_.clear();
-    searchFailedDirs_ = 0;
-    searchDirectoriesStarted_ = 0;
-    searchEntriesChecked_ = 0;
-    searchTruncated_ = false;
-    searchLimitReason_.clear();
     requestedPath_.clear();
 
     searchSummaryBar_->show();
@@ -2442,27 +2416,16 @@ void SftpPanel::startSearch(const QString &pattern, SearchMode mode, bool recurs
 
 void SftpPanel::requestNextSearchDirectory()
 {
-    if (!searchRunning_)
+    if (!searchEngine_.isRunning())
         return;
-    if (searchCancelRequested_) {
+    if (searchEngine_.isCancelRequested()) {
         resetSearchState();
         setBusy(false);
         setStatus(QStringLiteral("已停止搜索"));
         return;
     }
-    while (searchQueueIndex_ < searchQueue_.size()) {
-        const QString path = searchQueue_.at(searchQueueIndex_++);
-        if (path.isEmpty())
-            continue;
-        if (searchDirectoriesStarted_ >= searchLimits_.maxDirectories) {
-            searchTruncated_ = true;
-            searchLimitReason_ =
-                QStringLiteral("目录数达到上限（%1）").arg(searchLimits_.maxDirectories);
-            finishSearch();
-            return;
-        }
-        ++searchDirectoriesStarted_;
-        searchPendingPath_ = path;
+    QString path;
+    if (searchEngine_.takeNextDirectory(&path) == SftpSearchEngine::NextStep::List) {
         client_->listDirectory(path, false);
         return;
     }
@@ -2473,17 +2436,17 @@ void SftpPanel::handleSearchDirectoryListed(const QString &path,
                                             const QVector<SftpEntry> &entries,
                                             const QString &error)
 {
-    if (!searchActive_ || !searchRunning_)
+    if (!searchEngine_.isActive() || !searchEngine_.isRunning())
         return;
-    searchPendingPath_.clear();
-    if (searchCancelRequested_) {
+    searchEngine_.clearPendingPath();
+    if (searchEngine_.isCancelRequested()) {
         resetSearchState();
         setBusy(false);
         setStatus(QStringLiteral("已停止搜索"));
         return;
     }
     if (!error.isEmpty()) {
-        if (path == searchRoot_) {
+        if (path == searchEngine_.root()) {
             const QString rootError = error;
             resetSearchState();
             setBusy(false);
@@ -2491,71 +2454,23 @@ void SftpPanel::handleSearchDirectoryListed(const QString &path,
             showError(QStringLiteral("搜索失败"), rootError);
             return;
         }
-        ++searchFailedDirs_;
-    } else {
-        const QString parentRelative = relativeRemotePath(searchRoot_, path);
-        const QString relativePrefix =
-            parentRelative.isEmpty() ? QString() : parentRelative + QLatin1Char('/');
-        QRegularExpression expression;
-        if (searchMode_ == SearchMode::Regex) {
-            expression = QRegularExpression(searchPattern_,
-                                            QRegularExpression::CaseInsensitiveOption);
-        } else if (searchMode_ == SearchMode::Glob) {
-            expression = QRegularExpression(QRegularExpression::wildcardToRegularExpression(searchPattern_),
-                                            QRegularExpression::CaseInsensitiveOption);
-        }
-        for (const SftpEntry &entry : entries) {
-            if (entry.name == QLatin1String(".") || entry.name == QLatin1String(".."))
-                continue;
-            if (searchEntriesChecked_ >= searchLimits_.maxEntries) {
-                searchTruncated_ = true;
-                searchLimitReason_ =
-                    QStringLiteral("已检查条目数达到上限（%1）")
-                        .arg(searchLimits_.maxEntries);
-                break;
-            }
-            ++searchEntriesChecked_;
-            const QString remotePath = joinRemotePath(path, entry.name);
-            const bool matched = searchMode_ == SearchMode::Substring
-                ? entry.name.contains(searchPattern_, Qt::CaseInsensitive)
-                : expression.match(entry.name).hasMatch();
-            if (matched) {
-                SearchHit hit;
-                hit.entry = entry;
-                hit.relativePath = relativePrefix + entry.name;
-                hit.remotePath = remotePath;
-                searchHits_.append(hit);
-                if (searchHits_.size() >= searchLimits_.maxResults) {
-                    searchTruncated_ = true;
-                    searchLimitReason_ =
-                        QStringLiteral("结果数达到上限（%1）")
-                            .arg(searchLimits_.maxResults);
-                    break;
-                }
-            }
-            if (searchRecursive_ && entry.isDirectory && !entry.isSymlink)
-                searchQueue_.append(remotePath);
-        }
-    }
-    if (searchTruncated_) {
+        searchEngine_.recordFailedDirectory();
+    } else if (!searchEngine_.processListing(path, entries)) {
         finishSearch();
         return;
     }
     updateSearchSummary();
-    setStatus(QStringLiteral("正在搜索… 已找到 %1 项").arg(searchHits_.size()));
+    setStatus(QStringLiteral("正在搜索… 已找到 %1 项")
+                  .arg(searchEngine_.hits().size()));
     requestNextSearchDirectory();
 }
 
 void SftpPanel::finishSearch()
 {
     cancelDisplayRefresh();
-    searchRunning_ = false;
-    searchPendingPath_.clear();
-    searchCancelRequested_ = false;
-    searchQueue_.clear();
-    searchQueueIndex_ = 0;
+    searchEngine_.finish();
 
-    std::sort(searchHits_.begin(), searchHits_.end(),
+    std::sort(searchEngine_.mutableHits().begin(), searchEngine_.mutableHits().end(),
               [this](const SearchHit &a, const SearchHit &b) {
                   return searchHitLess(a, b);
               });
@@ -2569,42 +2484,28 @@ void SftpPanel::finishSearch()
     searchReturnButton_->setText(QStringLiteral("返回目录"));
     searchReturnButton_->setEnabled(true);
     updateSearchSummary();
-    if (searchTruncated_) {
+    if (searchEngine_.isTruncated()) {
         QString status = QStringLiteral("搜索达到上限，结果可能不完整 · %1 项")
-                             .arg(searchHits_.size());
-        if (searchFailedDirs_ > 0) {
-            status += QStringLiteral("，%1 个目录无法访问").arg(searchFailedDirs_);
+                             .arg(searchEngine_.hits().size());
+        if (searchEngine_.failedDirs() > 0) {
+            status += QStringLiteral("，%1 个目录无法访问")
+                          .arg(searchEngine_.failedDirs());
         }
         setStatus(status, true);
-    } else if (searchFailedDirs_ > 0) {
+    } else if (searchEngine_.failedDirs() > 0) {
         setStatus(QStringLiteral("搜索完成 · %1 项，%2 个目录无法访问")
-                      .arg(searchHits_.size())
-                      .arg(searchFailedDirs_));
+                      .arg(searchEngine_.hits().size())
+                      .arg(searchEngine_.failedDirs()));
     } else {
-        setStatus(QStringLiteral("搜索完成 · %1 项").arg(searchHits_.size()));
+        setStatus(QStringLiteral("搜索完成 · %1 项").arg(searchEngine_.hits().size()));
     }
     setBusy(false);
 }
 
 void SftpPanel::resetSearchState()
 {
-    searchActive_ = false;
+    searchEngine_.reset();
     displayShowsSearch_ = false;
-    searchRunning_ = false;
-    searchCancelRequested_ = false;
-    searchMode_ = SearchMode::Substring;
-    searchRecursive_ = false;
-    searchPattern_.clear();
-    searchRoot_.clear();
-    searchPendingPath_.clear();
-    searchQueue_.clear();
-    searchQueueIndex_ = 0;
-    searchHits_.clear();
-    searchFailedDirs_ = 0;
-    searchDirectoriesStarted_ = 0;
-    searchEntriesChecked_ = 0;
-    searchTruncated_ = false;
-    searchLimitReason_.clear();
     if (searchSummaryBar_)
         searchSummaryBar_->hide();
     if (searchReturnButton_) {
@@ -2615,28 +2516,29 @@ void SftpPanel::resetSearchState()
 
 void SftpPanel::leaveSearchResults()
 {
-    if (!searchActive_ || searchRunning_)
+    if (!searchEngine_.isActive() || searchEngine_.isRunning())
         return;
-    const QString root = searchRoot_.isEmpty() ? currentPath_ : searchRoot_;
+    const QString root =
+        searchEngine_.root().isEmpty() ? currentPath_ : searchEngine_.root();
     resetSearchState();
     navigate(root);
 }
 
 void SftpPanel::cancelSearch()
 {
-    if (!searchRunning_) {
+    if (!searchEngine_.isRunning()) {
         leaveSearchResults();
         return;
     }
-    if (searchCancelRequested_)
+    if (searchEngine_.isCancelRequested())
         return;
-    searchCancelRequested_ = true;
+    searchEngine_.requestCancel();
     if (searchReturnButton_) {
         searchReturnButton_->setText(QStringLiteral("正在停止…"));
         searchReturnButton_->setEnabled(false);
     }
     updateSearchSummary();
-    if (searchPendingPath_.isEmpty()) {
+    if (searchEngine_.pendingPath().isEmpty()) {
         resetSearchState();
         setBusy(false);
         setStatus(QStringLiteral("已停止搜索"));
@@ -2645,9 +2547,9 @@ void SftpPanel::cancelSearch()
 
 void SftpPanel::stopOrLeaveSearch()
 {
-    if (searchRunning_)
+    if (searchEngine_.isRunning())
         cancelSearch();
-    else if (searchActive_)
+    else if (searchEngine_.isActive())
         leaveSearchResults();
 }
 
@@ -2656,24 +2558,28 @@ void SftpPanel::updateSearchSummary()
     if (!searchSummaryLabel_)
         return;
     QString text;
-    if (searchCancelRequested_) {
-        text = QStringLiteral("正在停止搜索 “%1”…").arg(searchPattern_);
-    } else if (searchRunning_) {
+    if (searchEngine_.isCancelRequested()) {
+        text = QStringLiteral("正在停止搜索 “%1”…").arg(searchEngine_.pattern());
+    } else if (searchEngine_.isRunning()) {
         text = QStringLiteral("正在搜索 “%1”… 已找到 %2 项")
-                   .arg(searchPattern_, QString::number(searchHits_.size()));
+                   .arg(searchEngine_.pattern(),
+                        QString::number(searchEngine_.hits().size()));
     } else {
         text = QStringLiteral("搜索 “%1” · %2 项")
-                   .arg(searchPattern_, QString::number(searchHits_.size()));
-        if (searchMode_ == SearchMode::Regex)
+                   .arg(searchEngine_.pattern(),
+                        QString::number(searchEngine_.hits().size()));
+        if (searchEngine_.mode() == SearchMode::Regex)
             text += QStringLiteral(" · 正则");
-        else if (searchMode_ == SearchMode::Glob)
+        else if (searchEngine_.mode() == SearchMode::Glob)
             text += QStringLiteral(" · 通配符");
-        if (searchRecursive_)
+        if (searchEngine_.isRecursive())
             text += QStringLiteral(" · 递归");
-        if (searchTruncated_ && !searchLimitReason_.isEmpty())
-            text += QStringLiteral(" · %1").arg(searchLimitReason_);
-        if (searchFailedDirs_ > 0)
-            text += QStringLiteral(" · %1 个目录无法访问").arg(searchFailedDirs_);
+        if (searchEngine_.isTruncated() && !searchEngine_.limitReason().isEmpty())
+            text += QStringLiteral(" · %1").arg(searchEngine_.limitReason());
+        if (searchEngine_.failedDirs() > 0) {
+            text += QStringLiteral(" · %1 个目录无法访问")
+                        .arg(searchEngine_.failedDirs());
+        }
     }
     searchSummaryLabel_->setText(text);
     searchSummaryLabel_->setToolTip(text);
@@ -2834,9 +2740,9 @@ void SftpPanel::setBusy(bool busy)
     if (filterEdit_)
         filterEdit_->setEnabled(!busy || displayRefreshOwnsBusy_);
     if (filterButton_)
-        filterButton_->setEnabled(!searchActive_ && (!busy || displayRefreshOwnsBusy_));
+        filterButton_->setEnabled(!searchEngine_.isActive() && (!busy || displayRefreshOwnsBusy_));
     if (searchButton_)
-        searchButton_->setEnabled(!searchActive_ && !busy && ready_);
+        searchButton_->setEnabled(!searchEngine_.isActive() && !busy && ready_);
     if (bookmarkButton_)
         bookmarkButton_->setEnabled(canBookmarkCurrent());
     if (openTerminalButton_)
@@ -2850,7 +2756,7 @@ void SftpPanel::setBusy(bool busy)
     if (!busy_ && !pendingUploads_.isEmpty()) {
         QTimer::singleShot(0, this, [this]() { maybeStartPendingUpload(); });
     }
-    if (!busy_ && filterRefreshPending_ && !searchActive_
+    if (!busy_ && filterRefreshPending_ && !searchEngine_.isActive()
         && !currentPath_.isEmpty() && requestedPath_.isEmpty()
         && filterRefreshTimer_) {
         filterRefreshTimer_->start();
@@ -2906,17 +2812,12 @@ void SftpPanel::cancelActiveTransfers()
         cancelButton_->setEnabled(false);
         transferCancelRequested_ = true;
         transferPaused_ = false;
-        const int canceledPending = pendingTransferTasks_.size();
-        for (TransferTask &task : pendingTransferTasks_) {
-            task.state = TransferTask::State::Canceled;
-            appendFinishedTransfer(task);
-        }
-        pendingTransferTasks_.clear();
+        const int canceledPending = transferQueue_.cancelAllPending();
         transferRemaining_ -= canceledPending;
         setStatus(QStringLiteral("正在取消传输…"));
         updateTransferControls();
         emit transferQueueChanged();
-        if (currentTransferTask_)
+        if (transferQueue_.hasCurrent())
             client_->cancelTransfers();
         else if (transferRemaining_ == 0)
             finishTransferBatch(true);
@@ -2929,24 +2830,14 @@ void SftpPanel::submitTransferBatch(const QVector<TransferTask> &tasks,
 {
     if (!client_ || tasks.isEmpty())
         return;
-    if (currentTransferTask_.has_value() || transferRemaining_ > 0) {
+    if (transferQueue_.hasCurrent() || transferRemaining_ > 0) {
         setStatus(QStringLiteral("仍有传输任务进行中，无法覆盖当前队列"), true);
         return;
     }
-    pendingTransferTasks_ = tasks;
-    for (TransferTask &task : pendingTransferTasks_) {
-        if (task.id == 0)
-            task.id = nextTransferTaskId_++;
-        task.state = TransferTask::State::Pending;
-        task.error.clear();
-    }
-    currentTransferTask_.reset();
-    finishedTransferTasks_.clear();
-    transfersAreUploads_ = pendingTransferTasks_.first().upload;
-    if (clearFailed)
-        failedTransferTasks_.clear();
-    transferRemaining_ = pendingTransferTasks_.size();
-    transferTotal_ = pendingTransferTasks_.size();
+    transferQueue_.submitBatch(tasks, clearFailed);
+    transfersAreUploads_ = transferQueue_.pending().first().upload;
+    transferRemaining_ = transferQueue_.pendingCount();
+    transferTotal_ = transferQueue_.pendingCount();
     transferSucceeded_ = 0;
     transferError_.clear();
     transferCancelRequested_ = false;
@@ -2965,15 +2856,16 @@ void SftpPanel::submitTransferBatch(const QVector<TransferTask> &tasks,
 
 void SftpPanel::startNextTransferTask()
 {
-    if (!client_ || currentTransferTask_ || pendingTransferTasks_.isEmpty()
+    if (!client_ || transferQueue_.hasCurrent() || transferQueue_.pending().isEmpty()
         || transferCancelRequested_ || transferPaused_ || !ready_ || reconnecting_
         || connectionClosed_ || closedByUser_ || shutdownRequested_) {
         return;
     }
-    TransferTask task = pendingTransferTasks_.takeFirst();
-    task.state = TransferTask::State::Active;
+    const std::optional<TransferTask> next = transferQueue_.takeNextPending();
+    if (!next)
+        return;
+    const TransferTask &task = *next;
     transfersAreUploads_ = task.upload;
-    currentTransferTask_ = task;
     const QString source = task.upload ? task.localPath : task.remotePath;
     const QString name = QFileInfo(source).fileName();
     setStatus(name.isEmpty()
@@ -3013,7 +2905,7 @@ void SftpPanel::finishTransferBatch(bool canceled)
     transferPaused_ = false;
     transferRemaining_ = 0;
     transferTotal_ = 0;
-    currentTransferTask_.reset();
+    transferQueue_.resetCurrent();
     setBusy(false);
     QString completionStatus;
     if (canceled) {
@@ -3093,16 +2985,14 @@ void SftpPanel::finishTransferBatch(bool canceled)
 
 void SftpPanel::appendFinishedTransfer(const TransferTask &task)
 {
-    finishedTransferTasks_.append(task);
-    if (finishedTransferTasks_.size() > 500)
-        finishedTransferTasks_.removeFirst();
+    transferQueue_.appendFinished(task);
 }
 
 void SftpPanel::updateRetryFailedButton()
 {
     if (!retryFailedButton_)
         return;
-    const int count = failedTransferTasks_.size();
+    const int count = transferQueue_.failedCount();
     if (count <= 0 || !ready_ || busy_ || reconnecting_ || connectionClosed_
         || closedByUser_ || shutdownRequested_) {
         retryFailedButton_->hide();
@@ -3110,7 +3000,7 @@ void SftpPanel::updateRetryFailedButton()
     }
     retryFailedButton_->setText(QStringLiteral("失败项（%1）").arg(count));
     QStringList lines;
-    for (const TransferTask &task : failedTransferTasks_) {
+    for (const TransferTask &task : transferQueue_.failed()) {
         const QString source = task.upload ? task.localPath : task.remotePath;
         const QString target = task.upload ? task.remotePath : task.localPath;
         QString line = QStringLiteral("%1 → %2").arg(source, target);
@@ -3133,14 +3023,7 @@ void SftpPanel::retryFailedTransfers(const QVector<TransferTask> &tasks)
         || closedByUser_ || shutdownRequested_)
         return;
     const QVector<TransferTask> selected = tasks;
-    for (const TransferTask &task : selected) {
-        for (int i = 0; i < failedTransferTasks_.size(); ++i) {
-            if (failedTransferTasks_.at(i).id == task.id) {
-                failedTransferTasks_.removeAt(i);
-                break;
-            }
-        }
-    }
+    transferQueue_.removeFailedMatching(selected);
     transferSuccessStatus_.clear();
     directoryDownloadBatch_ = false;
     directoryDownloadBatchSkipped_ = 0;
@@ -3156,14 +3039,14 @@ void SftpPanel::retryFailedTransfers(const QVector<TransferTask> &tasks)
 
 void SftpPanel::showFailedTransfersMenu()
 {
-    if (failedTransferTasks_.isEmpty() || !ready_ || busy_ || reconnecting_
+    if (transferQueue_.failed().isEmpty() || !ready_ || busy_ || reconnecting_
         || closedByUser_ || shutdownRequested_)
         return;
     auto *menu = new QMenu(this);
     menu->setAttribute(Qt::WA_DeleteOnClose);
-    const int count = failedTransferTasks_.size();
+    const int count = transferQueue_.failedCount();
     for (int i = 0; i < count; ++i) {
-        const TransferTask task = failedTransferTasks_.at(i);
+        const TransferTask task = transferQueue_.failed().at(i);
         const QString source = task.upload ? task.localPath : task.remotePath;
         const QString target = task.upload ? task.remotePath : task.localPath;
         const QString name = QFileInfo(source).fileName();
@@ -3184,7 +3067,7 @@ void SftpPanel::showFailedTransfersMenu()
     QPointer<SftpPanel> guard(this);
     connect(retryAll, &QAction::triggered, this, [guard]() {
         if (guard)
-            guard->retryFailedTransfers(guard->failedTransferTasks_);
+            guard->retryFailedTransfers(guard->transferQueue_.failed());
     });
     menu->popup(retryFailedButton_->mapToGlobal(QPoint(0, retryFailedButton_->height())));
 }
@@ -3203,13 +3086,11 @@ void SftpPanel::updateTransferControls()
                                      : QStringLiteral("当前文件完成后暂停队列"));
     }
     if (queueButton_) {
-        const bool hasQueue = hasActiveBatch || !failedTransferTasks_.isEmpty()
-            || !finishedTransferTasks_.isEmpty()
+        const bool hasQueue = hasActiveBatch || transferQueue_.hasHistory()
             || (transferQueueDialog_ && transferQueueDialog_->isVisible());
         queueButton_->setVisible(hasQueue && !connectionClosed_ && !closedByUser_
                                  && !shutdownRequested_);
-        const int pending =
-            pendingTransferTasks_.size() + (currentTransferTask_ ? 1 : 0);
+        const int pending = transferQueue_.activeOrPendingCount();
         queueButton_->setText(pending > 0
                                   ? QStringLiteral("队列（%1）").arg(pending)
                                   : QStringLiteral("队列"));
@@ -3230,14 +3111,14 @@ void SftpPanel::setTransferPaused(bool paused)
     updateTransferControls();
     emit transferQueueChanged();
     if (paused) {
-        if (currentTransferTask_) {
+        if (transferQueue_.hasCurrent()) {
             setStatus(QStringLiteral("当前文件完成后暂停队列…"));
         } else {
             setStatus(QStringLiteral("传输已暂停 · 剩余 %1 / %2")
                           .arg(transferRemaining_)
                           .arg(transferTotal_));
         }
-    } else if (currentTransferTask_) {
+    } else if (transferQueue_.hasCurrent()) {
         setStatus(QStringLiteral("继续传输队列…"));
     } else if (ready_ && !reconnecting_ && !connectionClosed_) {
         startNextTransferTask();
@@ -3248,43 +3129,16 @@ void SftpPanel::setTransferPaused(bool paused)
 
 void SftpPanel::movePendingTransfer(quint64 id, int delta)
 {
-    if (transferCancelRequested_)
+    if (transferCancelRequested_ || !transferQueue_.movePending(id, delta))
         return;
-    int index = -1;
-    for (int i = 0; i < pendingTransferTasks_.size(); ++i) {
-        if (pendingTransferTasks_.at(i).id == id) {
-            index = i;
-            break;
-        }
-    }
-    if (index < 0)
-        return;
-    const int target = index + delta;
-    if (target < 0 || target >= pendingTransferTasks_.size())
-        return;
-    const TransferTask task = pendingTransferTasks_.takeAt(index);
-    pendingTransferTasks_.insert(target, task);
     updateTransferControls();
     emit transferQueueChanged();
 }
 
 void SftpPanel::removePendingTransfer(quint64 id)
 {
-    if (transferCancelRequested_)
+    if (transferCancelRequested_ || !transferQueue_.removePending(id))
         return;
-    int index = -1;
-    for (int i = 0; i < pendingTransferTasks_.size(); ++i) {
-        if (pendingTransferTasks_.at(i).id == id) {
-            index = i;
-            break;
-        }
-    }
-    if (index < 0)
-        return;
-    TransferTask task = pendingTransferTasks_.takeAt(index);
-    task.state = TransferTask::State::Canceled;
-    task.error.clear();
-    appendFinishedTransfer(task);
     --transferRemaining_;
     ++transferRemovedCount_;
     if (transferRemaining_ == 0) {
@@ -3295,162 +3149,32 @@ void SftpPanel::removePendingTransfer(quint64 id)
         setStatus(QStringLiteral("传输已暂停 · 剩余 %1 / %2")
                       .arg(transferRemaining_)
                       .arg(transferTotal_));
-    } else if (!currentTransferTask_) {
+    } else if (!transferQueue_.hasCurrent()) {
         startNextTransferTask();
     }
     updateTransferControls();
     emit transferQueueChanged();
 }
 
-quint64 SftpPanel::selectedTransferTaskId() const
-{
-    if (!transferQueueDialog_)
-        return 0;
-    auto *list =
-        transferQueueDialog_->findChild<QListWidget *>(QStringLiteral("sftpTransferQueueList"));
-    if (!list)
-        return 0;
-    const QList<QListWidgetItem *> selected = list->selectedItems();
-    if (selected.isEmpty())
-        return 0;
-    return selected.first()->data(Qt::UserRole).toULongLong();
-}
-
 void SftpPanel::updateTransferQueueSelectionControls()
 {
     if (!transferQueueDialog_)
         return;
-    const quint64 selectedId = selectedTransferTaskId();
-    int pendingIndex = -1;
-    for (int i = 0; i < pendingTransferTasks_.size(); ++i) {
-        if (pendingTransferTasks_.at(i).id == selectedId) {
-            pendingIndex = i;
-            break;
-        }
-    }
     const bool canModify =
         !transferCancelRequested_ && !closedByUser_ && !shutdownRequested_;
-    auto updateButton = [this](const QString &name, bool enabled) {
-        if (auto *button =
-                transferQueueDialog_->findChild<QPushButton *>(name)) {
-            button->setEnabled(enabled);
-        }
-    };
-    updateButton(QStringLiteral("sftpQueueMoveUpButton"), canModify && pendingIndex > 0);
-    updateButton(QStringLiteral("sftpQueueMoveDownButton"),
-                 canModify && pendingIndex >= 0
-                     && pendingIndex + 1 < pendingTransferTasks_.size());
-    updateButton(QStringLiteral("sftpQueueRemoveButton"), canModify && pendingIndex >= 0);
+    transferQueueDialog_->updateSelectionControls(transferQueue_, canModify);
 }
 
 void SftpPanel::refreshTransferQueueDialog()
 {
     if (!transferQueueDialog_ || !transferQueueDialog_->isVisible())
         return;
-    auto *list =
-        transferQueueDialog_->findChild<QListWidget *>(QStringLiteral("sftpTransferQueueList"));
-    auto *summary = transferQueueDialog_->findChild<QLabel *>(
-        QStringLiteral("sftpTransferQueueSummary"));
-    if (!list)
-        return;
-    const quint64 selectedId = selectedTransferTaskId();
-    QSignalBlocker blocker(list);
-    list->clear();
-    QSet<quint64> shownIds;
-    int activeCount = 0;
-    int pendingCount = 0;
-    int successCount = 0;
-    int canceledCount = 0;
-    auto addTask = [&](const TransferTask &task) {
-        if (task.id != 0)
-            shownIds.insert(task.id);
-        QString stateText;
-        switch (task.state) {
-        case TransferTask::State::Pending:
-            stateText = QStringLiteral("等待中");
-            break;
-        case TransferTask::State::Active:
-            stateText = QStringLiteral("传输中");
-            break;
-        case TransferTask::State::Succeeded:
-            stateText = QStringLiteral("成功");
-            break;
-        case TransferTask::State::Failed:
-            stateText = QStringLiteral("失败");
-            break;
-        case TransferTask::State::Canceled:
-            stateText = QStringLiteral("已取消");
-            break;
-        }
-        const QString source = task.upload ? task.localPath : task.remotePath;
-        const QString target = task.upload ? task.remotePath : task.localPath;
-        const QString name = QFileInfo(source).fileName();
-        auto *item = new QListWidgetItem(
-            QStringLiteral("%1  %2  %3")
-                .arg(stateText,
-                     task.upload ? QStringLiteral("上传") : QStringLiteral("下载"),
-                     name.isEmpty() ? target : name),
-            list);
-        item->setData(Qt::UserRole, QVariant::fromValue<qulonglong>(task.id));
-        QString tip = task.upload
-            ? QStringLiteral("本地：%1\n远端：%2").arg(task.localPath, task.remotePath)
-            : QStringLiteral("远端：%1\n本地：%2").arg(task.remotePath, task.localPath);
-        if (!task.error.isEmpty())
-            tip += QStringLiteral("\n错误：%1").arg(task.error);
-        item->setToolTip(tip);
-        if (task.id == selectedId)
-            list->setCurrentItem(item);
-    };
-    if (currentTransferTask_) {
-        ++activeCount;
-        addTask(*currentTransferTask_);
-    }
-    for (const TransferTask &task : pendingTransferTasks_) {
-        ++pendingCount;
-        addTask(task);
-    }
-    for (const TransferTask &task : finishedTransferTasks_) {
-        if (task.state == TransferTask::State::Succeeded)
-            ++successCount;
-        else if (task.state == TransferTask::State::Canceled)
-            ++canceledCount;
-        addTask(task);
-    }
-    for (const TransferTask &task : failedTransferTasks_) {
-        if (!shownIds.contains(task.id))
-            addTask(task);
-    }
-    if (summary) {
-        QString text =
-            QStringLiteral("传输中 %1 · 等待 %2 · 成功 %3 · 失败 %4")
-                .arg(activeCount)
-                .arg(pendingCount)
-                .arg(successCount)
-                .arg(failedTransferTasks_.size());
-        if (canceledCount > 0)
-            text += QStringLiteral(" · 已取消 %1").arg(canceledCount);
-        summary->setText(text);
-    }
-
-    updateTransferQueueSelectionControls();
     const bool canModify =
         !transferCancelRequested_ && !closedByUser_ && !shutdownRequested_;
-    auto *pause =
-        transferQueueDialog_->findChild<QPushButton *>(QStringLiteral("sftpQueuePauseButton"));
-    auto *retry =
-        transferQueueDialog_->findChild<QPushButton *>(QStringLiteral("sftpQueueRetryButton"));
-    if (pause) {
-        pause->setText(transferPaused_ ? QStringLiteral("继续")
-                                       : QStringLiteral("暂停"));
-        pause->setEnabled(canModify && transferRemaining_ > 0);
-    }
-    if (retry) {
-        retry->setText(QStringLiteral("重试失败项（%1）")
-                           .arg(failedTransferTasks_.size()));
-        retry->setEnabled(!failedTransferTasks_.isEmpty() && ready_ && !busy_
-                          && !reconnecting_ && !connectionClosed_ && !closedByUser_
-                          && !shutdownRequested_);
-    }
+    const bool canRetryFailed = !transferQueue_.failed().isEmpty() && ready_ && !busy_
+        && !reconnecting_ && !connectionClosed_ && !closedByUser_ && !shutdownRequested_;
+    transferQueueDialog_->refresh(transferQueue_, canModify, transferPaused_,
+                                  transferRemaining_, canRetryFailed);
 }
 
 void SftpPanel::showTransferQueueDialog()
@@ -3458,73 +3182,20 @@ void SftpPanel::showTransferQueueDialog()
     if (closedByUser_ || shutdownRequested_)
         return;
     if (!transferQueueDialog_) {
-        auto *dialog = new QDialog(this);
-        dialog->setObjectName(QStringLiteral("sftpTransferQueueDialog"));
-        dialog->setWindowTitle(QStringLiteral("传输队列"));
-        dialog->setModal(false);
-        dialog->resize(620, 360);
-        auto *layout = new QVBoxLayout(dialog);
-        layout->setContentsMargins(14, 12, 14, 12);
-        layout->setSpacing(8);
-        auto *summary = new QLabel(dialog);
-        summary->setObjectName(QStringLiteral("sftpTransferQueueSummary"));
-        summary->setTextFormat(Qt::PlainText);
-        layout->addWidget(summary);
-        auto *list = new QListWidget(dialog);
-        list->setObjectName(QStringLiteral("sftpTransferQueueList"));
-        list->setAlternatingRowColors(true);
-        layout->addWidget(list, 1);
-        auto *buttons = new QHBoxLayout;
-        buttons->setSpacing(8);
-        auto makeButton = [&](const QString &text, const QString &name) {
-            auto *button = new QPushButton(text, dialog);
-            button->setObjectName(name);
-            button->setProperty("role", "small");
-            button->setFixedHeight(24);
-            button->setFocusPolicy(Qt::NoFocus);
-            button->setCursor(Qt::PointingHandCursor);
-            buttons->addWidget(button);
-            return button;
-        };
-        auto *moveUp = makeButton(QStringLiteral("上移"),
-                                  QStringLiteral("sftpQueueMoveUpButton"));
-        auto *moveDown = makeButton(QStringLiteral("下移"),
-                                    QStringLiteral("sftpQueueMoveDownButton"));
-        auto *remove = makeButton(QStringLiteral("移除等待项"),
-                                  QStringLiteral("sftpQueueRemoveButton"));
-        auto *retry = makeButton(QStringLiteral("重试失败项"),
-                                 QStringLiteral("sftpQueueRetryButton"));
-        buttons->addStretch(1);
-        auto *pause = makeButton(QStringLiteral("暂停"),
-                                 QStringLiteral("sftpQueuePauseButton"));
-        auto *close = makeButton(QStringLiteral("关闭"),
-                                 QStringLiteral("sftpQueueCloseButton"));
-        layout->addLayout(buttons);
+        auto *dialog = new SftpTransferQueueDialog(this);
         transferQueueDialog_ = dialog;
-        connect(list, &QListWidget::itemSelectionChanged, this,
+        connect(dialog, &SftpTransferQueueDialog::selectionChanged, this,
                 [this]() { updateTransferQueueSelectionControls(); });
-        connect(moveUp, &QPushButton::clicked, this, [this]() {
-            const quint64 id = selectedTransferTaskId();
-            if (id != 0)
-                movePendingTransfer(id, -1);
+        connect(dialog, &SftpTransferQueueDialog::moveRequested, this,
+                [this](quint64 id, int delta) { movePendingTransfer(id, delta); });
+        connect(dialog, &SftpTransferQueueDialog::removeRequested, this,
+                [this](quint64 id) { removePendingTransfer(id); });
+        connect(dialog, &SftpTransferQueueDialog::retryFailedRequested, this, [this]() {
+            if (!transferQueue_.failed().isEmpty())
+                retryFailedTransfers(transferQueue_.failed());
         });
-        connect(moveDown, &QPushButton::clicked, this, [this]() {
-            const quint64 id = selectedTransferTaskId();
-            if (id != 0)
-                movePendingTransfer(id, 1);
-        });
-        connect(remove, &QPushButton::clicked, this, [this]() {
-            const quint64 id = selectedTransferTaskId();
-            if (id != 0)
-                removePendingTransfer(id);
-        });
-        connect(retry, &QPushButton::clicked, this, [this]() {
-            if (!failedTransferTasks_.isEmpty())
-                retryFailedTransfers(failedTransferTasks_);
-        });
-        connect(pause, &QPushButton::clicked, this,
+        connect(dialog, &SftpTransferQueueDialog::pauseToggleRequested, this,
                 [this]() { setTransferPaused(!transferPaused_); });
-        connect(close, &QPushButton::clicked, dialog, &QDialog::close);
         connect(this, &SftpPanel::transferQueueChanged, dialog,
                 [this]() { refreshTransferQueueDialog(); });
         updateTransferControls();
@@ -3579,7 +3250,7 @@ void SftpPanel::uploadFiles()
 {
     if (!canOperate())
         return;
-    if (searchActive_) {
+    if (searchEngine_.isActive()) {
         ZDialog::information(
             this, QStringLiteral("上传"),
             QStringLiteral("当前显示为搜索结果，请先点击“返回目录”后再上传，以便检查同名文件。"));
@@ -3603,7 +3274,7 @@ void SftpPanel::uploadDirectory()
 {
     if (!canOperate())
         return;
-    if (searchActive_) {
+    if (searchEngine_.isActive()) {
         ZDialog::information(
             this, QStringLiteral("上传目录"),
             QStringLiteral("当前显示为搜索结果，请先点击“返回目录”后再上传目录。"));
@@ -3627,7 +3298,7 @@ void SftpPanel::uploadLocalDirectoryTo(const QString &localDirectory,
 {
     if (!canOperate() || !tree_)
         return;
-    if (searchActive_) {
+    if (searchEngine_.isActive()) {
         ZDialog::information(
             this, QStringLiteral("上传目录"),
             QStringLiteral("当前显示为搜索结果，请先点击“返回目录”后再上传目录。"));
@@ -3898,7 +3569,7 @@ void SftpPanel::clearUploadDirectoryState()
 
 void SftpPanel::startLocalFileUploads(const QStringList &files)
 {
-    if (!canOperate() || searchActive_ || files.isEmpty())
+    if (!canOperate() || searchEngine_.isActive() || files.isEmpty())
         return;
     QPointer<SftpPanel> guard(this);
     const QString directory = currentPath_;
@@ -3910,11 +3581,11 @@ void SftpPanel::startLocalFileUploads(const QStringList &files)
             return;
         if (guard->connectionClosed_ || guard->reconnecting_
             || guard->uploadDirectoryActive_ || guard->directoryDownloadActive_
-            || guard->deleteScanActive_ || guard->deleteBatchActive_
+            || guard->deleteScan_.isActive() || guard->deleteBatchActive_
             || guard->permissionBatchActive_ || guard->copyJob_
-            || guard->moveInProgress_ || guard->searchActive_
-            || guard->searchRunning_ || guard->transferRemaining_ > 0
-            || guard->currentTransferTask_.has_value()) {
+            || guard->moveInProgress_ || guard->searchEngine_.isActive()
+            || guard->searchEngine_.isRunning() || guard->transferRemaining_ > 0
+            || guard->transferQueue_.hasCurrent()) {
             return;
         }
         guard->setBusy(false);
@@ -3970,12 +3641,12 @@ void SftpPanel::startLocalFileUploads(const QStringList &files)
         return;
     }
     if (!guard || !guard->ready_ || guard->closedByUser_ || guard->shutdownRequested_
-        || guard->connectionClosed_ || guard->reconnecting_ || guard->searchActive_
-        || guard->searchRunning_ || guard->uploadDirectoryActive_
-        || guard->directoryDownloadActive_ || guard->deleteScanActive_
+        || guard->connectionClosed_ || guard->reconnecting_ || guard->searchEngine_.isActive()
+        || guard->searchEngine_.isRunning() || guard->uploadDirectoryActive_
+        || guard->directoryDownloadActive_ || guard->deleteScan_.isActive()
         || guard->deleteBatchActive_ || guard->permissionBatchActive_
         || guard->copyJob_ || guard->moveInProgress_
-        || guard->currentPath_ != directory || guard->currentTransferTask_.has_value()
+        || guard->currentPath_ != directory || guard->transferQueue_.hasCurrent()
         || guard->transferRemaining_ > 0) {
         return;
     }
@@ -4008,7 +3679,7 @@ void SftpPanel::startLocalFileUploads(const QStringList &files)
 void SftpPanel::startLocalUploads(const QStringList &files,
                                   const QStringList &directories)
 {
-    if (!canOperate() || searchActive_ || (files.isEmpty() && directories.isEmpty()))
+    if (!canOperate() || searchEngine_.isActive() || (files.isEmpty() && directories.isEmpty()))
         return;
     if (directories.isEmpty()) {
         startLocalFileUploads(files);
@@ -4024,11 +3695,11 @@ void SftpPanel::startLocalUploads(const QStringList &files,
             return;
         if (guard->connectionClosed_ || guard->reconnecting_
             || guard->uploadDirectoryActive_ || guard->directoryDownloadActive_
-            || guard->deleteScanActive_ || guard->deleteBatchActive_
+            || guard->deleteScan_.isActive() || guard->deleteBatchActive_
             || guard->permissionBatchActive_ || guard->copyJob_
-            || guard->moveInProgress_ || guard->searchActive_
-            || guard->searchRunning_ || guard->transferRemaining_ > 0
-            || guard->currentTransferTask_.has_value()) {
+            || guard->moveInProgress_ || guard->searchEngine_.isActive()
+            || guard->searchEngine_.isRunning() || guard->transferRemaining_ > 0
+            || guard->transferQueue_.hasCurrent()) {
             return;
         }
         guard->setBusy(false);
@@ -4110,13 +3781,13 @@ void SftpPanel::startLocalUploads(const QStringList &files,
         return;
     }
     if (!guard || !guard->ready_ || guard->closedByUser_ || guard->shutdownRequested_
-        || guard->connectionClosed_ || guard->reconnecting_ || guard->searchActive_
-        || guard->searchRunning_ || guard->uploadDirectoryActive_
-        || guard->directoryDownloadActive_ || guard->deleteScanActive_
+        || guard->connectionClosed_ || guard->reconnecting_ || guard->searchEngine_.isActive()
+        || guard->searchEngine_.isRunning() || guard->uploadDirectoryActive_
+        || guard->directoryDownloadActive_ || guard->deleteScan_.isActive()
         || guard->deleteBatchActive_ || guard->permissionBatchActive_
         || guard->copyJob_ || guard->moveInProgress_
         || guard->currentPath_ != targetDirectory
-        || guard->currentTransferTask_.has_value() || guard->transferRemaining_ > 0) {
+        || guard->transferQueue_.hasCurrent() || guard->transferRemaining_ > 0) {
         return;
     }
 
@@ -4254,7 +3925,7 @@ void SftpPanel::removePendingUploadsForTarget(const QString &target, int *batche
 void SftpPanel::maybeStartPendingUpload()
 {
     if (pendingUploads_.isEmpty() || closedByUser_ || shutdownRequested_
-        || searchRunning_) {
+        || searchEngine_.isRunning()) {
         return;
     }
     if (!ready_) {
@@ -4266,7 +3937,7 @@ void SftpPanel::maybeStartPendingUpload()
     }
     if (busy_)
         return;
-    const bool hadSearch = searchActive_;
+    const bool hadSearch = searchEngine_.isActive();
     if (hadSearch)
         resetSearchState();
     const PendingUpload &pending = pendingUploads_.first();
@@ -4298,7 +3969,7 @@ void SftpPanel::maybeStartPendingUpload()
 
 bool SftpPanel::canAcceptLocalFileDrop() const
 {
-    return canOperate() && !searchActive_ && !searchRunning_;
+    return canOperate() && !searchEngine_.isActive() && !searchEngine_.isRunning();
 }
 
 void SftpPanel::dragEnterEvent(QDragEnterEvent *event)
@@ -4396,7 +4067,7 @@ bool SftpPanel::eventFilter(QObject *watched, QEvent *event)
         }
         if (keyEvent->matches(QKeySequence::SelectAll) && !renamingItem_
             && canOperate()) {
-            const int total = displayShowsSearch_ ? searchHits_.size()
+            const int total = displayShowsSearch_ ? searchEngine_.hits().size()
                                                   : displayEntries_.size();
             if (total > kSftpSelectAllMaterializeLimit) {
                 setStatus(displayShowsSearch_
@@ -4438,7 +4109,7 @@ bool SftpPanel::eventFilter(QObject *watched, QEvent *event)
                 return true;
             }
         }
-        if (keyEvent->key() == Qt::Key_F2 && !searchActive_ && canOperate()) {
+        if (keyEvent->key() == Qt::Key_F2 && !searchEngine_.isActive() && canOperate()) {
             QTreeWidgetItem *item = tree_->currentItem();
             if (item && !item->data(0, IsParentRole).toBool()
                 && !item->data(0, IsNewEntryRole).toBool()) {
@@ -4516,7 +4187,7 @@ void SftpPanel::pasteClipboard()
 {
     if (!canOperate() || clipboardEntries_.isEmpty())
         return;
-    if (searchActive_) {
+    if (searchEngine_.isActive()) {
         ZDialog::information(
             this, QStringLiteral("复制"),
             QStringLiteral("当前显示为搜索结果，请先返回目录后再粘贴。"));
@@ -4785,7 +4456,7 @@ void SftpPanel::downloadDirectory(const EntrySelection &entry)
 {
     if (!canOperate() || !entry.directory)
         return;
-    if (searchActive_) {
+    if (searchEngine_.isActive()) {
         ZDialog::information(
             this, QStringLiteral("下载目录"),
             QStringLiteral("当前显示为搜索结果，请先点击“返回目录”后再下载目录。"));
@@ -4811,7 +4482,7 @@ void SftpPanel::downloadDirectoryTo(const QString &remotePath, const QString &lo
 {
     if (!canOperate() || remotePath.isEmpty() || localPath.isEmpty())
         return;
-    if (searchActive_) {
+    if (searchEngine_.isActive()) {
         showError(QStringLiteral("下载目录"),
                   QStringLiteral("当前显示为搜索结果，请先返回目录后再下载目录。"));
         return;
@@ -5025,20 +4696,13 @@ void SftpPanel::startDeleteScan(const QList<EntrySelection> &entries)
 {
     clearDeleteScanState();
     deleteRequestedEntries_ = entries;
+    QVector<SftpDeleteScan::Seed> seeds;
+    seeds.reserve(entries.size());
     for (const EntrySelection &entry : entries) {
-        if (entry.directory && !entry.isSymlink) {
-            if (deleteScanSeenDirs_.contains(entry.remotePath))
-                continue;
-            deleteScanSeenDirs_.insert(entry.remotePath);
-            deleteScanTopLevelDirs_.insert(entry.remotePath);
-            deleteScanDirectories_.append(entry.remotePath);
-            deleteScanPendingDirs_.append(entry.remotePath);
-        } else if (!deletePlanFileSet_.contains(entry.remotePath)) {
-            deletePlanFileSet_.insert(entry.remotePath);
-            deletePlanFiles_.append(entry.remotePath);
-        }
+        seeds.append(SftpDeleteScan::Seed{
+            entry.remotePath, entry.directory, entry.isSymlink});
     }
-    deleteScanActive_ = true;
+    deleteScan_.start(seeds);
     setBusy(true);
     progressBar_->setRange(0, 0);
     progressBar_->show();
@@ -5048,21 +4712,21 @@ void SftpPanel::startDeleteScan(const QList<EntrySelection> &entries)
 
 void SftpPanel::requestNextDeleteScanDirectory()
 {
-    if (!deleteScanActive_)
+    if (!deleteScan_.isActive())
         return;
-    if (deleteScanPendingDirs_.isEmpty()) {
+    const QString nextDir = deleteScan_.takeNextDirectory();
+    if (nextDir.isEmpty()) {
         finishDeleteScan();
         return;
     }
-    deleteScanCurrentDir_ = deleteScanPendingDirs_.takeFirst();
     setStatus(QStringLiteral("正在检查目录…"));
-    client_->listDirectory(deleteScanCurrentDir_, false);
+    client_->listDirectory(nextDir, false);
 }
 
 void SftpPanel::handleDeleteDirectoryListing(
     const QString &path, const QVector<SftpEntry> &entries, const QString &error)
 {
-    if (!deleteScanActive_)
+    if (!deleteScan_.isActive())
         return;
     if (!error.isEmpty()) {
         clearDeleteScanState();
@@ -5073,54 +4737,27 @@ void SftpPanel::handleDeleteDirectoryListing(
                   QStringLiteral("无法读取目录 %1：\n%2").arg(path, error));
         return;
     }
-    bool hasEntries = false;
-    bool budgetExceeded = false;
-    for (const SftpEntry &entry : entries) {
-        if (entry.name.isEmpty() || entry.name == QLatin1String(".")
-            || entry.name == QLatin1String("..")
-            || entry.name.contains(QLatin1Char('/'))
-            || entry.name.contains(QLatin1Char('\\'))) {
-            continue;
-        }
-        if (deletePlanFiles_.size() + deleteScanDirectories_.size() >= 200000) {
-            budgetExceeded = true;
-            break;
-        }
-        hasEntries = true;
-        const QString childPath = joinRemotePath(path, entry.name);
-        if (entry.isSymlink || !entry.isDirectory) {
-            if (!deletePlanFileSet_.contains(childPath)) {
-                deletePlanFileSet_.insert(childPath);
-                deletePlanFiles_.append(childPath);
-            }
-        } else if (!deleteScanSeenDirs_.contains(childPath)) {
-            deleteScanSeenDirs_.insert(childPath);
-            deleteScanDirectories_.append(childPath);
-            deleteScanPendingDirs_.append(childPath);
-        }
-    }
-    if (budgetExceeded) {
+    if (!deleteScan_.processListing(path, entries)) {
         clearDeleteScanState();
         progressBar_->hide();
         setBusy(false);
         setStatus(QStringLiteral("检查目录失败"), true);
         showError(QStringLiteral("删除"),
-                  QStringLiteral("待删除项目数量超过上限（200000）。"));
+                  QStringLiteral("待删除项目数量超过上限（%1）。")
+                      .arg(SftpDeleteScan::kMaxEntries));
         return;
     }
-    if (hasEntries && deleteScanTopLevelDirs_.contains(path))
-        ++deleteScanNonEmptySelectedDirs_;
     requestNextDeleteScanDirectory();
 }
 
 void SftpPanel::finishDeleteScan()
 {
-    if (!deleteScanActive_)
+    if (!deleteScan_.isActive())
         return;
     const QList<EntrySelection> entries = deleteRequestedEntries_;
-    const QStringList files = deletePlanFiles_;
-    const QStringList directories = deleteScanDirectories_;
-    const int nonEmptyDirectories = deleteScanNonEmptySelectedDirs_;
+    const QStringList files = deleteScan_.files();
+    const QStringList directories = deleteScan_.directories();
+    const int nonEmptyDirectories = deleteScan_.nonEmptyTopLevelDirCount();
     clearDeleteScanState();
     QPointer<SftpPanel> guard(this);
     const bool confirmed = confirmDeleteEntries(entries, nonEmptyDirectories);
@@ -5141,15 +4778,7 @@ void SftpPanel::finishDeleteScan()
 
 void SftpPanel::clearDeleteScanState()
 {
-    deleteScanActive_ = false;
-    deleteScanCurrentDir_.clear();
-    deleteScanPendingDirs_.clear();
-    deletePlanFiles_.clear();
-    deleteScanDirectories_.clear();
-    deleteScanSeenDirs_.clear();
-    deletePlanFileSet_.clear();
-    deleteScanTopLevelDirs_.clear();
-    deleteScanNonEmptySelectedDirs_ = 0;
+    deleteScan_.clear();
     deleteRequestedEntries_.clear();
 }
 
@@ -5259,7 +4888,7 @@ void SftpPanel::finishDeleteBatch()
 
 void SftpPanel::changePermissions(const QList<EntrySelection> &entries)
 {
-    if (!canOperate() || searchActive_ || renamingItem_ || creatingEntry_)
+    if (!canOperate() || searchEngine_.isActive() || renamingItem_ || creatingEntry_)
         return;
 
     QList<EntrySelection> targets;
@@ -5471,7 +5100,7 @@ void SftpPanel::finishPermissionBatch()
 
 void SftpPanel::renameItem(EntrySelection entry)
 {
-    if (!canOperate() || searchActive_ || !tree_)
+    if (!canOperate() || searchEngine_.isActive() || !tree_)
         return;
     QTreeWidgetItem *item = nullptr;
     for (int i = 0; i < tree_->topLevelItemCount(); ++i) {
@@ -5682,7 +5311,7 @@ void SftpPanel::createDirectory()
 {
     if (!canOperate() || !tree_)
         return;
-    if (searchActive_) {
+    if (searchEngine_.isActive()) {
         ZDialog::information(
             this, QStringLiteral("新建目录"),
             QStringLiteral("当前显示为搜索结果，请先点击“返回目录”后再新建目录。"));
@@ -5727,7 +5356,7 @@ void SftpPanel::createFile()
 {
     if (!canOperate() || !tree_)
         return;
-    if (searchActive_) {
+    if (searchEngine_.isActive()) {
         ZDialog::information(
             this, QStringLiteral("新建文件"),
             QStringLiteral("当前显示为搜索结果，请先点击“返回目录”后再新建文件。"));
@@ -5815,7 +5444,7 @@ void SftpPanel::beginPathEdit(bool moving, const QString &sourcePath,
 {
     if (!pathEditBar_ || !pathEdit_ || !canOperate())
         return;
-    if (moving && (searchActive_ || sourcePath.isEmpty()))
+    if (moving && (searchEngine_.isActive() || sourcePath.isEmpty()))
         return;
     if (editingPath_) {
         if (!moving) {
