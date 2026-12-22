@@ -1,7 +1,9 @@
 #pragma once
 
+#include "app/AutoReconnectCoordinator.h"
 #include "app/ConfigRepository.h"
 #include "app/SshPromptBroker.h"
+#include "app/TunnelCoordinator.h"
 #include "core/CredentialVault.h"
 #include "core/Models.h"
 #include "core/SshPrompt.h"
@@ -97,10 +99,8 @@ private:
     void onPaneSessionEstablished(Pane *pane);
     void onPaneSessionEndedUnexpectedly(Pane *pane, bool wasEstablished);
     void scheduleAutoReconnect(Pane *pane);
-    void startAutoReconnectAttempt(Pane *pane);
     void cancelAutoReconnect(Pane *pane, bool clearStatus);
     void cancelAllAutoReconnects(bool clearStatus);
-    int reconnectDelaySeconds(int attempt) const;
     void openSftpPanel(Pane *pane);
     void openSftpPanelAt(Pane *pane, const QString &remoteDirectory,
                          bool navigateIfOpen = false);
@@ -185,17 +185,10 @@ private:
         int activePaneIndex = 0;
     };
     QVector<ClosedTab> closedTabs_;
-    struct AutoReconnectState {
-        QPointer<Pane> pane;
-        QTimer *timer = nullptr;
-        int attempts = 0;
-    };
-    QHash<Pane *, AutoReconnectState> autoReconnectStates_;
+    AutoReconnectCoordinator autoReconnect_;
     SshTunnelManager *tunnelManager_ = nullptr;
+    TunnelCoordinator tunnelCoordinator_;
     QPointer<QWidget> tunnelManagerWindow_;
-    QSet<QString> pendingTunnelAuthRetries_;
-    QSet<QString> autoOpenedTunnelAuth_;
-    QSet<QString> autoRetryingTunnelIds_;
     bool startingBuiltin_ = false;
 };
 

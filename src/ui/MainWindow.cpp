@@ -66,6 +66,8 @@ MainWindow::MainWindow(const QString &configDir, const AppConfigData &config,
     , promptBroker_(this)
     , startupProfile_(startupProfile)
     , restoreAllowed_(restoreAllowed)
+    , autoReconnect_(this)
+    , tunnelCoordinator_(&configRepository_, nullptr, this)
 {
     QPointer<MainWindow> selfForPrompt(this);
     promptBroker_.setPresenter(
@@ -107,6 +109,55 @@ MainWindow::MainWindow(const QString &configDir, const AppConfigData &config,
         });
     connect(tunnelManager_, &SshTunnelManager::tunnelStateChanged, this,
             &MainWindow::onTunnelStateChanged);
+    tunnelCoordinator_.setTunnelManager(tunnelManager_);
+    QPointer<MainWindow> selfForCoords(this);
+    tunnelCoordinator_.setCallbacks({
+        [selfForCoords]() { return !selfForCoords || selfForCoords->closing_; },
+        [selfForCoords]() {
+            return !selfForCoords || selfForCoords->exitPromptsBlocked_;
+        },
+        [selfForCoords](const QString &profileId) {
+            return selfForCoords && selfForCoords->profileHasStartingTerminal(profileId);
+        },
+        [selfForCoords](const QString &profileId) {
+            return selfForCoords && selfForCoords->profileHasActiveTerminal(profileId);
+        },
+        [selfForCoords](const QString &profileId) {
+            if (selfForCoords)
+                selfForCoords->openProfileTab(profileId);
+        },
+    });
+    autoReconnect_.setCallbacks({
+        [selfForCoords]() {
+            return !selfForCoords || selfForCoords->closing_
+                || selfForCoords->exitPromptsBlocked_;
+        },
+        [selfForCoords]() {
+            return selfForCoords ? selfForCoords->data_.session : SessionSettings();
+        },
+        [selfForCoords](QObject *target, const QString &message) {
+            auto *pane = qobject_cast<Pane *>(target);
+            if (pane && pane->view())
+                pane->view()->setAutoReconnectStatus(message);
+        },
+        [selfForCoords](QObject *target) {
+            auto *pane = qobject_cast<Pane *>(target);
+            if (pane && pane->view())
+                pane->view()->clearAutoReconnectStatus();
+        },
+        [selfForCoords](QObject *target) {
+            auto *pane = qobject_cast<Pane *>(target);
+            if (!selfForCoords || !pane || !pane->view())
+                return true;
+            const LaunchResult launch = SessionLauncher::create(
+                pane->request(), selfForCoords->launchConfig(),
+                QStringLiteral(ZERMINAL_VERSION_STRING));
+            if (!launch.ok || !pane->startSession(launch.spec))
+                return false;
+            selfForCoords->scheduleSave();
+            return true;
+        },
+    });
     ThemeManager::instance().setTheme(data_.appearance.themeId);
     buildUi();
     buildShortcuts();
@@ -1261,160 +1312,22 @@ void MainWindow::onPaneSessionEstablished(Pane *pane)
 
 void MainWindow::onPaneSessionEndedUnexpectedly(Pane *pane, bool wasEstablished)
 {
-    if (!pane)
-        return;
-    const bool tracking = autoReconnectStates_.contains(pane);
-    if (closing_ || !data_.session.autoReconnectOnDisconnect) {
-        if (tracking)
-            cancelAutoReconnect(pane, true);
-        return;
-    }
-    if (!tracking && !wasEstablished)
-        return;
-    scheduleAutoReconnect(pane);
-}
-
-int MainWindow::reconnectDelaySeconds(int attempt) const
-{
-    int delay = qBound(1, data_.session.reconnectInterval, 60);
-    for (int i = 1; i < attempt && delay < 60; ++i)
-        delay = qMin(60, delay * 2);
-    return delay;
+    autoReconnect_.handleSessionEndedUnexpectedly(pane, wasEstablished);
 }
 
 void MainWindow::scheduleAutoReconnect(Pane *pane)
 {
-    if (!pane || !pane->view() || closing_ || exitPromptsBlocked_
-        || !data_.session.autoReconnectOnDisconnect) {
-        if (pane)
-            cancelAutoReconnect(pane, true);
-        return;
-    }
-    QPointer<Pane> paneGuard(pane);
-    auto it = autoReconnectStates_.find(pane);
-    if (it == autoReconnectStates_.end()) {
-        AutoReconnectState state;
-        state.pane = pane;
-        it = autoReconnectStates_.insert(pane, state);
-        connect(pane, &QObject::destroyed, this, [this, pane]() {
-            auto found = autoReconnectStates_.find(pane);
-            if (found == autoReconnectStates_.end())
-                return;
-            if (found->timer) {
-                found->timer->stop();
-                found->timer->deleteLater();
-            }
-            autoReconnectStates_.erase(found);
-        });
-    }
-    if (it->timer) {
-        it->timer->stop();
-        it->timer->deleteLater();
-        it->timer = nullptr;
-    }
-    const int maxAttempts = qBound(1, data_.session.reconnectAttempts, 10);
-    if (it->attempts >= maxAttempts) {
-        if (pane->view()) {
-            pane->view()->setAutoReconnectStatus(
-                QStringLiteral("自动重连失败，已停止重试"));
-        }
-        if (!paneGuard)
-            return;
-        auto found = autoReconnectStates_.find(pane);
-        if (found != autoReconnectStates_.end())
-            autoReconnectStates_.erase(found);
-        return;
-    }
-    ++it->attempts;
-    const int attempt = it->attempts;
-    const int delay = reconnectDelaySeconds(attempt);
-    if (pane->view()) {
-        pane->view()->setAutoReconnectStatus(
-            QStringLiteral("连接中断 · 自动重连中（第 %1/%2 次，%3 秒后）")
-                .arg(attempt).arg(maxAttempts).arg(delay));
-    }
-    if (!paneGuard)
-        return;
-    it = autoReconnectStates_.find(pane);
-    if (it == autoReconnectStates_.end())
-        return;
-    auto *timer = new QTimer(this);
-    timer->setSingleShot(true);
-    it->timer = timer;
-    connect(timer, &QTimer::timeout, this, [this, pane, timer]() {
-        auto found = autoReconnectStates_.find(pane);
-        if (found == autoReconnectStates_.end() || found->timer != timer) {
-            timer->deleteLater();
-            return;
-        }
-        found->timer = nullptr;
-        timer->deleteLater();
-        if (!found->pane) {
-            autoReconnectStates_.erase(found);
-            return;
-        }
-        if (closing_ || exitPromptsBlocked_
-            || !data_.session.autoReconnectOnDisconnect) {
-            cancelAutoReconnect(pane, true);
-            return;
-        }
-        startAutoReconnectAttempt(pane);
-    });
-    timer->start(delay * 1000);
-}
-
-void MainWindow::startAutoReconnectAttempt(Pane *pane)
-{
-    if (!pane || !pane->view()) {
-        if (pane)
-            cancelAutoReconnect(pane, true);
-        return;
-    }
-    if (autoReconnectStates_.find(pane) == autoReconnectStates_.end())
-        return;
-    if (closing_ || !data_.session.autoReconnectOnDisconnect) {
-        cancelAutoReconnect(pane, true);
-        return;
-    }
-    pane->view()->clearAutoReconnectStatus();
-    const LaunchResult launch = SessionLauncher::create(
-        pane->request(), launchConfig(), QStringLiteral(ZERMINAL_VERSION_STRING));
-    if (!launch.ok || !pane->startSession(launch.spec)) {
-        scheduleAutoReconnect(pane);
-        return;
-    }
-    scheduleSave();
+    autoReconnect_.schedule(pane);
 }
 
 void MainWindow::cancelAutoReconnect(Pane *pane, bool clearStatus)
 {
-    auto it = autoReconnectStates_.find(pane);
-    if (it != autoReconnectStates_.end()) {
-        if (it->timer) {
-            it->timer->stop();
-            it->timer->deleteLater();
-        }
-        autoReconnectStates_.erase(it);
-    }
-    if (clearStatus && pane && pane->view())
-        pane->view()->clearAutoReconnectStatus();
+    autoReconnect_.cancel(pane, clearStatus);
 }
 
 void MainWindow::cancelAllAutoReconnects(bool clearStatus)
 {
-    const QList<Pane *> keys = autoReconnectStates_.keys();
-    const QHash<Pane *, AutoReconnectState> states = autoReconnectStates_;
-    for (auto it = states.constBegin(); it != states.constEnd(); ++it) {
-        if (it->timer) {
-            it->timer->stop();
-            it->timer->deleteLater();
-        }
-    }
-    for (Pane *pane : keys) {
-        if (pane && clearStatus && pane->view())
-            pane->view()->clearAutoReconnectStatus();
-    }
-    autoReconnectStates_.clear();
+    autoReconnect_.cancelAll(clearStatus);
 }
 
 void MainWindow::openSftpPanel(Pane *pane)
@@ -1645,102 +1558,17 @@ void MainWindow::showTunnelManager()
 
 void MainWindow::startAutoStartTunnels()
 {
-    if (!tunnelManager_ || closing_ || exitPromptsBlocked_)
-        return;
-    for (const SshTunnel &tunnel : data_.tunnels) {
-        if (!tunnel.autoStart || tunnelManager_->isActive(tunnel.id))
-            continue;
-        tunnelManager_->startTunnel(tunnel, data_);
-    }
+    tunnelCoordinator_.startAutoStartTunnels();
 }
 
 void MainWindow::onTunnelStateChanged(const QString &tunnelId)
 {
-    if (closing_ || !tunnelManager_)
-        return;
-    const SshTunnelManager::State state = tunnelManager_->state(tunnelId);
-    if (state == SshTunnelManager::State::Starting) {
-        if (!autoRetryingTunnelIds_.contains(tunnelId)) {
-            pendingTunnelAuthRetries_.remove(tunnelId);
-            autoOpenedTunnelAuth_.remove(tunnelId);
-        }
-        return;
-    }
-    if (state == SshTunnelManager::State::Running
-        || state == SshTunnelManager::State::Stopped) {
-        pendingTunnelAuthRetries_.remove(tunnelId);
-        autoOpenedTunnelAuth_.remove(tunnelId);
-        return;
-    }
-    if (state != SshTunnelManager::State::Failed)
-        return;
-    if (!tunnelManager_->needsInteractiveAuthentication(tunnelId)) {
-        pendingTunnelAuthRetries_.remove(tunnelId);
-        return;
-    }
-    if (autoOpenedTunnelAuth_.contains(tunnelId))
-        return;
-
-    const SshTunnel *tunnel = nullptr;
-    for (const SshTunnel &candidate : data_.tunnels) {
-        if (candidate.id == tunnelId) {
-            tunnel = &candidate;
-            break;
-        }
-    }
-    if (!tunnel)
-        return;
-    const SshProfile *profile = nullptr;
-    for (const SshProfile &candidate : data_.profiles) {
-        if (candidate.id == tunnel->profileId) {
-            profile = &candidate;
-            break;
-        }
-    }
-    if (!profile
-        || ConfigStore::normalizedSshBackend(profile->backend) != QLatin1String("openssh")) {
-        return;
-    }
-
-    autoOpenedTunnelAuth_.insert(tunnelId);
-    pendingTunnelAuthRetries_.insert(tunnelId);
-    if (profileHasStartingTerminal(profile->id))
-        return;
-    if (profileHasActiveTerminal(profile->id)) {
-        pendingTunnelAuthRetries_.remove(tunnelId);
-        autoOpenedTunnelAuth_.remove(tunnelId);
-        return;
-    }
-    openProfileTab(profile->id);
+    tunnelCoordinator_.handleTunnelStateChanged(tunnelId);
 }
 
 void MainWindow::retryPendingTunnelsForProfile(const QString &profileId)
 {
-    if (profileId.isEmpty() || closing_ || exitPromptsBlocked_ || !tunnelManager_)
-        return;
-    const QSet<QString> pending = pendingTunnelAuthRetries_;
-    for (const QString &tunnelId : pending) {
-        const SshTunnel *tunnel = nullptr;
-        for (const SshTunnel &candidate : data_.tunnels) {
-            if (candidate.id == tunnelId) {
-                tunnel = &candidate;
-                break;
-            }
-        }
-        if (!tunnel) {
-            pendingTunnelAuthRetries_.remove(tunnelId);
-            autoOpenedTunnelAuth_.remove(tunnelId);
-            continue;
-        }
-        if (tunnel->profileId != profileId)
-            continue;
-        pendingTunnelAuthRetries_.remove(tunnelId);
-        if (tunnelManager_->isActive(tunnelId))
-            continue;
-        autoRetryingTunnelIds_.insert(tunnelId);
-        tunnelManager_->startTunnel(*tunnel, data_);
-        autoRetryingTunnelIds_.remove(tunnelId);
-    }
+    tunnelCoordinator_.retryPendingForProfile(profileId);
 }
 
 bool MainWindow::profileHasStartingTerminal(const QString &profileId) const
@@ -1780,9 +1608,7 @@ bool MainWindow::profileHasActiveTerminal(const QString &profileId) const
 
 void MainWindow::clearTunnelAuthTracking()
 {
-    pendingTunnelAuthRetries_.clear();
-    autoOpenedTunnelAuth_.clear();
-    autoRetryingTunnelIds_.clear();
+    tunnelCoordinator_.clearTracking();
 }
 
 QString MainWindow::activeTerminalControlPath(const SshProfile &profile,
@@ -1815,19 +1641,7 @@ QString MainWindow::activeTerminalControlPath(const SshProfile &profile,
 void MainWindow::applySettingsData(const AppConfigData &data)
 {
     configRepository_.applySettings(data);
-    if (tunnelManager_) {
-        for (const QString &id : tunnelManager_->activeTunnelIds()) {
-            bool exists = false;
-            for (const SshTunnel &tunnel : data_.tunnels) {
-                if (tunnel.id == id) {
-                    exists = true;
-                    break;
-                }
-            }
-            if (!exists)
-                tunnelManager_->stopTunnel(id);
-        }
-    }
+    tunnelCoordinator_.stopRemovedTunnels();
     if (!data_.session.autoReconnectOnDisconnect)
         cancelAllAutoReconnects(true);
     if (auto *dialog =

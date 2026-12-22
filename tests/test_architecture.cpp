@@ -1,6 +1,8 @@
 #include "app/ApplicationContext.h"
+#include "app/AutoReconnectCoordinator.h"
 #include "app/ConfigRepository.h"
 #include "app/SshPromptBroker.h"
+#include "app/TunnelCoordinator.h"
 #include "core/KnownHostsStore.h"
 #include "core/LocalUploadPlanner.h"
 #include "core/PromptDirectoryParser.h"
@@ -47,6 +49,8 @@ private slots:
     void configRepositoryDomainSignalsAndEphemeral();
     void sshPromptBrokerSerializesAndCancels();
     void applicationContextComposesServices();
+    void autoReconnectCoordinatorBackoffAndLimits();
+    void tunnelCoordinatorTrackingAndCleanup();
 };
 
 void TestArchitecture::resultValueAndVoid()
@@ -541,6 +545,79 @@ void TestArchitecture::applicationContextComposesServices()
     QVERIFY(!ctx.vault().isUnlocked());
     QVERIFY(!ctx.promptBroker().isProcessing());
     QVERIFY(ctx.tunnelManager().activeTunnelIds().isEmpty());
+}
+
+void TestArchitecture::autoReconnectCoordinatorBackoffAndLimits()
+{
+    QCOMPARE(AutoReconnectCoordinator::backoffDelaySeconds(3, 1), 3);
+    QCOMPARE(AutoReconnectCoordinator::backoffDelaySeconds(3, 2), 6);
+    QCOMPARE(AutoReconnectCoordinator::backoffDelaySeconds(3, 3), 12);
+    QCOMPARE(AutoReconnectCoordinator::backoffDelaySeconds(30, 3), 60);
+    QCOMPARE(AutoReconnectCoordinator::backoffDelaySeconds(0, 1), 1);
+
+    SessionSettings settings;
+    settings.autoReconnectOnDisconnect = true;
+    settings.reconnectInterval = 1;
+    settings.reconnectAttempts = 2;
+    QObject target;
+    QStringList statuses;
+    int cleared = 0;
+
+    AutoReconnectCoordinator coordinator;
+    coordinator.setCallbacks({
+        []() { return false; },
+        [&]() { return settings; },
+        [&](QObject *, const QString &msg) { statuses.append(msg); },
+        [&](QObject *) { ++cleared; },
+        [](QObject *) { return false; },
+    });
+
+    // Unestablished disconnect when not tracking is ignored.
+    coordinator.handleSessionEndedUnexpectedly(&target, false);
+    QVERIFY(!coordinator.isTracking(&target));
+
+    coordinator.handleSessionEndedUnexpectedly(&target, true);
+    QVERIFY(coordinator.isTracking(&target));
+    QCOMPARE(statuses.size(), 1);
+    coordinator.schedule(&target);
+    QCOMPARE(statuses.size(), 2);
+    // Third schedule exceeds maxAttempts (2), reports stop message and clears tracking.
+    coordinator.schedule(&target);
+    QCOMPARE(statuses.size(), 3);
+    QVERIFY(statuses.last().contains(QStringLiteral("已停止重试")));
+    QVERIFY(!coordinator.isTracking(&target));
+
+    coordinator.schedule(&target);
+    QVERIFY(coordinator.isTracking(&target));
+    coordinator.cancel(&target, true);
+    QVERIFY(!coordinator.isTracking(&target));
+    QCOMPARE(cleared, 1);
+
+    // Object destruction cleans tracking automatically.
+    auto *ephemeral = new QObject;
+    coordinator.schedule(ephemeral);
+    QVERIFY(coordinator.isTracking(ephemeral));
+    delete ephemeral;
+    QVERIFY(!coordinator.isTracking(ephemeral));
+}
+
+void TestArchitecture::tunnelCoordinatorTrackingAndCleanup()
+{
+    QTemporaryDir dir;
+    QVERIFY(dir.isValid());
+    AppConfigData data;
+    ConfigRepository repo(dir.path(), data);
+    SshTunnelManager manager;
+    TunnelCoordinator coordinator(&repo, &manager);
+
+    // Safe no-op on unknown tunnel and clean tracking reset.
+    coordinator.handleTunnelStateChanged(QStringLiteral("missing"));
+    QVERIFY(coordinator.pendingAuthRetries().isEmpty());
+    QVERIFY(coordinator.autoOpenedAuth().isEmpty());
+    coordinator.retryPendingForProfile(QStringLiteral("p1"));
+    coordinator.stopRemovedTunnels();
+    coordinator.startAutoStartTunnels();
+    coordinator.clearTracking();
 }
 
 QTEST_GUILESS_MAIN(TestArchitecture)

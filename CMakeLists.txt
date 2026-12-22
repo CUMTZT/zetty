@@ -177,10 +177,14 @@ target_link_libraries(zerminal_core
 )
 
 set(ZERMINAL_APP_SOURCES
+    src/app/AutoReconnectCoordinator.h
+    src/app/AutoReconnectCoordinator.cpp
     src/app/ConfigRepository.h
     src/app/ConfigRepository.cpp
     src/app/SshPromptBroker.h
     src/app/SshPromptBroker.cpp
+    src/app/TunnelCoordinator.h
+    src/app/TunnelCoordinator.cpp
     src/app/ApplicationContext.h
     src/app/ApplicationContext.cpp
 )
