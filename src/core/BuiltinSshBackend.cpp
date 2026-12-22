@@ -3,6 +3,7 @@
 
 #include "Version.h"
 #include "core/ConfigStore.h"
+#include "core/Libssh2RaII.h"
 #include "core/PosixError.h"
 #include "core/SecureMemory.h"
 #include "core/UnixFd.h"
@@ -246,38 +247,38 @@ int connectTcp(const QString &host, int port, int timeoutMs,
     hints.ai_socktype = SOCK_STREAM;
     hints.ai_protocol = IPPROTO_TCP;
 
-    struct addrinfo *results = nullptr;
-    const int gai = ::getaddrinfo(hostBytes.constData(), portBytes.constData(), &hints, &results);
+    struct addrinfo *rawResults = nullptr;
+    const int gai = ::getaddrinfo(hostBytes.constData(), portBytes.constData(), &hints, &rawResults);
     if (gai != 0) {
         if (error)
             *error = QStringLiteral("无法解析主机 %1：%2").arg(host, QString::fromLocal8Bit(gai_strerror(gai)));
         return -1;
     }
+    AddrInfoPtr results(rawResults);
 
     const qint64 deadline = timeoutMs > 0 ? timeoutMs : 15000;
     QElapsedTimer elapsed;
     elapsed.start();
     QString lastError;
     int connectedFd = -1;
-    for (struct addrinfo *ai = results; ai; ai = ai->ai_next) {
+    for (struct addrinfo *ai = results.get(); ai; ai = ai->ai_next) {
         if (cancel.load())
             break;
         const int remaining = qMax(200, static_cast<int>(deadline - elapsed.elapsed()));
-        const int fd = createSocket(ai->ai_family, ai->ai_socktype, ai->ai_protocol);
-        if (fd < 0) {
+        UniqueFd fd(createSocket(ai->ai_family, ai->ai_socktype, ai->ai_protocol));
+        if (!fd.isValid()) {
             lastError = posixErrorString(errno);
             continue;
         }
-        setNonBlocking(fd, true);
-        int rc = ::connect(fd, ai->ai_addr, ai->ai_addrlen);
+        setNonBlocking(fd.get(), true);
+        int rc = ::connect(fd.get(), ai->ai_addr, ai->ai_addrlen);
         if (rc != 0 && errno != EINPROGRESS) {
             lastError = posixErrorString(errno);
-            ::close(fd);
             continue;
         }
         if (rc != 0) {
             struct pollfd pfd;
-            pfd.fd = fd;
+            pfd.fd = fd.get();
             pfd.events = POLLOUT;
             pfd.revents = 0;
             bool ready = false;
@@ -298,26 +299,23 @@ int connectTcp(const QString &host, int port, int timeoutMs,
             if (!ready) {
                 lastError = cancel.load() ? QStringLiteral("连接已取消")
                                           : QStringLiteral("连接超时（%1 秒）").arg(timeoutMs / 1000);
-                ::close(fd);
                 continue;
             }
             int soError = 0;
             socklen_t soLen = sizeof(soError);
-            if (::getsockopt(fd, SOL_SOCKET, SO_ERROR, &soError, &soLen) != 0 || soError != 0) {
+            if (::getsockopt(fd.get(), SOL_SOCKET, SO_ERROR, &soError, &soLen) != 0 || soError != 0) {
                 lastError = posixErrorString(soError != 0 ? soError : errno);
-                ::close(fd);
                 continue;
             }
         }
         // Back to blocking mode for the libssh2 handshake.
-        setNonBlocking(fd, false);
+        setNonBlocking(fd.get(), false);
         int one = 1;
-        ::setsockopt(fd, IPPROTO_TCP, TCP_NODELAY, &one, sizeof(one));
-        ::setsockopt(fd, SOL_SOCKET, SO_KEEPALIVE, &one, sizeof(one));
-        connectedFd = fd;
+        ::setsockopt(fd.get(), IPPROTO_TCP, TCP_NODELAY, &one, sizeof(one));
+        ::setsockopt(fd.get(), SOL_SOCKET, SO_KEEPALIVE, &one, sizeof(one));
+        connectedFd = fd.release();
         break;
     }
-    ::freeaddrinfo(results);
     if (connectedFd < 0 && error) {
         *error = lastError.isEmpty()
             ? QStringLiteral("无法连接到 %1:%2").arg(host).arg(port)
@@ -343,9 +341,9 @@ int createTunnelListener(const QString &address, int port, int *errorCode, QStri
     hints.ai_protocol = IPPROTO_TCP;
     hints.ai_flags = AI_PASSIVE;
 
-    struct addrinfo *results = nullptr;
+    struct addrinfo *rawResults = nullptr;
     const int gai =
-        ::getaddrinfo(hostBytes.constData(), portBytes.constData(), &hints, &results);
+        ::getaddrinfo(hostBytes.constData(), portBytes.constData(), &hints, &rawResults);
     if (gai != 0) {
         if (error) {
             *error = QStringLiteral("无法解析监听地址 %1：%2")
@@ -353,34 +351,31 @@ int createTunnelListener(const QString &address, int port, int *errorCode, QStri
         }
         return -1;
     }
+    AddrInfoPtr results(rawResults);
 
     int lastError = 0;
     QString lastMessage;
-    for (struct addrinfo *ai = results; ai; ai = ai->ai_next) {
-        const int fd = createSocket(ai->ai_family, ai->ai_socktype, ai->ai_protocol);
-        if (fd < 0) {
+    for (struct addrinfo *ai = results.get(); ai; ai = ai->ai_next) {
+        UniqueFd fd(createSocket(ai->ai_family, ai->ai_socktype, ai->ai_protocol));
+        if (!fd.isValid()) {
             lastError = errno;
             lastMessage = posixErrorString(errno);
             continue;
         }
         int one = 1;
-        ::setsockopt(fd, SOL_SOCKET, SO_REUSEADDR, &one, sizeof(one));
-        if (::bind(fd, ai->ai_addr, ai->ai_addrlen) != 0 || ::listen(fd, 16) != 0) {
+        ::setsockopt(fd.get(), SOL_SOCKET, SO_REUSEADDR, &one, sizeof(one));
+        if (::bind(fd.get(), ai->ai_addr, ai->ai_addrlen) != 0 || ::listen(fd.get(), 16) != 0) {
             lastError = errno;
             lastMessage = posixErrorString(errno);
-            ::close(fd);
             continue;
         }
-        if (!setNonBlocking(fd, true)) {
+        if (!setNonBlocking(fd.get(), true)) {
             lastError = errno;
             lastMessage = posixErrorString(errno);
-            ::close(fd);
             continue;
         }
-        ::freeaddrinfo(results);
-        return fd;
+        return fd.release();
     }
-    ::freeaddrinfo(results);
     if (errorCode)
         *errorCode = lastError;
     if (error) {

@@ -2,6 +2,7 @@
 
 #include "core/PosixError.h"
 #include "core/SecureMemory.h"
+#include "core/UnixFd.h"
 
 #include <QElapsedTimer>
 
@@ -363,23 +364,21 @@ void BuiltinSshWorker::pumpTunnel()
 
     if (tunnelListenFd_ >= 0) {
         for (;;) {
-            const int fd = acceptSocket(tunnelListenFd_);
-            if (fd < 0) {
+            UniqueFd fd(acceptSocket(tunnelListenFd_));
+            if (!fd.isValid()) {
                 if (errno == EINTR)
                     continue;
                 break;
             }
             if (tunnelClients_.size() >= static_cast<size_t>(kMaxTunnelClients)
                 || session_->cancelled.load()) {
-                ::close(fd);
                 continue;
             }
-            if (!setNonBlocking(fd, true) || !session_->watchSocket(fd)) {
-                ::close(fd);
+            if (!setNonBlocking(fd.get(), true) || !session_->watchSocket(fd.get())) {
                 continue;
             }
             TunnelClient client;
-            client.fd = fd;
+            client.fd = fd.release();
             if (dynamic) {
                 client.socksStage = Socks5Stage::Greeting;
             } else {
@@ -408,25 +407,24 @@ void BuiltinSshWorker::pumpTunnel()
                 continue;
             }
             QString connectError;
-            const int fd = connectTcp(tunnel_.targetHost, tunnel_.targetPort,
-                                      plan_.connectTimeout * 1000, session_->cancelled,
-                                      &connectError);
-            if (fd < 0) {
+            UniqueFd fd(connectTcp(tunnel_.targetHost, tunnel_.targetPort,
+                                   plan_.connectTimeout * 1000, session_->cancelled,
+                                   &connectError));
+            if (!fd.isValid()) {
                 TunnelClient temp;
                 temp.channel = channel;
                 releaseTunnelClient(temp);
                 continue;
             }
-            setNonBlocking(fd, true);
-            if (!session_->watchSocket(fd)) {
-                ::close(fd);
+            setNonBlocking(fd.get(), true);
+            if (!session_->watchSocket(fd.get())) {
                 TunnelClient temp;
                 temp.channel = channel;
                 releaseTunnelClient(temp);
                 continue;
             }
             TunnelClient client;
-            client.fd = fd;
+            client.fd = fd.release();
             client.channel = channel;
             client.socksStage = Socks5Stage::None;
             tunnelClients_.push_back(std::move(client));

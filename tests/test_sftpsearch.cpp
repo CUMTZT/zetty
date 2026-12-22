@@ -1494,10 +1494,11 @@ void TestSftpSearch::keyboardSelectAllAndDelete()
 
     const QString logPath =
         QFileInfo(program).absolutePath() + QStringLiteral("/delete.log");
-    QTRY_VERIFY_WITH_TIMEOUT(QFileInfo::exists(logPath), 5000);
-    const QByteArray commands = fileContents(logPath);
-    QVERIFY(commands.contains("/searchroot/alpha.txt"));
-    QVERIFY(commands.contains("/searchroot/.hidden.txt"));
+    QTRY_VERIFY_WITH_TIMEOUT(
+        QFileInfo::exists(logPath)
+            && fileContents(logPath).contains("/searchroot/alpha.txt")
+            && fileContents(logPath).contains("/searchroot/.hidden.txt"),
+        5000);
     panel->close();
 }
 

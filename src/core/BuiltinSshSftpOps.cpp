@@ -2,6 +2,7 @@
 
 #include "core/SftpPathUtils.h"
 #include "core/SftpTransfer.h"
+#include "core/UnixFd.h"
 
 #include <QDir>
 #include <QElapsedTimer>
@@ -197,23 +198,22 @@ void BuiltinSshWorker::uploadSftpFile(const QString &localPath, const QString &r
     }
 
     const QByteArray encodedLocal = QFile::encodeName(localPath);
-    const int sourceFd = ::open(encodedLocal.constData(),
-                                O_RDONLY | O_NONBLOCK | O_NOFOLLOW | O_CLOEXEC);
-    if (sourceFd < 0) {
+    UniqueFd sourceFdGuard(::open(encodedLocal.constData(),
+                                  O_RDONLY | O_NONBLOCK | O_NOFOLLOW | O_CLOEXEC));
+    if (!sourceFdGuard.isValid()) {
         fail(QStringLiteral("无法打开本地文件：%1")
                  .arg(posixErrorString(errno)));
         return;
     }
+    const int sourceFd = sourceFdGuard.get();
     struct stat sourceStat;
     if (::fstat(sourceFd, &sourceStat) != 0) {
         const QString message = QStringLiteral("无法检查本地文件：%1")
                                     .arg(posixErrorString(errno));
-        ::close(sourceFd);
         fail(message);
         return;
     }
     if (!S_ISREG(sourceStat.st_mode)) {
-        ::close(sourceFd);
         fail(QStringLiteral("只能上传普通文件：%1").arg(localPath));
         return;
     }
@@ -379,7 +379,7 @@ void BuiltinSshWorker::uploadSftpFile(const QString &localPath, const QString &r
         }
         break;
     }
-    ::close(sourceFd);
+    sourceFdGuard.reset();
     if (success && transferCanceled()) {
         success = false;
         error = QStringLiteral("传输已取消");

@@ -2,12 +2,14 @@
 
 #include "core/ConfigStore.h"
 #include "core/KnownHostsStore.h"
+#include "core/Libssh2RaII.h"
 #include "core/SecureMemory.h"
 #include "core/SshKeyboardInteractive.h"
 
 #include <QDir>
 #include <QFile>
 #include <QFileInfo>
+#include <QScopeGuard>
 
 #include <cstdlib>
 #include <cstring>
@@ -36,7 +38,7 @@ bool BuiltinSshWorker::verifyHostKey(int index, LIBSSH2_SESSION *session, QStrin
         ? hop.host
         : QStringLiteral("[%1]:%2").arg(hop.host).arg(hop.port);
 
-    LIBSSH2_KNOWNHOSTS *knownHosts = libssh2_knownhost_init(session);
+    Libssh2KnownHostsPtr knownHosts(libssh2_knownhost_init(session));
     if (!knownHosts) {
         if (error)
             *error = QStringLiteral("无法初始化 known_hosts 校验");
@@ -46,9 +48,8 @@ bool BuiltinSshWorker::verifyHostKey(int index, LIBSSH2_SESSION *session, QStrin
     const QString path = plan_.knownHostsPath;
     if (!path.isEmpty() && QFileInfo::exists(path)) {
         const QByteArray pathBytes = QFile::encodeName(path);
-        if (libssh2_knownhost_readfile(knownHosts, pathBytes.constData(),
+        if (libssh2_knownhost_readfile(knownHosts.get(), pathBytes.constData(),
                                        LIBSSH2_KNOWNHOST_FILE_OPENSSH) < 0) {
-            libssh2_knownhost_free(knownHosts);
             if (error) {
                 *error = QStringLiteral(
                     "无法读取 known_hosts 文件 %1，已拒绝在未校验主机密钥的情况下连接")
@@ -59,9 +60,9 @@ bool BuiltinSshWorker::verifyHostKey(int index, LIBSSH2_SESSION *session, QStrin
     }
     const QByteArray hostBytes = hop.host.toUtf8();
     check = libssh2_knownhost_checkp(
-        knownHosts, hostBytes.constData(), hop.port, key, keyLen,
+        knownHosts.get(), hostBytes.constData(), hop.port, key, keyLen,
         LIBSSH2_KNOWNHOST_TYPE_PLAIN | LIBSSH2_KNOWNHOST_KEYENC_RAW, nullptr);
-    libssh2_knownhost_free(knownHosts);
+    knownHosts.reset();
 
     if (check == LIBSSH2_KNOWNHOST_CHECK_MATCH)
         return true;
@@ -114,37 +115,33 @@ BuiltinSshWorker::AuthResult BuiltinSshWorker::tryAgent(int index, LIBSSH2_SESSI
     Q_UNUSED(index);
     if (qgetenv("SSH_AUTH_SOCK").isEmpty())
         return {AuthStatus::Unavailable, QStringLiteral("SSH_AUTH_SOCK 未设置")};
-    LIBSSH2_AGENT *agent = libssh2_agent_init(session);
+    Libssh2AgentPtr agent(libssh2_agent_init(session));
     if (!agent)
         return {AuthStatus::Failed, sessionError(session, QStringLiteral("无法初始化 ssh-agent"))};
-    if (libssh2_agent_connect(agent) != 0) {
-        libssh2_agent_free(agent);
+    if (libssh2_agent_connect(agent.get()) != 0)
         return {AuthStatus::Failed, QStringLiteral("无法连接 ssh-agent（请确认 ssh-agent 正在运行）")};
-    }
-    if (libssh2_agent_list_identities(agent) != 0) {
-        libssh2_agent_disconnect(agent);
-        libssh2_agent_free(agent);
+    const auto disconnectAgent = qScopeGuard([&agent]() {
+        libssh2_agent_disconnect(agent.get());
+    });
+    if (libssh2_agent_list_identities(agent.get()) != 0)
         return {AuthStatus::Failed, QStringLiteral("无法读取 ssh-agent 中的密钥列表")};
-    }
     struct libssh2_agent_publickey *identity = nullptr;
     struct libssh2_agent_publickey *previous = nullptr;
     bool anyIdentity = false;
     bool success = false;
     for (;;) {
-        const int rc = libssh2_agent_get_identity(agent, &identity, previous);
+        const int rc = libssh2_agent_get_identity(agent.get(), &identity, previous);
         if (rc == 1)
             break;
         if (rc < 0)
             break;
         anyIdentity = true;
-        if (libssh2_agent_userauth(agent, hopAt(index).user.toUtf8().constData(), identity) == 0) {
+        if (libssh2_agent_userauth(agent.get(), hopAt(index).user.toUtf8().constData(), identity) == 0) {
             success = true;
             break;
         }
         previous = identity;
     }
-    libssh2_agent_disconnect(agent);
-    libssh2_agent_free(agent);
     if (success)
         return {AuthStatus::Ok, QString()};
     if (!anyIdentity)
