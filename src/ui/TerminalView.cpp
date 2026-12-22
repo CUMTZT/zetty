@@ -78,6 +78,20 @@ TerminalView::TerminalView(QWidget *parent)
     blinkTimer_->setInterval(530);
     connect(blinkTimer_, &QTimer::timeout, this, &TerminalView::onBlinkTimeout);
 
+    frameTimer_ = new QTimer(this);
+    frameTimer_->setSingleShot(true);
+    frameTimer_->setInterval(16);
+    connect(frameTimer_, &QTimer::timeout, this, [this]() {
+        if (emulator_ && emulator_->synchronizedOutput())
+            return;
+        update();
+    });
+
+    syncOutputTimer_ = new QTimer(this);
+    syncOutputTimer_->setSingleShot(true);
+    syncOutputTimer_->setInterval(120);
+    connect(syncOutputTimer_, &QTimer::timeout, this, [this]() { update(); });
+
     sshReadyTimer_ = new QTimer(this);
     sshReadyTimer_->setInterval(80);
     connect(sshReadyTimer_, &QTimer::timeout,
@@ -590,8 +604,17 @@ void TerminalView::onEmulatorContentChanged()
     scheduleSearchRefresh();
     updateScrollBar();
     if (scrollOffset_ == 0)
-        resetCursorBlink();
-    update();
+        resetCursorBlink(false);
+    if (emulator_->synchronizedOutput()) {
+        if (frameTimer_)
+            frameTimer_->stop();
+        if (syncOutputTimer_ && !syncOutputTimer_->isActive())
+            syncOutputTimer_->start();
+    } else {
+        if (syncOutputTimer_)
+            syncOutputTimer_->stop();
+        scheduleFrameUpdate();
+    }
 }
 
 void TerminalView::onEmulatorTitleChanged(const QString &title)
@@ -602,8 +625,44 @@ void TerminalView::onEmulatorTitleChanged(const QString &title)
 
 void TerminalView::onBlinkTimeout()
 {
+    if (!emulator_ || emulator_->synchronizedOutput() || scrollOffset_ != 0
+        || !emulator_->cursorVisible() || !imePreedit_.isEmpty()) {
+        return;
+    }
     blinkOn_ = !blinkOn_;
-    update();
+    const QRect cursorRect = cursorCellRect();
+    if (cursorRect.isValid())
+        update(cursorRect);
+    else
+        update();
+}
+
+void TerminalView::scheduleFrameUpdate()
+{
+    if (!frameTimer_) {
+        update();
+        return;
+    }
+    if (!frameTimer_->isActive())
+        frameTimer_->start();
+}
+
+QRect TerminalView::cursorCellRect() const
+{
+    if (!emulator_ || scrollOffset_ != 0 || !imePreedit_.isEmpty())
+        return QRect();
+    const int cx = emulator_->cursorX();
+    const int cy = emulator_->cursorY();
+    if (cx < 0 || cx >= cols_ || cy < 0 || cy >= rows_)
+        return QRect();
+    int widthCells = 1;
+    if (const Row *line = lineForViewportRow(cy)) {
+        if (cx < line->cells.size() && line->cells.at(cx).width == 2)
+            widthCells = 2;
+    }
+    const QRectF area(kPadLeft + cx * cellWidth_, kPadTop + cy * cellHeight_,
+                      widthCells * cellWidth_, cellHeight_);
+    return area.toAlignedRect().adjusted(-2, -2, 2, 2).intersected(rect());
 }
 
 void TerminalView::onScrollBarValueChanged(int value)
@@ -696,11 +755,14 @@ void TerminalView::updateBlinkState()
     }
 }
 
-void TerminalView::resetCursorBlink()
+void TerminalView::resetCursorBlink(bool repaint)
 {
     blinkOn_ = true;
     updateBlinkState();
-    update();
+    if (blinkTimer_ && blinkTimer_->isActive())
+        blinkTimer_->start();
+    if (repaint)
+        update();
 }
 
 void TerminalView::recalcGrid()

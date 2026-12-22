@@ -181,7 +181,9 @@ private:
     void updateScrollBar();
     void updateScrollBarGeometry();
     void updateBlinkState();
-    void resetCursorBlink();
+    void resetCursorBlink(bool repaint = true);
+    void scheduleFrameUpdate();
+    QRect cursorCellRect() const;
     void scrollToBottom();
     void setScrollOffset(int offset);
     int maxScrollOffset() const;
@@ -273,6 +275,8 @@ private:
 
     QScrollBar *scrollBar_ = nullptr;
     QTimer *blinkTimer_ = nullptr;
+    QTimer *frameTimer_ = nullptr;
+    QTimer *syncOutputTimer_ = nullptr;
     QTimer *sshReadyTimer_ = nullptr;
     QTimer *searchRefreshTimer_ = nullptr;
     QTimer *initialInputTimer_ = nullptr;
@@ -318,6 +322,7 @@ private:
     int currentSearchMatch_ = -1;
     int mouseReportButton_ = -1;
     QPoint lastMouseCell_{0, 0};
+    QPoint hoveredLinkCell_{-1, -1};
     TerminalLinkMatch hoveredLink_;
     TerminalLinkMatch pressedLink_;
     QString imePreedit_;

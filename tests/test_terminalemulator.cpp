@@ -75,6 +75,7 @@ private slots:
     void repeatCharacter();
     void codepointWidths();
     void urlDetection();
+    void synchronizedOutputMode();
 };
 
 void TestTerminalEmulator::basicTextAndNewline()
@@ -719,6 +720,24 @@ void TestTerminalEmulator::searchRegexMatchesAndReportsErrors()
     QCOMPARE(cross.first().startColumn, 2);
     QCOMPARE(cross.first().endRow, 1);
     QCOMPARE(cross.first().endColumn, 1);
+}
+
+void TestTerminalEmulator::synchronizedOutputMode()
+{
+    TerminalEmulator emu;
+    QVERIFY(!emu.synchronizedOutput());
+    emu.feed("\x1b[?2026h");
+    QVERIFY(emu.synchronizedOutput());
+    emu.feed("\x1b[?2026l");
+    QVERIFY(!emu.synchronizedOutput());
+    emu.feed("\x1b[?2026h");
+    QVERIFY(emu.synchronizedOutput());
+    emu.feed("\x1b[!p");
+    QVERIFY(!emu.synchronizedOutput());
+    emu.feed("\x1b[?2026h");
+    QVERIFY(emu.synchronizedOutput());
+    emu.reset();
+    QVERIFY(!emu.synchronizedOutput());
 }
 
 void TestTerminalEmulator::urlDetection()

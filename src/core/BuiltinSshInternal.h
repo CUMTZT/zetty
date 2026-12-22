@@ -259,6 +259,7 @@ private:
     int pendingRows_ = 24;
     bool resizePending_ = false;
     QByteArray writeBuffer_;
+    int writeBufferOffset_ = 0;
     QTimer *ioTimer_ = nullptr;
     QElapsedTimer keepAliveTimer_;
     bool keepAlive_ = true;

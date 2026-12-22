@@ -69,6 +69,7 @@ QString tabbyBitmapPath(IconType type)
 
 QImage tintedTabbyBitmap(const QString &path, const QColor &color)
 {
+    constexpr int kMaxTintedBitmapCacheEntries = 128;
     static QHash<QString, QImage> cache;
     const QString key = path + QLatin1Char('|') + QString::number(color.rgba(), 16);
     const auto found = cache.constFind(key);
@@ -89,6 +90,8 @@ QImage tintedTabbyBitmap(const QString &path, const QColor &color)
             line[x] = qRgba(red, green, blue, alpha);
         }
     }
+    if (cache.size() >= kMaxTintedBitmapCacheEntries)
+        cache.clear();
     cache.insert(key, image);
     return image;
 }

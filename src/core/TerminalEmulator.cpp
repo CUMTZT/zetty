@@ -17,10 +17,15 @@ struct Range {
 
 bool inRanges(uint cp, const Range *ranges, size_t count)
 {
-    for (size_t i = 0; i < count; ++i) {
-        if (cp < ranges[i].first)
-            return false;
-        if (cp <= ranges[i].last)
+    size_t low = 0;
+    size_t high = count;
+    while (low < high) {
+        const size_t mid = low + (high - low) / 2;
+        if (cp < ranges[mid].first)
+            high = mid;
+        else if (cp > ranges[mid].last)
+            low = mid + 1;
+        else
             return true;
     }
     return false;
@@ -79,6 +84,8 @@ int TerminalEmulator::codepointWidth(uint cp)
         return 0;
     if (cp < 0x20 || (cp >= 0x7f && cp < 0xa0))
         return 0;
+    if (cp < 0x7f)
+        return 1;
     if (inRanges(cp, kZeroWidthRanges, sizeof(kZeroWidthRanges) / sizeof(kZeroWidthRanges[0])))
         return 0;
     if (cp > 0x7f) {
@@ -127,6 +134,7 @@ void TerminalEmulator::resetState(bool clearHistory)
     originMode_ = false;
     insertMode_ = false;
     newlineMode_ = false;
+    synchronizedOutput_ = false;
     cursorVisible_ = true;
     appCursorKeys_ = false;
     appKeypad_ = false;
@@ -194,6 +202,7 @@ void TerminalEmulator::softReset()
     originMode_ = false;
     autoWrap_ = true;
     newlineMode_ = false;
+    synchronizedOutput_ = false;
     cursorVisible_ = true;
     appCursorKeys_ = false;
     appKeypad_ = false;
@@ -511,6 +520,47 @@ void TerminalEmulator::wrapLine()
     wrapPending_ = false;
 }
 
+void TerminalEmulator::printAscii(ushort ch)
+{
+    if (cols_ < 1 || rows_ < 1)
+        return;
+    cx_ = qBound(0, cx_, cols_ - 1);
+    cy_ = qBound(0, cy_, rows_ - 1);
+    if (wrapPending_) {
+        if (autoWrap_)
+            wrapLine();
+        else
+            wrapPending_ = false;
+    }
+    QVector<Row> &lines = activeLines();
+    ensureLineSize(lines);
+    Row &row = lines[cy_];
+    if (insertMode_) {
+        for (int i = cols_ - 1; i > cx_; --i)
+            row.cells[i] = row.cells[i - 1];
+        row.cells[cx_] = makeBlank();
+        sanitizeRow(row);
+    }
+    clearWideAt(row, cx_);
+    Cell cell;
+    cell.glyph = QString(QChar(ch));
+    cell.fg = fg_;
+    cell.bg = bg_;
+    cell.attrs = attrs_;
+    cell.width = 1;
+    row.cells[cx_] = cell;
+    lastGlyph_ = cell.glyph;
+    lastWidth_ = 1;
+    const int next = cx_ + 1;
+    if (next >= cols_) {
+        cx_ = cols_ - 1;
+        wrapPending_ = autoWrap_;
+    } else {
+        cx_ = next;
+        wrapPending_ = false;
+    }
+}
+
 void TerminalEmulator::printGlyph(const QString &glyph, uint cp)
 {
     if (glyph.isEmpty() || cols_ < 1 || rows_ < 1)
@@ -708,17 +758,36 @@ void TerminalEmulator::executeC1(uint cp)
 
 void TerminalEmulator::processText(const QString &text)
 {
-    for (int i = 0; i < text.size(); ++i) {
+    int i = 0;
+    while (i < text.size()) {
         const QChar unit = text.at(i);
-        uint cp = unit.unicode();
+        const uint cp = unit.unicode();
+        if (state_ == ParseState::Ground && cp >= 0x20 && cp < 0x7f) {
+            const int charset = activeCharset_ == 0 ? g0_ : g1_;
+            if (charset != CharsetDecSpecial) {
+                int end = i + 1;
+                while (end < text.size()) {
+                    const ushort next = text.at(end).unicode();
+                    if (next < 0x20 || next >= 0x7f)
+                        break;
+                    ++end;
+                }
+                for (; i < end; ++i)
+                    printAscii(text.at(i).unicode());
+                continue;
+            }
+        }
         QString raw(unit);
         if (unit.isHighSurrogate() && i + 1 < text.size()
             && text.at(i + 1).isLowSurrogate()) {
-            cp = QChar::surrogateToUcs4(unit, text.at(i + 1));
+            const uint combined = QChar::surrogateToUcs4(unit, text.at(i + 1));
             raw = text.mid(i, 2);
             ++i;
+            handleCodePoint(combined, raw);
+        } else {
+            handleCodePoint(cp, raw);
         }
-        handleCodePoint(cp, raw);
+        ++i;
     }
 }
 
@@ -1191,33 +1260,62 @@ void TerminalEmulator::dispatchEscape(uint cp)
     }
 }
 
-QStringList TerminalEmulator::csiArgs() const
+int TerminalEmulator::csiArgCount() const
 {
     if (csiParams_.isEmpty())
-        return QStringList();
-    return csiParams_.split(QLatin1Char(';'));
+        return 0;
+    int count = 1;
+    for (const QChar ch : csiParams_) {
+        if (ch == QLatin1Char(';'))
+            ++count;
+    }
+    return count;
 }
 
-QString TerminalEmulator::csiPlainArg(int index) const
+bool TerminalEmulator::csiPlainRange(int index, int *begin, int *end) const
 {
-    if (index < 0)
-        return QString();
-    const QStringList args = csiArgs();
-    if (index >= args.size())
-        return QString();
-    const QString arg = args.at(index);
-    const int colon = arg.indexOf(QLatin1Char(':'));
-    return colon >= 0 ? arg.left(colon) : arg;
+    if (index < 0 || csiParams_.isEmpty())
+        return false;
+    int current = 0;
+    int start = 0;
+    const int size = csiParams_.size();
+    for (int i = 0; i <= size; ++i) {
+        if (i != size && csiParams_.at(i) != QLatin1Char(';'))
+            continue;
+        if (current == index) {
+            int stop = i;
+            for (int j = start; j < i; ++j) {
+                if (csiParams_.at(j) == QLatin1Char(':')) {
+                    stop = j;
+                    break;
+                }
+            }
+            if (begin)
+                *begin = start;
+            if (end)
+                *end = stop;
+            return true;
+        }
+        ++current;
+        start = i + 1;
+    }
+    return false;
 }
 
 int TerminalEmulator::csiInt(int index, int fallback) const
 {
-    const QString arg = csiPlainArg(index);
-    if (arg.isEmpty())
+    int begin = 0;
+    int end = 0;
+    if (!csiPlainRange(index, &begin, &end) || begin >= end)
         return fallback;
-    bool ok = false;
-    const int value = arg.toInt(&ok);
-    return ok ? value : fallback;
+    int value = 0;
+    for (int i = begin; i < end; ++i) {
+        const QChar ch = csiParams_.at(i);
+        if (ch < QLatin1Char('0') || ch > QLatin1Char('9'))
+            return fallback;
+        value = qMin(1000000, value * 10 + (ch.unicode() - '0'));
+    }
+    return value;
 }
 
 int TerminalEmulator::csiInt1(int index) const
@@ -1592,27 +1690,45 @@ void TerminalEmulator::setDecMode(int mode, bool enable)
     case 2004:
         bracketedPaste_ = enable;
         break;
+    case 2026:
+        synchronizedOutput_ = enable;
+        break;
     case 1034:
     case 1036:
     case 1039:
-    case 2026:
-        // Meta-key and synchronized-output hints are accepted silently.
+        // Meta-key hints are accepted silently.
         break;
     default:
         break;
     }
 }
 
-void TerminalEmulator::setModeList(bool decPrivate, bool enable, const QStringList &params)
+void TerminalEmulator::setModeList(bool decPrivate, bool enable, const QString &params)
 {
     if (params.isEmpty()) {
         if (!decPrivate)
             setAnsiMode(0, enable);
         return;
     }
-    for (const QString &param : params) {
-        const int mode = param.toInt();
-        if (mode <= 0)
+    int start = 0;
+    const int size = params.size();
+    for (int i = 0; i <= size; ++i) {
+        if (i != size && params.at(i) != QLatin1Char(';'))
+            continue;
+        int mode = 0;
+        bool anyDigit = false;
+        bool valid = true;
+        for (int j = start; j < i; ++j) {
+            const QChar ch = params.at(j);
+            if (ch < QLatin1Char('0') || ch > QLatin1Char('9')) {
+                valid = false;
+                break;
+            }
+            anyDigit = true;
+            mode = qMin(1000000, mode * 10 + (ch.unicode() - '0'));
+        }
+        start = i + 1;
+        if (!valid || !anyDigit || mode <= 0)
             continue;
         if (decPrivate)
             setDecMode(mode, enable);
@@ -1807,7 +1923,7 @@ void TerminalEmulator::dispatchCsi(uint cp)
     const QChar prefix = csiPrefix_;
     const bool noPrefix = prefix.isNull();
     const bool noIntermediate = csiIntermediate_.isEmpty();
-    const QStringList args = csiArgs();
+    const int argCount = csiArgCount();
 
     if (cp == 'm' && noPrefix && noIntermediate) {
         handleSgr(csiParams_);
@@ -1820,13 +1936,13 @@ void TerminalEmulator::dispatchCsi(uint cp)
     if (cp == 'h' || cp == 'l') {
         if (csiIntermediate_.isEmpty()) {
             if (noPrefix)
-                setModeList(false, cp == 'h', args);
+                setModeList(false, cp == 'h', csiParams_);
             else if (prefix == QLatin1Char('?'))
-                setModeList(true, cp == 'h', args);
+                setModeList(true, cp == 'h', csiParams_);
         }
         return;
     }
-    if (cp == 'p' && noPrefix && csiIntermediate_ == QLatin1String("!") && args.isEmpty()) {
+    if (cp == 'p' && noPrefix && csiIntermediate_ == QLatin1String("!") && argCount == 0) {
         softReset();
         return;
     }
@@ -1856,12 +1972,12 @@ void TerminalEmulator::dispatchCsi(uint cp)
         return;
 
     if (cp == 'r' && noIntermediate) {
-        const int top = args.size() > 0 ? qMax(1, csiInt(0, 1)) : 1;
-        const int bottom = args.size() > 1 ? qMax(1, csiInt(1, rows_)) : rows_;
+        const int top = argCount > 0 ? qMax(1, csiInt(0, 1)) : 1;
+        const int bottom = argCount > 1 ? qMax(1, csiInt(1, rows_)) : rows_;
         setScrollRegion(top, bottom);
         return;
     }
-    if (cp == 's' && noIntermediate && args.isEmpty()) {
+    if (cp == 's' && noIntermediate && argCount == 0) {
         saveCursor();
         return;
     }

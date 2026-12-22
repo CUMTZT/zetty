@@ -101,11 +101,17 @@ QPoint TerminalView::cellAt(const QPointF &pos) const
 
 void TerminalView::updateHoveredLink(const QPointF &pos)
 {
-    TerminalLinkMatch link;
+    QPoint cell(-1, -1);
     if (pos.x() >= kPadLeft && pos.y() >= kPadTop
         && pos.x() < kPadLeft + cols_ * cellWidth_
         && pos.y() < kPadTop + rows_ * cellHeight_) {
-        const QPoint cell = cellAt(pos);
+        cell = cellAt(pos);
+    }
+    if (cell == hoveredLinkCell_)
+        return;
+    hoveredLinkCell_ = cell;
+    TerminalLinkMatch link;
+    if (cell.x() >= 0) {
         link = terminalLinkAt(*emulator_, globalRowForViewportRow(cell.y()), cell.x());
     }
     const bool same = link.url == hoveredLink_.url
@@ -122,6 +128,7 @@ void TerminalView::updateHoveredLink(const QPointF &pos)
 
 void TerminalView::clearHoveredLink()
 {
+    hoveredLinkCell_ = QPoint(-1, -1);
     if (hoveredLink_.url.isEmpty())
         return;
     hoveredLink_ = TerminalLinkMatch();

@@ -37,7 +37,10 @@ public:
     bool isRunning() const { return running_; }
     qint64 processId() const { return pid_; }
     /// Bytes accepted from the UI but not yet written to the PTY.
-    qint64 pendingWriteBytes() const { return writeBuffer_.size(); }
+    qint64 pendingWriteBytes() const
+    {
+        return writeBuffer_.size() - writeBufferOffset_;
+    }
     /// True when a foreground job (for example vim, top or a suspended shell
     /// command) owns the PTY rather than the shell itself.
     bool hasForegroundJob() const override;
@@ -71,6 +74,7 @@ private:
     QSocketNotifier *writeNotifier_ = nullptr;
     QTimer *childTimer_ = nullptr;
     QByteArray writeBuffer_;
+    int writeBufferOffset_ = 0;
 };
 
 } // namespace zerminal

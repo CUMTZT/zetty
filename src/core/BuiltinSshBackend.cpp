@@ -1328,14 +1328,16 @@ void BuiltinSshWorker::writeData(const QByteArray &data)
 {
     if (finished_ || data.isEmpty())
         return;
-    if (static_cast<qint64>(writeBuffer_.size()) + data.size() > kMaxInputBufferBytes) {
-        emit inputBufferChanged(writeBuffer_.size(), 0);
+    const qint64 pending = writeBuffer_.size() - writeBufferOffset_;
+    if (pending + data.size() > kMaxInputBufferBytes) {
+        emit inputBufferChanged(pending, 0);
         emit writeRejected();
         return;
     }
     writeBuffer_.append(data);
-    session_->queuedInputBytes.store(writeBuffer_.size());
-    emit inputBufferChanged(writeBuffer_.size(), data.size());
+    const qint64 total = pending + data.size();
+    session_->queuedInputBytes.store(static_cast<int>(total));
+    emit inputBufferChanged(total, data.size());
 }
 
 void BuiltinSshWorker::resizePty(int cols, int rows)
@@ -1405,13 +1407,24 @@ void BuiltinSshWorker::pump()
     }
 
     qint64 wroteBytes = 0;
-    while (!writeBuffer_.isEmpty()) {
-        const ssize_t n = libssh2_channel_write(channel_, writeBuffer_.constData(),
-                                                static_cast<size_t>(writeBuffer_.size()));
+    int pendingInput = writeBuffer_.size() - writeBufferOffset_;
+    while (pendingInput > 0) {
+        const ssize_t n = libssh2_channel_write(
+            channel_, writeBuffer_.constData() + writeBufferOffset_,
+            static_cast<size_t>(pendingInput));
         if (n > 0) {
-            writeBuffer_.remove(0, static_cast<int>(n));
+            writeBufferOffset_ += static_cast<int>(n);
+            pendingInput -= static_cast<int>(n);
             wroteBytes += n;
-            session_->queuedInputBytes.store(writeBuffer_.size());
+            session_->queuedInputBytes.store(pendingInput);
+            if (pendingInput == 0) {
+                writeBuffer_.clear();
+                writeBufferOffset_ = 0;
+            } else if (writeBufferOffset_ >= 64 * 1024
+                       && writeBufferOffset_ * 2 >= writeBuffer_.size()) {
+                writeBuffer_.remove(0, writeBufferOffset_);
+                writeBufferOffset_ = 0;
+            }
             continue;
         }
         if (n == LIBSSH2_ERROR_EAGAIN)
@@ -1420,7 +1433,7 @@ void BuiltinSshWorker::pump()
         return;
     }
     if (wroteBytes > 0)
-        emit inputBufferChanged(writeBuffer_.size(), 0);
+        emit inputBufferChanged(writeBuffer_.size() - writeBufferOffset_, 0);
 
     if (keepAlive_ && keepAliveTimer_.elapsed() >= 15000) {
         int secondsToNext = kKeepAliveIntervalSeconds;
@@ -1505,6 +1518,7 @@ void BuiltinSshWorker::cleanupChain()
     nodes_.clear();
     finalFd_ = -1;
     cleanseByteArray(&writeBuffer_);
+    writeBufferOffset_ = 0;
     if (session_)
         session_->queuedInputBytes.store(0);
 }

@@ -145,6 +145,8 @@ public:
     bool sgrMouseMode() const { return sgrMouse_; }
     bool newlineMode() const { return newlineMode_; }
     bool autoWrap() const { return autoWrap_; }
+    /// True while DEC private mode 2026 (synchronized output) is enabled.
+    bool synchronizedOutput() const { return synchronizedOutput_; }
 
     static Cell blankCell();
     /// Display width of a Unicode code point in terminal cells (0, 1 or 2).
@@ -215,6 +217,7 @@ private:
     void dispatchOsc();
 
     void printGlyph(const QString &glyph, uint cp);
+    void printAscii(ushort ch);
     int writeGlyph(const QString &glyph, int width, bool insert);
     void appendCombining(const QString &glyph);
     void wrapLine();
@@ -260,7 +263,7 @@ private:
     void setScrollRegion(int top, int bottom);
     void setDecMode(int mode, bool enable);
     void setAnsiMode(int mode, bool enable);
-    void setModeList(bool decPrivate, bool enable, const QStringList &params);
+    void setModeList(bool decPrivate, bool enable, const QString &params);
     void handleSgr(const QString &params);
     void handleCursorStyle(int value);
     void reply(const QByteArray &bytes);
@@ -269,10 +272,10 @@ private:
     void setTitle(const QString &title);
     void setCurrentDirectory(const QString &directory);
 
-    QStringList csiArgs() const;
+    int csiArgCount() const;
+    bool csiPlainRange(int index, int *begin, int *end) const;
     int csiInt(int index, int fallback) const;
     int csiInt1(int index) const;
-    QString csiPlainArg(int index) const;
 
     QVector<Row> primaryLines_;
     QVector<Row> altLines_;
@@ -293,6 +296,7 @@ private:
     bool originMode_ = false;
     bool insertMode_ = false;
     bool newlineMode_ = false;
+    bool synchronizedOutput_ = false;
     bool cursorVisible_ = true;
     bool appCursorKeys_ = false;
     bool appKeypad_ = false;

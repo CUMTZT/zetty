@@ -320,6 +320,7 @@ bool PtyProcess::start(const LaunchSpec &spec, int cols, int rows, QString *erro
     pid_ = child;
     running_ = true;
     writeBuffer_.clear();
+    writeBufferOffset_ = 0;
 
     const int flags = ::fcntl(masterFd_, F_GETFL, 0);
     if (flags >= 0)
@@ -384,15 +385,27 @@ void PtyProcess::onReadReady()
 
 void PtyProcess::flushWrites()
 {
-    if (masterFd_ < 0 || writeBuffer_.isEmpty())
+    int pending = writeBuffer_.size() - writeBufferOffset_;
+    if (masterFd_ < 0 || pending <= 0)
         return;
     bool changed = false;
     bool more = false;
-    while (!writeBuffer_.isEmpty()) {
-        const ssize_t n = ::write(masterFd_, writeBuffer_.constData(), writeBuffer_.size());
+    while (pending > 0) {
+        const ssize_t n = ::write(masterFd_,
+                                  writeBuffer_.constData() + writeBufferOffset_,
+                                  static_cast<size_t>(pending));
         if (n > 0) {
-            writeBuffer_.remove(0, static_cast<int>(n));
+            writeBufferOffset_ += static_cast<int>(n);
+            pending -= static_cast<int>(n);
             changed = true;
+            if (pending == 0) {
+                writeBuffer_.clear();
+                writeBufferOffset_ = 0;
+            } else if (writeBufferOffset_ >= 64 * 1024
+                       && writeBufferOffset_ * 2 >= writeBuffer_.size()) {
+                writeBuffer_.remove(0, writeBufferOffset_);
+                writeBufferOffset_ = 0;
+            }
             continue;
         }
         if (n < 0 && errno == EINTR)
@@ -403,13 +416,15 @@ void PtyProcess::flushWrites()
         }
         // EIO/EPIPE: the peer is gone; exit status arrives through the child timer.
         writeBuffer_.clear();
+        writeBufferOffset_ = 0;
+        pending = 0;
         changed = true;
         break;
     }
     if (writeNotifier_)
-        writeNotifier_->setEnabled(more && !writeBuffer_.isEmpty());
+        writeNotifier_->setEnabled(more && pending > 0);
     if (changed)
-        emit writeBufferChanged(writeBuffer_.size());
+        emit writeBufferChanged(pending);
 }
 
 void PtyProcess::onWriteReady()
@@ -421,14 +436,14 @@ void PtyProcess::onWriteReady()
 
 qint64 PtyProcess::writeCapacity() const
 {
-    return kMaxWriteBufferBytes - static_cast<qint64>(writeBuffer_.size());
+    return kMaxWriteBufferBytes - pendingWriteBytes();
 }
 
 bool PtyProcess::write(const QByteArray &data)
 {
     if (!running_ || data.isEmpty())
         return false;
-    if (static_cast<qint64>(writeBuffer_.size()) + data.size() > kMaxWriteBufferBytes) {
+    if (pendingWriteBytes() + data.size() > kMaxWriteBufferBytes) {
         emit writeRejected();
         return false;
     }
@@ -492,6 +507,7 @@ void PtyProcess::finalize(int waitStatus)
     running_ = false;
     pid_ = -1;
     writeBuffer_.clear();
+    writeBufferOffset_ = 0;
     int exitCode = -1;
     bool normalExit = false;
     const QByteArray message = waitStatusMessage(waitStatus, &exitCode, &normalExit);
@@ -505,6 +521,7 @@ void PtyProcess::stop()
     running_ = false;
     pid_ = -1;
     writeBuffer_.clear();
+    writeBufferOffset_ = 0;
     if (child > 0)
         ::kill(child, SIGHUP);
     // On macOS an exiting shell can wait for pending terminal output to

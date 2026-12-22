@@ -111,25 +111,31 @@ void TerminalView::visibleColors(const Cell &cell, QColor *fg, QColor *bg) const
 }
 
 
-void TerminalView::paintEvent(QPaintEvent *)
+void TerminalView::paintEvent(QPaintEvent *event)
 {
     const Theme &t = theme();
     QPainter painter(this);
     painter.setRenderHint(QPainter::Antialiasing, true);
 
+    const QRect dirty = event ? event->rect() : rect();
+    if (dirty.isEmpty())
+        return;
     const qreal w = width();
     const qreal h = height();
     const qreal radius = qMin<qreal>(kCornerRadius, qMin(w, h) / 2.0);
-    QPainterPath shape;
-    shape.moveTo(0, 0);
-    shape.lineTo(w, 0);
-    shape.lineTo(w, h - radius);
-    shape.quadTo(w, h, w - radius, h);
-    shape.lineTo(radius, h);
-    shape.quadTo(0, h, 0, h - radius);
-    shape.closeSubpath();
-    painter.setClipPath(shape);
-    painter.fillRect(rect(), t.terminalBg);
+    if (radius > 0.0) {
+        QPainterPath shape;
+        shape.moveTo(0, 0);
+        shape.lineTo(w, 0);
+        shape.lineTo(w, h - radius);
+        shape.quadTo(w, h, w - radius, h);
+        shape.lineTo(radius, h);
+        shape.quadTo(0, h, 0, h - radius);
+        shape.closeSubpath();
+        painter.setClipPath(shape);
+    }
+    painter.setClipRect(dirty, Qt::IntersectClip);
+    painter.fillRect(dirty, t.terminalBg);
 
     if (cols_ < 1 || rows_ < 1)
         return;
@@ -146,7 +152,22 @@ void TerminalView::paintEvent(QPaintEvent *)
         return c;
     }();
 
-    for (int row = 0; row < rows_; ++row) {
+    int firstRow = 0;
+    int lastRow = rows_ - 1;
+    if (cellHeight_ > 0.0) {
+        if (dirty.bottom() < kPadTop || dirty.top() >= kPadTop + rows_ * cellHeight_) {
+            firstRow = 1;
+            lastRow = 0;
+        } else {
+            firstRow = qBound(0, static_cast<int>(
+                                     std::floor((dirty.top() - kPadTop) / cellHeight_)),
+                              rows_ - 1);
+            lastRow = qBound(0, static_cast<int>(
+                                    std::floor((dirty.bottom() - kPadTop) / cellHeight_)),
+                             rows_ - 1);
+        }
+    }
+    for (int row = firstRow; row <= lastRow; ++row) {
         const Row *line = lineForViewportRow(row);
         if (!line)
             continue;
