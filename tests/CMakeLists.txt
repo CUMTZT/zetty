@@ -66,5 +66,8 @@ set_tests_properties(test_terminaltab PROPERTIES TIMEOUT ${ZERMINAL_TEST_TIMEOUT
 
 zerminal_add_test(test_sshtester)
 
+zerminal_add_test(test_architecture)
+target_link_libraries(test_architecture PRIVATE zerminal_app)
+
 zerminal_add_test(test_zdialog UI)
 set_tests_properties(test_zdialog PROPERTIES TIMEOUT ${ZERMINAL_TEST_TIMEOUT})

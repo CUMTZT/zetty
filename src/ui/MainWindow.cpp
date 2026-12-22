@@ -2,9 +2,12 @@
 
 #include "Version.h"
 #include "core/ConfigStore.h"
+#include "core/Logging.h"
 #include "core/SecureMemory.h"
 #include "core/SessionLauncher.h"
 #include "core/SftpClient.h"
+#include "core/SplitTreeModel.h"
+#include "core/SshEndpointKey.h"
 #include "core/SshTunnelManager.h"
 #include "ui/Editors.h"
 #include "ui/FramedWindow.h"
@@ -51,42 +54,27 @@ namespace {
 
 constexpr int kClosedTabLimit = 5;
 
-bool sameSshConnection(const SshProfile &a, const SshProfile &b)
-{
-    return a.host == b.host && a.user == b.user && a.port == b.port
-        && a.identityFile == b.identityFile && a.extraArgs == b.extraArgs
-        && ConfigStore::normalizedSshBackend(a.backend)
-            == ConfigStore::normalizedSshBackend(b.backend);
-}
-
-bool sameJumpHost(const JumpHost &a, const JumpHost &b)
-{
-    return a.host == b.host && a.user == b.user && a.port == b.port
-        && a.identityFile == b.identityFile && a.authMethod == b.authMethod;
-}
-
-bool sameJumpChain(const QVector<JumpHost> &a, const QVector<JumpHost> &b)
-{
-    if (a.size() != b.size())
-        return false;
-    for (int i = 0; i < a.size(); ++i) {
-        if (!sameJumpHost(a.at(i), b.at(i)))
-            return false;
-    }
-    return true;
-}
-
 } // namespace
 
 MainWindow::MainWindow(const QString &configDir, const AppConfigData &config,
                        const QString &startupProfile, bool restoreAllowed, QWidget *parent)
     : QWidget(parent)
     , configDir_(QDir::cleanPath(configDir))
-    , data_(config)
+    , configRepository_(QDir::cleanPath(configDir), config, this)
+    , data_(configRepository_.mutableData())
     , vault_(CredentialVault::vaultFilePath(QDir::cleanPath(configDir)))
+    , promptBroker_(this)
     , startupProfile_(startupProfile)
     , restoreAllowed_(restoreAllowed)
 {
+    QPointer<MainWindow> selfForPrompt(this);
+    promptBroker_.setPresenter(
+        [selfForPrompt](const SshPromptRequest &request,
+                        SshPromptCancelledCallback isCancelled) {
+            return selfForPrompt
+                ? selfForPrompt->runSshPromptDialog(request, std::move(isCancelled))
+                : SshPromptResponse();
+        });
 #ifdef Q_OS_MACOS
     // Keep the default native titlebar and traffic lights.  The custom tab
     // strip below the titlebar is still a frameless-looking toolbar, but it
@@ -146,7 +134,7 @@ MainWindow::~MainWindow()
     exitPromptsBlocked_ = true;
     if (activePromptDialog_)
         activePromptDialog_->close();
-    cancelPendingSshPrompts();
+    promptBroker_.setBlocked(true);
     if (settingsDialog_) {
         QWidget *dialog = settingsDialog_.data();
         settingsDialog_.clear();
@@ -563,7 +551,7 @@ void MainWindow::closeEvent(QCloseEvent *event)
         exitPromptsBlocked_ = true;
         if (activePromptDialog_)
             activePromptDialog_->close();
-        cancelPendingSshPrompts();
+        promptBroker_.setBlocked(true);
         if (settingsDialog_)
             settingsDialog_->close();
         if (saveTimer_)
@@ -585,7 +573,7 @@ void MainWindow::shutdownSftpForExit()
     exitPromptsBlocked_ = true;
     if (activePromptDialog_)
         activePromptDialog_->close();
-    cancelPendingSshPrompts();
+    promptBroker_.setBlocked(true);
     pendingBuiltinStarts_.clear();
     pendingSftpOpens_.clear();
     cancelAllAutoReconnects(false);
@@ -1616,29 +1604,17 @@ void MainWindow::quickConnect()
     SshProfile profile = dialog.profile();
     if (profile.id.isEmpty())
         profile.id = ConfigStore::newId();
-    ephemeralProfiles_.insert(profile.id, profile);
+    configRepository_.registerEphemeralProfile(profile);
     QString error;
     if (!self->openNewTab(SessionRequest::ssh(profile.id), &error)) {
-        self->ephemeralProfiles_.remove(profile.id);
+        self->configRepository_.removeEphemeralProfile(profile.id);
         self->showError(QStringLiteral("无法快速连接"), error);
     }
 }
 
 AppConfigData MainWindow::launchConfig() const
 {
-    AppConfigData config = data_;
-    for (auto it = ephemeralProfiles_.constBegin(); it != ephemeralProfiles_.constEnd(); ++it) {
-        bool exists = false;
-        for (const SshProfile &profile : data_.profiles) {
-            if (profile.id == it.key()) {
-                exists = true;
-                break;
-            }
-        }
-        if (!exists)
-            config.profiles.append(it.value());
-    }
-    return config;
+    return configRepository_.launchConfig();
 }
 
 void MainWindow::showTunnelManager()
@@ -1826,8 +1802,8 @@ QString MainWindow::activeTerminalControlPath(const SshProfile &profile,
                 || !QFileInfo::exists(spec.sshControlPath)) {
                 continue;
             }
-            if (!sameSshConnection(spec.sshProfile, profile)
-                || !sameJumpChain(spec.sshJumpHosts, jumps)) {
+            if (!SshEndpointKey::sameConnection(spec.sshProfile, profile)
+                || !SshEndpointKey::sameJumpChain(spec.sshJumpHosts, jumps)) {
                 continue;
             }
             return spec.sshControlPath;
@@ -1838,16 +1814,7 @@ QString MainWindow::activeTerminalControlPath(const SshProfile &profile,
 
 void MainWindow::applySettingsData(const AppConfigData &data)
 {
-    data_.appearance = data.appearance;
-    data_.terminal = data.terminal;
-    data_.sftp = data.sftp;
-    data_.ssh = data.ssh;
-    data_.session = data.session;
-    data_.profiles = data.profiles;
-    data_.jumpHosts = data.jumpHosts;
-    data_.tunnels = data.tunnels;
-    data_.shortcuts = data.shortcuts;
-    ConfigStore::normalize(&data_);
+    configRepository_.applySettings(data);
     if (tunnelManager_) {
         for (const QString &id : tunnelManager_->activeTunnelIds()) {
             bool exists = false;
@@ -1901,7 +1868,7 @@ void MainWindow::createProfile()
 
 void MainWindow::pruneEphemeralProfiles()
 {
-    if (ephemeralProfiles_.isEmpty())
+    if (!configRepository_.hasEphemeralProfiles())
         return;
     QSet<QString> keep;
     for (TabPage *tab : tabs_) {
@@ -1920,119 +1887,19 @@ void MainWindow::pruneEphemeralProfiles()
                 keep.insert(request.profileId);
         }
     }
-    for (auto it = ephemeralProfiles_.begin(); it != ephemeralProfiles_.end();) {
-        if (keep.contains(it.key()))
-            ++it;
-        else
-            it = ephemeralProfiles_.erase(it);
-    }
+    configRepository_.pruneEphemeralProfiles(keep);
 }
 
 SshPromptResponse MainWindow::handleSshPrompt(const SshPromptRequest &request)
 {
-    if (exitPromptsBlocked_ || closing_ || promptProcessing_)
-        return SshPromptResponse();
-    promptProcessing_ = true;
-    QPointer<MainWindow> self(this);
-    const auto finishPrompt = qScopeGuard([self]() {
-        if (!self)
-            return;
-        if (self->exitPromptsBlocked_ || self->closing_) {
-            self->promptProcessing_ = false;
-            self->cancelPendingSshPrompts();
-            return;
-        }
-        if (!self->pendingSshPrompts_.isEmpty()) {
-            QTimer::singleShot(0, self.data(), &MainWindow::processNextSshPrompt);
-            return;
-        }
-        self->promptProcessing_ = false;
-    });
-    return runSshPromptDialog(request);
+    return promptBroker_.handleSync(request);
 }
 
 void MainWindow::handleSshPromptAsync(const SshPromptRequest &request,
                                       SshPromptResponseCallback callback,
                                       SshPromptCancelledCallback isCancelled)
 {
-    if (exitPromptsBlocked_ || closing_ || (isCancelled && isCancelled())) {
-        if (callback)
-            callback(SshPromptResponse());
-        return;
-    }
-    pendingSshPrompts_.append(
-        PendingSshPrompt{request, std::move(callback), std::move(isCancelled)});
-    if (!promptProcessing_) {
-        promptProcessing_ = true;
-        QTimer::singleShot(0, this, &MainWindow::processNextSshPrompt);
-    }
-}
-
-void MainWindow::processNextSshPrompt()
-{
-    if (!promptProcessing_)
-        return;
-    QPointer<MainWindow> self(this);
-    if (exitPromptsBlocked_ || closing_) {
-        promptProcessing_ = false;
-        cancelPendingSshPrompts();
-        return;
-    }
-    if (pendingSshPrompts_.isEmpty()) {
-        promptProcessing_ = false;
-        return;
-    }
-    PendingSshPrompt task = pendingSshPrompts_.takeFirst();
-    if (task.isCancelled && task.isCancelled()) {
-        if (task.callback)
-            task.callback(SshPromptResponse());
-        if (!self)
-            return;
-        if (pendingSshPrompts_.isEmpty() || exitPromptsBlocked_ || closing_) {
-            const bool aborting = exitPromptsBlocked_ || closing_;
-            promptProcessing_ = false;
-            if (aborting)
-                cancelPendingSshPrompts();
-        } else {
-            QTimer::singleShot(0, this, &MainWindow::processNextSshPrompt);
-        }
-        return;
-    }
-    SshPromptResponse response = runSshPromptDialog(task.request, task.isCancelled);
-    if (!self) {
-        cleanseString(&response.secret);
-        if (task.callback)
-            task.callback(SshPromptResponse());
-        return;
-    }
-    if (exitPromptsBlocked_ || closing_ || (task.isCancelled && task.isCancelled())) {
-        cleanseString(&response.secret);
-        response = SshPromptResponse();
-    }
-    if (task.callback)
-        task.callback(std::move(response));
-    else
-        cleanseString(&response.secret);
-    if (!self)
-        return;
-    if (pendingSshPrompts_.isEmpty() || exitPromptsBlocked_ || closing_) {
-        const bool aborting = exitPromptsBlocked_ || closing_;
-        promptProcessing_ = false;
-        if (aborting)
-            cancelPendingSshPrompts();
-    } else {
-        QTimer::singleShot(0, this, &MainWindow::processNextSshPrompt);
-    }
-}
-
-void MainWindow::cancelPendingSshPrompts()
-{
-    QVector<PendingSshPrompt> pending = std::move(pendingSshPrompts_);
-    pendingSshPrompts_.clear();
-    for (PendingSshPrompt &task : pending) {
-        if (task.callback)
-            task.callback(SshPromptResponse());
-    }
+    promptBroker_.handleAsync(request, std::move(callback), std::move(isCancelled));
 }
 
 SshPromptResponse MainWindow::runSshPromptDialog(const SshPromptRequest &request,
@@ -2208,14 +2075,7 @@ LaunchSpec MainWindow::fallbackLaunchSpec(const SessionRequest &request,
 void MainWindow::collectLeafRequests(const SessionNodeState &node,
                                      QVector<SessionRequest> *out) const
 {
-    if (!out)
-        return;
-    if (!node.isSplit) {
-        out->append(node.request);
-        return;
-    }
-    for (const SessionNodeState &child : node.children)
-        collectLeafRequests(child, out);
+    SplitTreeModel::collectLeafRequests(node, out);
 }
 
 void MainWindow::performStartup()

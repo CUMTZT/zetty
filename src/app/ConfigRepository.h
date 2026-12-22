@@ -1,0 +1,53 @@
+#pragma once
+
+#include "core/Models.h"
+
+#include <QHash>
+#include <QObject>
+#include <QSet>
+#include <QString>
+
+namespace zerminal {
+
+/// Owns the live AppConfigData and ephemeral quick-connect profiles with
+/// domain-scoped change signals so views do not mutate or copy raw config
+/// structures directly across the codebase.
+class ConfigRepository : public QObject {
+    Q_OBJECT
+
+public:
+    explicit ConfigRepository(const QString &configDir, const AppConfigData &initial,
+                              QObject *parent = nullptr);
+
+    const QString &configDir() const { return configDir_; }
+    const AppConfigData &data() const { return data_; }
+    AppConfigData &mutableData() { return data_; }
+
+    /// Applies settings pages from SettingsDialog, normalizes, and emits
+    /// domain-scoped signals for changed sections.
+    void applySettings(const AppConfigData &updated);
+    void normalize();
+    bool save(QString *error = nullptr) const;
+
+    void registerEphemeralProfile(const SshProfile &profile);
+    void removeEphemeralProfile(const QString &profileId);
+    void pruneEphemeralProfiles(const QSet<QString> &referencedIds);
+    bool hasEphemeralProfiles() const { return !ephemeralProfiles_.isEmpty(); }
+    AppConfigData launchConfig() const;
+
+signals:
+    void appearanceChanged(const AppearanceSettings &appearance);
+    void terminalSettingsChanged(const TerminalSettings &terminal);
+    void sftpSettingsChanged(const SftpSettings &sftp);
+    void sessionSettingsChanged(const SessionSettings &session);
+    void shortcutsChanged(const QMap<QString, ShortcutState> &shortcuts);
+    void profilesChanged();
+    void tunnelsChanged();
+
+private:
+    QString configDir_;
+    AppConfigData data_;
+    QHash<QString, SshProfile> ephemeralProfiles_;
+};
+
+} // namespace zerminal

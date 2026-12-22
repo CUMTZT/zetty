@@ -1,4 +1,5 @@
 #include "core/SftpCopyJob.h"
+#include "core/SftpPathUtils.h"
 
 #include <QDir>
 #include <QFileInfo>
@@ -16,27 +17,12 @@ constexpr qint64 kMaxCopyTotalBytes = 64LL * 1024 * 1024 * 1024;
 
 bool validChildName(const QString &name)
 {
-    return !name.isEmpty() && name != QLatin1String(".")
-        && name != QLatin1String("..") && !name.contains(QLatin1Char('/'))
-        && !name.contains(QLatin1Char('\\'));
-}
-
-QString joinRemotePath(const QString &directory, const QString &name)
-{
-    if (!validChildName(name))
-        return QString();
-    if (directory.isEmpty() || directory == QLatin1String("/"))
-        return QLatin1Char('/') + name;
-    if (directory.endsWith(QLatin1Char('/')))
-        return directory + name;
-    return directory + QLatin1Char('/') + name;
+    return isValidRemoteChildName(name);
 }
 
 qint64 clampToQint64(quint64 value)
 {
-    return value > static_cast<quint64>(std::numeric_limits<qint64>::max())
-        ? std::numeric_limits<qint64>::max()
-        : static_cast<qint64>(value);
+    return clampRemoteSizeToQint64(value);
 }
 
 QString errorOr(const QString &error, const QString &fallback)
@@ -227,8 +213,8 @@ void SftpCopyJob::handleDirectoryListed(const QString &path,
             finish(false, QStringLiteral("复制项目数量超过上限（%1）").arg(kMaxCopyEntries));
             return;
         }
-        const QString childSource = joinRemotePath(source, entry.name);
-        const QString childTarget = joinRemotePath(target, entry.name);
+        const QString childSource = joinRemoteChildPath(source, entry.name);
+        const QString childTarget = joinRemoteChildPath(target, entry.name);
         if (childSource.isEmpty() || childTarget.isEmpty()) {
             ++skipped_;
             continue;

@@ -74,8 +74,16 @@ set(ZERMINAL_CORE_SOURCES
     src/core/Models.h
     src/core/QtCompat.h
     src/core/UnixFd.h
+    src/core/Result.h
+    src/core/Logging.h
+    src/core/Logging.cpp
+    src/core/Libssh2RaII.h
     src/core/ConfigStore.h
     src/core/ConfigStore.cpp
+    src/core/SplitTreeModel.h
+    src/core/SplitTreeModel.cpp
+    src/core/SshEndpointKey.h
+    src/core/SshEndpointKey.cpp
     src/core/ShortcutModel.h
     src/core/ShortcutModel.cpp
     src/core/SshCommandBuilder.h
@@ -98,6 +106,8 @@ set(ZERMINAL_CORE_SOURCES
     src/core/PtyProcess.cpp
     src/core/TerminalEmulator.h
     src/core/TerminalEmulator.cpp
+    src/core/PromptDirectoryParser.h
+    src/core/PromptDirectoryParser.cpp
     src/core/TerminalSearch.h
     src/core/TerminalSearch.cpp
     src/core/TerminalLink.h
@@ -111,11 +121,18 @@ set(ZERMINAL_CORE_SOURCES
     src/core/PosixError.h
     src/core/SecureMemory.h
     src/core/SftpTypes.h
+    src/core/SftpError.h
+    src/core/SftpPathUtils.h
     src/core/SftpClient.h
+    src/core/SftpClientInternal.h
     src/core/SftpClient.cpp
+    src/core/Libssh2SftpClient.cpp
+    src/core/SystemSftpClient.cpp
     src/core/SftpCopyJob.h
     src/core/SftpCopyJob.cpp
     src/core/SftpTransfer.h
+    src/core/KnownHostsStore.h
+    src/core/KnownHostsStore.cpp
     src/core/BuiltinSshBackend.h
     src/core/BuiltinSshBackend.cpp
 )
@@ -142,6 +159,18 @@ target_link_libraries(zerminal_core
         Threads::Threads
         ${ZERMINAL_PLATFORM_LIBRARIES}
 )
+
+set(ZERMINAL_APP_SOURCES
+    src/app/ConfigRepository.h
+    src/app/ConfigRepository.cpp
+    src/app/SshPromptBroker.h
+    src/app/SshPromptBroker.cpp
+    src/app/ApplicationContext.h
+    src/app/ApplicationContext.cpp
+)
+
+add_library(zerminal_app STATIC ${ZERMINAL_APP_SOURCES})
+target_link_libraries(zerminal_app PUBLIC zerminal_core)
 
 set(ZERMINAL_UI_SOURCES
     src/ui/ShortcutUtils.h
@@ -178,6 +207,8 @@ set(ZERMINAL_UI_SOURCES
     src/ui/TabPage.cpp
     src/ui/SettingsDialog.h
     src/ui/SettingsDialog.cpp
+    src/ui/VaultTransactionController.h
+    src/ui/VaultTransactionController.cpp
     src/ui/ProfileSelectorDialog.h
     src/ui/ProfileSelectorDialog.cpp
     src/ui/Editors.h
@@ -222,7 +253,7 @@ endif()
 
 # Share the actual pane/layout implementation and Qt resources with UI tests.
 add_library(zerminal_ui OBJECT ${ZERMINAL_UI_SOURCES} resources/resources.qrc)
-target_link_libraries(zerminal_ui PUBLIC zerminal_core ${ZERMINAL_QT}::Widgets)
+target_link_libraries(zerminal_ui PUBLIC zerminal_app zerminal_core ${ZERMINAL_QT}::Widgets)
 
 add_executable(zerminal src/main.cpp)
 target_link_libraries(zerminal PRIVATE zerminal_ui)

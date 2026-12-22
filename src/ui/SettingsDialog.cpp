@@ -58,8 +58,6 @@ namespace zerminal {
 
 namespace {
 
-constexpr int kMaxVaultBackupBytes = 16 * 1024 * 1024;
-
 QLabel *hintLabel(const QString &text, QWidget *parent)
 {
     auto *label = new QLabel(text, parent);
@@ -295,34 +293,11 @@ SettingsDialog::SettingsDialog(const AppConfigData &config, CredentialVault *vau
     : ZDialog(QStringLiteral("设置"), parent)
     , data_(config)
     , vault_(vault)
+    , vaultTransaction_(vault)
     , configDir_(configDir)
     , promptHandler_(std::move(promptHandler))
     , tunnelManager_(tunnelManager)
 {
-    if (vault_) {
-        const QString path = vault_->filePath();
-        const QFileInfo info(path);
-        vaultFileExisted_ = info.exists() || info.isSymLink();
-        if (!vaultFileExisted_) {
-            vaultBackupCaptured_ = true;
-            vaultDiskStateKnown_ = true;
-            vaultExpectedExists_ = false;
-        } else {
-            QString readError;
-            QByteArray raw;
-            if (readRegularFileBounded(path, kMaxVaultBackupBytes, &raw, &readError)) {
-                vaultFileBackup_ = raw;
-                vaultBackupCaptured_ = true;
-                vaultDiskHash_ = QCryptographicHash::hash(raw, QCryptographicHash::Sha256);
-                vaultDiskStateKnown_ = true;
-                vaultExpectedExists_ = true;
-            } else {
-                vaultSnapshotError_ = readError;
-                vaultExpectedExists_ = true;
-            }
-            cleanseByteArray(&raw);
-        }
-    }
     setMinimumSize(864, 540);
     resize(990, 680);
     bodyLayout()->setContentsMargins(0, 0, 0, 0);
@@ -1432,156 +1407,17 @@ bool SettingsDialog::confirm(QWidget *parent, const QString &title, const QStrin
 
 bool SettingsDialog::prepareVaultMutation(QString *error)
 {
-    if (error)
-        error->clear();
-    if (!vault_)
-        return false;
-    const auto fail = [error](const QString &message) {
-        if (error)
-            *error = message;
-        return false;
-    };
-    if (!vaultDiskStateKnown_) {
-        return fail(QStringLiteral(
-            "无法确认保险库当前状态（初始快照读取失败）。请关闭并重新打开设置后再试。"));
-    }
-    const QString path = vault_->filePath();
-    const bool currentExists = QFileInfo::exists(path) || QFileInfo(path).isSymLink();
-    if (!vaultExpectedExists_) {
-        if (currentExists) {
-            return fail(QStringLiteral(
-                "保险库在设置期间已被创建或修改。为避免覆盖最新数据，请重新打开设置后再试。"));
-        }
-    } else {
-        QByteArray raw;
-        QString readError;
-        bool readable = false;
-        QByteArray currentHash;
-        if (currentExists) {
-            readable = readRegularFileBounded(path, kMaxVaultBackupBytes, &raw, &readError);
-            if (readable) {
-                currentHash =
-                    QCryptographicHash::hash(raw, QCryptographicHash::Sha256);
-            }
-        }
-        cleanseByteArray(&raw);
-        if (!currentExists || !readable || currentHash != vaultDiskHash_) {
-            return fail(QStringLiteral(
-                "保险库在设置期间被其他连接或进程修改。为避免覆盖最新数据，"
-                "请重新打开设置后再试。"));
-        }
-    }
-    vaultPendingRevision_ = vault_->writeRevision();
-    return true;
+    return vaultTransaction_.prepareMutation(error);
 }
 
 void SettingsDialog::finishVaultMutation()
 {
-    if (!vault_)
-        return;
-    const quint64 revision = vault_->writeRevision();
-    if (revision == vaultPendingRevision_)
-        return;
-    if (revision != vaultPendingRevision_ + 1) {
-        vaultMutated_ = true;
-        vaultDiskStateKnown_ = false;
-        vaultDiskHash_.clear();
-        return;
-    }
-    QByteArray raw;
-    QString readError;
-    if (readRegularFileBounded(vault_->filePath(), kMaxVaultBackupBytes, &raw, &readError)) {
-        vaultDiskHash_ = QCryptographicHash::hash(raw, QCryptographicHash::Sha256);
-        vaultDiskStateKnown_ = true;
-        vaultExpectedExists_ = true;
-    } else {
-        vaultDiskStateKnown_ = false;
-        vaultDiskHash_.clear();
-    }
-    vaultMutated_ = true;
-    cleanseByteArray(&raw);
+    vaultTransaction_.finishMutation();
 }
 
 bool SettingsDialog::rollbackVaultChanges(QString *error)
 {
-    if (error)
-        error->clear();
-    if (!vault_) {
-        vaultMutated_ = false;
-        return true;
-    }
-    bool ok = true;
-    QString reason;
-    if (vaultMutated_) {
-        if (!vaultBackupCaptured_) {
-            reason = QStringLiteral("未能读取保险库初始快照，无法回滚设置期间所做的修改。%1")
-                         .arg(vaultSnapshotError_);
-            ok = false;
-        } else {
-            const QString path = vault_->filePath();
-            QLockFile vaultLock(path + QStringLiteral(".lock"));
-            vaultLock.setStaleLockTime(30000);
-            if (!vaultLock.tryLock(2000)) {
-                reason = QStringLiteral("无法锁定保险库，未执行回滚以避免并发写入冲突。");
-                ok = false;
-            } else {
-                const bool currentExists =
-                    QFileInfo::exists(path) || QFileInfo(path).isSymLink();
-                QByteArray currentRaw;
-                QString readError;
-                QByteArray currentHash;
-                bool currentReadable = false;
-                if (currentExists) {
-                    currentReadable = readRegularFileBounded(
-                        path, kMaxVaultBackupBytes, &currentRaw, &readError);
-                    if (currentReadable) {
-                        currentHash =
-                            QCryptographicHash::hash(currentRaw, QCryptographicHash::Sha256);
-                    }
-                }
-                cleanseByteArray(&currentRaw);
-                const bool matches = vaultDiskStateKnown_
-                    && currentExists == vaultExpectedExists_
-                    && (!vaultExpectedExists_
-                        || (currentReadable && currentHash == vaultDiskHash_));
-                if (!matches) {
-                    reason = QStringLiteral(
-                        "保险库在设置期间被其他连接或进程修改。为避免覆盖最新数据，"
-                        "已保留磁盘内容并锁定保险库，请重新解锁后确认修改。");
-                    ok = false;
-                } else if (vaultFileExisted_) {
-                    QSaveFile file(path);
-                    if (!file.open(QIODevice::WriteOnly)) {
-                        reason = QStringLiteral("无法恢复保险库文件：%1").arg(file.errorString());
-                        ok = false;
-                    } else if (!file.setPermissions(QFileDevice::ReadOwner
-                                                    | QFileDevice::WriteOwner)
-                               || file.write(vaultFileBackup_) != vaultFileBackup_.size()
-                               || !file.commit()) {
-                        file.cancelWriting();
-                        reason = QStringLiteral("无法恢复保险库文件：%1").arg(file.errorString());
-                        ok = false;
-                    }
-                } else if (currentExists) {
-                    if (!QFile::remove(path)) {
-                        reason = QStringLiteral("无法删除设置期间创建的保险库文件。");
-                        ok = false;
-                    }
-                }
-            }
-        }
-        vault_->lock();
-    }
-    vaultMutated_ = false;
-    vaultBackupCaptured_ = false;
-    vaultDiskStateKnown_ = false;
-    vaultExpectedExists_ = false;
-    vaultDiskHash_.clear();
-    vaultSnapshotError_.clear();
-    cleanseByteArray(&vaultFileBackup_);
-    if (!ok && error)
-        *error = reason;
-    return ok;
+    return vaultTransaction_.rollback(error);
 }
 
 void SettingsDialog::addProfile()
@@ -1837,12 +1673,7 @@ void SettingsDialog::done(int result)
         connectionTester_->cancel();
     QPointer<SettingsDialog> self(this);
     if (result == QDialog::Accepted) {
-        vaultMutated_ = false;
-        vaultBackupCaptured_ = false;
-        vaultDiskStateKnown_ = false;
-        vaultExpectedExists_ = false;
-        vaultDiskHash_.clear();
-        cleanseByteArray(&vaultFileBackup_);
+        vaultTransaction_.commit();
     } else {
         QString rollbackError;
         if (!rollbackVaultChanges(&rollbackError) && !rollbackError.isEmpty()) {

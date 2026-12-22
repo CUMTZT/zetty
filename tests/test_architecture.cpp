@@ -1,0 +1,286 @@
+#include "app/ApplicationContext.h"
+#include "app/ConfigRepository.h"
+#include "app/SshPromptBroker.h"
+#include "core/KnownHostsStore.h"
+#include "core/PromptDirectoryParser.h"
+#include "core/Result.h"
+#include "core/SftpError.h"
+#include "core/SftpPathUtils.h"
+#include "core/SplitTreeModel.h"
+#include "core/SshEndpointKey.h"
+#include "core/TerminalEmulator.h"
+#include "core/UnixFd.h"
+
+#include <QFile>
+#include <QFileInfo>
+#include <QSignalSpy>
+#include <QTemporaryDir>
+#include <QtTest>
+
+#ifdef Q_OS_UNIX
+#include <unistd.h>
+#endif
+
+using namespace zerminal;
+
+class TestArchitecture : public QObject {
+    Q_OBJECT
+
+private slots:
+    void resultValueAndVoid();
+    void uniqueFdClosesPipe();
+    void sshEndpointKeyMatchesAndDigests();
+    void splitTreeModelHelpers();
+    void sftpPathUtilsAndErrors();
+    void promptDirectoryParserCases();
+    void knownHostsStoreCreatesPrivateFile();
+    void configRepositoryDomainSignalsAndEphemeral();
+    void sshPromptBrokerSerializesAndCancels();
+    void applicationContextComposesServices();
+};
+
+void TestArchitecture::resultValueAndVoid()
+{
+    const auto ok = Result<int, QString>::ok(42);
+    QVERIFY(ok.isOk());
+    QVERIFY(static_cast<bool>(ok));
+    QCOMPARE(ok.value(), 42);
+
+    const auto err = Result<int, QString>::err(QStringLiteral("boom"));
+    QVERIFY(err.isErr());
+    QCOMPARE(err.error(), QStringLiteral("boom"));
+
+    const auto voidOk = Result<void, QString>::ok();
+    QVERIFY(voidOk.isOk());
+    const auto voidErr = Result<void, QString>::err(QStringLiteral("nope"));
+    QVERIFY(voidErr.isErr());
+    QCOMPARE(voidErr.error(), QStringLiteral("nope"));
+}
+
+void TestArchitecture::uniqueFdClosesPipe()
+{
+#ifdef Q_OS_UNIX
+    int fds[2] = {-1, -1};
+    QCOMPARE(::pipe(fds), 0);
+    {
+        UniqueFd readEnd(fds[0]);
+        UniqueFd writeEnd(fds[1]);
+        QVERIFY(readEnd.isValid());
+        UniqueFd moved(std::move(writeEnd));
+        QVERIFY(!writeEnd.isValid());
+        QVERIFY(moved.isValid());
+        QCOMPARE(moved.reset(), 0);
+        QVERIFY(!moved.isValid());
+    }
+    char byte = 0;
+    QCOMPARE(::read(fds[0], &byte, 1), ssize_t(-1));
+#endif
+}
+
+void TestArchitecture::sshEndpointKeyMatchesAndDigests()
+{
+    SshProfile a;
+    a.host = QStringLiteral("example.com");
+    a.user = QStringLiteral("root");
+    a.port = 22;
+    a.backend = QStringLiteral("openssh");
+
+    SshProfile b = a;
+    b.backend = QStringLiteral("OPENSSH");
+    QVERIFY(SshEndpointKey::sameConnection(a, b));
+
+    JumpHost j;
+    j.host = QStringLiteral("bastion.example.com");
+    j.user = QStringLiteral("jump");
+    j.port = 2222;
+
+    const SshEndpointKey keyA(a, {j});
+    const SshEndpointKey keyB(b, {j});
+    QCOMPARE(keyA, keyB);
+    QCOMPARE(keyA.stableDigest(), keyB.stableDigest());
+
+    const SshEndpointKey keyNoJump(a, {});
+    QVERIFY(keyA != keyNoJump);
+    QVERIFY(keyA.stableDigest() != keyNoJump.stableDigest());
+}
+
+void TestArchitecture::splitTreeModelHelpers()
+{
+    SessionNodeState root;
+    root.isSplit = true;
+    root.children.append(SplitTreeModel::leafNode(SessionRequest::local()));
+    root.children.append(SplitTreeModel::leafNode(SessionRequest::ssh(QStringLiteral("p1"))));
+    QCOMPARE(SplitTreeModel::leafCount(root), 2);
+    QVector<SessionRequest> leaves;
+    SplitTreeModel::collectLeafRequests(root, &leaves);
+    QCOMPARE(leaves.size(), 2);
+    QVERIFY(leaves.at(0).isLocal);
+    QCOMPARE(leaves.at(1).profileId, QStringLiteral("p1"));
+}
+
+void TestArchitecture::sftpPathUtilsAndErrors()
+{
+    QCOMPARE(normalizedRemotePath(QStringLiteral("//root/go//")), QStringLiteral("/root/go"));
+    QCOMPARE(joinRemoteChildPath(QStringLiteral("/root"), QStringLiteral("file.txt")),
+             QStringLiteral("/root/file.txt"));
+    QCOMPARE(joinRemoteChildPath(QStringLiteral("/root"), QStringLiteral("../evil")), QString());
+    QCOMPARE(resolveEnteredRemotePath(QStringLiteral("../etc"), QStringLiteral("/var/log"),
+                                      QStringLiteral("/root")),
+             QStringLiteral("/var/etc"));
+
+    QCOMPARE(classifySftpError(QStringLiteral("Permission denied（SFTP 3）")).code,
+             SftpErrorCode::PermissionDenied);
+    QCOMPARE(classifySftpError(QStringLiteral("No such file（SFTP 2）")).code,
+             SftpErrorCode::NotFound);
+    QCOMPARE(classifySftpError(QStringLiteral("连接丢失（SFTP 7）")).code,
+             SftpErrorCode::ConnectionLost);
+    QVERIFY(classifySftpError(QStringLiteral("connection timed out")).isTransient());
+    QCOMPARE(classifySftpError(QStringLiteral("connection timed out")).code,
+             SftpErrorCode::Timeout);
+    QCOMPARE(classifySftpError(QStringLiteral("认证失败")).code,
+             SftpErrorCode::AuthFailed);
+}
+
+void TestArchitecture::promptDirectoryParserCases()
+{
+    QCOMPARE(PromptDirectoryParser::extractFromLine(
+                 QStringLiteral("root@host:/var/log# "), false),
+             QStringLiteral("/var/log"));
+    QCOMPARE(PromptDirectoryParser::extractFromLine(
+                 QStringLiteral("[user@host ~/my dir]$ ls"), false),
+             QStringLiteral("~/my dir"));
+    QCOMPARE(PromptDirectoryParser::extractFromLine(
+                 QStringLiteral("(venv) user@host:/opt/app$ "), false),
+             QStringLiteral("/opt/app"));
+    QCOMPARE(PromptDirectoryParser::extractFromLine(
+                 QStringLiteral("error: scp user@host:/var/log failed"), false),
+             QString());
+
+    TerminalEmulator emu;
+    emu.resize(80, 24);
+    emu.feed("user@host:/etc/nginx\r\n$ ");
+    QCOMPARE(PromptDirectoryParser::parse(emu), QStringLiteral("/etc/nginx"));
+    emu.feed("\033[?1049hroot@host:/tmp# ");
+    QCOMPARE(PromptDirectoryParser::parse(emu), QString());
+}
+
+void TestArchitecture::knownHostsStoreCreatesPrivateFile()
+{
+    QTemporaryDir dir;
+    QVERIFY(dir.isValid());
+    const QString path = dir.filePath(QStringLiteral("known_hosts"));
+    QString error;
+    QVERIFY2(KnownHostsStore::appendEntry(path, QStringLiteral("example.com"), 2222,
+                                          QStringLiteral("ssh-ed25519"),
+                                          QByteArray("fake-key-blob"), &error),
+             qPrintable(error));
+    const QFileInfo info(path);
+    QVERIFY(info.exists());
+#ifdef Q_OS_UNIX
+    const auto perms = info.permissions();
+    QVERIFY(!(perms & QFileDevice::ReadGroup));
+    QVERIFY(!(perms & QFileDevice::WriteGroup));
+    QVERIFY(!(perms & QFileDevice::ReadOther));
+    QVERIFY(!(perms & QFileDevice::WriteOther));
+#endif
+    QVERIFY2(KnownHostsStore::appendEntry(path, QStringLiteral("second.example"), 22,
+                                          QStringLiteral("ssh-ed25519"),
+                                          QByteArray("second-blob"), &error),
+             qPrintable(error));
+    QFile file(path);
+    QVERIFY(file.open(QIODevice::ReadOnly));
+    const QList<QByteArray> lines = file.readAll().trimmed().split('\n');
+    QCOMPARE(lines.size(), 2);
+    QVERIFY(lines.at(0).startsWith("[example.com]:2222 ssh-ed25519 "));
+    QVERIFY(lines.at(1).startsWith("second.example ssh-ed25519 "));
+}
+
+void TestArchitecture::configRepositoryDomainSignalsAndEphemeral()
+{
+    QTemporaryDir dir;
+    QVERIFY(dir.isValid());
+    AppConfigData initial;
+    ConfigRepository repo(dir.path(), initial);
+
+    SshProfile quick;
+    quick.id = QStringLiteral("ephem-1");
+    quick.host = QStringLiteral("quick.example");
+    repo.registerEphemeralProfile(quick);
+    QCOMPARE(repo.launchConfig().profiles.size(), 1);
+    repo.pruneEphemeralProfiles({});
+    QVERIFY(!repo.hasEphemeralProfiles());
+    QVERIFY(repo.launchConfig().profiles.isEmpty());
+
+    QSignalSpy appearanceSpy(&repo, &ConfigRepository::appearanceChanged);
+    QSignalSpy profilesSpy(&repo, &ConfigRepository::profilesChanged);
+    AppConfigData updated = repo.data();
+    updated.appearance.themeId = QStringLiteral("nord");
+    repo.applySettings(updated);
+    QCOMPARE(appearanceSpy.count(), 1);
+    QCOMPARE(profilesSpy.count(), 1);
+    QCOMPARE(repo.data().appearance.themeId, QStringLiteral("nord"));
+}
+
+void TestArchitecture::sshPromptBrokerSerializesAndCancels()
+{
+    SshPromptBroker broker;
+    int presented = 0;
+    bool cancelledBeforeSecond = false;
+    QStringList results;
+    broker.setPresenter([&](const SshPromptRequest &req, SshPromptCancelledCallback) {
+        ++presented;
+        SshPromptResponse resp;
+        resp.accepted = true;
+        resp.secret = req.user;
+        if (presented == 1) {
+            // Enqueue another async prompt while the first is in flight.
+            broker.handleAsync(
+                req,
+                [&](SshPromptResponse r) { results.append(r.secret); },
+                [&]() { return cancelledBeforeSecond; });
+        }
+        return resp;
+    });
+
+    SshPromptRequest r1;
+    r1.user = QStringLiteral("first");
+    SshPromptRequest r2;
+    r2.user = QStringLiteral("second");
+    broker.handleAsync(r1, [&](SshPromptResponse r) { results.append(r.secret); });
+    broker.handleAsync(r2, [&](SshPromptResponse r) { results.append(r.secret); });
+    QTRY_COMPARE(results.size(), 3);
+    QCOMPARE(results.at(0), QStringLiteral("first"));
+    QCOMPARE(results.at(1), QStringLiteral("second"));
+    QCOMPARE(results.at(2), QStringLiteral("first"));
+    QVERIFY(!broker.isProcessing());
+
+    bool secondCancelled = true;
+    SshPromptResponse cancelledResp;
+    cancelledResp.accepted = true;
+    broker.handleAsync(
+        r2,
+        [&](SshPromptResponse r) { cancelledResp = r; },
+        [&]() { return secondCancelled; });
+    QVERIFY(!cancelledResp.accepted);
+
+    broker.setBlocked(true);
+    QVERIFY(broker.isBlocked());
+    bool blockedRespAccepted = true;
+    broker.handleAsync(r1, [&](SshPromptResponse r) { blockedRespAccepted = r.accepted; });
+    QVERIFY(!blockedRespAccepted);
+}
+
+void TestArchitecture::applicationContextComposesServices()
+{
+    QTemporaryDir dir;
+    QVERIFY(dir.isValid());
+    AppConfigData config;
+    ApplicationContext ctx(dir.path(), config);
+    QCOMPARE(ctx.configRepository().configDir(), QDir::cleanPath(dir.path()));
+    QVERIFY(!ctx.vault().isUnlocked());
+    QVERIFY(!ctx.promptBroker().isProcessing());
+    QVERIFY(ctx.tunnelManager().activeTunnelIds().isEmpty());
+}
+
+QTEST_GUILESS_MAIN(TestArchitecture)
+#include "test_architecture.moc"

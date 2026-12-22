@@ -1,5 +1,7 @@
 #pragma once
 
+#include "app/ConfigRepository.h"
+#include "app/SshPromptBroker.h"
 #include "core/CredentialVault.h"
 #include "core/Models.h"
 #include "core/SshPrompt.h"
@@ -138,8 +140,6 @@ private:
                               SshPromptCancelledCallback isCancelled = {});
     SshPromptResponse runSshPromptDialog(const SshPromptRequest &request,
                                          SshPromptCancelledCallback isCancelled = {});
-    void processNextSshPrompt();
-    void cancelPendingSshPrompts();
     bool saveVaultSecret(const QString &key, const QString &secret,
                          SshPromptCancelledCallback isCancelled = {});
 
@@ -152,20 +152,15 @@ private:
     void pruneEphemeralProfiles();
 
     QString configDir_;
-    AppConfigData data_;
+    ConfigRepository configRepository_;
+    AppConfigData &data_;
     CredentialVault vault_;
+    SshPromptBroker promptBroker_;
     QString startupProfile_;
     bool restoreAllowed_ = true;
     bool closing_ = false;
     bool exitPromptsBlocked_ = false;
     bool sftpExitTimerStarted_ = false;
-    struct PendingSshPrompt {
-        SshPromptRequest request;
-        SshPromptResponseCallback callback;
-        SshPromptCancelledCallback isCancelled;
-    };
-    QVector<PendingSshPrompt> pendingSshPrompts_;
-    bool promptProcessing_ = false;
     QPointer<QDialog> activePromptDialog_;
     QPointer<QWidget> settingsDialog_;
 
@@ -196,7 +191,6 @@ private:
         int attempts = 0;
     };
     QHash<Pane *, AutoReconnectState> autoReconnectStates_;
-    QHash<QString, SshProfile> ephemeralProfiles_;
     SshTunnelManager *tunnelManager_ = nullptr;
     QPointer<QWidget> tunnelManagerWindow_;
     QSet<QString> pendingTunnelAuthRetries_;

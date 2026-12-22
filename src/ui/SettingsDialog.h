@@ -3,6 +3,7 @@
 #include "core/Models.h"
 #include "core/SshPrompt.h"
 #include "ui/IconPainter.h"
+#include "ui/VaultTransactionController.h"
 #include "ui/ZDialog.h"
 
 #include <QByteArray>
@@ -86,18 +87,10 @@ private:
 
     AppConfigData data_;
     CredentialVault *vault_ = nullptr;
+    VaultTransactionController vaultTransaction_;
     QString configDir_;
     SshPromptHandler promptHandler_;
     QPointer<SshTunnelManager> tunnelManager_;
-    QByteArray vaultFileBackup_;
-    QByteArray vaultDiskHash_;
-    QString vaultSnapshotError_;
-    quint64 vaultPendingRevision_ = 0;
-    bool vaultFileExisted_ = false;
-    bool vaultExpectedExists_ = false;
-    bool vaultBackupCaptured_ = false;
-    bool vaultDiskStateKnown_ = false;
-    bool vaultMutated_ = false;
     SshConnectionTester *connectionTester_ = nullptr;
     QStackedWidget *pages_ = nullptr;
     QVector<QString> pageIds_;

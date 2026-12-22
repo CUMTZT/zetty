@@ -1,0 +1,179 @@
+#include "core/KnownHostsStore.h"
+
+#include "core/PosixError.h"
+#include "core/UnixFd.h"
+
+#include <QDir>
+#include <QFile>
+#include <QFileInfo>
+
+#include <cerrno>
+#include <fcntl.h>
+#include <sys/file.h>
+#include <sys/stat.h>
+#include <unistd.h>
+
+namespace zerminal {
+
+namespace KnownHostsStore {
+
+bool appendEntry(const QString &knownHostsPath, const QString &host, int port,
+                 const QString &keyType, const QByteArray &keyBlob, QString *error)
+{
+    if (knownHostsPath.isEmpty()) {
+        if (error)
+            *error = QStringLiteral("没有配置 known_hosts 路径，无法保存主机密钥");
+        return false;
+    }
+    const QString dir = QFileInfo(knownHostsPath).absolutePath();
+    if (!QDir().mkpath(dir)) {
+        if (error)
+            *error = QStringLiteral("无法创建 known_hosts 目录 %1").arg(dir);
+        return false;
+    }
+    const QString hostField = port == 22
+        ? host
+        : QStringLiteral("[%1]:%2").arg(host).arg(port);
+    QByteArray line;
+    line.append(hostField.toUtf8());
+    line.append(' ');
+    line.append(keyType.toUtf8());
+    line.append(' ');
+    line.append(keyBlob.toBase64());
+    line.append('\n');
+
+    const QByteArray nativePath = QFile::encodeName(knownHostsPath);
+    UniqueFd fd;
+    bool created = false;
+    for (int attempt = 0; attempt < 2; ++attempt) {
+        const int rawFd = ::open(nativePath.constData(),
+                                 O_RDWR | O_CREAT | O_EXCL | O_APPEND | O_CLOEXEC, 0600);
+        if (rawFd >= 0) {
+            fd.reset(rawFd);
+            created = true;
+            break;
+        }
+        if (errno != EEXIST) {
+            if (error)
+                *error = QStringLiteral("无法写入 known_hosts：%1")
+                             .arg(posixErrorString(errno));
+            return false;
+        }
+        const int existingFd = ::open(nativePath.constData(),
+                                      O_RDWR | O_APPEND | O_CLOEXEC | O_NOFOLLOW);
+        if (existingFd >= 0) {
+            fd.reset(existingFd);
+            created = false;
+            break;
+        }
+        if (errno == ENOENT && attempt == 0)
+            continue;
+        if (error)
+            *error = QStringLiteral("无法写入 known_hosts：%1")
+                         .arg(posixErrorString(errno));
+        return false;
+    }
+    if (!fd) {
+        if (error)
+            *error = QStringLiteral("无法写入 known_hosts");
+        return false;
+    }
+    int lockResult = 0;
+    do {
+        lockResult = ::flock(fd.get(), LOCK_EX);
+    } while (lockResult != 0 && errno == EINTR);
+    if (lockResult != 0) {
+        if (error)
+            *error = QStringLiteral("无法锁定 known_hosts：%1").arg(posixErrorString(errno));
+        return false;
+    }
+    struct stat st {};
+    if (::fstat(fd.get(), &st) != 0) {
+        if (error)
+            *error = QStringLiteral("无法检查 known_hosts：%1").arg(posixErrorString(errno));
+        return false;
+    }
+    if (!S_ISREG(st.st_mode)) {
+        if (error)
+            *error = QStringLiteral("known_hosts 不是普通文件：%1").arg(knownHostsPath);
+        return false;
+    }
+    const off_t originalSize = st.st_size;
+    if (created && ::fchmod(fd.get(), S_IRUSR | S_IWUSR) != 0) {
+        if (error)
+            *error = QStringLiteral("设置 known_hosts 权限失败：%1")
+                         .arg(posixErrorString(errno));
+        return false;
+    }
+    bool needsNewline = false;
+    if (st.st_size > 0) {
+        char last = 0;
+        ssize_t readBytes = 0;
+        do {
+            errno = 0;
+            readBytes = ::pread(fd.get(), &last, 1, st.st_size - 1);
+        } while (readBytes < 0 && errno == EINTR);
+        if (readBytes != 1) {
+            const int saved = readBytes == 0 ? EIO : errno;
+            if (error)
+                *error = QStringLiteral("读取 known_hosts 失败：%1")
+                             .arg(posixErrorString(saved));
+            return false;
+        }
+        needsNewline = last != '\n';
+    }
+    if (needsNewline)
+        line.prepend('\n');
+    const auto restoreSize = [&fd, originalSize]() {
+        int truncateResult = 0;
+        do {
+            truncateResult = ::ftruncate(fd.get(), originalSize);
+        } while (truncateResult != 0 && errno == EINTR);
+    };
+    ssize_t remaining = static_cast<ssize_t>(line.size());
+    const char *cursor = line.constData();
+    while (remaining > 0) {
+        ssize_t written = 0;
+        do {
+            written = ::write(fd.get(), cursor, static_cast<size_t>(remaining));
+        } while (written < 0 && errno == EINTR);
+        if (written < 0) {
+            const int saved = errno;
+            restoreSize();
+            if (error)
+                *error = QStringLiteral("写入 known_hosts 失败：%1")
+                             .arg(posixErrorString(saved));
+            return false;
+        }
+        if (written == 0) {
+            restoreSize();
+            if (error)
+                *error = QStringLiteral("写入 known_hosts 失败：%1")
+                             .arg(posixErrorString(EIO));
+            return false;
+        }
+        cursor += written;
+        remaining -= written;
+    }
+    int syncResult = 0;
+    do {
+        syncResult = ::fsync(fd.get());
+    } while (syncResult != 0 && errno == EINTR);
+    if (syncResult != 0) {
+        const int saved = errno;
+        restoreSize();
+        if (error)
+            *error = QStringLiteral("同步 known_hosts 失败：%1").arg(posixErrorString(saved));
+        return false;
+    }
+    if (fd.reset() != 0) {
+        if (error)
+            *error = QStringLiteral("关闭 known_hosts 失败：%1").arg(posixErrorString(errno));
+        return false;
+    }
+    return true;
+}
+
+} // namespace KnownHostsStore
+
+} // namespace zerminal
