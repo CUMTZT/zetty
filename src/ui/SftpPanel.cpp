@@ -2067,6 +2067,26 @@ void SftpPanel::updateLaunchSpec(const SftpLaunchSpec &spec)
     }
 }
 
+void SftpPanel::openRemoteDirectory(const QString &remoteDirectory)
+{
+    const QString trimmed = remoteDirectory.trimmed();
+    if (trimmed.isEmpty() || trimmed.contains(QLatin1Char('\0'))
+        || trimmed.contains(QLatin1Char('\r')) || trimmed.contains(QLatin1Char('\n'))) {
+        return;
+    }
+    if (!everReady_) {
+        initialDirectory_ = trimmed;
+        return;
+    }
+    if (!canOperate())
+        return;
+    const QString target =
+        normalizedRemotePath(resolveSftpStartPath(trimmed, homePath_));
+    if (!searchActive_ && target == currentPath_)
+        return;
+    navigate(target);
+}
+
 void SftpPanel::setReconnectPolicy(bool enabled, int maxAttempts, int intervalMs)
 {
     spec_.autoReconnect = enabled;

@@ -613,6 +613,11 @@ Pane::Pane(const SessionRequest &request, QWidget *parent)
             [this](Qt::Orientation orientation) {
                 emit splitRequested(this, orientation, request_);
             });
+    connect(view_, &TerminalView::sftpRequested, this,
+            [this]() {
+                if (!local_)
+                    emit sftpRequested(this);
+            });
     connect(view_, &TerminalView::closePaneRequested, this,
             [this]() { emit closeRequested(this); });
     connect(view_, &TerminalView::reconnectRequested, this,
@@ -696,13 +701,15 @@ void Pane::closeSearch()
     QTimer::singleShot(0, this, [this]() { layoutBanner(); });
 }
 
-void Pane::openSftpPanel(const SftpLaunchSpec &spec)
+void Pane::openSftpPanel(const SftpLaunchSpec &spec, bool navigateIfOpen)
 {
     if (local_)
         return;
     sftpSpec_ = spec;
     if (sftpPanel_) {
         sftpPanel_->updateLaunchSpec(spec);
+        if (navigateIfOpen)
+            sftpPanel_->openRemoteDirectory(spec.initialDirectory);
         sftpPanel_->show();
         return;
     }

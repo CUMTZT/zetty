@@ -49,6 +49,7 @@ private slots:
     void maximizePaneHidesSiblingsAndRestores();
     void sftpButtonTogglesPanel();
     void openTerminalAtSftpDirectory();
+    void openSftpPanelNavigatesExistingPanel();
     void reconnectClosesSftpPanel();
     void reconnectKeepsSftpPanelForSameEndpoint();
     void reconnectStopsInFlightSftp();
@@ -672,6 +673,56 @@ done
     QVERIFY(currentCrumb);
     QCOMPARE(currentCrumb->text(), QStringLiteral("searchroot"));
     window.close();
+}
+
+void TestSplitPane::openSftpPanelNavigatesExistingPanel()
+{
+    QTemporaryDir dir;
+    QVERIFY(dir.isValid());
+    const QString fakeSftp = dir.filePath(QStringLiteral("fake-sftp"));
+    {
+        QFile program(fakeSftp);
+        QVERIFY(program.open(QIODevice::WriteOnly | QIODevice::Truncate));
+        program.write(R"SCRIPT(#!/bin/sh
+while IFS= read -r line; do
+    case "$line" in
+        pwd)
+            printf 'Remote working directory: /root\n'
+            ;;
+        ls\ -la*/var/log*)
+            printf -- '-rw-r--r--    1 root  root   123 Dec 10 10:00 /var/log/syslog\n'
+            ;;
+        ls\ -la*/root*)
+            printf 'drwxr-xr-x    2 root  root  4096 Dec 10 10:00 /root/go\n'
+            ;;
+        *) exit 1 ;;
+    esac
+done
+)SCRIPT");
+    }
+    QVERIFY(QFile::setPermissions(fakeSftp, QFileDevice::ReadOwner | QFileDevice::WriteOwner
+                                               | QFileDevice::ExeOwner));
+
+    Pane pane(SessionRequest::ssh(QStringLiteral("p1")));
+    SftpLaunchSpec spec;
+    spec.useSystemSftp = true;
+    spec.profile.host = QStringLiteral("localhost");
+    spec.sftpProgram = fakeSftp;
+    spec.initialDirectory = QStringLiteral("/root");
+    pane.openSftpPanel(spec, true);
+    QPointer<SftpPanel> panel = pane.findChild<SftpPanel *>();
+    QVERIFY(panel);
+    QTRY_COMPARE_WITH_TIMEOUT(panel->remoteDirectory(), QStringLiteral("/root"), 5000);
+
+    spec.initialDirectory = QStringLiteral("/var/log");
+    pane.openSftpPanel(spec, true);
+    QCOMPARE(pane.findChild<SftpPanel *>(), panel.data());
+    QTRY_COMPARE_WITH_TIMEOUT(panel->remoteDirectory(), QStringLiteral("/var/log"), 5000);
+
+    // Calling again for the same directory is a no-op and keeps the panel alive.
+    pane.openSftpPanel(spec, true);
+    QCOMPARE(pane.findChild<SftpPanel *>(), panel.data());
+    QCOMPARE(panel->remoteDirectory(), QStringLiteral("/var/log"));
 }
 
 void TestSplitPane::reconnectClosesSftpPanel()

@@ -31,14 +31,18 @@ public:
     QString currentDirectory() const
     {
         const QString directory = view_ ? view_->currentDirectory() : QString();
+        if (!directory.isEmpty())
+            return directory;
+        const QString prompted = view_ ? view_->promptDirectory() : QString();
         // Restored shells may not emit OSC 7/1337 until the user changes
-        // directory again; retain the explicit session directory as fallback.
-        return directory.isEmpty() ? request_.remoteDirectory : directory;
+        // directory again; prefer the visible shell prompt, then fall back to
+        // the explicit session directory.
+        return prompted.isEmpty() ? request_.remoteDirectory : prompted;
     }
 
     void setPromptHandler(TerminalView::PromptHandler handler);
     void openSearch();
-    void openSftpPanel(const SftpLaunchSpec &spec);
+    void openSftpPanel(const SftpLaunchSpec &spec, bool navigateIfOpen = false);
     void shutdownSftpPanel();
     void uploadLocalFiles(const QStringList &files);
     bool startSession(const LaunchSpec &spec);

@@ -93,6 +93,9 @@ public:
     {
         return emulator_ ? emulator_->currentDirectory() : QString();
     }
+    /// Best-effort working directory parsed from the active shell prompt when
+    /// the remote shell has not emitted OSC 7 / OSC 1337.
+    QString promptDirectory() const;
     QString lastExitMessage() const { return lastExitMessage_; }
     QString connectionStatusText() const { return connectionStatusText_; }
     QString autoReconnectStatus() const { return autoReconnectStatus_; }
@@ -125,6 +128,7 @@ signals:
     void gridResized(int columns, int rows);
     void focusGainedTerminal();
     void splitRequested(Qt::Orientation orientation);
+    void sftpRequested();
     void closePaneRequested();
     void reconnectRequested();
     void bell();

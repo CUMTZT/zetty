@@ -33,6 +33,8 @@ class TestTerminalTab : public QObject {
 private slots:
     void tabReachesShell();
     void rightClickOpensMenuAndPastes();
+    void contextMenuOpensSftpForRemoteSessions();
+    void promptDirectoryFallback();
     void largePasteIsRejected();
     void queuedPasteDrainsAfterBackpressure();
     void selectionCopiesViaContextMenuByDefault();
@@ -615,6 +617,143 @@ void TestTerminalTab::cjkFontMetrics()
         QVERIFY(fallback < 14);
     else
         QCOMPARE(fallback, 14);
+}
+
+void TestTerminalTab::contextMenuOpensSftpForRemoteSessions()
+{
+    auto openMenuAndCheck = [](TerminalView *view, bool clickIfEnabled,
+                               bool *sawAction, bool *actionEnabled) {
+        *sawAction = false;
+        *actionEnabled = false;
+        QTimer popupTimer;
+        popupTimer.setInterval(10);
+        int attempts = 0;
+        QObject::connect(&popupTimer, &QTimer::timeout, view, [&]() {
+            auto *menu = qobject_cast<QMenu *>(QApplication::activePopupWidget());
+            if (!menu) {
+                if (++attempts > 200)
+                    popupTimer.stop();
+                return;
+            }
+            popupTimer.stop();
+            for (QAction *action : menu->actions()) {
+                if (action->text() == QStringLiteral("在 SFTP 中打开")) {
+                    *sawAction = true;
+                    *actionEnabled = action->isEnabled();
+                    if (clickIfEnabled && action->isEnabled()) {
+                        menu->setActiveAction(action);
+                        QTest::keyClick(menu, Qt::Key_Return);
+                        return;
+                    }
+                    break;
+                }
+            }
+            menu->close();
+        });
+        popupTimer.start();
+        const QPoint local(40, 40);
+        QContextMenuEvent event(QContextMenuEvent::Mouse, local,
+                                view->mapToGlobal(local));
+        QApplication::sendEvent(view, &event);
+        popupTimer.stop();
+    };
+
+    bool sawAction = false;
+    bool actionEnabled = false;
+
+    TerminalView localView;
+    localView.resize(600, 300);
+    localView.show();
+    QVERIFY(QTest::qWaitForWindowExposed(&localView));
+    LaunchSpec localSpec;
+    localSpec.isLocal = true;
+    localSpec.request = SessionRequest::local();
+    localView.showDisconnected(localSpec, QStringLiteral("disconnected"));
+    openMenuAndCheck(&localView, false, &sawAction, &actionEnabled);
+    QVERIFY(!sawAction);
+
+    Pane remotePane(SessionRequest::ssh(QStringLiteral("p1")));
+    remotePane.resize(600, 300);
+    remotePane.show();
+    QVERIFY(QTest::qWaitForWindowExposed(&remotePane));
+    LaunchSpec noSnapshotSpec;
+    noSnapshotSpec.isLocal = false;
+    noSnapshotSpec.hasSshSnapshot = false;
+    noSnapshotSpec.displayName = QStringLiteral("remote");
+    noSnapshotSpec.request = SessionRequest::ssh(QStringLiteral("p1"));
+    remotePane.showDisconnected(noSnapshotSpec, QStringLiteral("disconnected"));
+    openMenuAndCheck(remotePane.view(), false, &sawAction, &actionEnabled);
+    QVERIFY(sawAction);
+    QVERIFY(!actionEnabled);
+
+    LaunchSpec remoteSpec = noSnapshotSpec;
+    remoteSpec.hasSshSnapshot = true;
+    remotePane.showDisconnected(remoteSpec, QStringLiteral("disconnected"));
+    QSignalSpy paneSftp(&remotePane, &Pane::sftpRequested);
+    openMenuAndCheck(remotePane.view(), true, &sawAction, &actionEnabled);
+    QVERIFY(sawAction);
+    QVERIFY(actionEnabled);
+    QCOMPARE(paneSftp.count(), 1);
+}
+
+void TestTerminalTab::promptDirectoryFallback()
+{
+    auto startPromptView = [](TerminalView &view, const QByteArray &script) {
+        LaunchSpec spec;
+        spec.program = QStringLiteral("/bin/sh");
+        spec.args = QStringList{QStringLiteral("-c"), QString::fromUtf8(script)};
+        spec.displayName = QStringLiteral("prompt probe");
+        spec.isLocal = true;
+
+        view.resize(800, 300);
+        view.show();
+        if (!QTest::qWaitForWindowExposed(&view))
+            return false;
+        return view.startSession(spec);
+    };
+
+    {
+        TerminalView view;
+        QVERIFY(startPromptView(
+            view, "printf 'root@iZ2zehe345vk6riserk6ybZ:/root/go/pkg# '; sleep 5"));
+        QTRY_COMPARE(view.promptDirectory(), QStringLiteral("/root/go/pkg"));
+        view.stopSession();
+    }
+    {
+        TerminalView view;
+        QVERIFY(startPromptView(
+            view, "printf '\\033[01;32m[root@centos ~/my dir]\\033[00m# ls'; sleep 5"));
+        QTRY_COMPARE(view.promptDirectory(), QStringLiteral("~/my dir"));
+        view.stopSession();
+    }
+    {
+        TerminalView view;
+        QVERIFY(startPromptView(view, "printf '(venv) user@host:/opt/app$ '; sleep 5"));
+        QTRY_COMPARE(view.promptDirectory(), QStringLiteral("/opt/app"));
+        view.stopSession();
+    }
+    {
+        TerminalView view;
+        QVERIFY(startPromptView(view, "printf 'user@host:/etc/nginx\\n$ '; sleep 5"));
+        QTRY_COMPARE(view.promptDirectory(), QStringLiteral("/etc/nginx"));
+        view.stopSession();
+    }
+    {
+        TerminalView view;
+        QVERIFY(startPromptView(view, "printf '\\033[?1049hroot@host:/var/log# '; sleep 5"));
+        QTRY_VERIFY(view.isAlternateScreen());
+        QTRY_VERIFY(screenText(view).contains(QStringLiteral("/var/log#")));
+        QCOMPARE(view.promptDirectory(), QString());
+        view.stopSession();
+    }
+    {
+        TerminalView view;
+        QVERIFY(startPromptView(
+            view, "printf 'error: scp user@host:/var/log failed\\n'; sleep 5"));
+        QTRY_VERIFY(screenText(view).contains(QStringLiteral("failed")));
+        QCOMPARE(view.promptDirectory(), QString());
+        view.stopSession();
+    }
 }
 
 QTEST_MAIN(TestTerminalTab)

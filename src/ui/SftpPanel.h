@@ -79,6 +79,9 @@ public:
     bool canReuseEndpoint(const SftpLaunchSpec &spec) const;
     /// Updates the endpoint snapshot used for automatic reconnects.
     void updateLaunchSpec(const SftpLaunchSpec &spec);
+    /// Navigates the sidebar to `remoteDirectory` without recreating the SFTP
+    /// session.  No-op when empty or when already displaying that directory.
+    void openRemoteDirectory(const QString &remoteDirectory);
     void setReconnectPolicy(bool enabled, int maxAttempts, int intervalMs);
 
 signals:

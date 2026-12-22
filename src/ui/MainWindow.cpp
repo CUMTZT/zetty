@@ -1433,10 +1433,11 @@ void MainWindow::openSftpPanel(Pane *pane)
 {
     if (!pane)
         return;
-    openSftpPanelAt(pane, pane->currentDirectory());
+    openSftpPanelAt(pane, pane->currentDirectory(), true);
 }
 
-void MainWindow::openSftpPanelAt(Pane *pane, const QString &remoteDirectory)
+void MainWindow::openSftpPanelAt(Pane *pane, const QString &remoteDirectory,
+                                 bool navigateIfOpen)
 {
     if (!pane || pane->request().isLocal)
         return;
@@ -1452,7 +1453,7 @@ void MainWindow::openSftpPanelAt(Pane *pane, const QString &remoteDirectory)
     spec.reconnectMaxAttempts = qBound(1, data_.session.reconnectAttempts, 10);
     spec.reconnectIntervalMs =
         qBound(1, data_.session.reconnectInterval, 60) * 1000;
-    pane->openSftpPanel(spec);
+    pane->openSftpPanel(spec, navigateIfOpen);
 }
 
 void MainWindow::openTerminalAtRemoteDirectory(Pane *pane, const QString &remoteDirectory)
