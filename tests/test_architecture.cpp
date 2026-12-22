@@ -29,6 +29,8 @@
 #include <QTemporaryDir>
 #include <QtTest>
 
+#include <atomic>
+
 #ifdef Q_OS_UNIX
 #include <unistd.h>
 #endif
@@ -336,6 +338,14 @@ void TestArchitecture::sftpDirectoryDownloadScanAndUploadPlanner()
         rootPath + QStringLiteral("/loop"), QStringLiteral("/remote/loop"),
         &symPlan, &error));
 #endif
+    std::atomic<bool> cancel{true};
+    LocalUploadPlanner::Plan canceledPlan;
+    error.clear();
+    QVERIFY(!LocalUploadPlanner::collectDirectory(
+        rootPath, QStringLiteral("/remote/proj"), &canceledPlan, &error, &cancel));
+    QVERIFY(canceledPlan.files.isEmpty());
+    QVERIFY(canceledPlan.remoteDirectories.isEmpty());
+    QVERIFY(error.contains(QStringLiteral("取消")));
 
     LocalUploadPlanner planner;
     planner.start(std::move(plan));

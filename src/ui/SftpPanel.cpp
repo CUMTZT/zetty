@@ -788,6 +788,7 @@ void SftpPanel::shutdown()
     pendingUploads_.clear();
     clearDeleteScanState();
     clearDirectoryDownloadScan();
+    cancelUploadScan();
     clearUploadDirectoryState();
     deleteErrors_.clear();
     permissionErrors_.clear();
@@ -2070,6 +2071,7 @@ bool SftpPanel::hasActiveWork() const
         || copyJob_
         || directoryDownloadScan_.isActive()
         || uploadPlanner_.isActive()
+        || uploadScanActive_
         || deleteBatchActive_
         || deleteScan_.isActive()
         || permissionBatchActive_

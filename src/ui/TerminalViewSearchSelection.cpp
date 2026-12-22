@@ -34,6 +34,9 @@
 #include <QScrollBar>
 #include <QTimer>
 #include <QWheelEvent>
+#include <memory>
+#include <QtConcurrent>
+#include <QFutureWatcher>
 
 #include <algorithm>
 #include <cmath>
@@ -41,6 +44,10 @@
 namespace zerminal {
 
 using namespace terminal_view;
+
+namespace {
+constexpr int kAsyncSearchRowThreshold = 256;
+}
 
 bool TerminalView::selectionContains(int globalRow, int col) const
 {
@@ -265,9 +272,11 @@ void TerminalView::setSearchText(const QString &text, bool caseSensitive, bool u
     searchCaseSensitive_ = caseSensitive;
     searchRegex_ = useRegex;
     searchDirty_ = false;
+    searchPendingNavigation_ = SearchPendingNavigation::None;
     if (searchRefreshTimer_)
         searchRefreshTimer_->stop();
     if (searchText_.isEmpty()) {
+        cancelSearchJob();
         searchMatches_.clear();
         searchSegments_.clear();
         currentSearchMatch_ = -1;
@@ -284,6 +293,8 @@ void TerminalView::setSearchText(const QString &text, bool caseSensitive, bool u
 
 void TerminalView::clearSearch()
 {
+    cancelSearchJob();
+    searchPendingNavigation_ = SearchPendingNavigation::None;
     searchText_.clear();
     searchMatches_.clear();
     searchSegments_.clear();
@@ -307,6 +318,15 @@ void TerminalView::findNextMatch()
     if (searchDirty_) {
         if (searchRefreshTimer_)
             searchRefreshTimer_->stop();
+        if (searchWatcher_) {
+            searchPendingNavigation_ = SearchPendingNavigation::Next;
+            return;
+        }
+        if (searchRequiresBackgroundScan()) {
+            startAsyncSearch(false, false);
+            searchPendingNavigation_ = SearchPendingNavigation::Next;
+            return;
+        }
         refreshSearchMatches(false, false);
     }
     if (searchMatches_.isEmpty()) {
@@ -330,6 +350,15 @@ void TerminalView::findPreviousMatch()
     if (searchDirty_) {
         if (searchRefreshTimer_)
             searchRefreshTimer_->stop();
+        if (searchWatcher_) {
+            searchPendingNavigation_ = SearchPendingNavigation::Previous;
+            return;
+        }
+        if (searchRequiresBackgroundScan()) {
+            startAsyncSearch(false, false);
+            searchPendingNavigation_ = SearchPendingNavigation::Previous;
+            return;
+        }
         refreshSearchMatches(false, false);
     }
     if (searchMatches_.isEmpty()) {
@@ -346,30 +375,81 @@ void TerminalView::findPreviousMatch()
     update();
 }
 
-void TerminalView::refreshSearchMatches(bool initial, bool reveal)
+bool TerminalView::searchRequiresBackgroundScan() const
 {
-    if (searchText_.isEmpty()) {
-        searchMatches_.clear();
-        searchSegments_.clear();
-        currentSearchMatch_ = -1;
-        searchDirty_ = false;
-        if (!searchError_.isEmpty()) {
-            searchError_.clear();
-            emit searchErrorChanged(searchError_);
-        }
-        emitSearchResults();
-        update();
-        return;
+    if (!emulator_)
+        return false;
+    const int totalRows = emulator_->isAlternateScreen()
+        ? emulator_->rows()
+        : emulator_->historySize() + emulator_->rows();
+    return totalRows > kAsyncSearchRowThreshold;
+}
+
+void TerminalView::cancelSearchJob()
+{
+    ++searchGeneration_;
+    if (searchCancel_) {
+        searchCancel_->store(true, std::memory_order_relaxed);
+        searchCancel_.reset();
     }
+    if (searchWatcher_) {
+        searchWatcher_->disconnect(this);
+        searchWatcher_ = nullptr;
+    }
+}
+
+void TerminalView::startAsyncSearch(bool initial, bool reveal)
+{
+    cancelSearchJob();
     const int oldIndex = currentSearchMatch_;
     const int oldCount = static_cast<int>(searchMatches_.size());
     TerminalSearchMatch previous;
     if (oldIndex >= 0 && oldIndex < oldCount)
         previous = searchMatches_.at(oldIndex);
 
-    QString error;
-    searchMatches_ =
-        findTerminalMatches(*emulator_, searchText_, searchCaseSensitive_, searchRegex_, &error);
+    auto cancel = std::make_shared<std::atomic<bool>>(false);
+    searchCancel_ = cancel;
+    const quint64 generation = searchGeneration_;
+    const QString needle = searchText_;
+    const bool caseSensitive = searchCaseSensitive_;
+    const bool useRegex = searchRegex_;
+    TerminalSearchBuffer buffer = snapshotTerminalSearchBuffer(*emulator_);
+
+    auto *watcher = new QFutureWatcher<SearchJobResult>(this);
+    searchWatcher_ = watcher;
+    connect(watcher, &QFutureWatcherBase::finished, watcher, &QObject::deleteLater);
+    connect(watcher, &QFutureWatcherBase::finished, this,
+            [this, watcher, generation, initial, reveal, oldIndex, previous]() {
+        if (generation != searchGeneration_ || watcher != searchWatcher_)
+            return;
+        searchWatcher_ = nullptr;
+        searchCancel_.reset();
+        const SearchJobResult result = watcher->result();
+        applySearchMatches(result.matches, result.error, initial, reveal,
+                           oldIndex, previous);
+        const SearchPendingNavigation nav = searchPendingNavigation_;
+        searchPendingNavigation_ = SearchPendingNavigation::None;
+        if (nav == SearchPendingNavigation::Next)
+            findNextMatch();
+        else if (nav == SearchPendingNavigation::Previous)
+            findPreviousMatch();
+    });
+    watcher->setFuture(QtConcurrent::run(
+        [buffer = std::move(buffer), needle, caseSensitive, useRegex, cancel]() {
+            SearchJobResult result;
+            result.matches = findTerminalMatches(buffer, needle, caseSensitive,
+                                                 useRegex, &result.error,
+                                                 cancel.get());
+            return result;
+        }));
+    searchDirty_ = true;
+}
+
+void TerminalView::applySearchMatches(const QVector<TerminalSearchMatch> &matches,
+                                      const QString &error, bool initial, bool reveal,
+                                      int oldIndex, const TerminalSearchMatch &previous)
+{
+    searchMatches_ = matches;
     if (searchError_ != error) {
         searchError_ = error;
         emit searchErrorChanged(searchError_);
@@ -403,6 +483,39 @@ void TerminalView::refreshSearchMatches(bool initial, bool reveal)
     searchDirty_ = false;
     emitSearchResults();
     update();
+}
+
+void TerminalView::refreshSearchMatches(bool initial, bool reveal)
+{
+    if (searchText_.isEmpty()) {
+        cancelSearchJob();
+        searchMatches_.clear();
+        searchSegments_.clear();
+        currentSearchMatch_ = -1;
+        searchDirty_ = false;
+        if (!searchError_.isEmpty()) {
+            searchError_.clear();
+            emit searchErrorChanged(searchError_);
+        }
+        emitSearchResults();
+        update();
+        return;
+    }
+    if (searchRequiresBackgroundScan()) {
+        startAsyncSearch(initial, reveal);
+        return;
+    }
+    cancelSearchJob();
+    const int oldIndex = currentSearchMatch_;
+    const int oldCount = static_cast<int>(searchMatches_.size());
+    TerminalSearchMatch previous;
+    if (oldIndex >= 0 && oldIndex < oldCount)
+        previous = searchMatches_.at(oldIndex);
+
+    QString error;
+    const QVector<TerminalSearchMatch> matches =
+        findTerminalMatches(*emulator_, searchText_, searchCaseSensitive_, searchRegex_, &error);
+    applySearchMatches(matches, error, initial, reveal, oldIndex, previous);
 }
 
 int TerminalView::initialSearchMatchIndex() const

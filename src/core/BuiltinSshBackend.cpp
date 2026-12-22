@@ -12,6 +12,7 @@
 #include <QElapsedTimer>
 #include <QFile>
 #include <QPointer>
+#include <QSocketNotifier>
 #include <QThread>
 #include <QTimer>
 
@@ -573,8 +574,8 @@ void Relay::run()
         if (clientFd_ < 0)
             return;
 
-        QByteArray toClient;
-        QByteArray toChannel;
+        IoBuffer toClient;
+        IoBuffer toChannel;
         bool clientReadClosed = false;
         bool remoteReadClosed = false;
         bool remoteWriteClosed = false;
@@ -614,7 +615,7 @@ void Relay::run()
                 const ssize_t n = ::send(clientFd_, toClient.constData(),
                                          static_cast<size_t>(toClient.size()), kSendFlags);
                 if (n > 0) {
-                    toClient.remove(0, static_cast<int>(n));
+                    toClient.consume(static_cast<int>(n));
                     continue;
                 }
                 if (n < 0 && errno == EINTR)
@@ -658,7 +659,7 @@ void Relay::run()
                 const ssize_t n = libssh2_channel_write(channel_, toChannel.constData(),
                                                         static_cast<size_t>(toChannel.size()));
                 if (n > 0) {
-                    toChannel.remove(0, static_cast<int>(n));
+                    toChannel.consume(static_cast<int>(n));
                     continue;
                 }
                 if (n == LIBSSH2_ERROR_EAGAIN)
@@ -878,6 +879,8 @@ bool BuiltinSshBackend::startWorker(const BuiltinSshPlan &plan, int cols, int ro
             });
     connect(this, &BuiltinSshBackend::stopRequested, worker, &BuiltinSshWorker::requestStop,
             Qt::QueuedConnection);
+    connect(this, &BuiltinSshBackend::outputDrained, worker,
+            &BuiltinSshWorker::onOutputDrained, Qt::QueuedConnection);
     connect(this, &BuiltinSshBackend::writeRequested, worker, &BuiltinSshWorker::writeData,
             Qt::QueuedConnection);
     connect(this, &BuiltinSshBackend::resizeRequested, worker, &BuiltinSshWorker::resizePty,
@@ -929,6 +932,7 @@ bool BuiltinSshBackend::startWorker(const BuiltinSshPlan &plan, int cols, int ro
                 if (!session->cancelled.load())
                     emit dataReceived(data);
                 session->queuedOutputBytes.fetch_sub(static_cast<int>(data.size()));
+                emit outputDrained();
             }, Qt::QueuedConnection);
     connect(worker, &BuiltinSshWorker::connected, this, &BuiltinSshBackend::connected);
     connect(worker, &BuiltinSshWorker::writeRejected, this,
@@ -1274,10 +1278,20 @@ void BuiltinSshWorker::startConnection(BuiltinSshPlan plan, int cols, int rows)
                            SshConnectionState::Succeeded);
     emitConnectionProgress(nodeCount() - 1, SshConnectionStage::Ready,
                            SshConnectionState::Succeeded);
+    if (finalFd_ >= 0) {
+        readNotifier_ = new QSocketNotifier(finalFd_, QSocketNotifier::Read, this);
+        connect(readNotifier_, &QSocketNotifier::activated, this,
+                &BuiltinSshWorker::pump);
+        writeNotifier_ = new QSocketNotifier(finalFd_, QSocketNotifier::Write, this);
+        writeNotifier_->setEnabled(false);
+        connect(writeNotifier_, &QSocketNotifier::activated, this,
+                &BuiltinSshWorker::pump);
+    }
     ioTimer_ = new QTimer(this);
-    ioTimer_->setInterval(kIoIntervalMs);
+    ioTimer_->setInterval(kKeepAliveDispatchMs);
     connect(ioTimer_, &QTimer::timeout, this, &BuiltinSshWorker::pump);
-    ioTimer_->start();
+    if (keepAlive_)
+        ioTimer_->start();
     keepAliveTimer_.start();
     emit connected();
 }
@@ -1338,6 +1352,7 @@ void BuiltinSshWorker::writeData(const QByteArray &data)
     const qint64 total = pending + data.size();
     session_->queuedInputBytes.store(static_cast<int>(total));
     emit inputBufferChanged(total, data.size());
+    pump();
 }
 
 void BuiltinSshWorker::resizePty(int cols, int rows)
@@ -1347,6 +1362,18 @@ void BuiltinSshWorker::resizePty(int cols, int rows)
     pendingCols_ = qMax(1, cols);
     pendingRows_ = qMax(1, rows);
     resizePending_ = true;
+    pump();
+}
+
+void BuiltinSshWorker::onOutputDrained()
+{
+    if (finished_)
+        return;
+    if (readNotifier_ && session_
+        && session_->queuedOutputBytes.load() < kMaxQueuedOutput) {
+        readNotifier_->setEnabled(true);
+    }
+    pump();
 }
 
 void BuiltinSshWorker::requestStop()
@@ -1361,6 +1388,14 @@ void BuiltinSshWorker::pump()
     if (finished_ || !finalSession_ || !channel_)
         return;
 
+    bool needWriteNotifier = false;
+    auto noteBlockDirection = [&]() {
+        if (libssh2_session_block_directions(finalSession_)
+            & LIBSSH2_SESSION_BLOCK_OUTBOUND) {
+            needWriteNotifier = true;
+        }
+    };
+
     if (resizePending_ && plan_.requestPty) {
         const int rc = libssh2_channel_request_pty_size_ex(channel_, pendingCols_,
                                                            pendingRows_, 0, 0);
@@ -1368,24 +1403,37 @@ void BuiltinSshWorker::pump()
             resizePending_ = false;
         } else if (rc != LIBSSH2_ERROR_EAGAIN) {
             resizePending_ = false;
+        } else {
+            noteBlockDirection();
         }
     } else if (resizePending_) {
         resizePending_ = false;
     }
 
-    // Both the work in this timer tick and the data waiting in the GUI queue
-    // are bounded. Resume reading as the GUI consumes queued data.
-    const int budget = qMin(kMaxOutputPerPump,
-                           kMaxQueuedOutput - session_->queuedOutputBytes.load());
+    // Both the work in this tick and the data waiting in the GUI queue are
+    // bounded. Resume reading as the GUI consumes queued data.
+    const int queuedOutput = session_->queuedOutputBytes.load();
+    const int budget = qMin(kMaxOutputPerPump, kMaxQueuedOutput - queuedOutput);
     QByteArray incoming;
     char buffer[kMaxOutputPerPump];
     ssize_t readResult = LIBSSH2_ERROR_EAGAIN;
-    while (incoming.size() < budget) {
-        const auto remaining = static_cast<size_t>(budget - incoming.size());
-        readResult = libssh2_channel_read(channel_, buffer, remaining);
-        if (readResult <= 0)
+    bool readEagain = false;
+    if (budget > 0) {
+        while (incoming.size() < budget) {
+            const auto remaining = static_cast<size_t>(budget - incoming.size());
+            readResult = libssh2_channel_read(channel_, buffer, remaining);
+            if (readResult > 0) {
+                incoming.append(buffer, static_cast<int>(readResult));
+                if (incoming.size() >= budget)
+                    break;
+                continue;
+            }
+            if (readResult == LIBSSH2_ERROR_EAGAIN) {
+                readEagain = true;
+                noteBlockDirection();
+            }
             break;
-        incoming.append(buffer, static_cast<int>(readResult));
+        }
     }
     if (!incoming.isEmpty()) {
         session_->queuedOutputBytes.fetch_add(static_cast<int>(incoming.size()));
@@ -1427,8 +1475,10 @@ void BuiltinSshWorker::pump()
             }
             continue;
         }
-        if (n == LIBSSH2_ERROR_EAGAIN)
+        if (n == LIBSSH2_ERROR_EAGAIN) {
+            noteBlockDirection();
             break;
+        }
         finish(255, false, sessionError(finalSession_, QStringLiteral("向 SSH 会话写入数据失败")));
         return;
     }
@@ -1439,11 +1489,25 @@ void BuiltinSshWorker::pump()
         int secondsToNext = kKeepAliveIntervalSeconds;
         const int rc = libssh2_keepalive_send(finalSession_, &secondsToNext);
         keepAliveTimer_.restart();
-        if (rc < 0 && rc != LIBSSH2_ERROR_EAGAIN) {
+        if (rc == LIBSSH2_ERROR_EAGAIN)
+            noteBlockDirection();
+        else if (rc < 0) {
             // A later socket error will surface through channel_read; avoid
             // tearing down on a transient keepalive EAGAIN.
         }
     }
+
+    const bool hasOutputRoom =
+        session_->queuedOutputBytes.load() < kMaxQueuedOutput;
+    if (readNotifier_)
+        readNotifier_->setEnabled(hasOutputRoom);
+    if (writeNotifier_)
+        writeNotifier_->setEnabled(needWriteNotifier);
+
+    const bool moreBuffered = budget > 0 && incoming.size() >= budget
+        && readResult > 0 && readEagain == false;
+    if (moreBuffered && hasOutputRoom)
+        QTimer::singleShot(0, this, &BuiltinSshWorker::pump);
 }
 
 void BuiltinSshWorker::finish(int exitCode, bool normalExit, const QString &message)
@@ -1467,6 +1531,16 @@ void BuiltinSshWorker::cleanupChain()
     if (ioTimer_) {
         ioTimer_->stop();
         ioTimer_ = nullptr;
+    }
+    if (readNotifier_) {
+        readNotifier_->setEnabled(false);
+        readNotifier_->deleteLater();
+        readNotifier_ = nullptr;
+    }
+    if (writeNotifier_) {
+        writeNotifier_->setEnabled(false);
+        writeNotifier_->deleteLater();
+        writeNotifier_ = nullptr;
     }
     cleanupTunnel();
     if (channel_) {

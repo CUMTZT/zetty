@@ -2,6 +2,7 @@
 
 #include "core/SftpTypes.h"
 
+#include <QRegularExpression>
 #include <QSet>
 #include <QString>
 #include <QStringList>
@@ -75,6 +76,7 @@ private:
     SftpSearchMode mode_ = SftpSearchMode::Substring;
     bool recursive_ = false;
     QString pattern_;
+    QRegularExpression expression_;
     QString root_;
     QString pendingPath_;
     QStringList queue_;

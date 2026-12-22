@@ -482,6 +482,16 @@ void paintIcon(QPainter &painter, const QRectF &rect, IconType type, const QColo
 
 QIcon makeIcon(IconType type, const QColor &color, int pixelSize)
 {
+    constexpr int kMaxIconCacheEntries = 256;
+    static QHash<quint64, QIcon> cache;
+    const quint64 key =
+        (static_cast<quint64>(color.rgba()) << 32)
+        | (static_cast<quint64>(static_cast<unsigned>(type)) << 16)
+        | static_cast<quint64>(static_cast<unsigned>(pixelSize) & 0xffffu);
+    const auto found = cache.constFind(key);
+    if (found != cache.constEnd())
+        return *found;
+
     const int scale = 2;
     QPixmap pixmap(pixelSize * scale, pixelSize * scale);
     pixmap.fill(Qt::transparent);
@@ -490,7 +500,11 @@ QIcon makeIcon(IconType type, const QColor &color, int pixelSize)
     paintIcon(painter, QRectF(0, 0, pixmap.width(), pixmap.height()), type, color, 1.7);
     painter.end();
     pixmap.setDevicePixelRatio(scale);
-    return QIcon(pixmap);
+    QIcon icon(pixmap);
+    if (cache.size() >= kMaxIconCacheEntries)
+        cache.clear();
+    cache.insert(key, icon);
+    return icon;
 }
 
 } // namespace zerminal

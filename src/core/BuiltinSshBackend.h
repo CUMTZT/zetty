@@ -115,6 +115,7 @@ private:
     bool acceptsRequests() const;
 
     Q_SIGNAL void stopRequested();
+    Q_SIGNAL void outputDrained();
     Q_SIGNAL void writeRequested(const QByteArray &data);
     Q_SIGNAL void resizeRequested(int cols, int rows);
     Q_SIGNAL void listRequested(const QString &path, bool resolveSymlinks);

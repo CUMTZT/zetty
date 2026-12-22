@@ -16,10 +16,21 @@ namespace zerminal {
 
 bool LocalUploadPlanner::collectDirectory(const QString &localDirectory,
                                           const QString &remoteDirectory,
-                                          Plan *plan, QString *error)
+                                          Plan *plan, QString *error,
+                                          const std::atomic<bool> *cancel)
 {
     if (!plan)
         return false;
+    const auto isCancelled = [cancel]() {
+        return cancel && cancel->load(std::memory_order_relaxed);
+    };
+    const auto cancelError = [error]() {
+        if (error)
+            *error = QStringLiteral("本地目录扫描已取消");
+        return false;
+    };
+    if (isCancelled())
+        return cancelError();
 
     const QFileInfo rootInfo(localDirectory);
     if (rootInfo.isSymLink()) {
@@ -43,6 +54,8 @@ bool LocalUploadPlanner::collectDirectory(const QString &localDirectory,
     stack.append(DirFrame{localDirectory, remoteDirectory, 0});
 
     while (!stack.isEmpty()) {
+        if (isCancelled())
+            return cancelError();
         const DirFrame frame = stack.takeLast();
         if (frame.depth > kMaxDepth) {
             if (error) {
@@ -111,6 +124,8 @@ bool LocalUploadPlanner::collectDirectory(const QString &localDirectory,
                 QDir::DirsFirst | QDir::Name | QDir::IgnoreCase);
         QVector<DirFrame> childDirs;
         for (const QFileInfo &entry : entries) {
+            if (isCancelled())
+                return cancelError();
             if (entry.isSymLink()) {
                 ++plan->skipped;
                 continue;

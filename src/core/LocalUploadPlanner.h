@@ -4,6 +4,8 @@
 #include <QStringList>
 #include <QVector>
 
+#include <atomic>
+
 namespace zerminal {
 
 /// Pure, QtWidgets-free planner and mkdir/upload state holder for local uploads.
@@ -31,7 +33,8 @@ public:
     /// and enforces kMaxDepth / kMaxDirectories / kMaxFiles budgets.
     static bool collectDirectory(const QString &localDirectory,
                                  const QString &remoteDirectory,
-                                 Plan *plan, QString *error);
+                                 Plan *plan, QString *error,
+                                 const std::atomic<bool> *cancel = nullptr);
 
     void start(Plan plan);
     void clear();

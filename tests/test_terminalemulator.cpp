@@ -3,6 +3,7 @@
 #include "core/TerminalSearch.h"
 
 #include <QSignalSpy>
+#include <atomic>
 #include <QtTest>
 
 using namespace zerminal;
@@ -76,6 +77,7 @@ private slots:
     void codepointWidths();
     void urlDetection();
     void synchronizedOutputMode();
+    void searchSnapshotAndCancellation();
 };
 
 void TestTerminalEmulator::basicTextAndNewline()
@@ -720,6 +722,32 @@ void TestTerminalEmulator::searchRegexMatchesAndReportsErrors()
     QCOMPARE(cross.first().startColumn, 2);
     QCOMPARE(cross.first().endRow, 1);
     QCOMPARE(cross.first().endColumn, 1);
+}
+
+void TestTerminalEmulator::searchSnapshotAndCancellation()
+{
+    TerminalEmulator emu;
+    emu.resize(20, 2);
+    emu.feed(QByteArrayLiteral("alpha\r\nbeta\r\n"));
+
+    const TerminalSearchBuffer buffer = snapshotTerminalSearchBuffer(emu);
+    const QVector<TerminalSearchMatch> snapshotMatches =
+        findTerminalMatches(buffer, QStringLiteral("alpha"), false);
+    const QVector<TerminalSearchMatch> liveMatches =
+        findTerminalMatches(emu, QStringLiteral("alpha"), false);
+    QCOMPARE(snapshotMatches.size(), 1);
+    QCOMPARE(snapshotMatches.first().row, liveMatches.first().row);
+    QCOMPARE(snapshotMatches.first().startColumn, liveMatches.first().startColumn);
+    QCOMPARE(snapshotMatches.first().endColumn, liveMatches.first().endColumn);
+
+    emu.feed(QByteArrayLiteral("gamma\r\n"));
+    QVERIFY(findTerminalMatches(emu, QStringLiteral("gamma"), false).size() == 1);
+    QVERIFY(findTerminalMatches(buffer, QStringLiteral("gamma"), false).isEmpty());
+
+    std::atomic<bool> cancel{true};
+    QString error;
+    QVERIFY(findTerminalMatches(buffer, QStringLiteral("alpha"), false, false,
+                                &error, &cancel).isEmpty());
 }
 
 void TestTerminalEmulator::synchronizedOutputMode()

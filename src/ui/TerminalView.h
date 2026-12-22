@@ -7,14 +7,18 @@
 #include "core/TerminalSearch.h"
 
 #include <QElapsedTimer>
+#include <QFutureWatcher>
 #include <QPoint>
 #include <QMap>
 #include <QUrl>
 #include <QVector>
 #include <QWidget>
 
+#include <atomic>
 #include <functional>
+#include <memory>
 
+class QFileSystemWatcher;
 class QScrollBar;
 class QTimer;
 class QDragEnterEvent;
@@ -172,6 +176,8 @@ private:
     void markFailure(const QString &message);
     void appendNotice(const QString &message, bool error);
     void checkOpenSshConnectionReady();
+    void beginOpenSshReadinessWatch(const QString &path);
+    void stopOpenSshReadinessWatch();
     bool isRemoteSsh() const;
     ITerminalTransport *activeTransport() const;
     void markSessionEstablished();
@@ -187,6 +193,21 @@ private:
     void scrollToBottom();
     void setScrollOffset(int offset);
     int maxScrollOffset() const;
+    struct SearchJobResult {
+        QVector<TerminalSearchMatch> matches;
+        QString error;
+    };
+    enum class SearchPendingNavigation {
+        None,
+        Next,
+        Previous,
+    };
+    bool searchRequiresBackgroundScan() const;
+    void cancelSearchJob();
+    void startAsyncSearch(bool initial, bool reveal);
+    void applySearchMatches(const QVector<TerminalSearchMatch> &matches,
+                            const QString &error, bool initial, bool reveal,
+                            int oldIndex, const TerminalSearchMatch &previous);
     void refreshSearchMatches(bool initial, bool reveal);
     int initialSearchMatchIndex() const;
     void ensureSearchMatchVisible(int index);
@@ -278,6 +299,7 @@ private:
     QTimer *frameTimer_ = nullptr;
     QTimer *syncOutputTimer_ = nullptr;
     QTimer *sshReadyTimer_ = nullptr;
+    QFileSystemWatcher *sshReadyWatcher_ = nullptr;
     QTimer *searchRefreshTimer_ = nullptr;
     QTimer *initialInputTimer_ = nullptr;
     bool blinkOn_ = true;
@@ -319,6 +341,10 @@ private:
         int matchIndex = 0;
     };
     QVector<SearchSegment> searchSegments_;
+    QFutureWatcher<SearchJobResult> *searchWatcher_ = nullptr;
+    std::shared_ptr<std::atomic<bool>> searchCancel_;
+    quint64 searchGeneration_ = 0;
+    SearchPendingNavigation searchPendingNavigation_ = SearchPendingNavigation::None;
     int currentSearchMatch_ = -1;
     int mouseReportButton_ = -1;
     QPoint lastMouseCell_{0, 0};

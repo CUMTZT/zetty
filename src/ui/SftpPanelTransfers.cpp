@@ -24,6 +24,7 @@
 #include <QFile>
 #include <QFileDialog>
 #include <QFileInfo>
+#include <QFutureWatcher>
 #include <QHBoxLayout>
 #include <QHeaderView>
 #include <QItemSelectionModel>
@@ -45,8 +46,10 @@
 #include <QTreeWidgetItem>
 #include <QVBoxLayout>
 #include <QVariant>
+#include <QtConcurrent>
 
 #include <algorithm>
+#include <atomic>
 #include <memory>
 #include <utility>
 
@@ -68,6 +71,18 @@ void SftpPanel::cancelActiveTransfers()
         cancelButton_->setEnabled(false);
         directoryDownloadScan_.requestCancel();
         setStatus(QStringLiteral("正在取消目录下载…"));
+        return;
+    }
+    if (uploadScanActive_) {
+        cancelUploadScan();
+        if (cancelButton_) {
+            cancelButton_->setEnabled(false);
+            cancelButton_->hide();
+        }
+        if (progressBar_)
+            progressBar_->hide();
+        setBusy(false);
+        setStatus(QStringLiteral("目录上传已取消"));
         return;
     }
     if (uploadPlanner_.isActive() && transferRemaining_ == 0) {
@@ -556,26 +571,151 @@ void SftpPanel::uploadLocalDirectoryTo(const QString &localDirectory,
         return;
     }
 
-    LocalUploadPlanner::Plan plan;
-    QString error;
-    if (!LocalUploadPlanner::collectDirectory(
-            localInfo.absoluteFilePath(), joinRemotePath(remoteBase, topName),
-            &plan, &error)) {
-        showError(QStringLiteral("上传目录"), error);
-        return;
-    }
     uploadDirectoryBatch_ = false;
     uploadDirectoryBatchSkipped_ = 0;
-    uploadPlanner_.start(std::move(plan));
+    beginUploadScan({localInfo.absoluteFilePath()}, {}, remoteBase, {},
+                    QStringLiteral("正在上传目录…"));
+}
+
+void SftpPanel::beginUploadScan(const QStringList &directories, const QStringList &files,
+                                const QString &targetDirectory,
+                                const QSet<QString> &overwriteNames,
+                                const QString &uploadStatus)
+{
+    if (uploadScanActive_)
+        return;
+    uploadDirectoryBatch_ = false;
+    uploadDirectoryBatchSkipped_ = 0;
     transferCancelRequested_ = false;
     transferTotal_ = 0;
-    cancelButton_->setEnabled(true);
-    cancelButton_->show();
-    progressBar_->setRange(0, 0);
-    progressBar_->show();
+    uploadScanActive_ = true;
+    const quint64 generation = ++uploadScanGeneration_;
+    auto cancel = std::make_shared<std::atomic<bool>>(false);
+    uploadScanCancel_ = cancel;
+    if (cancelButton_) {
+        cancelButton_->setEnabled(true);
+        cancelButton_->show();
+    }
+    if (progressBar_) {
+        progressBar_->setRange(0, 0);
+        progressBar_->show();
+    }
     setBusy(true);
-    setStatus(QStringLiteral("正在上传目录…"));
-    startUploadDirectoryNext();
+    setStatus(QStringLiteral("正在扫描本地目录…"));
+    auto *watcher = new QFutureWatcher<UploadScanResult>(this);
+    uploadScanWatcher_ = watcher;
+    connect(watcher, &QFutureWatcherBase::finished, watcher, &QObject::deleteLater);
+    connect(watcher, &QFutureWatcherBase::finished, this,
+            [this, watcher, generation, targetDirectory, uploadStatus]() {
+        QPointer<SftpPanel> self(this);
+        if (!self || generation != self->uploadScanGeneration_ || !self->uploadScanActive_)
+            return;
+        if (self->uploadScanWatcher_ == watcher)
+            self->uploadScanWatcher_ = nullptr;
+        self->uploadScanActive_ = false;
+        self->uploadScanCancel_.reset();
+        const UploadScanResult result = watcher->result();
+        if (result.canceled || self->closedByUser_ || self->shutdownRequested_) {
+            if (self->cancelButton_)
+                self->cancelButton_->hide();
+            if (self->progressBar_)
+                self->progressBar_->hide();
+            self->setBusy(false);
+            self->setStatus(QStringLiteral("目录上传已取消"));
+            return;
+        }
+        if (!result.ok) {
+            if (self->cancelButton_)
+                self->cancelButton_->hide();
+            if (self->progressBar_)
+                self->progressBar_->hide();
+            self->setBusy(false);
+            self->showError(result.errorTitle.isEmpty() ? QStringLiteral("上传目录")
+                                                        : result.errorTitle,
+                            result.error);
+            return;
+        }
+        if (!self->ready_ || self->closedByUser_ || self->shutdownRequested_
+            || self->connectionClosed_ || self->reconnecting_
+            || self->currentPath_ != targetDirectory) {
+            if (self->cancelButton_)
+                self->cancelButton_->hide();
+            if (self->progressBar_)
+                self->progressBar_->hide();
+            self->setBusy(false);
+            return;
+        }
+        self->uploadPlanner_.start(std::move(result.plan));
+        self->transferCancelRequested_ = false;
+        self->transferTotal_ = 0;
+        if (self->cancelButton_) {
+            self->cancelButton_->setEnabled(true);
+            self->cancelButton_->show();
+        }
+        if (self->progressBar_) {
+            self->progressBar_->setRange(0, 0);
+            self->progressBar_->show();
+        }
+        self->setBusy(true);
+        self->setStatus(uploadStatus);
+        self->startUploadDirectoryNext();
+    });
+    watcher->setFuture(QtConcurrent::run(
+        [directories, files, targetDirectory, overwriteNames, cancel]() {
+            UploadScanResult result;
+            for (const QString &directory : directories) {
+                if (cancel->load(std::memory_order_relaxed)) {
+                    result.canceled = true;
+                    return result;
+                }
+                const QFileInfo info(directory);
+                QString error;
+                if (!LocalUploadPlanner::collectDirectory(
+                        info.absoluteFilePath(),
+                        joinRemotePath(targetDirectory, info.fileName()),
+                        &result.plan, &error, cancel.get())) {
+                    if (cancel->load(std::memory_order_relaxed))
+                        result.canceled = true;
+                    result.errorTitle = QStringLiteral("上传目录");
+                    result.error = error;
+                    return result;
+                }
+            }
+            for (const QString &file : files) {
+                if (cancel->load(std::memory_order_relaxed)) {
+                    result.canceled = true;
+                    return result;
+                }
+                if (result.plan.files.size() >= LocalUploadPlanner::kMaxFiles) {
+                    result.errorTitle = QStringLiteral("上传");
+                    result.error = QStringLiteral("所选文件数量超过上限（%1）")
+                                       .arg(LocalUploadPlanner::kMaxFiles);
+                    return result;
+                }
+                const QFileInfo info(file);
+                LocalUploadPlanner::FileItem upload;
+                upload.localPath = info.absoluteFilePath();
+                upload.remotePath = joinRemotePath(targetDirectory, info.fileName());
+                upload.allowOverwrite = overwriteNames.contains(info.fileName());
+                result.plan.files.append(upload);
+            }
+            result.ok = true;
+            return result;
+        }));
+}
+
+void SftpPanel::cancelUploadScan()
+{
+    ++uploadScanGeneration_;
+    if (uploadScanCancel_)
+        uploadScanCancel_->store(true, std::memory_order_relaxed);
+    uploadScanCancel_.reset();
+    uploadScanActive_ = false;
+    if (uploadScanWatcher_) {
+        uploadScanWatcher_->disconnect(this);
+        uploadScanWatcher_->deleteLater();
+        uploadScanWatcher_ = nullptr;
+    }
 }
 
 void SftpPanel::startUploadDirectoryNext()
@@ -654,7 +794,8 @@ void SftpPanel::startLocalFileUploads(const QStringList &files)
         if (keepBusy || !guard || !guard->ready_)
             return;
         if (guard->connectionClosed_ || guard->reconnecting_
-            || guard->uploadPlanner_.isActive() || guard->directoryDownloadScan_.isActive()
+            || guard->uploadPlanner_.isActive() || guard->uploadScanActive_
+            || guard->directoryDownloadScan_.isActive()
             || guard->deleteScan_.isActive() || guard->deleteBatchActive_
             || guard->permissionBatchActive_ || guard->copyJob_
             || guard->moveInProgress_ || guard->searchEngine_.isActive()
@@ -717,6 +858,7 @@ void SftpPanel::startLocalFileUploads(const QStringList &files)
     if (!guard || !guard->ready_ || guard->closedByUser_ || guard->shutdownRequested_
         || guard->connectionClosed_ || guard->reconnecting_ || guard->searchEngine_.isActive()
         || guard->searchEngine_.isRunning() || guard->uploadPlanner_.isActive()
+        || guard->uploadScanActive_
         || guard->directoryDownloadScan_.isActive() || guard->deleteScan_.isActive()
         || guard->deleteBatchActive_ || guard->permissionBatchActive_
         || guard->copyJob_ || guard->moveInProgress_
@@ -769,7 +911,8 @@ void SftpPanel::startLocalUploads(const QStringList &files,
         if (keepBusy || !guard || !guard->ready_)
             return;
         if (guard->connectionClosed_ || guard->reconnecting_
-            || guard->uploadPlanner_.isActive() || guard->directoryDownloadScan_.isActive()
+            || guard->uploadPlanner_.isActive() || guard->uploadScanActive_
+            || guard->directoryDownloadScan_.isActive()
             || guard->deleteScan_.isActive() || guard->deleteBatchActive_
             || guard->permissionBatchActive_ || guard->copyJob_
             || guard->moveInProgress_ || guard->searchEngine_.isActive()
@@ -858,6 +1001,7 @@ void SftpPanel::startLocalUploads(const QStringList &files,
     if (!guard || !guard->ready_ || guard->closedByUser_ || guard->shutdownRequested_
         || guard->connectionClosed_ || guard->reconnecting_ || guard->searchEngine_.isActive()
         || guard->searchEngine_.isRunning() || guard->uploadPlanner_.isActive()
+        || guard->uploadScanActive_
         || guard->directoryDownloadScan_.isActive() || guard->deleteScan_.isActive()
         || guard->deleteBatchActive_ || guard->permissionBatchActive_
         || guard->copyJob_ || guard->moveInProgress_
@@ -870,46 +1014,11 @@ void SftpPanel::startLocalUploads(const QStringList &files,
     for (const QString &name : conflicts)
         overwriteNames.insert(name);
 
-    LocalUploadPlanner::Plan plan;
-    QString error;
-    for (const QString &directory : directories) {
-        const QFileInfo info(directory);
-        if (!LocalUploadPlanner::collectDirectory(
-                info.absoluteFilePath(),
-                joinRemotePath(targetDirectory, info.fileName()),
-                &plan, &error)) {
-            showError(QStringLiteral("上传目录"), error);
-            return;
-        }
-    }
-    for (const QString &file : files) {
-        if (plan.files.size() >= LocalUploadPlanner::kMaxFiles) {
-            showError(QStringLiteral("上传"),
-                      QStringLiteral("所选文件数量超过上限（%1）")
-                          .arg(LocalUploadPlanner::kMaxFiles));
-            return;
-        }
-        const QFileInfo info(file);
-        LocalUploadPlanner::FileItem upload;
-        upload.localPath = info.absoluteFilePath();
-        upload.remotePath = joinRemotePath(targetDirectory, info.fileName());
-        upload.allowOverwrite = overwriteNames.contains(info.fileName());
-        plan.files.append(upload);
-    }
-
     uploadDirectoryBatch_ = false;
     uploadDirectoryBatchSkipped_ = 0;
-    uploadPlanner_.start(std::move(plan));
-    transferCancelRequested_ = false;
-    transferTotal_ = 0;
-    cancelButton_->setEnabled(true);
-    cancelButton_->show();
-    progressBar_->setRange(0, 0);
-    progressBar_->show();
-    setBusy(true);
-    setStatus(QStringLiteral("正在上传…"));
     keepBusy = true;
-    startUploadDirectoryNext();
+    beginUploadScan(directories, files, targetDirectory, overwriteNames,
+                    QStringLiteral("正在上传…"));
 }
 
 void SftpPanel::uploadLocalFilesToDirectory(const QStringList &paths, const QString &directory)

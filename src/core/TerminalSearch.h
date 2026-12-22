@@ -1,11 +1,13 @@
 #pragma once
 
+#include "core/TerminalEmulator.h"
+
 #include <QString>
 #include <QVector>
 
-namespace zerminal {
+#include <atomic>
 
-class TerminalEmulator;
+namespace zerminal {
 
 struct TerminalSearchMatch {
     /// Global row index: history rows followed by screen rows, or screen rows
@@ -17,6 +19,16 @@ struct TerminalSearchMatch {
     int endColumn = 0;
 };
 
+/// Immutable value snapshot of the terminal text grid.  Row cell vectors are
+/// implicitly shared and detach on emulator writes, so the snapshot is safe to
+/// scan on a worker thread while the emulator keeps processing output.
+struct TerminalSearchBuffer {
+    int columns = 0;
+    QVector<Row> rows;
+};
+
+TerminalSearchBuffer snapshotTerminalSearchBuffer(const TerminalEmulator &emulator);
+
 /// Find case-sensitive or case-insensitive literal matches in terminal
 /// history/screen text. Soft-wrapped rows are joined into one logical line;
 /// trailing blanks at the end of a logical line are ignored.
@@ -25,5 +37,12 @@ QVector<TerminalSearchMatch> findTerminalMatches(const TerminalEmulator &emulato
                                                  bool caseSensitive = false,
                                                  bool useRegularExpression = false,
                                                  QString *error = nullptr);
+
+QVector<TerminalSearchMatch> findTerminalMatches(const TerminalSearchBuffer &buffer,
+                                                 const QString &needle,
+                                                 bool caseSensitive = false,
+                                                 bool useRegularExpression = false,
+                                                 QString *error = nullptr,
+                                                 const std::atomic<bool> *cancel = nullptr);
 
 } // namespace zerminal

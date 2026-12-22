@@ -35,6 +35,8 @@
 #include <QPainterPath>
 #include <QPointer>
 #include <QScrollBar>
+#include <QFileSystemWatcher>
+#include <QDir>
 #include <QTimer>
 #include <QWheelEvent>
 #include <QtMath>
@@ -93,9 +95,14 @@ TerminalView::TerminalView(QWidget *parent)
     connect(syncOutputTimer_, &QTimer::timeout, this, [this]() { update(); });
 
     sshReadyTimer_ = new QTimer(this);
-    sshReadyTimer_->setInterval(80);
+    sshReadyTimer_->setInterval(250);
     connect(sshReadyTimer_, &QTimer::timeout,
             this, &TerminalView::checkOpenSshConnectionReady);
+    sshReadyWatcher_ = new QFileSystemWatcher(this);
+    connect(sshReadyWatcher_, &QFileSystemWatcher::fileChanged, this,
+            &TerminalView::checkOpenSshConnectionReady);
+    connect(sshReadyWatcher_, &QFileSystemWatcher::directoryChanged, this,
+            &TerminalView::checkOpenSshConnectionReady);
 
     searchRefreshTimer_ = new QTimer(this);
     searchRefreshTimer_->setSingleShot(true);
@@ -125,6 +132,7 @@ TerminalView::TerminalView(QWidget *parent)
 
 TerminalView::~TerminalView()
 {
+    cancelSearchJob();
     if (ITerminalTransport *transport = activeTransport()) {
         if (pty_)
             disconnect(pty_, nullptr, this, nullptr);
@@ -219,10 +227,8 @@ void TerminalView::releaseChannel()
     initialInput_.clear();
     if (initialInputTimer_)
         initialInputTimer_->stop();
-    if (sshReadyTimer_)
-        sshReadyTimer_->stop();
+    stopOpenSshReadinessWatch();
     connectionStatusText_.clear();
-    monitoredControlPath_.clear();
     if (pty_) {
         PtyProcess *process = pty_;
         pty_ = nullptr;
@@ -355,15 +361,14 @@ bool TerminalView::startSession(const LaunchSpec &spec)
                     SshCommandBuilder::effectiveControlSharing(spec.args);
                 if (sharing.state == SshControlSharing::Expected) {
                     state_ = State::Starting;
-                    monitoredControlPath_ = sharing.controlPath;
                     connectionStatusText_ = spec.jumpHostNames.isEmpty()
                         ? QStringLiteral("正在连接 SSH…")
                         : QStringLiteral("正在连接 SSH（%1 级跳板）…")
                               .arg(spec.jumpHostNames.size());
-                    sshReadyTimer_->start();
+                    beginOpenSshReadinessWatch(sharing.controlPath);
                 } else {
                     state_ = State::Unknown;
-                    monitoredControlPath_.clear();
+                    stopOpenSshReadinessWatch();
                     connectionStatusText_ =
                         sharing.state == SshControlSharing::Disabled
                         ? QStringLiteral("连接状态未知（未启用连接共享）")
@@ -510,10 +515,8 @@ void TerminalView::onBackendConnected()
 {
     if (state_ != State::Starting)
         return;
-    if (sshReadyTimer_)
-        sshReadyTimer_->stop();
+    stopOpenSshReadinessWatch();
     connectionStatusText_.clear();
-    monitoredControlPath_.clear();
     state_ = State::Running;
     markSessionEstablished();
     updateBlinkState();
@@ -531,10 +534,8 @@ void TerminalView::onBackendFinished(int exitCode, bool normalExit, const QStrin
         !currentSpec_.sshProfile.remoteCommand.isEmpty();
     const bool unexpected = isRemoteSsh() && !oneShotRemoteCommand
         && (!normalExit || exitCode != 0 || !wasEstablished);
-    if (sshReadyTimer_)
-        sshReadyTimer_->stop();
+    stopOpenSshReadinessWatch();
     connectionStatusText_.clear();
-    monitoredControlPath_.clear();
     state_ = State::Exited;
     clearPendingInput();
     lastExitMessage_ = message;
@@ -551,17 +552,50 @@ void TerminalView::onBackendFinished(int exitCode, bool normalExit, const QStrin
         emit sessionEndedUnexpectedly(wasEstablished);
 }
 
+void TerminalView::beginOpenSshReadinessWatch(const QString &path)
+{
+    stopOpenSshReadinessWatch();
+    monitoredControlPath_ = path;
+    if (!sshReadyWatcher_ || path.isEmpty())
+        return;
+    const QFileInfo info(path);
+    const QString directory = info.absolutePath();
+    if (!directory.isEmpty() && QDir(directory).exists())
+        sshReadyWatcher_->addPath(directory);
+    if (info.exists())
+        sshReadyWatcher_->addPath(path);
+    if (sshReadyWatcher_->files().isEmpty() && sshReadyWatcher_->directories().isEmpty()) {
+        if (sshReadyTimer_)
+            sshReadyTimer_->start();
+    }
+    checkOpenSshConnectionReady();
+}
+
+void TerminalView::stopOpenSshReadinessWatch()
+{
+    if (sshReadyTimer_)
+        sshReadyTimer_->stop();
+    if (sshReadyWatcher_) {
+        const QStringList files = sshReadyWatcher_->files();
+        if (!files.isEmpty())
+            sshReadyWatcher_->removePaths(files);
+        const QStringList directories = sshReadyWatcher_->directories();
+        if (!directories.isEmpty())
+            sshReadyWatcher_->removePaths(directories);
+    }
+    monitoredControlPath_.clear();
+}
+
 void TerminalView::checkOpenSshConnectionReady()
 {
     if (state_ != State::Starting || currentSpec_.isLocal
         || monitoredControlPath_.isEmpty() || !pty_) {
-        if (sshReadyTimer_)
-            sshReadyTimer_->stop();
+        stopOpenSshReadinessWatch();
         return;
     }
     if (!QFileInfo::exists(monitoredControlPath_))
         return;
-    sshReadyTimer_->stop();
+    stopOpenSshReadinessWatch();
     connectionStatusText_.clear();
     state_ = State::Running;
     markSessionEstablished();

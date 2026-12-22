@@ -23,6 +23,7 @@
 #include "ui/ZDialog.h"
 #include "ui/ZTabBar.h"
 
+#include <memory>
 #include <QAction>
 #include <QApplication>
 #include <QDir>
@@ -467,19 +468,26 @@ void MainWindow::startNextPendingBuiltin()
             continue;
         startingBuiltin_ = true;
         QPointer<Pane> guard(pane);
+        QPointer<TerminalView> view = pane->view();
         pane->startSession(item.second);
-        auto *timer = new QTimer(this);
-        timer->setInterval(30);
-        connect(timer, &QTimer::timeout, this, [this, timer, guard]() {
-            if (!guard || !guard->view()
-                || guard->view()->state() != TerminalView::State::Starting) {
-                timer->stop();
-                timer->deleteLater();
-                startingBuiltin_ = false;
-                QTimer::singleShot(0, this, &MainWindow::startNextPendingBuiltin);
-            }
+        auto finish = std::make_shared<bool>(false);
+        auto advance = [this, finish]() {
+            if (*finish)
+                return;
+            *finish = true;
+            startingBuiltin_ = false;
+            QTimer::singleShot(0, this, &MainWindow::startNextPendingBuiltin);
+        };
+        if (!view || view->state() != TerminalView::State::Starting) {
+            advance();
+            return;
+        }
+        connect(view.data(), &TerminalView::stateChanged, this,
+                [guard, view, advance]() {
+            if (!guard || !view || view->state() != TerminalView::State::Starting)
+                advance();
         });
-        timer->start();
+        connect(view.data(), &QObject::destroyed, this, [advance]() { advance(); });
         return;
     }
 }

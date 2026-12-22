@@ -8,12 +8,14 @@
 #include "core/SftpSearchEngine.h"
 #include "core/SftpTransferQueue.h"
 
+#include <QFutureWatcher>
 #include <QList>
 #include <QPointer>
 #include <QSet>
 #include <QStringList>
 #include <QWidget>
 
+#include <atomic>
 #include <memory>
 #include <optional>
 
@@ -198,7 +200,19 @@ private:
     void startUploadDirectoryNext();
     void startUploadDirectoryFiles();
     void clearUploadDirectoryState();
+    struct UploadScanResult {
+        bool ok = false;
+        bool canceled = false;
+        LocalUploadPlanner::Plan plan;
+        QString error;
+        QString errorTitle;
+    };
     void uploadFiles();
+    void beginUploadScan(const QStringList &directories, const QStringList &files,
+                         const QString &targetDirectory,
+                         const QSet<QString> &overwriteNames,
+                         const QString &uploadStatus);
+    void cancelUploadScan();
     void startLocalFileUploads(const QStringList &files);
     void startLocalUploads(const QStringList &files, const QStringList &directories);
     void maybeStartPendingUpload();
@@ -338,6 +352,10 @@ private:
     bool directoryDownloadBatch_ = false;
     int directoryDownloadBatchSkipped_ = 0;
     LocalUploadPlanner uploadPlanner_;
+    QFutureWatcher<UploadScanResult> *uploadScanWatcher_ = nullptr;
+    std::shared_ptr<std::atomic<bool>> uploadScanCancel_;
+    quint64 uploadScanGeneration_ = 0;
+    bool uploadScanActive_ = false;
     bool uploadDirectoryBatch_ = false;
     int uploadDirectoryBatchSkipped_ = 0;
     bool deleteBatchActive_ = false;

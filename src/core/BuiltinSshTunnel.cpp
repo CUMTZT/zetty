@@ -297,8 +297,10 @@ void BuiltinSshWorker::processTunnelSocks(TunnelClient &client)
     for (;;) {
         if (client.socksFailed)
             return;
+        QByteArray replies;
         const Socks5Result result = advanceSocks5(
-            &client.socksStage, &client.handshake, &client.toClient, config);
+            &client.socksStage, &client.handshake, &replies, config);
+        client.toClient.append(replies);
         if (result.step == Socks5Step::NeedMoreData)
             return;
         if (result.step == Socks5Step::Continue)
@@ -503,7 +505,7 @@ void BuiltinSshWorker::pumpTunnel()
                                             static_cast<size_t>(client.toClient.size()),
                                             kSendFlags);
                 if (sent > 0) {
-                    client.toClient.remove(0, static_cast<int>(sent));
+                    client.toClient.consume(static_cast<int>(sent));
                     continue;
                 }
                 if (sent < 0 && errno == EINTR)
@@ -546,7 +548,7 @@ void BuiltinSshWorker::pumpTunnel()
                     client.channel, client.toRemote.constData(),
                     static_cast<size_t>(client.toRemote.size()));
                 if (sent > 0) {
-                    client.toRemote.remove(0, static_cast<int>(sent));
+                    client.toRemote.consume(static_cast<int>(sent));
                     continue;
                 }
                 if (sent == LIBSSH2_ERROR_EAGAIN)
@@ -567,7 +569,7 @@ void BuiltinSshWorker::pumpTunnel()
                                             static_cast<size_t>(client.toClient.size()),
                                             kSendFlags);
                 if (sent > 0) {
-                    client.toClient.remove(0, static_cast<int>(sent));
+                    client.toClient.consume(static_cast<int>(sent));
                     continue;
                 }
                 if (sent < 0 && errno == EINTR)

@@ -25,6 +25,14 @@ void SftpSearchEngine::start(const QString &root, const QString &pattern,
     root_ = root;
     queue_.clear();
     seenDirs_.clear();
+    expression_ = QRegularExpression();
+    if (mode_ == SftpSearchMode::Regex) {
+        expression_ = QRegularExpression(pattern_, QRegularExpression::CaseInsensitiveOption);
+    } else if (mode_ == SftpSearchMode::Glob) {
+        expression_ = QRegularExpression(
+            QRegularExpression::wildcardToRegularExpression(pattern_),
+            QRegularExpression::CaseInsensitiveOption);
+    }
     queue_.append(root_);
     seenDirs_.insert(root_);
     queueIndex_ = 0;
@@ -67,13 +75,7 @@ bool SftpSearchEngine::processListing(const QString &path, const QVector<SftpEnt
     const QString parentRelative = relativeRemotePath(root_, path);
     const QString relativePrefix =
         parentRelative.isEmpty() ? QString() : parentRelative + QLatin1Char('/');
-    QRegularExpression expression;
-    if (mode_ == SftpSearchMode::Regex) {
-        expression = QRegularExpression(pattern_, QRegularExpression::CaseInsensitiveOption);
-    } else if (mode_ == SftpSearchMode::Glob) {
-        expression = QRegularExpression(QRegularExpression::wildcardToRegularExpression(pattern_),
-                                        QRegularExpression::CaseInsensitiveOption);
-    }
+    const bool useExpression = mode_ != SftpSearchMode::Substring;
     for (const SftpEntry &entry : entries) {
         if (entry.name == QLatin1String(".") || entry.name == QLatin1String(".."))
             continue;
@@ -85,9 +87,9 @@ bool SftpSearchEngine::processListing(const QString &path, const QVector<SftpEnt
         }
         ++entriesChecked_;
         const QString remotePath = joinRemotePath(path, entry.name);
-        const bool matched = mode_ == SftpSearchMode::Substring
+        const bool matched = !useExpression
             ? entry.name.contains(pattern_, Qt::CaseInsensitive)
-            : expression.match(entry.name).hasMatch();
+            : expression_.match(entry.name).hasMatch();
         if (matched) {
             SftpSearchHit hit;
             hit.entry = entry;
@@ -117,6 +119,7 @@ void SftpSearchEngine::finish()
     cancelRequested_ = false;
     queue_.clear();
     seenDirs_.clear();
+    expression_ = QRegularExpression();
     queueIndex_ = 0;
 }
 
@@ -128,6 +131,7 @@ void SftpSearchEngine::reset()
     mode_ = SftpSearchMode::Substring;
     recursive_ = false;
     pattern_.clear();
+    expression_ = QRegularExpression();
     root_.clear();
     pendingPath_.clear();
     queue_.clear();

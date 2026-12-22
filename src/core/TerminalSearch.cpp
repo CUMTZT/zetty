@@ -51,18 +51,21 @@ void appendSearchableRow(const Row &row, int globalRow, int columns, QString *te
     }
 }
 
-} // namespace
-
-QVector<TerminalSearchMatch> findTerminalMatches(const TerminalEmulator &emulator,
-                                                 const QString &needle,
-                                                 bool caseSensitive,
-                                                 bool useRegularExpression,
-                                                 QString *error)
+template <typename RowAt>
+QVector<TerminalSearchMatch> searchTerminalRows(
+    int columns, int totalRows, RowAt rowAt, const QString &needle,
+    bool caseSensitive, bool useRegularExpression, QString *error,
+    const std::atomic<bool> *cancel)
 {
     QVector<TerminalSearchMatch> matches;
     if (error)
         error->clear();
     if (needle.isEmpty())
+        return matches;
+    auto isCancelled = [cancel]() {
+        return cancel && cancel->load(std::memory_order_relaxed);
+    };
+    if (isCancelled())
         return matches;
 
     QRegularExpression expression;
@@ -80,29 +83,24 @@ QVector<TerminalSearchMatch> findTerminalMatches(const TerminalEmulator &emulato
     }
     const Qt::CaseSensitivity sensitivity =
         caseSensitive ? Qt::CaseSensitive : Qt::CaseInsensitive;
-    const bool alternate = emulator.isAlternateScreen();
-    const int history = emulator.historySize();
-    const int rows = emulator.rows();
-    const int totalRows = alternate ? rows : history + rows;
-    auto rowAt = [&](int row) -> const Row & {
-        if (alternate)
-            return emulator.screenRow(row);
-        if (row < history)
-            return emulator.historyRow(row);
-        return emulator.screenRow(row - history);
-    };
 
+    QString text;
+    QVector<CellSpan> spans;
     int row = 0;
     while (row < totalRows && matches.size() < kMaxTerminalMatches) {
+        if (isCancelled())
+            return matches;
         int groupEnd = row;
         while (groupEnd + 1 < totalRows && rowAt(groupEnd).wrapped)
             ++groupEnd;
 
-        QString text;
-        QVector<CellSpan> spans;
+        text.clear();
+        spans.clear();
         TextPosition lineEnd{groupEnd, 0};
         for (int current = row; current <= groupEnd; ++current) {
-            appendSearchableRow(rowAt(current), current, emulator.cols(), &text,
+            if (isCancelled())
+                return matches;
+            appendSearchableRow(rowAt(current), current, columns, &text,
                                 &spans, &lineEnd);
         }
 
@@ -160,6 +158,8 @@ QVector<TerminalSearchMatch> findTerminalMatches(const TerminalEmulator &emulato
         if (useRegularExpression) {
             QRegularExpressionMatchIterator iterator = expression.globalMatch(text);
             while (iterator.hasNext()) {
+                if (isCancelled())
+                    return matches;
                 const QRegularExpressionMatch match = iterator.next();
                 if (match.capturedLength() > 0
                     && !appendMatch(match.capturedStart(), match.capturedEnd())) {
@@ -169,6 +169,8 @@ QVector<TerminalSearchMatch> findTerminalMatches(const TerminalEmulator &emulato
         } else {
             qsizetype from = 0;
             for (;;) {
+                if (isCancelled())
+                    return matches;
                 const qsizetype index = text.indexOf(needle, from, sensitivity);
                 if (index < 0)
                     break;
@@ -181,6 +183,66 @@ QVector<TerminalSearchMatch> findTerminalMatches(const TerminalEmulator &emulato
         row = groupEnd + 1;
     }
     return matches;
+}
+
+} // namespace
+
+TerminalSearchBuffer snapshotTerminalSearchBuffer(const TerminalEmulator &emulator)
+{
+    TerminalSearchBuffer buffer;
+    buffer.columns = emulator.cols();
+    const bool alternate = emulator.isAlternateScreen();
+    if (alternate) {
+        const int rows = emulator.rows();
+        buffer.rows.reserve(rows);
+        for (int row = 0; row < rows; ++row)
+            buffer.rows.append(emulator.screenRow(row));
+    } else {
+        const int history = emulator.historySize();
+        const int rows = emulator.rows();
+        buffer.rows.reserve(history + rows);
+        for (int row = 0; row < history; ++row)
+            buffer.rows.append(emulator.historyRow(row));
+        for (int row = 0; row < rows; ++row)
+            buffer.rows.append(emulator.screenRow(row));
+    }
+    return buffer;
+}
+
+QVector<TerminalSearchMatch> findTerminalMatches(const TerminalEmulator &emulator,
+                                                 const QString &needle,
+                                                 bool caseSensitive,
+                                                 bool useRegularExpression,
+                                                 QString *error)
+{
+    const bool alternate = emulator.isAlternateScreen();
+    const int history = emulator.historySize();
+    const int rows = emulator.rows();
+    const int totalRows = alternate ? rows : history + rows;
+    auto rowAt = [&](int row) -> const Row & {
+        if (alternate)
+            return emulator.screenRow(row);
+        if (row < history)
+            return emulator.historyRow(row);
+        return emulator.screenRow(row - history);
+    };
+    return searchTerminalRows(emulator.cols(), totalRows, rowAt, needle,
+                              caseSensitive, useRegularExpression, error, nullptr);
+}
+
+QVector<TerminalSearchMatch> findTerminalMatches(const TerminalSearchBuffer &buffer,
+                                                 const QString &needle,
+                                                 bool caseSensitive,
+                                                 bool useRegularExpression,
+                                                 QString *error,
+                                                 const std::atomic<bool> *cancel)
+{
+    auto rowAt = [&](int row) -> const Row & {
+        return buffer.rows.at(row);
+    };
+    return searchTerminalRows(buffer.columns, static_cast<int>(buffer.rows.size()),
+                              rowAt, needle, caseSensitive, useRegularExpression,
+                              error, cancel);
 }
 
 } // namespace zerminal

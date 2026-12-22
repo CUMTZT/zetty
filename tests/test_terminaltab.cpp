@@ -44,6 +44,7 @@ private slots:
     void searchBarSignals();
     void paneOpensSearchBar();
     void searchFindsOutputAndNavigates();
+    void searchLargeScrollbackScansInBackground();
     void hoverAndClickActivatesUrl();
     void cjkFontMetrics();
 };
@@ -556,6 +557,32 @@ void TestTerminalTab::searchFindsOutputAndNavigates()
     QCOMPARE(view.searchMatchCount(), 0);
     QCOMPARE(view.currentSearchMatchIndex(), -1);
     view.stopSession();
+}
+
+void TestTerminalTab::searchLargeScrollbackScansInBackground()
+{
+    TerminalView view;
+    view.resize(760, 420);
+    view.show();
+    QVERIFY(QTest::qWaitForWindowExposed(&view));
+    auto *emulator = view.findChild<TerminalEmulator *>();
+    QVERIFY(emulator);
+    QByteArray output;
+    for (int i = 0; i < 400; ++i)
+        output.append("row " + QByteArray::number(i) + " SEARCH_ASYNC_MARKER\r\n");
+    emulator->feed(output);
+
+    view.setSearchText(QStringLiteral("SEARCH_ASYNC_MARKER"), false);
+    QTRY_VERIFY_WITH_TIMEOUT(view.searchMatchCount() >= 400, 10000);
+    QVERIFY(view.currentSearchMatchIndex() >= 0);
+    const int initial = view.currentSearchMatchIndex();
+    view.findNextMatch();
+    QVERIFY(view.currentSearchMatchIndex() != initial || view.searchMatchCount() == 1);
+
+    view.setSearchText(QStringLiteral("row 399 SEARCH_ASYNC_MARKER"), false);
+    QTRY_COMPARE_WITH_TIMEOUT(view.searchMatchCount(), 1, 10000);
+    view.clearSearch();
+    QCOMPARE(view.searchMatchCount(), 0);
 }
 
 void TestTerminalTab::hoverAndClickActivatesUrl()
