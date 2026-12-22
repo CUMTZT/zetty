@@ -9,12 +9,14 @@
 #include <QMap>
 
 class QSplitter;
+class QVariantAnimation;
 
 namespace zerminal {
 
 class PaneStatusBar;
 class PaneBanner;
 class TerminalSearchBar;
+class SftpDrawer;
 class SftpPanel;
 
 /// One terminal pane consisting of a status bar and a TerminalView. The
@@ -94,12 +96,24 @@ private slots:
     void activatePane();
 
 private:
+    enum class SftpAnimationMode {
+        None,
+        Opening,
+        Closing,
+    };
+
     void closeSearch();
     void updateMetadata(const LaunchSpec &spec);
     void updateStatusBar();
     void updateConnectionBanner();
     void layoutBanner();
-    void closeSftpPanel();
+    void closeSftpPanel(bool animate);
+    void destroySftpPanelNow();
+    void ensureSftpAnimation();
+    void startSftpOpenAnimation(int startWidth, int targetWidth);
+    void startSftpCloseAnimation(int startWidth);
+    int sftpSidebarTargetWidth() const;
+    void finishSftpAnimation();
     QString connectionBadge() const;
 
     TerminalView *view_ = nullptr;
@@ -107,7 +121,11 @@ private:
     PaneStatusBar *statusBar_ = nullptr;
     PaneBanner *banner_ = nullptr;
     TerminalSearchBar *searchBar_ = nullptr;
+    SftpDrawer *sftpDrawer_ = nullptr;
     SftpPanel *sftpPanel_ = nullptr;
+    QVariantAnimation *sftpAnimation_ = nullptr;
+    SftpAnimationMode sftpAnimationMode_ = SftpAnimationMode::None;
+    int sftpAnimStartWidth_ = 0;
     TerminalView::PromptHandler promptHandler_;
     SessionRequest request_;
     QString displayName_;

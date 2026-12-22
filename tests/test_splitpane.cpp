@@ -48,6 +48,7 @@ private slots:
     void dropZoneUsesTwoFifths();
     void maximizePaneHidesSiblingsAndRestores();
     void sftpButtonTogglesPanel();
+    void sftpOpenAnimatesSmoothly();
     void openTerminalAtSftpDirectory();
     void openSftpPanelNavigatesExistingPanel();
     void reconnectClosesSftpPanel();
@@ -490,6 +491,82 @@ void TestSplitPane::sftpButtonTogglesPanel()
 
     button->click();
     QCOMPARE(requests.count(), 1);
+}
+
+void TestSplitPane::sftpOpenAnimatesSmoothly()
+{
+    QTemporaryDir dir;
+    QVERIFY(dir.isValid());
+    const QString fakeSftp = dir.filePath(QStringLiteral("fake-sftp"));
+    {
+        QFile program(fakeSftp);
+        QVERIFY(program.open(QIODevice::WriteOnly | QIODevice::Truncate));
+        program.write("#!/bin/sh\nsleep 5\n");
+    }
+    QVERIFY(QFile::setPermissions(fakeSftp, QFileDevice::ReadOwner | QFileDevice::WriteOwner
+                                               | QFileDevice::ExeOwner));
+
+    Pane pane(SessionRequest::ssh(QStringLiteral("unused")));
+    pane.resize(1100, 600);
+    pane.show();
+    QVERIFY(QTest::qWaitForWindowExposed(&pane));
+
+    SftpLaunchSpec sftp;
+    sftp.useSystemSftp = true;
+    sftp.profile.host = QStringLiteral("localhost");
+    sftp.sftpProgram = fakeSftp;
+    pane.openSftpPanel(sftp);
+
+    QPointer<SftpPanel> panel = pane.findChild<SftpPanel *>();
+    QVERIFY(panel);
+    QPointer<QWidget> drawer = panel->parentWidget();
+    QVERIFY(drawer);
+    QVERIFY(panel->isVisible());
+    // While sliding open, the inner panel keeps its final width inside a
+    // narrower clipping drawer so toolbars do not squish.
+    QVERIFY(panel->width() >= 380);
+    QVERIFY(drawer->width() < panel->width());
+
+    QTRY_VERIFY_WITH_TIMEOUT(drawer->width() >= 380 && drawer->width() == panel->width(), 2000);
+    QVERIFY(panel->isVisible());
+
+    // Clicking the status-bar button animates closing smoothly, keeping the
+    // inner panel at full width while the drawer collapses to zero.
+    QPushButton *button =
+        pane.findChild<QPushButton *>(QStringLiteral("paneSftpButton"));
+    QVERIFY(button);
+    QVERIFY(button->property("panelOpen").toBool());
+    button->click();
+    QVERIFY(!button->property("panelOpen").toBool());
+    QVERIFY(panel);
+    QVERIFY(!panel->isEnabled());
+    QTRY_VERIFY_WITH_TIMEOUT(!panel.isNull() && drawer->width() < panel->width(), 1000);
+
+    // Re-opening mid-close reverses the animation on the same panel instance.
+    pane.openSftpPanel(sftp);
+    QCOMPARE(pane.findChild<SftpPanel *>(), panel.data());
+    QVERIFY(button->property("panelOpen").toBool());
+    QVERIFY(panel->isEnabled());
+    QTRY_VERIFY_WITH_TIMEOUT(drawer->width() >= 380 && drawer->width() == panel->width(), 2000);
+
+    // Closing to completion destroys both panel and drawer.
+    button->click();
+    QTRY_VERIFY_WITH_TIMEOUT(panel.isNull() && drawer.isNull(), 2000);
+
+    // shutdownSftpPanel() mid-animation tears down both panel and drawer immediately.
+    Pane interruptPane(SessionRequest::ssh(QStringLiteral("unused")));
+    interruptPane.resize(1100, 600);
+    interruptPane.show();
+    QVERIFY(QTest::qWaitForWindowExposed(&interruptPane));
+    interruptPane.openSftpPanel(sftp);
+    QPointer<SftpPanel> interruptPanel = interruptPane.findChild<SftpPanel *>();
+    QVERIFY(interruptPanel);
+    QPointer<QWidget> interruptDrawer = interruptPanel->parentWidget();
+    QVERIFY(interruptDrawer);
+    interruptPane.shutdownSftpPanel();
+    QCoreApplication::sendPostedEvents(nullptr, QEvent::DeferredDelete);
+    QVERIFY(interruptPanel.isNull());
+    QVERIFY(interruptDrawer.isNull());
 }
 
 void TestSplitPane::openTerminalAtSftpDirectory()

@@ -11,6 +11,7 @@
 #include <QApplication>
 #include <QDesktopServices>
 #include <QDir>
+#include <QEasingCurve>
 #include <QEvent>
 #if QT_VERSION >= QT_VERSION_CHECK(6, 0, 0)
 #include <QEnterEvent>
@@ -26,9 +27,83 @@
 #include <QSysInfo>
 #include <QStyle>
 #include <QTimer>
+#include <QVariantAnimation>
 #include <QVBoxLayout>
 
 namespace zerminal {
+
+/// Clipping wrapper used inside the pane splitter so the SFTP panel can slide
+/// open at its final width without squishing its toolbars or thrashing layouts.
+class SftpDrawer : public QWidget {
+public:
+    explicit SftpDrawer(QWidget *parent = nullptr)
+        : QWidget(parent)
+    {
+        setContentsMargins(0, 0, 0, 0);
+        setSizePolicy(QSizePolicy::Preferred, QSizePolicy::Expanding);
+    }
+
+    void setPanel(SftpPanel *panel)
+    {
+        panel_ = panel;
+        if (panel_) {
+            panel_->setParent(this);
+            panel_->setMinimumWidth(0);
+            layoutPanel();
+        }
+    }
+
+    void setAnimating(bool animating, int targetWidth)
+    {
+        animating_ = animating;
+        targetWidth_ = qMax(0, targetWidth);
+        setMinimumWidth(animating_ ? 0 : qMin(380, targetWidth_));
+        updateGeometry();
+        layoutPanel();
+    }
+
+    void updateTargetWidth(int targetWidth)
+    {
+        targetWidth_ = qMax(0, targetWidth);
+        if (animating_)
+            layoutPanel();
+    }
+
+    QSize sizeHint() const override
+    {
+        if (animating_)
+            return QSize(targetWidth_, panel_ ? panel_->sizeHint().height() : 0);
+        return panel_ ? panel_->sizeHint() : QWidget::sizeHint();
+    }
+
+    QSize minimumSizeHint() const override
+    {
+        if (animating_)
+            return QSize(0, 0);
+        return QSize(qMin(380, qMax(0, targetWidth_)),
+                     panel_ ? panel_->minimumSizeHint().height() : 0);
+    }
+
+protected:
+    void resizeEvent(QResizeEvent *event) override
+    {
+        QWidget::resizeEvent(event);
+        layoutPanel();
+    }
+
+private:
+    void layoutPanel()
+    {
+        if (!panel_)
+            return;
+        const int panelWidth = animating_ ? qMax(targetWidth_, width()) : width();
+        panel_->setGeometry(0, 0, qMax(0, panelWidth), qMax(0, height()));
+    }
+
+    SftpPanel *panel_ = nullptr;
+    bool animating_ = false;
+    int targetWidth_ = 0;
+};
 
 namespace {
 
@@ -559,7 +634,7 @@ Pane::Pane(const SessionRequest &request, QWidget *parent)
     connect(statusBar_, &PaneStatusBar::dragFinished, this,
             [this](const QPoint &globalPos) { emit paneDragFinished(this, globalPos); });
     connect(statusBar_, &PaneStatusBar::sftpRequested, this, [this]() {
-        if (sftpPanel_) {
+        if (sftpPanel_ && sftpAnimationMode_ != SftpAnimationMode::Closing) {
             if (sftpPanel_->hasPendingEdits()
                 && !ZDialog::confirm(
                     this, QStringLiteral("关闭 SFTP"),
@@ -569,7 +644,7 @@ Pane::Pane(const SessionRequest &request, QWidget *parent)
                     QStringLiteral("继续关闭"))) {
                 return;
             }
-            closeSftpPanel();
+            closeSftpPanel(true);
         } else {
             emit sftpRequested(this);
         }
@@ -707,20 +782,34 @@ void Pane::openSftpPanel(const SftpLaunchSpec &spec, bool navigateIfOpen)
         return;
     sftpSpec_ = spec;
     if (sftpPanel_) {
+        const bool wasClosing = (sftpAnimationMode_ == SftpAnimationMode::Closing);
+        sftpPanel_->setEnabled(true);
+        statusBar_->setSftpOpen(true);
         sftpPanel_->updateLaunchSpec(spec);
         if (navigateIfOpen)
             sftpPanel_->openRemoteDirectory(spec.initialDirectory);
+        if (sftpDrawer_)
+            sftpDrawer_->show();
         sftpPanel_->show();
+        if (wasClosing && sftpDrawer_) {
+            if (!isVisible()) {
+                finishSftpAnimation();
+            } else {
+                startSftpOpenAnimation(sftpDrawer_->width(), sftpSidebarTargetWidth());
+            }
+        }
         return;
     }
 
     // QSplitter may first shrink the view to its minimum before setSizes().
-    // Only send the final grid size to the emulator and the remote PTY.
+    // Keep terminal grid recalculation frozen until the slide finishes so we
+    // send only the final PTY resize to the remote shell.
     view_->setLayoutFrozen(true);
     statusBar_->setSftpOpen(true);
-    sftpPanel_ = new SftpPanel(spec, promptHandler_, contentSplitter_);
+    sftpDrawer_ = new SftpDrawer(contentSplitter_);
+    sftpPanel_ = new SftpPanel(spec, promptHandler_, sftpDrawer_);
     sftpPanel_->applySftpSettings(sftpSettings_);
-    connect(sftpPanel_, &SftpPanel::closed, this, [this]() { closeSftpPanel(); });
+    connect(sftpPanel_, &SftpPanel::closed, this, [this]() { closeSftpPanel(true); });
     connect(sftpPanel_, &SftpPanel::settingsChanged, this,
             [this](const SftpSettings &settings) {
                 sftpSettings_ = settings;
@@ -738,34 +827,209 @@ void Pane::openSftpPanel(const SftpLaunchSpec &spec, bool navigateIfOpen)
             [this](const QString &remoteDirectory) {
                 emit openRemoteTerminalRequested(this, remoteDirectory);
             });
-    sftpPanel_->setMinimumWidth(380);
-    contentSplitter_->addWidget(sftpPanel_);
+    sftpDrawer_->setPanel(sftpPanel_);
+    contentSplitter_->addWidget(sftpDrawer_);
     contentSplitter_->setStretchFactor(0, 1);
     contentSplitter_->setStretchFactor(1, 0);
     view_->setMinimumWidth(220);
-    sftpPanel_->show();
+
     const int total = contentSplitter_->width() > 0 ? contentSplitter_->width() : width();
-    const int sidebar = qBound(380, qRound(total * 0.38), 560);
-    contentSplitter_->setSizes({qMax(1, total - sidebar), sidebar});
-    view_->setLayoutFrozen(false);
+    const int handle = contentSplitter_->handleWidth();
+    const int target = sftpSidebarTargetWidth();
+    if (!isVisible() || target <= 0) {
+        sftpDrawer_->setAnimating(false, target);
+        sftpDrawer_->show();
+        sftpPanel_->show();
+        contentSplitter_->setSizes({qMax(1, total - handle - target), target});
+        view_->setLayoutFrozen(false);
+        layoutBanner();
+        QTimer::singleShot(0, this, [this]() { layoutBanner(); });
+        return;
+    }
+
+    sftpDrawer_->resize(0, contentSplitter_->height());
+    sftpDrawer_->show();
+    sftpPanel_->show();
+    startSftpOpenAnimation(0, target);
+}
+
+void Pane::ensureSftpAnimation()
+{
+    if (sftpAnimation_)
+        return;
+    sftpAnimation_ = new QVariantAnimation(this);
+    sftpAnimation_->setEasingCurve(QEasingCurve::OutCubic);
+    sftpAnimation_->setStartValue(0.0);
+    sftpAnimation_->setEndValue(1.0);
+    connect(sftpAnimation_, &QVariantAnimation::valueChanged, this,
+            [this](const QVariant &value) {
+                if (sftpAnimationMode_ == SftpAnimationMode::None
+                    || !sftpDrawer_ || !sftpPanel_) {
+                    return;
+                }
+                const int liveTotal =
+                    contentSplitter_->width() > 0 ? contentSplitter_->width() : width();
+                const int liveHandle = contentSplitter_->handleWidth();
+                const qreal progress = value.toReal();
+                int currentWidth = 0;
+                if (sftpAnimationMode_ == SftpAnimationMode::Opening) {
+                    const int liveTarget = sftpSidebarTargetWidth();
+                    currentWidth = qBound(
+                        0,
+                        qRound(sftpAnimStartWidth_
+                               + (liveTarget - sftpAnimStartWidth_) * progress),
+                        liveTarget);
+                    sftpDrawer_->updateTargetWidth(liveTarget);
+                } else {
+                    currentWidth = qBound(
+                        0, qRound(sftpAnimStartWidth_ * (1.0 - progress)),
+                        sftpAnimStartWidth_);
+                }
+                contentSplitter_->setSizes(
+                    {qMax(1, liveTotal - liveHandle - currentWidth), currentWidth});
+                layoutBanner();
+            });
+    connect(sftpAnimation_, &QVariantAnimation::finished, this,
+            [this]() { finishSftpAnimation(); });
+}
+
+void Pane::startSftpOpenAnimation(int startWidth, int targetWidth)
+{
+    if (!sftpDrawer_ || !sftpPanel_)
+        return;
+    if (sftpAnimation_)
+        sftpAnimation_->stop();
+    const int total = contentSplitter_->width() > 0 ? contentSplitter_->width() : width();
+    const int handle = contentSplitter_->handleWidth();
+    const int clampedStart = qBound(0, startWidth, qMax(0, targetWidth));
+    if (targetWidth <= 0 || clampedStart >= targetWidth) {
+        sftpDrawer_->setAnimating(false, targetWidth);
+        contentSplitter_->setSizes({qMax(1, total - handle - targetWidth), targetWidth});
+        if (sftpAnimationMode_ != SftpAnimationMode::None) {
+            sftpAnimationMode_ = SftpAnimationMode::None;
+            if (view_)
+                view_->setLayoutFrozen(false);
+        } else if (view_) {
+            view_->setLayoutFrozen(false);
+        }
+        layoutBanner();
+        QTimer::singleShot(0, this, [this]() { layoutBanner(); });
+        return;
+    }
+    sftpAnimStartWidth_ = clampedStart;
+    sftpAnimationMode_ = SftpAnimationMode::Opening;
+    sftpDrawer_->setAnimating(true, targetWidth);
+    contentSplitter_->setSizes({qMax(1, total - handle - clampedStart), clampedStart});
+    const qreal remaining = static_cast<qreal>(targetWidth - clampedStart) / targetWidth;
+    ensureSftpAnimation();
+    sftpAnimation_->setDuration(qBound(90, qRound(220.0 * remaining), 220));
+    sftpAnimation_->start();
+}
+
+void Pane::startSftpCloseAnimation(int startWidth)
+{
+    if (!sftpDrawer_ || !sftpPanel_ || startWidth <= 0) {
+        destroySftpPanelNow();
+        return;
+    }
+    if (sftpAnimation_)
+        sftpAnimation_->stop();
+    const int total = contentSplitter_->width() > 0 ? contentSplitter_->width() : width();
+    const int handle = contentSplitter_->handleWidth();
+    const int panelWidth = qMax(sftpSidebarTargetWidth(), startWidth);
+    if (sftpAnimationMode_ == SftpAnimationMode::None && view_)
+        view_->setLayoutFrozen(true);
+    sftpAnimStartWidth_ = startWidth;
+    sftpAnimationMode_ = SftpAnimationMode::Closing;
+    sftpPanel_->setEnabled(false);
+    statusBar_->setSftpOpen(false);
+    sftpDrawer_->setAnimating(true, panelWidth);
+    contentSplitter_->setSizes({qMax(1, total - handle - startWidth), startWidth});
+    const qreal remaining =
+        panelWidth > 0 ? qBound(0.0, static_cast<qreal>(startWidth) / panelWidth, 1.0) : 1.0;
+    ensureSftpAnimation();
+    sftpAnimation_->setDuration(qBound(80, qRound(180.0 * remaining), 180));
+    sftpAnimation_->start();
+}
+
+int Pane::sftpSidebarTargetWidth() const
+{
+    const int total = contentSplitter_ && contentSplitter_->width() > 0
+        ? contentSplitter_->width()
+        : width();
+    const int handle = contentSplitter_ ? contentSplitter_->handleWidth() : 0;
+    const int desired = qBound(380, qRound(total * 0.38), 560);
+    return qMax(0, qMin(desired, total - handle - 220));
+}
+
+void Pane::finishSftpAnimation()
+{
+    const SftpAnimationMode mode = sftpAnimationMode_;
+    if (mode == SftpAnimationMode::None)
+        return;
+    if (mode == SftpAnimationMode::Closing) {
+        destroySftpPanelNow();
+        return;
+    }
+    sftpAnimationMode_ = SftpAnimationMode::None;
+    if (sftpDrawer_ && sftpPanel_) {
+        const int liveTotal =
+            contentSplitter_->width() > 0 ? contentSplitter_->width() : width();
+        const int liveHandle = contentSplitter_->handleWidth();
+        const int liveTarget = sftpSidebarTargetWidth();
+        sftpDrawer_->setAnimating(false, liveTarget);
+        contentSplitter_->setSizes(
+            {qMax(1, liveTotal - liveHandle - liveTarget), liveTarget});
+    }
+    if (view_)
+        view_->setLayoutFrozen(false);
     layoutBanner();
     QTimer::singleShot(0, this, [this]() { layoutBanner(); });
 }
 
-void Pane::closeSftpPanel()
+void Pane::closeSftpPanel(bool animate)
 {
-    if (!sftpPanel_)
+    if (!sftpPanel_ && !sftpDrawer_)
+        return;
+    if (!animate || !isVisible() || !sftpDrawer_ || !sftpPanel_) {
+        destroySftpPanelNow();
+        return;
+    }
+    if (sftpAnimationMode_ == SftpAnimationMode::Closing)
+        return;
+    startSftpCloseAnimation(sftpDrawer_->width());
+}
+
+void Pane::destroySftpPanelNow()
+{
+    if (sftpAnimation_)
+        sftpAnimation_->stop();
+    if (sftpAnimationMode_ != SftpAnimationMode::None) {
+        sftpAnimationMode_ = SftpAnimationMode::None;
+        if (view_)
+            view_->setLayoutFrozen(false);
+    }
+    if (!sftpPanel_ && !sftpDrawer_)
         return;
     hasPendingSftpSpec_ = false;
     pendingSftpSpec_ = SftpLaunchSpec();
     sftpSpec_ = SftpLaunchSpec();
     statusBar_->setSftpOpen(false);
     SftpPanel *panel = sftpPanel_;
+    SftpDrawer *drawer = sftpDrawer_;
     sftpPanel_ = nullptr;
-    panel->shutdown();
-    panel->hide();
-    panel->setParent(nullptr);
-    panel->deleteLater();
+    sftpDrawer_ = nullptr;
+    if (panel) {
+        panel->shutdown();
+        panel->hide();
+        panel->setParent(nullptr);
+        panel->deleteLater();
+    }
+    if (drawer) {
+        drawer->hide();
+        drawer->setParent(nullptr);
+        drawer->deleteLater();
+    }
     view_->setMinimumWidth(120);
     layoutBanner();
     QTimer::singleShot(0, this, [this]() { layoutBanner(); });
@@ -775,8 +1039,8 @@ void Pane::closeSftpPanel()
 
 void Pane::shutdownSftpPanel()
 {
-    if (sftpPanel_)
-        closeSftpPanel();
+    if (sftpPanel_ || sftpDrawer_)
+        closeSftpPanel(false);
 }
 
 bool Pane::hasPendingSftpEdits() const
@@ -913,6 +1177,8 @@ bool Pane::startSession(const LaunchSpec &spec)
     // Reconnecting can change the SSH endpoint.  Keep the sidebar only when
     // the new session still targets the same host, jump chain and backend;
     // otherwise never leave it attached to the previous target.
+    if (sftpPanel_ && sftpAnimationMode_ == SftpAnimationMode::Closing)
+        destroySftpPanelNow();
     if (sftpPanel_) {
         SftpLaunchSpec candidate =
             sftpLaunchSpecForSession(spec, sftpPanel_->remoteDirectory());
@@ -923,7 +1189,7 @@ bool Pane::startSession(const LaunchSpec &spec)
             pendingSftpSpec_ = candidate;
             hasPendingSftpSpec_ = true;
         } else {
-            closeSftpPanel();
+            closeSftpPanel(false);
         }
     } else {
         hasPendingSftpSpec_ = false;
