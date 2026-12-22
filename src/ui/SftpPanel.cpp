@@ -59,6 +59,7 @@
 
 #include <algorithm>
 #include <limits>
+#include <memory>
 #include <utility>
 
 namespace zerminal {
@@ -78,6 +79,7 @@ enum Role {
 };
 
 constexpr int kSftpDisplayPageSize = 500;
+constexpr int kSftpSelectAllMaterializeLimit = 5000;
 constexpr int kSftpFilterDebounceMs = 120;
 constexpr int kMaxUploadFiles = 200000;
 
@@ -871,6 +873,12 @@ void SftpPanel::shutdown()
         QObject::disconnect(qApp, nullptr, this, nullptr);
     }
     QObject::disconnect(&ThemeManager::instance(), nullptr, this, nullptr);
+    if (contextMenu_) {
+        contextMenu_->disconnect(this);
+        contextMenu_->hide();
+        contextMenu_->deleteLater();
+        contextMenu_.clear();
+    }
     if (tree_) {
         tree_->disconnect(this);
         if (auto *editor = activeInlineEditor_.data())
@@ -1049,13 +1057,14 @@ void SftpPanel::buildUi(const QString &host)
     openTerminalButton_->setObjectName(QStringLiteral("sftpOpenTerminalButton"));
     openTerminalButton_->setFocusPolicy(Qt::NoFocus);
     openTerminalButton_->setCursor(Qt::PointingHandCursor);
-    openTerminalButton_->setAccessibleName(QStringLiteral("在终端中打开当前目录"));
-    openTerminalButton_->setToolTip(QStringLiteral("在终端中打开当前目录"));
+    openTerminalButton_->setAccessibleName(QStringLiteral("在当前终端切换目录"));
+    openTerminalButton_->setToolTip(
+        QStringLiteral("在当前终端切换目录（当前终端不可用或处于全屏程序时将在新标签页打开）"));
     openTerminalButton_->setEnabled(false);
     openTerminalButton_->hide();
     connect(openTerminalButton_, &QAbstractButton::clicked, this, [this]() {
         if (canOpenTerminal())
-            emit openTerminalRequested(currentPath_);
+            emit switchTerminalDirectoryRequested(currentPath_);
     });
     bookmarkButton_ = new IconButton(IconType::Bookmark, IconButton::Variant::Normal,
                                      QSize(24, 24), crumbBar_);
@@ -1333,8 +1342,14 @@ void SftpPanel::buildUi(const QString &host)
             selectedEntries = this->selectedEntries();
         const EntrySelection entry = validItem ? entrySelection(*item) : EntrySelection();
         const bool multipleSelected = selectedEntries.size() > 1;
+        if (contextMenu_) {
+            contextMenu_->disconnect(this);
+            contextMenu_->hide();
+            contextMenu_->deleteLater();
+            contextMenu_.clear();
+        }
         auto *menu = new QMenu(this);
-        connect(menu, &QMenu::aboutToHide, menu, &QObject::deleteLater);
+        contextMenu_ = menu;
         const Theme &t = theme();
         if (validItem) {
             QAction *download = menu->addAction(
@@ -1426,9 +1441,18 @@ void SftpPanel::buildUi(const QString &host)
                     [this]() { copyRemotePaths({currentPath_}); });
         }
         if (!currentPath_.isEmpty()) {
+            QAction *switchTerminalDir = menu->addAction(
+                makeIcon(IconType::Terminal, t.textSecondary, 16),
+                QStringLiteral("在当前终端切换目录"));
+            switchTerminalDir->setEnabled(canOpenTerminal());
+            connect(switchTerminalDir, &QAction::triggered, this,
+                    [this]() {
+                        if (canOpenTerminal())
+                            emit switchTerminalDirectoryRequested(currentPath_);
+                    });
             QAction *openTerminal = menu->addAction(
                 makeIcon(IconType::Terminal, t.textSecondary, 16),
-                QStringLiteral("在终端中打开当前目录"));
+                QStringLiteral("在新标签页终端中打开当前目录"));
             openTerminal->setEnabled(canOpenTerminal());
             connect(openTerminal, &QAction::triggered, this,
                     [this]() {
@@ -1579,16 +1603,47 @@ void SftpPanel::activateItem(QTreeWidgetItem *item)
     downloadItems({entrySelection(*item)});
 }
 
-QTreeWidgetItem *SftpPanel::findItemForRemotePath(const QString &remotePath) const
+QTreeWidgetItem *SftpPanel::findItemForRemotePath(const QString &remotePath)
 {
     if (!tree_)
         return nullptr;
-    for (int i = 0; i < tree_->topLevelItemCount(); ++i) {
-        QTreeWidgetItem *item = tree_->topLevelItem(i);
-        if (item && item->data(0, RemotePathRole).toString() == remotePath)
-            return item;
+    auto findRendered = [this, &remotePath]() -> QTreeWidgetItem * {
+        for (int i = 0; i < tree_->topLevelItemCount(); ++i) {
+            QTreeWidgetItem *item = tree_->topLevelItem(i);
+            if (item && item->data(0, RemotePathRole).toString() == remotePath)
+                return item;
+        }
+        return nullptr;
+    };
+    if (QTreeWidgetItem *found = findRendered())
+        return found;
+
+    int targetIndex = -1;
+    if (displayShowsSearch_) {
+        for (int i = 0; i < searchHits_.size(); ++i) {
+            if (searchHits_.at(i).remotePath == remotePath) {
+                targetIndex = i;
+                break;
+            }
+        }
+    } else {
+        for (int i = 0; i < displayEntries_.size(); ++i) {
+            if (joinRemotePath(displayPath_, displayEntries_.at(i).name) == remotePath) {
+                targetIndex = i;
+                break;
+            }
+        }
     }
-    return nullptr;
+    if (targetIndex < 0)
+        return nullptr;
+    const int total = displayShowsSearch_ ? searchHits_.size() : displayEntries_.size();
+    while (renderedEntryCount_ <= targetIndex && renderedEntryCount_ < total) {
+        const int before = renderedEntryCount_;
+        renderNextPage();
+        if (renderedEntryCount_ == before)
+            break;
+    }
+    return findRendered();
 }
 
 void SftpPanel::collectCurrentRemoteEntryNames(QSet<QString> *files,
@@ -1798,6 +1853,22 @@ void SftpPanel::renderNextPage()
     updateLoadMoreButton();
 }
 
+void SftpPanel::renderAllEntries()
+{
+    if (!tree_ || (!displayShowsSearch_ && displayPath_.isEmpty()))
+        return;
+    for (;;) {
+        const int total = displayShowsSearch_ ? searchHits_.size()
+                                              : displayEntries_.size();
+        if (renderedEntryCount_ >= total)
+            break;
+        const int before = renderedEntryCount_;
+        renderNextPage();
+        if (renderedEntryCount_ == before)
+            break;
+    }
+}
+
 void SftpPanel::updateLoadMoreButton()
 {
     if (!loadMoreButton_)
@@ -1850,6 +1921,36 @@ void SftpPanel::restorePendingViewState()
         || pendingViewPath_ != normalizedRemotePath(currentPath_)) {
         return;
     }
+    const int total = displayShowsSearch_ ? searchHits_.size() : displayEntries_.size();
+    QSet<QString> pendingSelected;
+    for (const QString &path : pendingSelectedPaths_)
+        pendingSelected.insert(path);
+    int targetCount = qMin(renderedEntryCount_, total);
+    if (displayShowsSearch_) {
+        for (int i = 0; i < searchHits_.size(); ++i) {
+            const QString &path = searchHits_.at(i).remotePath;
+            if ((!pendingCurrentPath_.isEmpty() && path == pendingCurrentPath_)
+                || pendingSelected.contains(path)) {
+                targetCount = qMax(targetCount, qMin(i + 1, total));
+            }
+        }
+    } else {
+        for (int i = 0; i < displayEntries_.size(); ++i) {
+            const QString path =
+                joinRemotePath(displayPath_, displayEntries_.at(i).name);
+            if ((!pendingCurrentPath_.isEmpty() && path == pendingCurrentPath_)
+                || pendingSelected.contains(path)) {
+                targetCount = qMax(targetCount, qMin(i + 1, total));
+            }
+        }
+    }
+    while (renderedEntryCount_ < targetCount) {
+        const int before = renderedEntryCount_;
+        renderNextPage();
+        if (renderedEntryCount_ == before)
+            break;
+    }
+
     QTreeWidgetItem *current = nullptr;
     QList<QTreeWidgetItem *> selectedItems;
     for (int i = 0; i < tree_->topLevelItemCount(); ++i) {
@@ -1859,13 +1960,16 @@ void SftpPanel::restorePendingViewState()
             continue;
         }
         const QString remotePath = item->data(0, RemotePathRole).toString();
-        if (pendingSelectedPaths_.contains(remotePath))
+        if (pendingSelected.contains(remotePath))
             selectedItems.append(item);
         if (!pendingCurrentPath_.isEmpty() && remotePath == pendingCurrentPath_)
             current = item;
     }
     {
         QSignalBlocker blocker(tree_);
+        std::unique_ptr<QSignalBlocker> selectionBlocker;
+        if (QItemSelectionModel *selection = tree_->selectionModel())
+            selectionBlocker = std::make_unique<QSignalBlocker>(selection);
         if (current)
             tree_->setCurrentItem(current, 0, QItemSelectionModel::NoUpdate);
         for (QTreeWidgetItem *item : selectedItems)
@@ -2002,7 +2106,8 @@ void SftpPanel::handleReconnectScheduled(int attempt, int maxAttempts, int delay
         reconnectButton_->hide();
     setBusy(true);
     const int delaySeconds = static_cast<int>(
-        (qBound<qint64>(1, static_cast<qint64>(delayMs), 600000) + 999) / 1000);
+        (qBound<qint64>(static_cast<qint64>(1), static_cast<qint64>(delayMs),
+                        static_cast<qint64>(600000)) + 999) / 1000);
     if (!everReady_) {
         setStatus(QStringLiteral("正在连接 SFTP（第 %1/%2 次，%3 秒后）…")
                       .arg(attempt)
@@ -3279,9 +3384,39 @@ quint64 SftpPanel::selectedTransferTaskId() const
         return 0;
     auto *list =
         transferQueueDialog_->findChild<QListWidget *>(QStringLiteral("sftpTransferQueueList"));
-    if (!list || !list->currentItem())
+    if (!list)
         return 0;
-    return list->currentItem()->data(Qt::UserRole).toULongLong();
+    const QList<QListWidgetItem *> selected = list->selectedItems();
+    if (selected.isEmpty())
+        return 0;
+    return selected.first()->data(Qt::UserRole).toULongLong();
+}
+
+void SftpPanel::updateTransferQueueSelectionControls()
+{
+    if (!transferQueueDialog_)
+        return;
+    const quint64 selectedId = selectedTransferTaskId();
+    int pendingIndex = -1;
+    for (int i = 0; i < pendingTransferTasks_.size(); ++i) {
+        if (pendingTransferTasks_.at(i).id == selectedId) {
+            pendingIndex = i;
+            break;
+        }
+    }
+    const bool canModify =
+        !transferCancelRequested_ && !closedByUser_ && !shutdownRequested_;
+    auto updateButton = [this](const QString &name, bool enabled) {
+        if (auto *button =
+                transferQueueDialog_->findChild<QPushButton *>(name)) {
+            button->setEnabled(enabled);
+        }
+    };
+    updateButton(QStringLiteral("sftpQueueMoveUpButton"), canModify && pendingIndex > 0);
+    updateButton(QStringLiteral("sftpQueueMoveDownButton"),
+                 canModify && pendingIndex >= 0
+                     && pendingIndex + 1 < pendingTransferTasks_.size());
+    updateButton(QStringLiteral("sftpQueueRemoveButton"), canModify && pendingIndex >= 0);
 }
 
 void SftpPanel::refreshTransferQueueDialog()
@@ -3373,32 +3508,13 @@ void SftpPanel::refreshTransferQueueDialog()
         summary->setText(text);
     }
 
-    int pendingIndex = -1;
-    for (int i = 0; i < pendingTransferTasks_.size(); ++i) {
-        if (pendingTransferTasks_.at(i).id == selectedId) {
-            pendingIndex = i;
-            break;
-        }
-    }
+    updateTransferQueueSelectionControls();
     const bool canModify =
         !transferCancelRequested_ && !closedByUser_ && !shutdownRequested_;
-    auto *moveUp =
-        transferQueueDialog_->findChild<QPushButton *>(QStringLiteral("sftpQueueMoveUpButton"));
-    auto *moveDown =
-        transferQueueDialog_->findChild<QPushButton *>(QStringLiteral("sftpQueueMoveDownButton"));
-    auto *remove =
-        transferQueueDialog_->findChild<QPushButton *>(QStringLiteral("sftpQueueRemoveButton"));
     auto *pause =
         transferQueueDialog_->findChild<QPushButton *>(QStringLiteral("sftpQueuePauseButton"));
     auto *retry =
         transferQueueDialog_->findChild<QPushButton *>(QStringLiteral("sftpQueueRetryButton"));
-    if (moveUp)
-        moveUp->setEnabled(canModify && pendingIndex > 0);
-    if (moveDown)
-        moveDown->setEnabled(canModify && pendingIndex >= 0
-                             && pendingIndex + 1 < pendingTransferTasks_.size());
-    if (remove)
-        remove->setEnabled(canModify && pendingIndex >= 0);
     if (pause) {
         pause->setText(transferPaused_ ? QStringLiteral("继续")
                                        : QStringLiteral("暂停"));
@@ -3462,7 +3578,7 @@ void SftpPanel::showTransferQueueDialog()
         layout->addLayout(buttons);
         transferQueueDialog_ = dialog;
         connect(list, &QListWidget::itemSelectionChanged, this,
-                [this]() { refreshTransferQueueDialog(); });
+                [this]() { updateTransferQueueSelectionControls(); });
         connect(moveUp, &QPushButton::clicked, this, [this]() {
             const quint64 id = selectedTransferTaskId();
             if (id != 0)
@@ -4356,7 +4472,25 @@ bool SftpPanel::eventFilter(QObject *watched, QEvent *event)
         }
         if (keyEvent->matches(QKeySequence::SelectAll) && !renamingItem_
             && canOperate()) {
+            const int total = displayShowsSearch_ ? searchHits_.size()
+                                                  : displayEntries_.size();
+            if (total > kSftpSelectAllMaterializeLimit) {
+                setStatus(displayShowsSearch_
+                              ? QStringLiteral("搜索结果过多（%1 项），请缩小搜索条件后再全选")
+                                    .arg(total)
+                              : QStringLiteral("目录条目过多（%1 项），请先筛选后再全选")
+                                    .arg(total),
+                          true);
+                return true;
+            }
+            // Paged listings only materialize the first 500 rows.  Materialize
+            // all pages first so Ctrl+A covers entries beyond the first page.
+            renderAllEntries();
             QSignalBlocker blocker(tree_);
+            std::unique_ptr<QSignalBlocker> selectionBlocker;
+            if (QItemSelectionModel *selection = tree_->selectionModel())
+                selectionBlocker = std::make_unique<QSignalBlocker>(selection);
+            tree_->setUpdatesEnabled(false);
             tree_->clearSelection();
             for (int i = 0; i < tree_->topLevelItemCount(); ++i) {
                 QTreeWidgetItem *item = tree_->topLevelItem(i);
@@ -4366,6 +4500,7 @@ bool SftpPanel::eventFilter(QObject *watched, QEvent *event)
                 }
                 item->setSelected(true);
             }
+            tree_->setUpdatesEnabled(true);
             return true;
         }
         if (keyEvent->key() == Qt::Key_F5 && !renamingItem_ && canOperate()) {

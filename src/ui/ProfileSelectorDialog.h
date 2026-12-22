@@ -3,6 +3,7 @@
 #include "core/Models.h"
 
 #include <QDialog>
+#include <QPointer>
 #include <QPixmap>
 
 class QFrame;
@@ -40,6 +41,9 @@ public:
     Choice choice() const { return choice_; }
     QString profileId() const { return profileId_; }
 
+    /// Non-owning host window used for the backdrop and size adaptation.
+    void setAnchorWidget(QWidget *anchor) { anchor_ = anchor; }
+
 protected:
     void paintEvent(QPaintEvent *event) override;
     void showEvent(QShowEvent *event) override;
@@ -76,6 +80,7 @@ private:
     QVector<SshProfile> profiles_;
     QStringList recentProfileIds_;
     QStringList groups_;
+    QPointer<QWidget> anchor_;
     QFrame *panel_ = nullptr;
     QLineEdit *search_ = nullptr;
     QListWidget *list_ = nullptr;

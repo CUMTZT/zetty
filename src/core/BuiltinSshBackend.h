@@ -19,12 +19,12 @@ struct BuiltinSshSession;
 /// SSH backend.
 ///
 /// The worker thread handles socket I/O and libssh2. Password/passphrase/host
-/// key/MFA prompts are marshalled to the GUI thread through promptUser().
+/// key/MFA prompts are marshalled to the GUI thread through a prompt handler.
 class BuiltinSshBackend : public QObject {
     Q_OBJECT
 
 public:
-    using PromptHandler = std::function<SshPromptResponse(const SshPromptRequest &)>;
+    using PromptHandler = SshPromptHandler;
 
     explicit BuiltinSshBackend(QObject *parent = nullptr);
     ~BuiltinSshBackend() override;
@@ -92,9 +92,6 @@ signals:
                               int attempt, int maxAttempts, const QString &error);
     void sftpOperationFinished(const QString &action, bool success, const QString &path,
                                const QString &error);
-
-public slots:
-    SshPromptResponse promptUser(const SshPromptRequest &request);
 
 private:
     enum class WorkerMode {

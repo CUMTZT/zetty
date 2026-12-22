@@ -29,6 +29,23 @@ QString readString(const QJsonObject &o, const char *key, const QString &fallbac
     return v.isString() ? v.toString() : fallback;
 }
 
+constexpr int kMaxConfigWarnings = 32;
+
+void appendConfigWarning(QStringList *warnings, int *omittedWarnings,
+                         const QString &message)
+{
+    if (!warnings) {
+        if (omittedWarnings)
+            ++(*omittedWarnings);
+        return;
+    }
+    if (warnings->size() < kMaxConfigWarnings) {
+        warnings->append(message);
+    } else if (omittedWarnings) {
+        ++(*omittedWarnings);
+    }
+}
+
 int readInt(const QJsonObject &o, const char *key, int fallback)
 {
     const QJsonValue v = o.value(QLatin1String(key));
@@ -139,15 +156,15 @@ QJsonObject sessionNodeToJson(const SessionNodeState &node, int depth = 0)
 }
 
 SessionNodeState sessionNodeFromJson(const QJsonValue &value, int depth, bool *ok,
-                                     QStringList *warnings)
+                                     QStringList *warnings, int *omittedWarnings)
 {
     SessionNodeState node;
     if (!ok)
         return node;
     *ok = false;
     if (depth > 24 || !value.isObject()) {
-        if (warnings)
-            warnings->append(QStringLiteral("已忽略格式不正确的会话布局节点"));
+        appendConfigWarning(warnings, omittedWarnings,
+                            QStringLiteral("已忽略格式不正确的会话布局节点"));
         return node;
     }
     const QJsonObject o = value.toObject();
@@ -159,8 +176,8 @@ SessionNodeState sessionNodeFromJson(const QJsonValue &value, int depth, bool *o
         return node;
     }
     if (type != QLatin1String("split")) {
-        if (warnings)
-            warnings->append(QStringLiteral("已忽略未知的会话布局节点类型"));
+        appendConfigWarning(warnings, omittedWarnings,
+                            QStringLiteral("已忽略未知的会话布局节点类型"));
         return node;
     }
     node.isSplit = true;
@@ -173,7 +190,8 @@ SessionNodeState sessionNodeFromJson(const QJsonValue &value, int depth, bool *o
     for (const QJsonValue &childValue : childrenValue.toArray()) {
         bool childOk = false;
         const SessionNodeState child =
-            sessionNodeFromJson(childValue, depth + 1, &childOk, warnings);
+            sessionNodeFromJson(childValue, depth + 1, &childOk, warnings,
+                                omittedWarnings);
         if (childOk)
             node.children.append(child);
     }
@@ -373,7 +391,7 @@ void normalize(AppConfigData *data)
     if (!data)
         return;
 
-    data->version = 2;
+    data->version = 3;
 
     AppearanceSettings &a = data->appearance;
     a.themeId = a.themeId.trimmed();
@@ -759,7 +777,8 @@ QJsonObject toJson(const AppConfigData &data)
     return root;
 }
 
-AppConfigData fromJson(const QJsonObject &object, QStringList *warnings)
+AppConfigData fromJson(const QJsonObject &object, QStringList *warnings,
+                       int *omittedWarnings)
 {
     AppConfigData data;
     const int sourceVersion = object.value(QStringLiteral("version")).toInt(1);
@@ -777,10 +796,12 @@ AppConfigData fromJson(const QJsonObject &object, QStringList *warnings)
     data.terminal.shell = readString(terminal, "shell");
     data.terminal.workingDirectory = readString(terminal, "workingDirectory");
     data.terminal.scrollbackLines = readInt(terminal, "scrollback", data.terminal.scrollbackLines);
-    data.terminal.copyOnSelect = readBool(terminal, "copyOnSelect", true);
-    data.terminal.rightClickPaste = readBool(terminal, "rightClickPaste", true);
-    if (sourceVersion < 2)
-        data.terminal.copyOnSelect = true;
+    data.terminal.copyOnSelect = readBool(terminal, "copyOnSelect", false);
+    data.terminal.rightClickPaste = readBool(terminal, "rightClickPaste", false);
+    if (sourceVersion < 3) {
+        data.terminal.copyOnSelect = false;
+        data.terminal.rightClickPaste = false;
+    }
 
     const QJsonObject sftp = object.value(QStringLiteral("sftp")).toObject();
     data.sftp.sortField =
@@ -814,7 +835,7 @@ AppConfigData fromJson(const QJsonObject &object, QStringList *warnings)
         for (const QJsonValue &tabValue : tabsValue.toArray()) {
             bool nodeOk = false;
             const SessionNodeState node =
-                sessionNodeFromJson(tabValue, 0, &nodeOk, warnings);
+                sessionNodeFromJson(tabValue, 0, &nodeOk, warnings, omittedWarnings);
             if (nodeOk) {
                 SessionTabState tab;
                 tab.root = node;
@@ -838,8 +859,7 @@ AppConfigData fromJson(const QJsonObject &object, QStringList *warnings)
         const QJsonArray array = jumpsValue.toArray();
         for (const QJsonValue &value : array) {
             if (!value.isObject()) {
-                if (warnings)
-                    warnings->append(QStringLiteral("已忽略一个格式不正确的跳板机条目"));
+                appendConfigWarning(warnings, omittedWarnings, QStringLiteral("已忽略一个格式不正确的跳板机条目"));
                 continue;
             }
             const QJsonObject o = value.toObject();
@@ -860,8 +880,7 @@ AppConfigData fromJson(const QJsonObject &object, QStringList *warnings)
         const QJsonArray array = profilesValue.toArray();
         for (const QJsonValue &value : array) {
             if (!value.isObject()) {
-                if (warnings)
-                    warnings->append(QStringLiteral("已忽略一个格式不正确的 SSH 主机条目"));
+                appendConfigWarning(warnings, omittedWarnings, QStringLiteral("已忽略一个格式不正确的 SSH 主机条目"));
                 continue;
             }
             const QJsonObject o = value.toObject();
@@ -888,8 +907,7 @@ AppConfigData fromJson(const QJsonObject &object, QStringList *warnings)
         const QJsonArray array = tunnelsValue.toArray();
         for (const QJsonValue &value : array) {
             if (!value.isObject()) {
-                if (warnings)
-                    warnings->append(QStringLiteral("已忽略一个格式不正确的 SSH 隧道条目"));
+                appendConfigWarning(warnings, omittedWarnings, QStringLiteral("已忽略一个格式不正确的 SSH 隧道条目"));
                 continue;
             }
             const QJsonObject o = value.toObject();
@@ -931,12 +949,17 @@ AppConfigData fromJson(const QJsonObject &object, QStringList *warnings)
     return data;
 }
 
-bool load(const QString &configDir, AppConfigData *out, QString *error, bool *firstRun)
+bool load(const QString &configDir, AppConfigData *out, QString *error, bool *firstRun,
+          QStringList *warnings, int *omittedWarnings)
 {
     if (firstRun)
         *firstRun = false;
     if (error)
         error->clear();
+    if (warnings)
+        warnings->clear();
+    if (omittedWarnings)
+        *omittedWarnings = 0;
     if (!out)
         return false;
     *out = AppConfigData();
@@ -970,7 +993,7 @@ bool load(const QString &configDir, AppConfigData *out, QString *error, bool *fi
         return false;
     }
 
-    *out = fromJson(doc.object());
+    *out = fromJson(doc.object(), warnings, omittedWarnings);
     return true;
 }
 
@@ -992,6 +1015,12 @@ bool save(const QString &configDir, const AppConfigData &data, QString *error)
             *error = QStringLiteral("无法写入配置文件 %1：%2").arg(path, file.errorString());
         return false;
     }
+    if (!file.setPermissions(QFileDevice::ReadOwner | QFileDevice::WriteOwner)) {
+        if (error)
+            *error = QStringLiteral("无法设置配置文件权限 %1：%2").arg(path, file.errorString());
+        file.cancelWriting();
+        return false;
+    }
     const QByteArray payload = QJsonDocument(toJson(data)).toJson(QJsonDocument::Indented);
     if (file.write(payload) != payload.size()) {
         if (error)
@@ -1004,7 +1033,6 @@ bool save(const QString &configDir, const AppConfigData &data, QString *error)
             *error = QStringLiteral("保存配置文件失败：%1").arg(file.errorString());
         return false;
     }
-    QFile::setPermissions(path, QFileDevice::ReadOwner | QFileDevice::WriteOwner);
     return true;
 }
 

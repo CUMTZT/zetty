@@ -8,11 +8,14 @@
 #endif
 
 #include "Version.h"
+#include "core/BoundedIo.h"
 #include "core/ConfigStore.h"
 #include "core/CredentialVault.h"
 #include "core/ShortcutModel.h"
 #include "core/SshConfigImport.h"
+#include "core/SecureMemory.h"
 #include "core/SshConnectionTester.h"
+#include "core/SshTunnelManager.h"
 #include "ui/Editors.h"
 #include "ui/IconButton.h"
 #include "ui/IconPainter.h"
@@ -21,25 +24,31 @@
 #include "ui_SettingsTerminalPage.h"
 
 #include <QCheckBox>
+#include <QCryptographicHash>
 #include <QCloseEvent>
 #include <QComboBox>
 #include <QDoubleSpinBox>
 #include <QFontDatabase>
 #include <QFontMetricsF>
+#include <QFile>
+#include <QFileInfo>
 #include <QFrame>
 #include <QGridLayout>
 #include <QHBoxLayout>
 #include <QLabel>
 #include <QLineEdit>
 #include <QListWidget>
+#include <QLockFile>
 #include <QKeySequenceEdit>
 #include <QPainter>
 #include <QPainterPath>
 #include <QPointer>
 #include <QPushButton>
+#include <QSaveFile>
 #include <QScrollArea>
 #include <QSpinBox>
 #include <QStackedWidget>
+#include <QStyle>
 #include <QTimer>
 
 #include <algorithm>
@@ -48,6 +57,8 @@
 namespace zerminal {
 
 namespace {
+
+constexpr int kMaxVaultBackupBytes = 16 * 1024 * 1024;
 
 QLabel *hintLabel(const QString &text, QWidget *parent)
 {
@@ -280,13 +291,38 @@ private:
 
 SettingsDialog::SettingsDialog(const AppConfigData &config, CredentialVault *vault,
                                const QString &configDir, QWidget *parent, const QString &initialPage,
-                               SshPromptHandler promptHandler)
+                               SshPromptHandler promptHandler, SshTunnelManager *tunnelManager)
     : ZDialog(QStringLiteral("设置"), parent)
     , data_(config)
     , vault_(vault)
     , configDir_(configDir)
     , promptHandler_(std::move(promptHandler))
+    , tunnelManager_(tunnelManager)
 {
+    if (vault_) {
+        const QString path = vault_->filePath();
+        const QFileInfo info(path);
+        vaultFileExisted_ = info.exists() || info.isSymLink();
+        if (!vaultFileExisted_) {
+            vaultBackupCaptured_ = true;
+            vaultDiskStateKnown_ = true;
+            vaultExpectedExists_ = false;
+        } else {
+            QString readError;
+            QByteArray raw;
+            if (readRegularFileBounded(path, kMaxVaultBackupBytes, &raw, &readError)) {
+                vaultFileBackup_ = raw;
+                vaultBackupCaptured_ = true;
+                vaultDiskHash_ = QCryptographicHash::hash(raw, QCryptographicHash::Sha256);
+                vaultDiskStateKnown_ = true;
+                vaultExpectedExists_ = true;
+            } else {
+                vaultSnapshotError_ = readError;
+                vaultExpectedExists_ = true;
+            }
+            cleanseByteArray(&raw);
+        }
+    }
     setMinimumSize(864, 540);
     resize(990, 680);
     bodyLayout()->setContentsMargins(0, 0, 0, 0);
@@ -827,34 +863,16 @@ void SettingsDialog::rebuildShortcuts()
         edit->setFixedWidth(210);
         edit->setKeySequence(QKeySequence(effectiveShortcutKeys(spec.id, data_.shortcuts.value(spec.id)).value(0)));
         connect(edit, &QKeySequenceEdit::keySequenceChanged, this,
-                [this, edit, id = spec.id](const QKeySequence &sequence) {
+                [this, id = spec.id](const QKeySequence &sequence) {
                     const QString portable = sequence.toString(QKeySequence::PortableText);
                     if (portable.isEmpty()) {
                         data_.shortcuts.remove(id);
-                        return;
+                    } else {
+                        ShortcutState state;
+                        state.keys = QStringList{portable};
+                        data_.shortcuts.insert(id, state);
                     }
-                    ShortcutState state;
-                    state.keys = QStringList{portable};
-                    data_.shortcuts.insert(id, state);
-                    bool conflict = false;
-                    QString conflictTitle;
-                    for (const ShortcutSpec &other : shortcutSpecs()) {
-                        if (other.id == id)
-                            continue;
-                        if (shortcutKeysConflict(state.keys,
-                                                 effectiveShortcutKeys(other.id, data_.shortcuts.value(other.id)))) {
-                            conflict = true;
-                            conflictTitle = other.title;
-                            break;
-                        }
-                    }
-                    edit->setToolTip(conflict ? QStringLiteral("与“%1”冲突").arg(conflictTitle)
-                                              : QString());
-                    if (auto *line = edit->findChild<QLineEdit *>()) {
-                        line->setProperty("shortcutConflict", conflict);
-                        line->style()->unpolish(line);
-                        line->style()->polish(line);
-                    }
+                    updateShortcutConflictMarkers();
                 });
         row->addWidget(edit, 0, Qt::AlignVCenter);
         auto *reset = new QPushButton(QStringLiteral("恢复默认"), card);
@@ -865,6 +883,43 @@ void SettingsDialog::rebuildShortcuts()
         shortcutsLayout_->addWidget(card);
     }
     shortcutsLayout_->addStretch(1);
+    updateShortcutConflictMarkers();
+}
+
+void SettingsDialog::updateShortcutConflictMarkers()
+{
+    if (!shortcutsContainer_)
+        return;
+    const QVector<ShortcutSpec> specs = shortcutSpecs();
+    const QList<QKeySequenceEdit *> edits = shortcutsContainer_->findChildren<QKeySequenceEdit *>();
+    for (QKeySequenceEdit *edit : edits) {
+        const QString objectName = edit->objectName();
+        if (!objectName.startsWith(QStringLiteral("shortcut_")))
+            continue;
+        const QString id = objectName.mid(QStringLiteral("shortcut_").size());
+        const QStringList keys = effectiveShortcutKeys(id, data_.shortcuts.value(id));
+        bool conflict = false;
+        QString conflictTitle;
+        for (const ShortcutSpec &other : specs) {
+            if (other.id == id)
+                continue;
+            if (shortcutKeysConflict(
+                    keys, effectiveShortcutKeys(other.id, data_.shortcuts.value(other.id)))) {
+                conflict = true;
+                conflictTitle = other.title;
+                break;
+            }
+        }
+        edit->setToolTip(conflict ? QStringLiteral("与“%1”冲突").arg(conflictTitle)
+                                  : QString());
+        if (auto *line = edit->findChild<QLineEdit *>()) {
+            if (line->property("shortcutConflict").toBool() != conflict) {
+                line->setProperty("shortcutConflict", conflict);
+                line->style()->unpolish(line);
+                line->style()->polish(line);
+            }
+        }
+    }
 }
 
 void SettingsDialog::resetShortcut(const QString &actionId)
@@ -933,6 +988,7 @@ void SettingsDialog::clearLayout(QVBoxLayout *layout)
     while (QLayoutItem *item = layout->takeAt(0)) {
         if (QWidget *widget = item->widget()) {
             widget->hide();
+            widget->setParent(nullptr);
             widget->deleteLater();
         }
         delete item;
@@ -1225,10 +1281,21 @@ void SettingsDialog::rebuildVault()
         create->setAutoDefault(false);
         connect(create, &QPushButton::clicked, this, [this]() {
             QPointer<SettingsDialog> self(this);
+            if (!self)
+                return;
+            QString baselineError;
+            if (!self->prepareVaultMutation(&baselineError)) {
+                ZDialog::warning(self.data(), QStringLiteral("保险库已发生变化"), baselineError);
+                if (self)
+                    self->rebuildVault();
+                return;
+            }
             VaultPasswordDialog dialog(VaultPasswordDialog::Mode::Create, vault_);
             dialog.setCenterAnchor(this);
-            if (dialog.exec() == QDialog::Accepted && self)
+            if (dialog.exec() == QDialog::Accepted && self) {
+                self->finishVaultMutation();
                 self->rebuildVault();
+            }
         });
         buttonsLayout->addWidget(create);
     } else if (!unlocked) {
@@ -1249,10 +1316,21 @@ void SettingsDialog::rebuildVault()
         change->setAutoDefault(false);
         connect(change, &QPushButton::clicked, this, [this]() {
             QPointer<SettingsDialog> self(this);
+            if (!self)
+                return;
+            QString baselineError;
+            if (!self->prepareVaultMutation(&baselineError)) {
+                ZDialog::warning(self.data(), QStringLiteral("保险库已发生变化"), baselineError);
+                if (self)
+                    self->rebuildVault();
+                return;
+            }
             VaultPasswordDialog dialog(VaultPasswordDialog::Mode::Change, vault_);
             dialog.setCenterAnchor(this);
-            if (dialog.exec() == QDialog::Accepted && self)
+            if (dialog.exec() == QDialog::Accepted && self) {
+                self->finishVaultMutation();
                 self->rebuildVault();
+            }
         });
         buttonsLayout->addWidget(change);
         auto *lock = new QPushButton(QStringLiteral("立即锁定"), buttons);
@@ -1294,20 +1372,42 @@ void SettingsDialog::rebuildVault()
                 remove->setAccessibleName(QStringLiteral("删除凭据"));
                 connect(remove, &QAbstractButton::clicked, this, [this, key]() {
                     QPointer<SettingsDialog> self(this);
+                    if (!self)
+                        return;
+                    QString baselineError;
+                    if (!self->prepareVaultMutation(&baselineError)) {
+                        ZDialog::warning(self.data(), QStringLiteral("保险库已发生变化"),
+                                         baselineError);
+                        if (self)
+                            self->rebuildVault();
+                        return;
+                    }
                     if (!confirm(this, QStringLiteral("删除已保存的凭据"),
                                  QStringLiteral("确定从密码保险库中删除“%1”吗？").arg(vaultEntryLabel(key)),
                                  QStringLiteral("删除"))
                         || !self) {
                         return;
                     }
+                    if (!self->prepareVaultMutation(&baselineError)) {
+                        ZDialog::warning(self.data(), QStringLiteral("保险库已发生变化"),
+                                         baselineError);
+                        if (self)
+                            self->rebuildVault();
+                        return;
+                    }
                     QString error;
-                    if (!self->vault_->removeSecret(key, &error) && !error.isEmpty()) {
-                        ZDialog::warning(self.data(), QStringLiteral("删除失败"), error);
+                    if (!self->vault_->removeSecret(key, &error)) {
+                        if (!error.isEmpty())
+                            ZDialog::warning(self.data(), QStringLiteral("删除失败"), error);
                         if (!self)
                             return;
-                    }
-                    if (self)
                         self->rebuildVault();
+                        return;
+                    }
+                    if (self) {
+                        self->finishVaultMutation();
+                        self->rebuildVault();
+                    }
                 });
                 rowLayout->addWidget(remove, 0, Qt::AlignVCenter);
                 vaultLayout_->addWidget(row);
@@ -1319,10 +1419,169 @@ void SettingsDialog::rebuildVault()
     }
 }
 
+SettingsDialog::~SettingsDialog()
+{
+    rollbackVaultChanges();
+}
+
 bool SettingsDialog::confirm(QWidget *parent, const QString &title, const QString &text,
                              const QString &acceptText)
 {
     return ZDialog::confirm(parent, title, text, acceptText);
+}
+
+bool SettingsDialog::prepareVaultMutation(QString *error)
+{
+    if (error)
+        error->clear();
+    if (!vault_)
+        return false;
+    const auto fail = [error](const QString &message) {
+        if (error)
+            *error = message;
+        return false;
+    };
+    if (!vaultDiskStateKnown_) {
+        return fail(QStringLiteral(
+            "无法确认保险库当前状态（初始快照读取失败）。请关闭并重新打开设置后再试。"));
+    }
+    const QString path = vault_->filePath();
+    const bool currentExists = QFileInfo::exists(path) || QFileInfo(path).isSymLink();
+    if (!vaultExpectedExists_) {
+        if (currentExists) {
+            return fail(QStringLiteral(
+                "保险库在设置期间已被创建或修改。为避免覆盖最新数据，请重新打开设置后再试。"));
+        }
+    } else {
+        QByteArray raw;
+        QString readError;
+        bool readable = false;
+        QByteArray currentHash;
+        if (currentExists) {
+            readable = readRegularFileBounded(path, kMaxVaultBackupBytes, &raw, &readError);
+            if (readable) {
+                currentHash =
+                    QCryptographicHash::hash(raw, QCryptographicHash::Sha256);
+            }
+        }
+        cleanseByteArray(&raw);
+        if (!currentExists || !readable || currentHash != vaultDiskHash_) {
+            return fail(QStringLiteral(
+                "保险库在设置期间被其他连接或进程修改。为避免覆盖最新数据，"
+                "请重新打开设置后再试。"));
+        }
+    }
+    vaultPendingRevision_ = vault_->writeRevision();
+    return true;
+}
+
+void SettingsDialog::finishVaultMutation()
+{
+    if (!vault_)
+        return;
+    const quint64 revision = vault_->writeRevision();
+    if (revision == vaultPendingRevision_)
+        return;
+    if (revision != vaultPendingRevision_ + 1) {
+        vaultMutated_ = true;
+        vaultDiskStateKnown_ = false;
+        vaultDiskHash_.clear();
+        return;
+    }
+    QByteArray raw;
+    QString readError;
+    if (readRegularFileBounded(vault_->filePath(), kMaxVaultBackupBytes, &raw, &readError)) {
+        vaultDiskHash_ = QCryptographicHash::hash(raw, QCryptographicHash::Sha256);
+        vaultDiskStateKnown_ = true;
+        vaultExpectedExists_ = true;
+    } else {
+        vaultDiskStateKnown_ = false;
+        vaultDiskHash_.clear();
+    }
+    vaultMutated_ = true;
+    cleanseByteArray(&raw);
+}
+
+bool SettingsDialog::rollbackVaultChanges(QString *error)
+{
+    if (error)
+        error->clear();
+    if (!vault_) {
+        vaultMutated_ = false;
+        return true;
+    }
+    bool ok = true;
+    QString reason;
+    if (vaultMutated_) {
+        if (!vaultBackupCaptured_) {
+            reason = QStringLiteral("未能读取保险库初始快照，无法回滚设置期间所做的修改。%1")
+                         .arg(vaultSnapshotError_);
+            ok = false;
+        } else {
+            const QString path = vault_->filePath();
+            QLockFile vaultLock(path + QStringLiteral(".lock"));
+            vaultLock.setStaleLockTime(30000);
+            if (!vaultLock.tryLock(2000)) {
+                reason = QStringLiteral("无法锁定保险库，未执行回滚以避免并发写入冲突。");
+                ok = false;
+            } else {
+                const bool currentExists =
+                    QFileInfo::exists(path) || QFileInfo(path).isSymLink();
+                QByteArray currentRaw;
+                QString readError;
+                QByteArray currentHash;
+                bool currentReadable = false;
+                if (currentExists) {
+                    currentReadable = readRegularFileBounded(
+                        path, kMaxVaultBackupBytes, &currentRaw, &readError);
+                    if (currentReadable) {
+                        currentHash =
+                            QCryptographicHash::hash(currentRaw, QCryptographicHash::Sha256);
+                    }
+                }
+                cleanseByteArray(&currentRaw);
+                const bool matches = vaultDiskStateKnown_
+                    && currentExists == vaultExpectedExists_
+                    && (!vaultExpectedExists_
+                        || (currentReadable && currentHash == vaultDiskHash_));
+                if (!matches) {
+                    reason = QStringLiteral(
+                        "保险库在设置期间被其他连接或进程修改。为避免覆盖最新数据，"
+                        "已保留磁盘内容并锁定保险库，请重新解锁后确认修改。");
+                    ok = false;
+                } else if (vaultFileExisted_) {
+                    QSaveFile file(path);
+                    if (!file.open(QIODevice::WriteOnly)) {
+                        reason = QStringLiteral("无法恢复保险库文件：%1").arg(file.errorString());
+                        ok = false;
+                    } else if (!file.setPermissions(QFileDevice::ReadOwner
+                                                    | QFileDevice::WriteOwner)
+                               || file.write(vaultFileBackup_) != vaultFileBackup_.size()
+                               || !file.commit()) {
+                        file.cancelWriting();
+                        reason = QStringLiteral("无法恢复保险库文件：%1").arg(file.errorString());
+                        ok = false;
+                    }
+                } else if (currentExists) {
+                    if (!QFile::remove(path)) {
+                        reason = QStringLiteral("无法删除设置期间创建的保险库文件。");
+                        ok = false;
+                    }
+                }
+            }
+        }
+        vault_->lock();
+    }
+    vaultMutated_ = false;
+    vaultBackupCaptured_ = false;
+    vaultDiskStateKnown_ = false;
+    vaultExpectedExists_ = false;
+    vaultDiskHash_.clear();
+    vaultSnapshotError_.clear();
+    cleanseByteArray(&vaultFileBackup_);
+    if (!ok && error)
+        *error = reason;
+    return ok;
 }
 
 void SettingsDialog::addProfile()
@@ -1434,11 +1693,33 @@ void SettingsDialog::deleteProfile(int index)
     if (index < 0 || index >= data_.profiles.size())
         return;
     const SshProfile profile = data_.profiles.at(index);
+    int referencedTunnels = 0;
+    int activeTunnels = 0;
+    for (const SshTunnel &tunnel : data_.tunnels) {
+        if (tunnel.profileId != profile.id)
+            continue;
+        ++referencedTunnels;
+        if (tunnelManager_ && tunnelManager_->isActive(tunnel.id))
+            ++activeTunnels;
+    }
+    QString text;
+    if (referencedTunnels > 0) {
+        text = QStringLiteral(
+            "SSH 主机“%1”正被 %2 条 SSH 隧道引用。删除主机会同时删除这些隧道%3；"
+            "已经打开的会话不会立即断开，但重启后将不再恢复该主机的窗格。是否继续？")
+                   .arg(profile.name)
+                   .arg(referencedTunnels)
+                   .arg(activeTunnels > 0
+                            ? QStringLiteral("，其中 %1 条正在运行的隧道将在保存后停止")
+                                  .arg(activeTunnels)
+                            : QString());
+    } else {
+        text = QStringLiteral(
+            "确定删除 SSH 主机“%1”吗？已经打开的会话不会立即断开，但重启后将不再恢复该主机的窗格。")
+                   .arg(profile.name);
+    }
     QPointer<SettingsDialog> self(this);
-    if (!confirm(this, QStringLiteral("删除 SSH 主机"),
-                 QStringLiteral("确定删除 SSH 主机“%1”吗？已经打开的会话不会立即断开，但重启后将不再恢复该主机的窗格。")
-                     .arg(profile.name),
-                 QStringLiteral("删除"))
+    if (!confirm(this, QStringLiteral("删除 SSH 主机"), text, QStringLiteral("删除"))
         || !self) {
         return;
     }
@@ -1452,6 +1733,10 @@ void SettingsDialog::deleteProfile(int index)
     if (currentIndex < 0)
         return;
     data_.profiles.removeAt(currentIndex);
+    for (int i = data_.tunnels.size() - 1; i >= 0; --i) {
+        if (data_.tunnels.at(i).profileId == profile.id)
+            data_.tunnels.removeAt(i);
+    }
     ConfigStore::normalize(&data_);
     rebuildHosts();
     rebuildJumps();
@@ -1550,6 +1835,23 @@ void SettingsDialog::done(int result)
 {
     if (connectionTester_)
         connectionTester_->cancel();
+    QPointer<SettingsDialog> self(this);
+    if (result == QDialog::Accepted) {
+        vaultMutated_ = false;
+        vaultBackupCaptured_ = false;
+        vaultDiskStateKnown_ = false;
+        vaultExpectedExists_ = false;
+        vaultDiskHash_.clear();
+        cleanseByteArray(&vaultFileBackup_);
+    } else {
+        QString rollbackError;
+        if (!rollbackVaultChanges(&rollbackError) && !rollbackError.isEmpty()) {
+            if (self)
+                ZDialog::warning(self.data(), QStringLiteral("无法回滚保险库修改"), rollbackError);
+            if (!self)
+                return;
+        }
+    }
     ZDialog::done(result);
 }
 
@@ -1562,6 +1864,38 @@ void SettingsDialog::closeEvent(QCloseEvent *event)
 
 void SettingsDialog::save()
 {
+    QStringList conflicts;
+    const QVector<ShortcutSpec> specs = shortcutSpecs();
+    for (int i = 0; i < specs.size(); ++i) {
+        const ShortcutSpec &first = specs.at(i);
+        const QStringList firstKeys =
+            effectiveShortcutKeys(first.id, data_.shortcuts.value(first.id));
+        for (int j = i + 1; j < specs.size(); ++j) {
+            const ShortcutSpec &second = specs.at(j);
+            if (shortcutKeysConflict(
+                    firstKeys,
+                    effectiveShortcutKeys(second.id, data_.shortcuts.value(second.id)))) {
+                conflicts.append(QStringLiteral("“%1”与“%2”").arg(first.title, second.title));
+                if (conflicts.size() >= 5)
+                    break;
+            }
+        }
+        if (conflicts.size() >= 5)
+            break;
+    }
+    if (!conflicts.isEmpty()) {
+        if (conflicts.size() >= 5)
+            conflicts.append(QStringLiteral("…"));
+        QPointer<SettingsDialog> self(this);
+        if (!ZDialog::confirm(
+                this, QStringLiteral("快捷键冲突"),
+                QStringLiteral("以下快捷键组合存在冲突：\n%1\n\n仍要保存吗？")
+                    .arg(conflicts.join(QLatin1Char('\n'))),
+                QStringLiteral("仍然保存"))
+            || !self) {
+            return;
+        }
+    }
     ConfigStore::normalize(&data_);
     accept();
 }

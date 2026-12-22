@@ -42,7 +42,7 @@ public:
         Disconnected,
     };
 
-    using PromptHandler = std::function<SshPromptResponse(const SshPromptRequest &)>;
+    using PromptHandler = SshPromptHandler;
 
     explicit TerminalView(QWidget *parent = nullptr);
     ~TerminalView() override;
@@ -76,6 +76,14 @@ public:
         return state_ == State::Starting || state_ == State::Unknown
             || state_ == State::Running;
     }
+    bool isAlternateScreen() const
+    {
+        return emulator_ && emulator_->isAlternateScreen();
+    }
+    bool canChangeRemoteDirectoryInPlace() const;
+    /// Writes `cd '<dir>'` into the live shell without reconnecting.
+    /// Returns false when the session is not ready or is in an alternate screen.
+    bool changeRemoteDirectory(const QString &remoteDirectory);
     /// True while closing this view would terminate a foreground process or
     /// disconnect an active SSH session.
     bool hasRunningProcess() const;

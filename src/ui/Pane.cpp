@@ -719,6 +719,14 @@ void Pane::openSftpPanel(const SftpLaunchSpec &spec)
                 sftpSettings_ = settings;
                 emit sftpSettingsChanged(settings);
             });
+    connect(sftpPanel_, &SftpPanel::switchTerminalDirectoryRequested, this,
+            [this](const QString &remoteDirectory) {
+                if (view_ && view_->changeRemoteDirectory(remoteDirectory)) {
+                    view_->focusTerminal();
+                    return;
+                }
+                emit openRemoteTerminalRequested(this, remoteDirectory);
+            });
     connect(sftpPanel_, &SftpPanel::openTerminalRequested, this,
             [this](const QString &remoteDirectory) {
                 emit openRemoteTerminalRequested(this, remoteDirectory);

@@ -2,6 +2,7 @@
 #include "ui/IconButton.h"
 #include "ui/SftpPanel.h"
 
+#include <QAbstractItemModel>
 #include <QAction>
 #include <QApplication>
 #include <QCheckBox>
@@ -38,6 +39,7 @@ private slots:
     void newFileInlineCreate();
     void refreshPreservesSelectionAndScroll();
     void largeDirectoryLoadsCompletely();
+    void largeDirectorySelectAllAndRefresh();
     void keyboardSelectAllAndDelete();
     void pathEntryNavigates();
     void moveViaPathEntry();
@@ -1418,6 +1420,41 @@ void TestSftpSearch::largeDirectoryLoadsCompletely()
     panel->close();
 }
 
+void TestSftpSearch::largeDirectorySelectAllAndRefresh()
+{
+    QTemporaryDir dir;
+    QVERIFY(dir.isValid());
+    const QString program = writeManyFakeSftp(dir.path(), 650);
+    QVERIFY(!program.isEmpty());
+    auto panel = createPanel(program);
+    QVERIFY(QTest::qWaitForWindowExposed(panel.get()));
+    auto *tree = panel->findChild<QTreeWidget *>(QStringLiteral("sftpList"));
+    QVERIFY(tree);
+    QTRY_COMPARE_WITH_TIMEOUT(tree->topLevelItemCount(), 501, 15000);
+
+    tree->clearSelection();
+    tree->setFocus();
+    QTest::keyClick(tree, Qt::Key_A, Qt::ControlModifier);
+    QTRY_COMPARE(tree->selectedItems().size(), 650);
+    QCOMPARE(tree->topLevelItemCount(), 651);
+    QTreeWidgetItem *last = treeItemNamed(tree, QStringLiteral("entry-649.txt"));
+    QVERIFY(last);
+    QVERIFY(last->isSelected());
+
+    auto *client = panel->findChild<SftpClient *>();
+    QVERIFY(client);
+    QSignalSpy listed(client, &SftpClient::directoryListed);
+    QSignalSpy selectionReset(tree, &QTreeWidget::itemSelectionChanged);
+    QTest::keyClick(tree, Qt::Key_F5);
+    QTRY_VERIFY_WITH_TIMEOUT(!listed.isEmpty(), 5000);
+    QTRY_VERIFY_WITH_TIMEOUT(selectionReset.count() > 0, 5000);
+    QTRY_COMPARE_WITH_TIMEOUT(tree->selectedItems().size(), 650, 5000);
+    last = treeItemNamed(tree, QStringLiteral("entry-649.txt"));
+    QVERIFY(last);
+    QVERIFY(last->isSelected());
+    panel->close();
+}
+
 void TestSftpSearch::keyboardSelectAllAndDelete()
 {
     QTemporaryDir dir;
@@ -2340,7 +2377,13 @@ void TestSftpSearch::transferQueuePauseReorder()
                 ->text().contains(QStringLiteral("成功")));
     QVERIFY(!QFileInfo::exists(remoteRoot + QStringLiteral("/two.txt")));
 
-    list->setCurrentItem(findTaskItem(QStringLiteral("four.txt")));
+    QSignalSpy removedRows(list->model(), &QAbstractItemModel::rowsAboutToBeRemoved);
+    QListWidgetItem *fourItem = findTaskItem(QStringLiteral("four.txt"));
+    QVERIFY(fourItem);
+    list->setCurrentItem(fourItem);
+    QCoreApplication::processEvents();
+    QCOMPARE(removedRows.count(), 0);
+    QCOMPARE(list->currentItem(), fourItem);
     QTRY_VERIFY(moveUp->isEnabled());
     moveUp->click();
     QTRY_VERIFY(moveUp->isEnabled());
@@ -2446,10 +2489,12 @@ void TestSftpSearch::openTerminalAtCurrentDirectory()
     QVERIFY(button);
     QVERIFY(button->isVisible());
     QVERIFY(button->isEnabled());
-    QSignalSpy requested(panel.get(), &SftpPanel::openTerminalRequested);
+    QSignalSpy switchRequested(panel.get(), &SftpPanel::switchTerminalDirectoryRequested);
+    QSignalSpy openRequested(panel.get(), &SftpPanel::openTerminalRequested);
     button->click();
-    QCOMPARE(requested.count(), 1);
-    QCOMPARE(requested.at(0).at(0).toString(), QStringLiteral("/searchroot"));
+    QCOMPARE(switchRequested.count(), 1);
+    QCOMPARE(switchRequested.at(0).at(0).toString(), QStringLiteral("/searchroot"));
+    QCOMPARE(openRequested.count(), 0);
 
     QVERIFY(navigateThroughPathEntry(*panel, QStringLiteral("/searchroot/sub")));
     QTRY_VERIFY(visibleEntryNames(*panel).contains(QStringLiteral("alpha.log")));
@@ -2457,15 +2502,15 @@ void TestSftpSearch::openTerminalAtCurrentDirectory()
 
     auto *tree = panel->findChild<QTreeWidget *>(QStringLiteral("sftpList"));
     QVERIFY(tree);
-    bool triggered = false;
-    QTimer::singleShot(0, tree, [&triggered]() {
+    bool switchTriggered = false;
+    QTimer::singleShot(0, tree, [&switchTriggered]() {
         auto *menu = qobject_cast<QMenu *>(QApplication::activePopupWidget());
         if (!menu)
             return;
         for (QAction *action : menu->actions()) {
-            if (action->text() == QStringLiteral("在终端中打开当前目录")) {
+            if (action->text() == QStringLiteral("在当前终端切换目录")) {
                 if (action->isEnabled()) {
-                    triggered = true;
+                    switchTriggered = true;
                     action->trigger();
                 }
                 break;
@@ -2475,9 +2520,31 @@ void TestSftpSearch::openTerminalAtCurrentDirectory()
     });
     const QPoint blank(tree->viewport()->width() - 4, tree->viewport()->height() - 4);
     tree->customContextMenuRequested(blank);
-    QTRY_VERIFY(triggered);
-    QTRY_COMPARE(requested.count(), 2);
-    QCOMPARE(requested.at(1).at(0).toString(), QStringLiteral("/searchroot/sub"));
+    QTRY_VERIFY(switchTriggered);
+    QTRY_COMPARE(switchRequested.count(), 2);
+    QCOMPARE(switchRequested.at(1).at(0).toString(), QStringLiteral("/searchroot/sub"));
+    QCOMPARE(openRequested.count(), 0);
+
+    bool openTriggered = false;
+    QTimer::singleShot(0, tree, [&openTriggered]() {
+        auto *menu = qobject_cast<QMenu *>(QApplication::activePopupWidget());
+        if (!menu)
+            return;
+        for (QAction *action : menu->actions()) {
+            if (action->text() == QStringLiteral("在新标签页终端中打开当前目录")) {
+                if (action->isEnabled()) {
+                    openTriggered = true;
+                    action->trigger();
+                }
+                break;
+            }
+        }
+        menu->close();
+    });
+    tree->customContextMenuRequested(blank);
+    QTRY_VERIFY(openTriggered);
+    QTRY_COMPARE(openRequested.count(), 1);
+    QCOMPARE(openRequested.at(0).at(0).toString(), QStringLiteral("/searchroot/sub"));
     panel->close();
 }
 

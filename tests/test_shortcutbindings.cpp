@@ -8,6 +8,7 @@
 #include <QKeySequenceEdit>
 #include <QCheckBox>
 #include <QComboBox>
+#include <QLineEdit>
 #include <QListWidget>
 #include <QPushButton>
 #include <QSpinBox>
@@ -24,6 +25,7 @@ private slots:
     void maximizePaneShortcut();
     void overriddenDefaultNoLongerFires();
     void settingsEditorUpdatesConfig();
+    void shortcutConflictMarkersRefreshBothEditors();
     void resetRestoresDefault();
     void everyConfigurableActionHasEditor();
     void shortcutsAndAboutAreSeparatePages();
@@ -115,6 +117,33 @@ void TestShortcutBindings::settingsEditorUpdatesConfig()
     edit->setKeySequence(QKeySequence(QStringLiteral("Ctrl+Alt+Right")));
     const ShortcutState state = dialog.data().shortcuts.value(QStringLiteral("split-right"));
     QCOMPARE(state.keys, QStringList{QStringLiteral("Ctrl+Alt+Right")});
+}
+
+void TestShortcutBindings::shortcutConflictMarkersRefreshBothEditors()
+{
+    QTemporaryDir dir;
+    QVERIFY(dir.isValid());
+    AppConfigData config;
+    CredentialVault vault(CredentialVault::vaultFilePath(dir.path()));
+    SettingsDialog dialog(config, &vault, dir.path(), nullptr, QStringLiteral("shortcuts"));
+    auto *first = dialog.findChild<QKeySequenceEdit *>(QStringLiteral("shortcut_split-right"));
+    auto *second = dialog.findChild<QKeySequenceEdit *>(QStringLiteral("shortcut_split-down"));
+    QVERIFY(first);
+    QVERIFY(second);
+    auto *firstLine = first->findChild<QLineEdit *>();
+    auto *secondLine = second->findChild<QLineEdit *>();
+    QVERIFY(firstLine);
+    QVERIFY(secondLine);
+    QVERIFY(!firstLine->property("shortcutConflict").toBool());
+    QVERIFY(!secondLine->property("shortcutConflict").toBool());
+
+    first->setKeySequence(second->keySequence());
+    QVERIFY(firstLine->property("shortcutConflict").toBool());
+    QVERIFY(secondLine->property("shortcutConflict").toBool());
+
+    first->setKeySequence(QKeySequence());
+    QVERIFY(!firstLine->property("shortcutConflict").toBool());
+    QVERIFY(!secondLine->property("shortcutConflict").toBool());
 }
 
 void TestShortcutBindings::resetRestoresDefault()

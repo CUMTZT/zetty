@@ -366,6 +366,12 @@ std::shared_ptr<QFile> materializeConfig(const QString &text, QString *error)
             *error = QStringLiteral("无法创建临时 SFTP 配置：%1").arg(file->errorString());
         return nullptr;
     }
+    if (!file->setPermissions(QFileDevice::ReadOwner | QFileDevice::WriteOwner)) {
+        if (error)
+            *error = QStringLiteral("无法设置临时 SFTP 配置权限：%1").arg(file->errorString());
+        file->close();
+        return nullptr;
+    }
     const QByteArray bytes = text.toUtf8();
     if (file->write(bytes) != bytes.size() || !file->flush()) {
         if (error)
@@ -1027,6 +1033,9 @@ public:
             return false;
         }
         const QString target = args.takeLast();
+        QString separator;
+        if (!args.isEmpty() && args.last() == QLatin1String("--"))
+            separator = args.takeLast();
         args.append(QStringList{QStringLiteral("-b"), QStringLiteral("-"),
                                 QStringLiteral("-o"), QStringLiteral("BatchMode=yes")});
         if (build.usesConfigFile) {
@@ -1040,6 +1049,8 @@ public:
             args.prepend(configFile_->fileName());
             args.prepend(QStringLiteral("-F"));
         }
+        if (!separator.isEmpty())
+            args.append(separator);
         args.append(target);
 
         program_ = program;
@@ -1469,6 +1480,7 @@ private:
         quint64 transferId = 0;
         int transferRetry = 0;
         bool reconnectProbe = false;
+        bool reportTransferAfterCleanup = false;
     };
 
     void enqueue(const Job &job)
@@ -2234,6 +2246,20 @@ private:
             break;
         }
         case JobType::UploadRename:
+            if (success && !currentJob_.allowOverwrite) {
+                // Hard-link commit leaves the staging path behind.  Finish the
+                // cleanup job before reporting success so callers observing
+                // transferFinished never see a stale remote temp file.  A
+                // cleanup failure still does not undo the committed target.
+                Job cleanup;
+                cleanup.type = JobType::CleanupTemp;
+                cleanup.path = currentJob_.tempRemotePath;
+                cleanup.localPath = currentJob_.localPath;
+                cleanup.remotePath = currentJob_.remotePath;
+                cleanup.reportTransferAfterCleanup = true;
+                queue_.prepend(cleanup);
+                break;
+            }
             if (!success || !currentJob_.allowOverwrite)
                 queueCleanupTemp();
             emit transferFinished(success, currentJob_.localPath, currentJob_.remotePath, error);
@@ -2326,6 +2352,10 @@ private:
                                    error);
             break;
         case JobType::CleanupTemp:
+            if (currentJob_.reportTransferAfterCleanup) {
+                emit transferFinished(true, currentJob_.localPath,
+                                      currentJob_.remotePath, QString());
+            }
             break;
         }
         jobActive_ = false;

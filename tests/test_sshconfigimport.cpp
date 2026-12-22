@@ -184,6 +184,7 @@ void TestSshConfigImport::quickConnectOptionsAndErrors()
     const QStringList invalid = {
         QString(),
         QStringLiteral("ssh -N user@host"),
+        QStringLiteral("ssh -P 2222 user@host"),
         QStringLiteral("ssh -p 99999 user@host"),
         QStringLiteral("ssh -o"),
         QStringLiteral("ssh \"unterminated"),

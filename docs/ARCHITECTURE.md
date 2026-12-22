@@ -145,7 +145,7 @@ zerminal 分为核心层与界面层：
   CJK 回退字形若高于标称字号，则自动选择较小的回退像素字号，宽字符仍按双格居中绘制。
 - `TerminalLink` 按逻辑行识别终端中的 http/https/ftp URL 以及 `www.` 开头的网址，合并软换行并忽略尾部空白和句末标点；
   鼠标悬停时在下划线范围上绘制提示并显示手型指针，单击发射 `urlActivated`，由 `Pane` 通过
-  `QDesktopServices::openUrl()` 打开；Shift+右键菜单也提供“打开链接”。
+  `QDesktopServices::openUrl()` 打开；右键菜单也提供“打开链接”。
 
 ## 会话启动与分屏
 
@@ -313,11 +313,14 @@ SFTP 侧栏内部维护复制剪贴板：右键选中的文件/目录或按复�
 路径栏通过双击当前路径或空白处、或按 `Ctrl+L` 切换为
 行内输入，支持绝对路径、相对路径、`~` 和 `..` 规范化，点击其他位置或按 `Esc` 取消编辑，
 路径栏左侧的后退/前进按钮、`Alt+←`/`Alt+→` 与鼠标侧键按访问历史切换目录；右键“移动到…”复用重命名接口完成跨目录移动；
-路径栏右侧的终端按钮和列表右键菜单“在终端中打开当前目录”会发出
-`SftpPanel::openTerminalRequested(remoteDirectory)`，由 `Pane` 转发给 `MainWindow`；
-`MainWindow` 以当前 `SessionRequest` 的 profile 新建标签页并写入 `remoteDirectory`，不关闭原 SFTP 侧栏；
-新标签页会话建立后由 `openSftpPanelAt()` 自动打开 SFTP 侧栏并初始定位到该目录；
-目录路径在会话布局中保存，重连、复制标签和恢复时继续进入该目录。
+路径栏右侧的终端按钮和列表右键菜单“在当前终端切换目录”会发出
+`SftpPanel::switchTerminalDirectoryRequested(remoteDirectory)`；当前终端处于已连接且非备用屏
+状态时，`Pane` 直接向现有终端写入转义后的 `cd '<dir>'` 并聚焦终端，不新建标签页、不重连终端或 SFTP。
+若当前终端未就绪、正在启动或处于全屏备用屏程序中，则自动回退发出 `openRemoteTerminalRequested`。
+列表右键菜单同时提供“在新标签页终端中打开当前目录”（发出 `SftpPanel::openTerminalRequested`），
+`MainWindow` 以当前 `SessionRequest` 的 profile 新建干净标签页并写入 `remoteDirectory`，
+不关闭原 SFTP 侧栏，也不在新标签页自动重复打开第二个 SFTP 侧栏；
+目录路径仍随会话布局保存，手动点击新标签页 SFTP 按钮、重连、复制标签和恢复时会继续定位到该目录。
 路径栏右侧的书签按钮打开常用目录菜单：列出书签并可直接跳转，底部按当前目录状态显示添加或移除书签；
 书签由 `SftpPanel::settingsChanged` 写回 `MainWindow`，所有侧栏同步，并按 `SftpSettings::bookmarks`
 保存到 `config.json` 的 `sftp.bookmarks`；设置页“SFTP”列出书签并支持批量移除。
@@ -462,8 +465,8 @@ SFTP 侧栏内部维护复制剪贴板：右键选中的文件/目录或按复�
 - 限制字号、行高、回滚行数、窗口尺寸与标签/窗格布局规模；
 - 规范化 SFTP 排序字段和书签路径（去重、限制最多 32 个），并把高级搜索的目录/条目/结果预算限制在允许范围内；
 - 将 `reconnectAttempts` 限制为 1–10、`reconnectInterval` 限制为 1–60 秒；
-- 版本 1 的旧配置会迁移一次：开启点击选中区域复制；终端默认右键直接粘贴（Shift+右键打开菜单），
-  用户仍可在设置中分别关闭这两项行为；
+- 版本 1–2 的旧配置会迁移一次：关闭点击选中区域复制和右键直接粘贴，默认右键弹出菜单（可选择复制或粘贴），
+  用户仍可在设置中分别重新开启这两项行为；
 - 以 `QSaveFile` 原子写入，配置目录与文件权限限制为所有者可读写。
 
 如果配置文件无法解析，`main()` 会先备份后以默认配置启动，并在界面中提示用户。
@@ -556,9 +559,10 @@ SFTP 重命名、新建目录、路径输入跳转、移动到目录、多选删
 `test_sftpsearch` 还验证 1200 项目录的分页与“加载更多”、1200 项搜索结果分页、搜索排序后重置首页、
 未加载条目参与筛选、后台排序/筛选后的选择保留，
 以及刷新保留选择/滚动/过滤与 `F5` 刷新、`Ctrl+A` 全选和 `Delete` 删除键。
-`test_sftpsearch` 验证路径栏终端按钮和列表右键菜单发出当前目录请求；`test_sessionlauncher` 验证初始 `cd`
-输入、远端命令清除与非法目录拒绝；`test_splitpane` 验证初始输入在 SSH 会话就绪后发送、新标签页继承远程目录并打开同一目录的 SFTP 侧栏，
-以及没有 shell 目录上报时重新打开 SFTP 仍定位到会话记录的远端目录；
+`test_sftpsearch` 验证路径栏终端按钮和列表右键菜单分别发出当前终端切换目录与新标签页打开目录请求；`test_sessionlauncher` 验证初始 `cd`
+输入、远端命令清除与非法目录拒绝；`test_splitpane` 验证初始输入在 SSH 会话就绪后发送、当前终端原地 `cd` 不新建标签页也不重开 SFTP、
+新标签页继承远程目录但不自动重复打开第二个 SFTP 侧栏，
+以及没有 shell 目录上报时手动打开 SFTP 仍定位到会话记录的远端目录；
 `test_configstore` 验证 `remoteDirectory` 的保存、恢复和非法值清理。
 `test_sftpsearch` 验证书签菜单添加、跳转和移除；`test_configstore` 验证书签路径规范化、去重和数量上限；
 `test_shortcutbindings` 验证设置页移除书签。

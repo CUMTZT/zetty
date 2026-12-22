@@ -6,6 +6,7 @@
 #include "ui/SettingsDialog.h"
 #include "ui/TunnelDialogs.h"
 
+#include <QAbstractButton>
 #include <QApplication>
 #include <QCheckBox>
 #include <QComboBox>
@@ -49,6 +50,12 @@ private slots:
     void profileSelectorShowsRecentConnections();
     void profileSelectorClearsRecentConnections();
     void profileSelectorPanelSettlesCentered();
+    void profileSelectorUsesAnchorGeometry();
+    void deleteProfileWarnsAndRemovesTunnels();
+    void settingsCancelRollsBackVaultChanges();
+    void settingsCancelKeepsConcurrentVaultWrite();
+    void settingsCancelPreservesTestConnectionWrite();
+    void builtinTunnelOverloadBuildsPlan();
     void importsSshConfigAliases();
     void tunnelEditorBuildsLocalAndDynamicTunnels();
     void tunnelEditorAcceptsBuiltinProfiles();
@@ -392,6 +399,273 @@ void TestProfileEditor::profileSelectorPanelSettlesCentered()
     const QPoint target((dialog.width() - panel->width()) / 2,
                         (dialog.height() - panel->height()) / 2);
     QTRY_COMPARE_WITH_TIMEOUT(panel->pos(), target, 2000);
+}
+
+void TestProfileEditor::profileSelectorUsesAnchorGeometry()
+{
+    QWidget anchor;
+    anchor.setGeometry(60, 40, 500, 300);
+    anchor.show();
+    QVERIFY(QTest::qWaitForWindowExposed(&anchor));
+
+    ProfileSelectorDialog dialog({});
+    dialog.setAnchorWidget(&anchor);
+    dialog.show();
+    QVERIFY(QTest::qWaitForWindowExposed(&dialog));
+
+    auto *panel = dialog.findChild<QWidget *>(QStringLiteral("profileSelectorPanel"));
+    QVERIFY(panel);
+    QCOMPARE(dialog.width(), anchor.width());
+    QCOMPARE(dialog.height(), anchor.height());
+    QCOMPARE(panel->width(), anchor.width() - 60);
+    anchor.close();
+}
+
+void TestProfileEditor::deleteProfileWarnsAndRemovesTunnels()
+{
+    QTemporaryDir dir;
+    QVERIFY(dir.isValid());
+    AppConfigData config;
+    SshProfile profile;
+    profile.id = QStringLiteral("prod");
+    profile.name = QStringLiteral("生产");
+    profile.host = QStringLiteral("prod.example.com");
+    config.profiles.append(profile);
+    SshTunnel tunnel;
+    tunnel.id = QStringLiteral("tunnel-1");
+    tunnel.name = QStringLiteral("数据库");
+    tunnel.profileId = profile.id;
+    tunnel.type = QStringLiteral("local");
+    tunnel.listenAddress = QStringLiteral("127.0.0.1");
+    tunnel.listenPort = 15432;
+    tunnel.targetHost = QStringLiteral("db.internal");
+    tunnel.targetPort = 5432;
+    config.tunnels.append(tunnel);
+
+    CredentialVault vault(CredentialVault::vaultFilePath(dir.path()));
+    SettingsDialog dialog(config, &vault, dir.path(), nullptr,
+                          QStringLiteral("hosts"));
+    QAbstractButton *remove = nullptr;
+    for (QAbstractButton *button : dialog.findChildren<QAbstractButton *>()) {
+        if (button->accessibleName() == QStringLiteral("删除")) {
+            remove = button;
+            break;
+        }
+    }
+    QVERIFY(remove);
+    QString confirmationText;
+    QTimer::singleShot(0, [&confirmationText]() {
+        QWidget *modal = QApplication::activeModalWidget();
+        if (!modal)
+            return;
+        for (QLabel *label : modal->findChildren<QLabel *>())
+            confirmationText += label->text();
+        for (QPushButton *button : modal->findChildren<QPushButton *>()) {
+            if (button->text() == QStringLiteral("删除")) {
+                button->click();
+                return;
+            }
+        }
+        modal->close();
+    });
+    remove->click();
+    QVERIFY2(confirmationText.contains(QStringLiteral("1 条 SSH 隧道")),
+             qPrintable(confirmationText));
+    QVERIFY(dialog.data().profiles.isEmpty());
+    QVERIFY(dialog.data().tunnels.isEmpty());
+}
+
+void TestProfileEditor::settingsCancelRollsBackVaultChanges()
+{
+    QTemporaryDir dir;
+    QVERIFY(dir.isValid());
+    AppConfigData config;
+    config.terminal.shell = QStringLiteral("/bin/sh");
+    CredentialVault vault(CredentialVault::vaultFilePath(dir.path()));
+    QString error;
+    QVERIFY2(vault.create(QStringLiteral("master-pass-123"), &error), qPrintable(error));
+    QVERIFY2(vault.setSecret(QStringLiteral("profile:p1:password"),
+                             QStringLiteral("saved-secret"), &error),
+             qPrintable(error));
+
+    SettingsDialog dialog(config, &vault, dir.path(), nullptr,
+                          QStringLiteral("vault"));
+    QAbstractButton *remove = nullptr;
+    for (QAbstractButton *button : dialog.findChildren<QAbstractButton *>()) {
+        if (button->accessibleName() == QStringLiteral("删除凭据")) {
+            remove = button;
+            break;
+        }
+    }
+    QVERIFY(remove);
+    QTimer::singleShot(0, []() {
+        QWidget *modal = QApplication::activeModalWidget();
+        if (!modal)
+            return;
+        for (QPushButton *button : modal->findChildren<QPushButton *>()) {
+            if (button->text() == QStringLiteral("删除")) {
+                button->click();
+                return;
+            }
+        }
+        modal->close();
+    });
+    remove->click();
+    QVERIFY(!vault.contains(QStringLiteral("profile:p1:password")));
+
+    dialog.reject();
+    QVERIFY(!vault.isUnlocked());
+    QVERIFY2(vault.unlock(QStringLiteral("master-pass-123"), &error), qPrintable(error));
+    QCOMPARE(vault.secret(QStringLiteral("profile:p1:password")),
+             QStringLiteral("saved-secret"));
+}
+
+void TestProfileEditor::settingsCancelKeepsConcurrentVaultWrite()
+{
+    QTemporaryDir dir;
+    QVERIFY(dir.isValid());
+    AppConfigData config;
+    config.terminal.shell = QStringLiteral("/bin/sh");
+    const QString path = CredentialVault::vaultFilePath(dir.path());
+    CredentialVault vault(path);
+    QString error;
+    QVERIFY2(vault.create(QStringLiteral("master-pass-123"), &error), qPrintable(error));
+    QVERIFY2(vault.setSecret(QStringLiteral("profile:p1:password"),
+                             QStringLiteral("p1"), &error),
+             qPrintable(error));
+
+    SettingsDialog dialog(config, &vault, dir.path(), nullptr,
+                          QStringLiteral("vault"));
+    QAbstractButton *remove = nullptr;
+    for (QAbstractButton *button : dialog.findChildren<QAbstractButton *>()) {
+        if (button->accessibleName() == QStringLiteral("删除凭据")) {
+            remove = button;
+            break;
+        }
+    }
+    QVERIFY(remove);
+    QTimer::singleShot(0, []() {
+        QWidget *modal = QApplication::activeModalWidget();
+        if (!modal)
+            return;
+        for (QPushButton *button : modal->findChildren<QPushButton *>()) {
+            if (button->text() == QStringLiteral("删除")) {
+                button->click();
+                return;
+            }
+        }
+        modal->close();
+    });
+    remove->click();
+    QVERIFY(!vault.contains(QStringLiteral("profile:p1:password")));
+
+    CredentialVault external(path);
+    QVERIFY2(external.unlock(QStringLiteral("master-pass-123"), &error), qPrintable(error));
+    QVERIFY2(external.setSecret(QStringLiteral("profile:p2:password"),
+                                QStringLiteral("p2"), &error),
+             qPrintable(error));
+    external.lock();
+
+    QString rollbackWarning;
+    QTimer::singleShot(0, [&rollbackWarning]() {
+        QWidget *modal = QApplication::activeModalWidget();
+        if (!modal)
+            return;
+        for (QLabel *label : modal->findChildren<QLabel *>())
+            rollbackWarning += label->text();
+        modal->close();
+    });
+    dialog.reject();
+    QVERIFY2(rollbackWarning.contains(QStringLiteral("被其他连接或进程修改")),
+             qPrintable(rollbackWarning));
+    QVERIFY(!vault.isUnlocked());
+    QVERIFY2(vault.unlock(QStringLiteral("master-pass-123"), &error), qPrintable(error));
+    QVERIFY(!vault.contains(QStringLiteral("profile:p1:password")));
+    QVERIFY(vault.contains(QStringLiteral("profile:p2:password")));
+    QCOMPARE(vault.secret(QStringLiteral("profile:p2:password")), QStringLiteral("p2"));
+}
+
+void TestProfileEditor::settingsCancelPreservesTestConnectionWrite()
+{
+    QTemporaryDir dir;
+    QVERIFY(dir.isValid());
+    AppConfigData config;
+    const QString path = CredentialVault::vaultFilePath(dir.path());
+    CredentialVault vault(path);
+    QString error;
+    QVERIFY2(vault.create(QStringLiteral("master-pass-123"), &error), qPrintable(error));
+    QVERIFY2(vault.setSecret(QStringLiteral("profile:p1:password"),
+                             QStringLiteral("p1"), &error),
+             qPrintable(error));
+
+    SettingsDialog dialog(config, &vault, dir.path(), nullptr,
+                          QStringLiteral("vault"));
+    // Simulate the test-connection prompt handler saving a new secret through
+    // the shared vault while the settings dialog is open.
+    QVERIFY2(vault.setSecret(QStringLiteral("profile:p2:password"),
+                             QStringLiteral("p2"), &error),
+             qPrintable(error));
+    dialog.reject();
+    QVERIFY(vault.contains(QStringLiteral("profile:p1:password")));
+    QVERIFY(vault.contains(QStringLiteral("profile:p2:password")));
+    QCOMPARE(vault.secret(QStringLiteral("profile:p2:password")), QStringLiteral("p2"));
+
+    SettingsDialog refusingDialog(config, &vault, dir.path(), nullptr,
+                                  QStringLiteral("vault"));
+    QVERIFY2(vault.setSecret(QStringLiteral("profile:p3:password"),
+                             QStringLiteral("p3"), &error),
+             qPrintable(error));
+    QAbstractButton *remove = nullptr;
+    for (QAbstractButton *button : refusingDialog.findChildren<QAbstractButton *>()) {
+        if (button->accessibleName() == QStringLiteral("删除凭据")) {
+            remove = button;
+            break;
+        }
+    }
+    QVERIFY(remove);
+    QString baselineWarning;
+    QTimer::singleShot(0, [&baselineWarning]() {
+        QWidget *modal = QApplication::activeModalWidget();
+        if (!modal)
+            return;
+        for (QLabel *label : modal->findChildren<QLabel *>())
+            baselineWarning += label->text();
+        modal->close();
+    });
+    remove->click();
+    QVERIFY2(baselineWarning.contains(QStringLiteral("被其他连接或进程修改")),
+             qPrintable(baselineWarning));
+    QVERIFY(vault.contains(QStringLiteral("profile:p1:password")));
+    QVERIFY(vault.contains(QStringLiteral("profile:p2:password")));
+    QVERIFY(vault.contains(QStringLiteral("profile:p3:password")));
+    refusingDialog.reject();
+}
+
+void TestProfileEditor::builtinTunnelOverloadBuildsPlan()
+{
+    SshProfile profile;
+    profile.id = QStringLiteral("builtin-tunnel");
+    profile.name = QStringLiteral("内置主机");
+    profile.host = QStringLiteral("127.0.0.1");
+    profile.user = QStringLiteral("nobody");
+    profile.port = 1;
+    profile.backend = QStringLiteral("builtin");
+    profile.authMethod = QStringLiteral("auto");
+    SshSettings settings;
+    settings.connectTimeout = 3;
+    SshTunnel tunnel;
+    tunnel.id = QStringLiteral("builtin-dynamic");
+    tunnel.name = QStringLiteral("内置隧道");
+    tunnel.profileId = profile.id;
+    tunnel.type = QStringLiteral("dynamic");
+    tunnel.listenAddress = QStringLiteral("127.0.0.1");
+    tunnel.listenPort = 65534;
+
+    SshTunnelManager manager;
+    QString error;
+    QVERIFY2(manager.startTunnel(tunnel, profile, {}, settings, &error),
+             qPrintable(error));
+    manager.stopAll();
 }
 
 void TestProfileEditor::importsSshConfigAliases()

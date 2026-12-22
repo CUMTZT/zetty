@@ -63,6 +63,7 @@ private slots:
     void autoReconnectStopsAtAttemptLimit();
     void disabledAutoReconnectDoesNotRetry();
     void findShortcutOpensSearchBar();
+    void invalidLayoutFallbackAttachesPane();
 };
 
 static IconButton *buttonFor(Pane *pane, IconType type)
@@ -496,11 +497,14 @@ void TestSplitPane::openTerminalAtSftpDirectory()
     QVERIFY(dir.isValid());
     const QString binDir = dir.filePath(QStringLiteral("bin"));
     QVERIFY(QDir().mkpath(binDir));
+    const QString inputLog = dir.filePath(QStringLiteral("ssh-input.log"));
     const QString fakeSsh = QDir(binDir).filePath(QStringLiteral("ssh"));
     {
         QFile program(fakeSsh);
         QVERIFY(program.open(QIODevice::WriteOnly | QIODevice::Truncate));
-        program.write(R"SCRIPT(#!/bin/sh
+        QString escapedLog = inputLog;
+        escapedLog.replace(QLatin1Char('\''), QStringLiteral("'\\''"));
+        const QByteArray script = QByteArray(R"SCRIPT(#!/bin/sh
 control=""
 for arg in "$@"; do
     case "$arg" in
@@ -515,8 +519,8 @@ if [ -n "$control" ]; then
     : > "$control"
 fi
 printf 'fake ssh\n'
-sleep 5
-)SCRIPT");
+exec cat >> ')SCRIPT") + QFile::encodeName(escapedLog) + QByteArray("'\n");
+        program.write(script);
     }
     QVERIFY(QFile::setPermissions(fakeSsh, QFileDevice::ReadOwner | QFileDevice::WriteOwner
                                              | QFileDevice::ExeOwner));
@@ -579,11 +583,31 @@ done
     sourcePane->openSftpPanel(sftp);
     SftpPanel *panel = sourcePane->findChild<SftpPanel *>();
     QVERIFY(panel);
+    QTRY_COMPARE(sourcePane->view()->state(), TerminalView::State::Running);
+    QPointer<SftpPanel> originalPanel(panel);
     IconButton *openTerminal = panel->findChild<IconButton *>(
         QStringLiteral("sftpOpenTerminalButton"));
     QVERIFY(openTerminal);
     QTRY_VERIFY(openTerminal->isVisible() && openTerminal->isEnabled());
+
+    // Default toolbar action switches the live terminal directory in place
+    // without creating a new tab or reopening the SFTP panel.
     openTerminal->click();
+    auto readInputLog = [&]() -> QByteArray {
+        QFile file(inputLog);
+        if (!file.open(QIODevice::ReadOnly))
+            return QByteArray();
+        return file.readAll();
+    };
+    QTRY_VERIFY_WITH_TIMEOUT(
+        readInputLog().contains("cd '/searchroot'"), 5000);
+    QCOMPARE(window.findChildren<TabPage *>().size(), 1);
+    QCOMPARE(sourcePane->findChild<SftpPanel *>(), originalPanel.data());
+    QVERIFY(originalPanel && originalPanel->isVisible());
+
+    // Explicit "open in new tab" opens a clean terminal tab without
+    // spawning a second SFTP sidebar automatically.
+    emit panel->openTerminalRequested(QStringLiteral("/searchroot"));
 
     auto findRemotePane = [&]() -> Pane * {
         for (Pane *pane : window.findChildren<Pane *>()) {
@@ -597,7 +621,16 @@ done
     QCOMPARE(remotePane->view()->launchSpec().initialInput,
              QStringLiteral("cd '/searchroot'\n"));
     QTRY_COMPARE(window.findChildren<TabPage *>().size(), 2);
-    QVERIFY(sourcePane->findChild<SftpPanel *>());
+    QCOMPARE(sourcePane->findChild<SftpPanel *>(), originalPanel.data());
+    QCoreApplication::processEvents();
+    QVERIFY(!remotePane->findChild<SftpPanel *>());
+
+    // Manually opening SFTP in the new tab still lands in the recorded path.
+    QPushButton *sftpButton =
+        remotePane->findChild<QPushButton *>(QStringLiteral("paneSftpButton"));
+    QVERIFY(sftpButton);
+    QVERIFY(!sftpButton->property("panelOpen").toBool());
+    sftpButton->click();
     SftpPanel *remoteSftp = nullptr;
     QTRY_VERIFY((remoteSftp = remotePane->findChild<SftpPanel *>()) != nullptr);
     QVERIFY(remoteSftp->isVisible());
@@ -625,12 +658,9 @@ done
     QVERIFY(currentCrumb);
     QCOMPARE(currentCrumb->text(), QStringLiteral("searchroot"));
 
-    QPointer<SftpPanel> automaticPanel(remoteSftp);
-    QPushButton *sftpButton =
-        remotePane->findChild<QPushButton *>(QStringLiteral("paneSftpButton"));
-    QVERIFY(sftpButton);
+    QPointer<SftpPanel> reopenedPanel(remoteSftp);
     sftpButton->click();
-    QTRY_VERIFY(automaticPanel.isNull());
+    QTRY_VERIFY(reopenedPanel.isNull());
     QTRY_VERIFY(!sftpButton->property("panelOpen").toBool());
     sftpButton->click();
     QTRY_VERIFY((remoteSftp = remotePane->findChild<SftpPanel *>()) != nullptr);
@@ -1636,6 +1666,22 @@ void TestSplitPane::disabledAutoReconnectDoesNotRetry()
     QTest::qWait(1500);
     QCOMPARE(fileContents(countPath).trimmed().toInt(), 1);
     window.close();
+}
+
+void TestSplitPane::invalidLayoutFallbackAttachesPane()
+{
+    auto *first = new Pane(SessionRequest::local());
+    auto *second = new Pane(SessionRequest::local());
+    SessionNodeState invalid;
+    invalid.isSplit = true;
+    invalid.children.clear();
+    TabPage page(invalid, QVector<Pane *>{first, second});
+    QCOMPARE(page.panes().size(), 2);
+    QVERIFY(page.panes().contains(first));
+    QVERIFY(page.panes().contains(second));
+    QCOMPARE(page.activePane(), first);
+    QVERIFY(first->parentWidget() != nullptr);
+    QVERIFY(second->parentWidget() != nullptr);
 }
 
 QTEST_MAIN(TestSplitPane)

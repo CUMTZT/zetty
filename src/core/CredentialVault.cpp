@@ -9,6 +9,7 @@
 #include <QJsonDocument>
 #include <QJsonObject>
 #include <QJsonParseError>
+#include <QLockFile>
 #include <QSaveFile>
 
 #include <openssl/crypto.h>
@@ -40,6 +41,16 @@ QByteArray randomBytes(int length)
     if (RAND_bytes(reinterpret_cast<unsigned char *>(out.data()), length) != 1)
         return QByteArray();
     return out;
+}
+
+QByteArray vaultAad(int version, int iterations, const QByteArray &salt, const QByteArray &iv)
+{
+    return QByteArrayLiteral("zerminal-vault-v")
+        + QByteArray::number(version)
+        + QByteArrayLiteral("\nkdf=pbkdf2-sha256\ncipher=aes-256-gcm\niterations=")
+        + QByteArray::number(iterations)
+        + QByteArrayLiteral("\nsalt=") + salt.toBase64()
+        + QByteArrayLiteral("\niv=") + iv.toBase64();
 }
 
 } // namespace
@@ -89,9 +100,10 @@ bool CredentialVault::deriveKey(const QString &password, const QByteArray &salt,
 }
 
 bool CredentialVault::decryptEntries(const QString &password, const QByteArray &salt,
-                                     int iterations, const QByteArray &iv, const QByteArray &tag,
-                                     const QByteArray &cipherText, QByteArray *key,
-                                     QMap<QString, QString> *entries, QString *error) const
+                                     int iterations, const QByteArray &iv, const QByteArray &aad,
+                                     const QByteArray &tag, const QByteArray &cipherText,
+                                     QByteArray *key, QMap<QString, QString> *entries,
+                                     QString *error) const
 {
     QByteArray derived;
     if (!deriveKey(password, salt, iterations, &derived, error))
@@ -119,6 +131,12 @@ bool CredentialVault::decryptEntries(const QString &password, const QByteArray &
         }
         int len = 0;
         int total = 0;
+        if (!aad.isEmpty()
+            && EVP_DecryptUpdate(ctx, nullptr, &len,
+                                 reinterpret_cast<const unsigned char *>(aad.constData()),
+                                 aad.size()) != 1) {
+            break;
+        }
         if (EVP_DecryptUpdate(ctx, reinterpret_cast<unsigned char *>(plain.data()), &len,
                               reinterpret_cast<const unsigned char *>(cipherText.constData()),
                               cipherText.size()) != 1) {
@@ -179,7 +197,7 @@ bool CredentialVault::decryptEntries(const QString &password, const QByteArray &
 
 bool CredentialVault::writeEncrypted(const QMap<QString, QString> &entries,
                                      const QByteArray &key, const QByteArray &salt,
-                                     int iterations, QString *error) const
+                                     int iterations, QString *error)
 {
     QJsonObject obj;
     for (auto it = entries.constBegin(); it != entries.constEnd(); ++it)
@@ -197,6 +215,8 @@ bool CredentialVault::writeEncrypted(const QMap<QString, QString> &entries,
             *error = QStringLiteral("无法生成随机数（%1）").arg(opensslError());
         return false;
     }
+    constexpr int kVaultVersion = 2;
+    const QByteArray aad = vaultAad(kVaultVersion, iterations, salt, iv);
 
     QByteArray cipherText(payload.size() + kTagLen, '\0');
     QByteArray tag(kTagLen, '\0');
@@ -219,6 +239,11 @@ bool CredentialVault::writeEncrypted(const QMap<QString, QString> &entries,
         }
         int len = 0;
         int total = 0;
+        if (EVP_EncryptUpdate(ctx, nullptr, &len,
+                              reinterpret_cast<const unsigned char *>(aad.constData()),
+                              aad.size()) != 1) {
+            break;
+        }
         if (EVP_EncryptUpdate(ctx, reinterpret_cast<unsigned char *>(cipherText.data()), &len,
                               reinterpret_cast<const unsigned char *>(payload.constData()),
                               payload.size()) != 1) {
@@ -244,7 +269,7 @@ bool CredentialVault::writeEncrypted(const QMap<QString, QString> &entries,
     }
 
     QJsonObject root;
-    root.insert(QStringLiteral("version"), 1);
+    root.insert(QStringLiteral("version"), kVaultVersion);
     root.insert(QStringLiteral("kdf"), QStringLiteral("pbkdf2-sha256"));
     root.insert(QStringLiteral("iterations"), iterations);
     root.insert(QStringLiteral("cipher"), QStringLiteral("aes-256-gcm"));
@@ -259,10 +284,23 @@ bool CredentialVault::writeEncrypted(const QMap<QString, QString> &entries,
             *error = QStringLiteral("无法创建保险库目录 %1").arg(dir);
         return false;
     }
+    QLockFile vaultLock(filePath_ + QStringLiteral(".lock"));
+    vaultLock.setStaleLockTime(30000);
+    if (!vaultLock.tryLock(2000)) {
+        if (error)
+            *error = QStringLiteral("无法锁定密码保险库（可能正被其他进程写入）");
+        return false;
+    }
     QSaveFile file(filePath_);
     if (!file.open(QIODevice::WriteOnly)) {
         if (error)
             *error = QStringLiteral("无法写入密码保险库：%1").arg(file.errorString());
+        return false;
+    }
+    if (!file.setPermissions(QFileDevice::ReadOwner | QFileDevice::WriteOwner)) {
+        if (error)
+            *error = QStringLiteral("无法设置密码保险库权限：%1").arg(file.errorString());
+        file.cancelWriting();
         return false;
     }
     const QByteArray bytes = QJsonDocument(root).toJson(QJsonDocument::Indented);
@@ -277,7 +315,7 @@ bool CredentialVault::writeEncrypted(const QMap<QString, QString> &entries,
             *error = QStringLiteral("无法保存密码保险库：%1").arg(file.errorString());
         return false;
     }
-    QFile::setPermissions(filePath_, QFileDevice::ReadOwner | QFileDevice::WriteOwner);
+    ++writeRevision_;
     return true;
 }
 
@@ -341,7 +379,8 @@ bool CredentialVault::unlock(const QString &masterPassword, QString *error)
     }
     const QJsonObject root = doc.object();
 
-    if (root.value(QStringLiteral("version")).toInt() != 1
+    const int version = root.value(QStringLiteral("version")).toInt();
+    if ((version != 1 && version != 2)
         || root.value(QStringLiteral("kdf")).toString() != QLatin1String("pbkdf2-sha256")
         || root.value(QStringLiteral("cipher")).toString() != QLatin1String("aes-256-gcm")) {
         if (error)
@@ -354,11 +393,18 @@ bool CredentialVault::unlock(const QString &masterPassword, QString *error)
             *error = QStringLiteral("密码保险库的 KDF 参数无效");
         return false;
     }
-    const QByteArray salt = QByteArray::fromBase64(root.value(QStringLiteral("salt")).toString().toLatin1());
-    const QByteArray iv = QByteArray::fromBase64(root.value(QStringLiteral("iv")).toString().toLatin1());
-    const QByteArray tag = QByteArray::fromBase64(root.value(QStringLiteral("tag")).toString().toLatin1());
-    const QByteArray cipherText =
-        QByteArray::fromBase64(root.value(QStringLiteral("ciphertext")).toString().toLatin1());
+    const auto decodeBase64 = [](const QJsonValue &value) -> QByteArray {
+        const QByteArray encoded = value.toString().toLatin1();
+#if QT_VERSION >= QT_VERSION_CHECK(5, 15, 0)
+        return QByteArray::fromBase64(encoded, QByteArray::AbortOnBase64DecodingErrors);
+#else
+        return QByteArray::fromBase64(encoded);
+#endif
+    };
+    const QByteArray salt = decodeBase64(root.value(QStringLiteral("salt")));
+    const QByteArray iv = decodeBase64(root.value(QStringLiteral("iv")));
+    const QByteArray tag = decodeBase64(root.value(QStringLiteral("tag")));
+    const QByteArray cipherText = decodeBase64(root.value(QStringLiteral("ciphertext")));
     if (salt.size() != kSaltLen || iv.size() != kIvLen || tag.size() != kTagLen
         || cipherText.isEmpty()) {
         if (error)
@@ -368,7 +414,8 @@ bool CredentialVault::unlock(const QString &masterPassword, QString *error)
 
     QMap<QString, QString> entries;
     QByteArray derived;
-    if (!decryptEntries(masterPassword, salt, iterations, iv, tag, cipherText, &derived,
+    const QByteArray aad = version >= 2 ? vaultAad(version, iterations, salt, iv) : QByteArray();
+    if (!decryptEntries(masterPassword, salt, iterations, iv, aad, tag, cipherText, &derived,
                         &entries, error)) {
         return false;
     }
@@ -454,7 +501,7 @@ bool CredentialVault::setSecret(const QString &key, const QString &secret, QStri
         return false;
     }
     QMap<QString, QString> updated = secrets_;
-    if (secret.isEmpty())
+    if (secret.trimmed().isEmpty())
         updated.remove(key);
     else
         updated.insert(key, secret);

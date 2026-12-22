@@ -1,0 +1,134 @@
+name: CI
+
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  linux-qt:
+    name: Linux Qt ${{ matrix.qt }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        qt: ["5", "6"]
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install build dependencies
+        run: |
+          sudo apt-get update
+          packages="cmake ninja-build g++ pkg-config libssl-dev libssh2-1-dev \
+            libgl1-mesa-dev libxkbcommon-dev libxkbcommon-x11-0 openssh-client \
+            openssh-server"
+          if [ "${{ matrix.qt }}" = "6" ]; then
+            packages="$packages qt6-base-dev qt6-base-dev-tools"
+          else
+            packages="$packages qtbase5-dev qtbase5-dev-tools"
+          fi
+          sudo apt-get install -y $packages
+
+      - name: Configure
+        run: |
+          cmake -S . -B build -G Ninja \
+            -DCMAKE_BUILD_TYPE=RelWithDebInfo \
+            -DZERMINAL_QT_MAJOR=${{ matrix.qt }} \
+            -DZERMINAL_BUILD_TESTS=ON
+
+      - name: Build
+        run: cmake --build build -j"$(nproc)"
+
+      - name: Test
+        env:
+          QT_QPA_PLATFORM: offscreen
+          ZERMINAL_TEST_SSHD: /usr/sbin/sshd
+        run: |
+          umask 0022
+          cd build
+          ctest --output-on-failure
+
+  asan-ubsan:
+    name: ASan + UBSan (Qt 6)
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install build dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y cmake ninja-build g++ pkg-config \
+            libssl-dev libssh2-1-dev libgl1-mesa-dev libxkbcommon-dev \
+            libxkbcommon-x11-0 openssh-client openssh-server qt6-base-dev \
+            qt6-base-dev-tools
+
+      - name: Configure
+        run: |
+          cmake -S . -B build-asan -G Ninja \
+            -DCMAKE_BUILD_TYPE=RelWithDebInfo \
+            -DZERMINAL_QT_MAJOR=6 \
+            -DZERMINAL_ENABLE_SANITIZERS=ON \
+            -DZERMINAL_BUILD_TESTS=ON
+
+      - name: Build
+        run: cmake --build build-asan -j"$(nproc)"
+
+      - name: Test
+        env:
+          QT_QPA_PLATFORM: offscreen
+          ZERMINAL_TEST_SSHD: /usr/sbin/sshd
+          ASAN_OPTIONS: detect_leaks=0:abort_on_error=1
+          UBSAN_OPTIONS: halt_on_error=1:print_stacktrace=1
+        run: |
+          umask 0022
+          cd build-asan
+          ctest --output-on-failure
+
+  tsan:
+    name: TSan (Qt 6)
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install build dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y cmake ninja-build g++ pkg-config \
+            libssl-dev libssh2-1-dev libgl1-mesa-dev libxkbcommon-dev \
+            libxkbcommon-x11-0 qt6-base-dev qt6-base-dev-tools
+
+      - name: Configure
+        run: |
+          cmake -S . -B build-tsan -G Ninja \
+            -DCMAKE_BUILD_TYPE=RelWithDebInfo \
+            -DZERMINAL_QT_MAJOR=6 \
+            -DZERMINAL_ENABLE_TSAN=ON \
+            -DZERMINAL_BUILD_TESTS=ON
+
+      - name: Build
+        run: cmake --build build-tsan -j"$(nproc)"
+
+      # QTEST_MAIN UI targets bring up GLib/dconf helper threads from
+      # uninstrumented system libraries; keep TSan focused on the non-UI
+      # core tests plus test_ptyprocess/test_sftpclient concurrency coverage.
+      - name: Test
+        env:
+          QT_QPA_PLATFORM: offscreen
+          TSAN_OPTIONS: halt_on_error=1:second_deadlock_stack=1
+        run: |
+          umask 0022
+          # Newer kernels can use ASLR entropy that older TSan runtimes reject.
+          sudo sysctl -w vm.mmap_rnd_bits=28 || true
+          cd build-tsan
+          ctest --output-on-failure \
+            -R '^(test_configstore|test_sshcommandbuilder|test_sshconfigimport|test_sshkeyboardinteractive|test_terminalemulator|test_ptyprocess|test_credentialvault|test_sessionlauncher|test_sftpclient)$'

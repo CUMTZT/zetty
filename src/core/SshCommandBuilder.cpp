@@ -291,6 +291,35 @@ SshBuildResult SshCommandBuilder::build(const SshProfile &profile,
     const QStringList extraArgs = splitArguments(profile.extraArgs, &extraOk, &extraError);
     if (!extraOk)
         return fail(extraError);
+    int extraSeparator = -1;
+    const QString optionsWithValue = options.sftp
+        ? QStringLiteral("BbcDFiJloPRSsX")
+        : QStringLiteral("BbcDEeFIiJLlmOoPpQRSWw");
+    for (int i = 0; i < extraArgs.size(); ++i) {
+        const QString &token = extraArgs.at(i);
+        if (token == QLatin1String("--")) {
+            extraSeparator = i;
+            break;
+        }
+        if (!token.startsWith(QLatin1Char('-')) || token.size() == 1)
+            continue;
+        const QString cluster = token.mid(1);
+        bool consumesNext = false;
+        for (int pos = 0; pos < cluster.size(); ++pos) {
+            const QChar option = cluster.at(pos);
+            if (optionsWithValue.contains(option)) {
+                consumesNext = pos == cluster.size() - 1;
+                break;
+            }
+        }
+        if (consumesNext && i + 1 < extraArgs.size())
+            ++i;
+    }
+    if (extraSeparator >= 0 && extraSeparator != extraArgs.size() - 1) {
+        return fail(QStringLiteral("SSH 额外参数不能在 -- 之后继续携带参数"));
+    }
+    const bool extraEndsOptions = extraSeparator >= 0
+        && extraSeparator == extraArgs.size() - 1;
 
     for (const JumpHost &jump : jumpHosts) {
         if (jump.host.trimmed().isEmpty())
@@ -358,13 +387,23 @@ SshBuildResult SshCommandBuilder::build(const SshProfile &profile,
         }
     };
 
+    auto appendOptionsAndTarget = [&](QStringList *args) {
+        if (extraEndsOptions) {
+            args->append(extraArgs.mid(0, extraArgs.size() - 1));
+            appendPathOptions(args);
+            args->append(QStringLiteral("--"));
+        } else {
+            args->append(extraArgs);
+            appendPathOptions(args);
+        }
+        args->append(target);
+        if (hasRemoteCommand)
+            args->append(profile.remoteCommand);
+    };
+
     if (!hasJumps) {
         appendCommonOptions(&result.args);
-        result.args.append(extraArgs);
-        appendPathOptions(&result.args);
-        result.args.append(target);
-        if (hasRemoteCommand)
-            result.args.append(profile.remoteCommand);
+        appendOptionsAndTarget(&result.args);
         result.ok = true;
         return result;
     }
@@ -376,11 +415,7 @@ SshBuildResult SshCommandBuilder::build(const SshProfile &profile,
     result.configText = config;
     result.args.append(QStringList{QStringLiteral("-J"), aliases.join(QLatin1Char(','))});
     appendCommonOptions(&result.args);
-    result.args.append(extraArgs);
-    appendPathOptions(&result.args);
-    result.args.append(target);
-    if (hasRemoteCommand)
-        result.args.append(profile.remoteCommand);
+    appendOptionsAndTarget(&result.args);
     result.ok = true;
     return result;
 }
@@ -493,7 +528,7 @@ SshControlSharingInfo SshCommandBuilder::effectiveControlSharing(const QStringLi
         if (!arg.startsWith(QLatin1Char('-')) || arg.startsWith(QStringLiteral("--")))
             return false;
         const QString cluster = arg.mid(1);
-        static const QString optionsWithArguments = QStringLiteral("BbcDEeFIiJLlmOopQRSWw");
+        static const QString optionsWithArguments = QStringLiteral("BbcDEeFIiJLlmOoPpQRSWw");
         for (const QChar ch : cluster) {
             if (ch == QLatin1Char('M'))
                 return true;

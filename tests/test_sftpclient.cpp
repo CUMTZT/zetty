@@ -20,6 +20,7 @@ class TestSftpClient : public QObject {
     Q_OBJECT
 
 private slots:
+    void transientSftpErrorClassifierBoundaries();
     void systemDirectoryListing();
     void systemReconnectsAfterTransientListFailure();
     void systemMkdirResumesAfterReconnect();
@@ -56,6 +57,31 @@ private slots:
     void copyJobCancelDuringScan();
     void copyNameUsesSuffixes();
 };
+
+void TestSftpClient::transientSftpErrorClassifierBoundaries()
+{
+    QVERIFY(!isTransientSftpConnectionError(
+        QStringLiteral("remote open \"/tmp/socket/file\": No such file or directory（SFTP 2）")));
+    QVERIFY(!isTransientSftpConnectionError(
+        QStringLiteral("remote open \"/tmp/file\": failure（SFTP 60）")));
+    QVERIFY(!isTransientSftpConnectionError(QStringLiteral("sftp 60")));
+    QVERIFY(!isTransientSftpConnectionError(
+        QStringLiteral("Permission denied（SFTP 6）")));
+    QVERIFY(isTransientSftpConnectionError(QStringLiteral("连接已断开（SFTP 6）")));
+    QVERIFY(isTransientSftpConnectionError(QStringLiteral("连接丢失（SFTP 7）")));
+    QVERIFY(isTransientSftpConnectionError(QStringLiteral("Socket error: connection reset")));
+    QVERIFY(isTransientSftpConnectionError(QStringLiteral("sftp 6")));
+    QVERIFY(!isTransientSftpConnectionError(QStringLiteral("mysftp 6")));
+    QVERIFY(!isTransientSftpConnectionError(
+        QStringLiteral("remote open \"/tmp/connection reset\": failure（SFTP 2）")));
+    QVERIFY(!isTransientSftpConnectionError(
+        QStringLiteral("remote open \"/tmp/sftp 6\": failure（SFTP 2）")));
+    QVERIFY(!isTransientSftpConnectionError(QStringLiteral("bad socket")));
+    QVERIFY(!isTransientSftpConnectionError(QStringLiteral("not a socket")));
+    QVERIFY(isTransientSftpConnectionError(QStringLiteral("Socket error（SFTP 2）")));
+    QVERIFY(!isTransientSftpConnectionError(
+        QStringLiteral("remote open \"/tmp/a\\\"connection reset\": failure（SFTP 2）")));
+}
 
 static bool hasTransferTempFiles(const QString &path)
 {

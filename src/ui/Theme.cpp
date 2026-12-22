@@ -576,6 +576,8 @@ void ThemeManager::setTheme(const QString &id)
     }
     if (!found)
         wanted = fallbackId_;
+    if (applied_ && wanted == currentId_)
+        return;
     currentId_ = wanted;
 
     if (qApp) {
@@ -595,8 +597,9 @@ void ThemeManager::setTheme(const QString &id)
         palette.setColor(QPalette::ToolTipText, t.textPrimary);
         palette.setColor(QPalette::PlaceholderText, t.textMuted);
         qApp->setPalette(palette);
+        applied_ = true;
     }
-    emit themeChanged(); // stylesheet/palette may have been reset by the app
+    emit themeChanged(); // notify custom-painted widgets that theme values changed
 }
 
 } // namespace zerminal

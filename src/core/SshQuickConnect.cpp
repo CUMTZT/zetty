@@ -141,7 +141,7 @@ SshQuickConnectResult parseSshQuickConnect(const QString &input)
             return result;
         }
 
-        const QString argOptions = QStringLiteral("BbcDEeFIiJLlmOoPpQRSWw");
+        const QString argOptions = QStringLiteral("BbcDEeFIiJLlmOopQRSWw");
         const QString noArgOptions = QStringLiteral("46AaCfGgKkMNnqsTtVvXxYyZ");
         int index = 0;
         for (; index < tokens.size(); ++index) {

@@ -1,6 +1,7 @@
 #pragma once
 
 #include <QMetaType>
+#include <QChar>
 #include <QString>
 #include <QVector>
 #include <QtGlobal>
@@ -20,13 +21,123 @@ struct SftpEntry {
 
 using SftpEntryList = QVector<SftpEntry>;
 
+inline bool isAsciiDigit(QChar ch)
+{
+    return ch >= QLatin1Char('0') && ch <= QLatin1Char('9');
+}
+
+inline QString stripQuotedPathSegments(const QString &text)
+{
+    QString result;
+    result.reserve(text.size());
+    int cursor = 0;
+    while (cursor < text.size()) {
+        const QChar ch = text.at(cursor);
+        if (ch != QLatin1Char('"') && ch != QLatin1Char('`')) {
+            result.append(ch);
+            ++cursor;
+            continue;
+        }
+        const QChar quote = ch;
+        int end = cursor + 1;
+        bool closed = false;
+        while (end < text.size()) {
+            const QChar current = text.at(end);
+            if (quote == QLatin1Char('"') && current == QLatin1Char('\\')
+                && end + 1 < text.size()) {
+                end += 2;
+                continue;
+            }
+            if (current == quote) {
+                closed = true;
+                break;
+            }
+            ++end;
+        }
+        result.append(QLatin1Char(' '));
+        if (closed) {
+            cursor = end + 1;
+            continue;
+        }
+        // Unclosed quote: keep the remainder so a trailing SFTP status code is
+        // still visible to the classifier.
+        result.append(text.mid(cursor + 1));
+        break;
+    }
+    return result;
+}
+
+inline int terminalSftpStatusCode(const QString &text)
+{
+    int result = -1;
+    for (int pos = text.indexOf(QStringLiteral("sftp "));
+         pos >= 0;
+         pos = text.indexOf(QStringLiteral("sftp "), pos + 1)) {
+        if (pos == 0)
+            continue;
+        const QChar previous = text.at(pos - 1);
+        if (previous != QLatin1Char('(') && previous != QChar(0xFF08))
+            continue;
+        int cursor = pos + 5;
+        if (cursor >= text.size() || !isAsciiDigit(text.at(cursor)))
+            continue;
+        int code = 0;
+        while (cursor < text.size() && isAsciiDigit(text.at(cursor))) {
+            code = code * 10 + text.at(cursor).digitValue();
+            if (code > 1000)
+                break;
+            ++cursor;
+        }
+        if (cursor < text.size()
+            && (text.at(cursor) == QLatin1Char(')') || text.at(cursor) == QChar(0xFF09))) {
+            result = code;
+        }
+    }
+    return result;
+}
+
+inline bool hasTransientSftpStatusCode(const QString &text)
+{
+    for (int pos = text.indexOf(QStringLiteral("sftp "));
+         pos >= 0;
+         pos = text.indexOf(QStringLiteral("sftp "), pos + 1)) {
+        if (pos > 0) {
+            const QChar previous = text.at(pos - 1);
+            if (previous.isLetterOrNumber() || previous == QLatin1Char('_'))
+                continue;
+        }
+        int cursor = pos + 5;
+        if (cursor >= text.size() || !isAsciiDigit(text.at(cursor)))
+            continue;
+        int code = 0;
+        while (cursor < text.size() && isAsciiDigit(text.at(cursor))) {
+            code = code * 10 + text.at(cursor).digitValue();
+            if (code > 1000)
+                break;
+            ++cursor;
+        }
+        if (code != 6 && code != 7)
+            continue;
+        if (cursor < text.size()) {
+            const QChar next = text.at(cursor);
+            if (next.isLetterOrNumber() || next == QLatin1Char('/')
+                || next == QLatin1Char('\\') || next == QLatin1Char('_')
+                || next == QLatin1Char('-') || next == QLatin1Char('.')) {
+                continue;
+            }
+        }
+        return true;
+    }
+    return false;
+}
+
 /// True when an SFTP error looks like a transient transport failure rather
 /// than an authentication, host-key, permission or configuration error.
 /// Reconnect logic uses this to decide whether an operation may be retried.
 inline bool isTransientSftpConnectionError(const QString &message)
 {
-    const QString text = message.trimmed().toLower();
-    if (text.isEmpty())
+    const QString text = stripQuotedPathSegments(message.trimmed().toLower());
+    if (text.trimmed().isEmpty())
         return false;
     static const char *const hardTokens[] = {
         "permission denied",
@@ -68,7 +179,11 @@ inline bool isTransientSftpConnectionError(const QString &message)
         "no route to host",
         "network is unreachable",
         "host is down",
-        "socket",
+        "socket error",
+        "socket closed",
+        "socket connection",
+        "socket timeout",
+        "socket is not connected",
         "closed by remote host",
         "disconnected",
         "kex_exchange_identification",
@@ -84,8 +199,6 @@ inline bool isTransientSftpConnectionError(const QString &message)
         "channel_open",
         "failed to open a channel",
         "unable to open a channel",
-        "sftp 6",
-        "sftp 7",
         "连接已断开",
         "连接被重置",
         "连接超时",
@@ -103,7 +216,19 @@ inline bool isTransientSftpConnectionError(const QString &message)
         if (text.contains(QString::fromUtf8(token)))
             return true;
     }
-    return false;
+    const int terminalCode = terminalSftpStatusCode(text);
+    if (terminalCode == 6 || terminalCode == 7)
+        return true;
+    // A terminal SFTP status code is authoritative; filesystem paths may
+    // contain words like "sftp 6" or "connection reset" that are not errors.
+    if (terminalCode == 2 || terminalCode == 3 || terminalCode == 4
+        || terminalCode == 5 || terminalCode == 8) {
+        return false;
+    }
+    // SFTP status 6 (no connection) and 7 (connection lost) are transient,
+    // while paths or codes such as "sftp 60", "mysftp 6" or "sftp 2" must not
+    // match.
+    return hasTransientSftpStatusCode(text);
 }
 
 } // namespace zerminal

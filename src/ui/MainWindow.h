@@ -17,6 +17,7 @@
 
 class QAction;
 class QCloseEvent;
+class QDialog;
 class QEvent;
 class QShortcut;
 class QMenuBar;
@@ -131,7 +132,15 @@ private:
 
     void createProfile();
 
-    bool saveVaultSecret(const QString &key, const QString &secret);
+    void handleSshPromptAsync(const SshPromptRequest &request,
+                              SshPromptResponseCallback callback,
+                              SshPromptCancelledCallback isCancelled = {});
+    SshPromptResponse runSshPromptDialog(const SshPromptRequest &request,
+                                         SshPromptCancelledCallback isCancelled = {});
+    void processNextSshPrompt();
+    void cancelPendingSshPrompts();
+    bool saveVaultSecret(const QString &key, const QString &secret,
+                         SshPromptCancelledCallback isCancelled = {});
 
     void applyInitialGeometry();
     void refreshSavedSession();
@@ -149,7 +158,14 @@ private:
     bool closing_ = false;
     bool exitPromptsBlocked_ = false;
     bool sftpExitTimerStarted_ = false;
-    bool promptActive_ = false;
+    struct PendingSshPrompt {
+        SshPromptRequest request;
+        SshPromptResponseCallback callback;
+        SshPromptCancelledCallback isCancelled;
+    };
+    QVector<PendingSshPrompt> pendingSshPrompts_;
+    bool promptProcessing_ = false;
+    QPointer<QDialog> activePromptDialog_;
     QPointer<QWidget> settingsDialog_;
 
     FramedWindow *frame_ = nullptr;

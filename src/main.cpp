@@ -55,6 +55,26 @@ QString pickUiFontFamily()
     return QString();
 }
 
+QString formatLoadWarnings(const QStringList &warnings, int omittedWarnings)
+{
+    constexpr int kMaxLines = 8;
+    constexpr int kMaxChars = 1200;
+    const QStringList lines = warnings.mid(0, kMaxLines);
+    QString text = lines.join(QLatin1Char('\n'));
+    const int hidden = omittedWarnings + qMax(0, warnings.size() - kMaxLines);
+    QString omittedNote;
+    if (hidden > 0)
+        omittedNote = QStringLiteral("\n… 另有 %1 条警告").arg(hidden);
+    if (text.size() + omittedNote.size() > kMaxChars) {
+        const int budget = qMax(0, kMaxChars - omittedNote.size() - 1);
+        text = text.left(budget);
+        if (!text.isEmpty() && text.at(text.size() - 1).isHighSurrogate())
+            text.chop(1);
+        text += QStringLiteral("…");
+    }
+    return text + omittedNote;
+}
+
 QString backupCorruptConfig(const QString &configPath)
 {
     if (!QFile::exists(configPath))
@@ -135,8 +155,12 @@ int main(int argc, char **argv)
 
     AppConfigData config;
     QString loadError;
+    QStringList loadWarnings;
+    int omittedLoadWarnings = 0;
     bool firstRun = false;
-    const bool loaded = ConfigStore::load(configDir, &config, &loadError, &firstRun);
+    const bool loaded =
+        ConfigStore::load(configDir, &config, &loadError, &firstRun, &loadWarnings,
+                          &omittedLoadWarnings);
     if (!loaded) {
         const QString configPath = ConfigStore::configFilePath(configDir);
         const QString backupPath = backupCorruptConfig(configPath);
@@ -148,6 +172,11 @@ int main(int argc, char **argv)
             QStringLiteral("%1\n\n%2\n本次使用默认配置启动。").arg(loadError, backupText));
         config = AppConfigData();
         ConfigStore::normalize(&config);
+    } else if (!loadWarnings.isEmpty()) {
+        QMessageBox::warning(
+            nullptr, QStringLiteral("配置已部分恢复"),
+            QStringLiteral("部分配置条目格式不正确，已忽略：\n\n%1")
+                .arg(formatLoadWarnings(loadWarnings, omittedLoadWarnings)));
     }
     Q_UNUSED(firstRun);
 

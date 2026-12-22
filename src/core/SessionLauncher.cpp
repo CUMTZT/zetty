@@ -48,13 +48,6 @@ bool tokenHasSpaceOrControl(const QString &value)
     return false;
 }
 
-QString shellSingleQuoted(const QString &value)
-{
-    QString escaped = value;
-    escaped.replace(QLatin1Char('\''), QStringLiteral("'\\''"));
-    return QStringLiteral("'") + escaped + QStringLiteral("'");
-}
-
 QString builtinSshValidationError(const QString &label, const QString &host,
                                   const QString &user, int port,
                                   const QString &authMethod,
@@ -156,7 +149,7 @@ bool SessionLauncher::buildBuiltinPlan(const SshProfile &profile, const AppConfi
     if (!plan)
         return false;
     *plan = BuiltinSshPlan();
-    plan->connectTimeout = qMax(1, config.ssh.connectTimeout);
+    plan->connectTimeout = qBound(1, config.ssh.connectTimeout, 120);
     plan->keepAlive = config.ssh.keepAlive;
     const QByteArray knownHostsOverride = qgetenv("ZERMINAL_KNOWN_HOSTS");
     if (!knownHostsOverride.isEmpty())
@@ -349,8 +342,7 @@ LaunchResult SessionLauncher::create(const SessionRequest &request,
         // restored tabs opened from the SFTP home directory should look like
         // a normal SSH session.
         if (!isDefaultHome) {
-            spec.initialInput = QStringLiteral("cd %1\n")
-                                    .arg(shellSingleQuoted(request.remoteDirectory));
+            spec.initialInput = remoteCdCommand(request.remoteDirectory);
         }
     }
     spec.hasSshSnapshot = true;
@@ -360,7 +352,7 @@ LaunchResult SessionLauncher::create(const SessionRequest &request,
 
     if (ConfigStore::normalizedSshBackend(effectiveProfile.backend) == QLatin1String("builtin")) {
         BuiltinSshPlan plan;
-        plan.connectTimeout = qMax(1, config.ssh.connectTimeout);
+        plan.connectTimeout = qBound(1, config.ssh.connectTimeout, 120);
         plan.keepAlive = config.ssh.keepAlive;
         const QByteArray knownHostsOverride = qgetenv("ZERMINAL_KNOWN_HOSTS");
         if (!knownHostsOverride.isEmpty()) {

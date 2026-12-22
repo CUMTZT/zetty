@@ -1434,6 +1434,27 @@ void TerminalView::pasteClipboard()
         sendPasted(text);
 }
 
+bool TerminalView::canChangeRemoteDirectoryInPlace() const
+{
+    return isSessionActive() && state_ != State::Starting && !isAlternateScreen()
+        && (pty_ || builtin_);
+}
+
+bool TerminalView::changeRemoteDirectory(const QString &remoteDirectory)
+{
+    if (!isValidSessionRemoteDirectory(remoteDirectory)
+        || !canChangeRemoteDirectoryInPlace()) {
+        return false;
+    }
+    QByteArray bytes = remoteCdCommand(remoteDirectory).toUtf8();
+    bytes.replace('\n', '\r');
+    scrollToBottom();
+    clearSelection();
+    resetCursorBlink();
+    writeRaw(bytes);
+    return true;
+}
+
 void TerminalView::focusTerminal()
 {
     setFocus(Qt::OtherFocusReason);
@@ -2527,9 +2548,14 @@ void TerminalView::paintEvent(QPaintEvent *)
                 painter.drawRoundedRect(QRectF(x, top, cursorWidth, cellHeight_), 1.5, 1.5);
                 if (cell && cell->width != 0 && !cell->attrs.hidden
                     && !cell->glyph.trimmed().isEmpty()) {
-                    const QFont font = cell->attrs.bold
-                        ? (cell->attrs.italic ? boldItalicFont_ : boldFont_)
-                        : (cell->attrs.italic ? italicFont_ : baseFont_);
+                    const bool cjk = cell->width == 2 && isCjkGlyph(cell->glyph);
+                    const QFont font = cjk
+                        ? (cell->attrs.bold
+                               ? (cell->attrs.italic ? cjkBoldItalicFont_ : cjkBoldFont_)
+                               : (cell->attrs.italic ? cjkItalicFont_ : cjkFont_))
+                        : (cell->attrs.bold
+                               ? (cell->attrs.italic ? boldItalicFont_ : boldFont_)
+                               : (cell->attrs.italic ? italicFont_ : baseFont_));
                     const QFontMetricsF fm(font);
                     painter.setFont(font);
                     painter.setPen(t.terminalBg);

@@ -1,5 +1,6 @@
 #include "core/BuiltinSshBackend.h"
 
+#include "Version.h"
 #include "core/ConfigStore.h"
 #include "core/PosixError.h"
 #include "core/SecureMemory.h"
@@ -36,6 +37,7 @@
 #include <optional>
 #include <poll.h>
 #include <set>
+#include <sys/file.h>
 #include <sys/socket.h>
 #include <sys/stat.h>
 #include <sys/types.h>
@@ -1093,13 +1095,6 @@ qint64 BuiltinSshBackend::maxInputBufferBytes()
     return kMaxInputBufferBytes;
 }
 
-SshPromptResponse BuiltinSshBackend::promptUser(const SshPromptRequest &request)
-{
-    // The handler may enter a modal event loop and the owning pane can close.
-    const PromptHandler handler = promptHandler_;
-    return handler ? handler(request) : SshPromptResponse();
-}
-
 bool BuiltinSshBackend::start(const BuiltinSshPlan &plan, int cols, int rows, QString *error)
 {
     return startWorker(plan, cols, rows, WorkerMode::Terminal, SshTunnel(), error);
@@ -1183,8 +1178,27 @@ bool BuiltinSshBackend::startWorker(const BuiltinSshPlan &plan, int cols, int ro
             &BuiltinSshWorker::chmodSftpPath, Qt::QueuedConnection);
     connect(worker, &BuiltinSshWorker::promptRequested, this,
             [this, session](const SshPromptRequest &request) {
-                if (!session->cancelled.load())
-                    session->answerPrompt(promptUser(request));
+                if (session->cancelled.load())
+                    return;
+                auto answered = std::make_shared<std::atomic<bool>>(false);
+                auto answer = [session, answered](SshPromptResponse response) {
+                    if (answered->exchange(true)) {
+                        cleanseString(&response.secret);
+                        return;
+                    }
+                    if (session->cancelled.load()) {
+                        cleanseString(&response.secret);
+                        return;
+                    }
+                    session->answerPrompt(std::move(response));
+                };
+                const PromptHandler handler = promptHandler_;
+                if (handler) {
+                    handler(request, std::move(answer),
+                            [session]() { return session->cancelled.load(); });
+                } else {
+                    answer(SshPromptResponse());
+                }
             }, Qt::QueuedConnection);
     connect(worker, &BuiltinSshWorker::dataReceived, this,
             [this, session](const QByteArray &data) {
@@ -1469,40 +1483,155 @@ bool BuiltinSshWorker::appendKnownHost(const BuiltinSshHop &hop, const QString &
             *error = QStringLiteral("无法创建 known_hosts 目录 %1").arg(dir);
         return false;
     }
-    QFile file(path);
-    const bool existed = file.exists();
-    if (!file.open(QIODevice::ReadWrite)) {
-        if (error)
-            *error = QStringLiteral("无法写入 known_hosts：%1").arg(file.errorString());
-        return false;
-    }
-    bool needsNewline = false;
-    if (file.size() > 0) {
-        file.seek(file.size() - 1);
-        const QByteArray last = file.read(1);
-        needsNewline = (last != QByteArrayLiteral("\n"));
-    }
-    file.seek(file.size());
     const QString hostField = hop.port == 22
         ? hop.host
         : QStringLiteral("[%1]:%2").arg(hop.host).arg(hop.port);
     QByteArray line;
-    if (needsNewline)
-        line.append('\n');
     line.append(hostField.toUtf8());
     line.append(' ');
     line.append(keyType.toUtf8());
     line.append(' ');
     line.append(keyBlob.toBase64());
     line.append('\n');
-    if (file.write(line) != line.size() || !file.flush()) {
+
+    const QByteArray nativePath = QFile::encodeName(path);
+    int fd = -1;
+    bool created = false;
+    for (int attempt = 0; attempt < 2; ++attempt) {
+        fd = ::open(nativePath.constData(),
+                    O_RDWR | O_CREAT | O_EXCL | O_APPEND | O_CLOEXEC, 0600);
+        if (fd >= 0) {
+            created = true;
+            break;
+        }
+        if (errno != EEXIST) {
+            if (error)
+                *error = QStringLiteral("无法写入 known_hosts：%1")
+                             .arg(posixErrorString(errno));
+            return false;
+        }
+        fd = ::open(nativePath.constData(),
+                    O_RDWR | O_APPEND | O_CLOEXEC | O_NOFOLLOW);
+        if (fd >= 0) {
+            created = false;
+            break;
+        }
+        if (errno == ENOENT && attempt == 0)
+            continue;
         if (error)
-            *error = QStringLiteral("写入 known_hosts 失败：%1").arg(file.errorString());
+            *error = QStringLiteral("无法写入 known_hosts：%1")
+                         .arg(posixErrorString(errno));
         return false;
     }
-    file.close();
-    if (!existed)
-        QFile::setPermissions(path, QFileDevice::ReadOwner | QFileDevice::WriteOwner);
+    if (fd < 0) {
+        if (error)
+            *error = QStringLiteral("无法写入 known_hosts");
+        return false;
+    }
+    int lockResult = 0;
+    do {
+        lockResult = ::flock(fd, LOCK_EX);
+    } while (lockResult != 0 && errno == EINTR);
+    if (lockResult != 0) {
+        const int saved = errno;
+        ::close(fd);
+        if (error)
+            *error = QStringLiteral("无法锁定 known_hosts：%1").arg(posixErrorString(saved));
+        return false;
+    }
+    struct stat st {};
+    if (::fstat(fd, &st) != 0) {
+        const int saved = errno;
+        ::close(fd);
+        if (error)
+            *error = QStringLiteral("无法检查 known_hosts：%1").arg(posixErrorString(saved));
+        return false;
+    }
+    if (!S_ISREG(st.st_mode)) {
+        ::close(fd);
+        if (error)
+            *error = QStringLiteral("known_hosts 不是普通文件：%1").arg(path);
+        return false;
+    }
+    const off_t originalSize = st.st_size;
+    if (created && ::fchmod(fd, S_IRUSR | S_IWUSR) != 0) {
+        const int saved = errno;
+        ::close(fd);
+        if (error)
+            *error = QStringLiteral("设置 known_hosts 权限失败：%1")
+                         .arg(posixErrorString(saved));
+        return false;
+    }
+    bool needsNewline = false;
+    if (st.st_size > 0) {
+        char last = 0;
+        ssize_t readBytes = 0;
+        do {
+            errno = 0;
+            readBytes = ::pread(fd, &last, 1, st.st_size - 1);
+        } while (readBytes < 0 && errno == EINTR);
+        if (readBytes != 1) {
+            const int saved = readBytes == 0 ? EIO : errno;
+            ::close(fd);
+            if (error)
+                *error = QStringLiteral("读取 known_hosts 失败：%1")
+                             .arg(posixErrorString(saved));
+            return false;
+        }
+        needsNewline = last != '\n';
+    }
+    if (needsNewline)
+        line.prepend('\n');
+    const auto restoreSize = [fd, originalSize]() {
+        int truncateResult = 0;
+        do {
+            truncateResult = ::ftruncate(fd, originalSize);
+        } while (truncateResult != 0 && errno == EINTR);
+    };
+    int remaining = line.size();
+    const char *cursor = line.constData();
+    while (remaining > 0) {
+        ssize_t written = 0;
+        do {
+            written = ::write(fd, cursor, static_cast<size_t>(remaining));
+        } while (written < 0 && errno == EINTR);
+        if (written < 0) {
+            const int saved = errno;
+            restoreSize();
+            ::close(fd);
+            if (error)
+                *error = QStringLiteral("写入 known_hosts 失败：%1")
+                             .arg(posixErrorString(saved));
+            return false;
+        }
+        if (written == 0) {
+            restoreSize();
+            ::close(fd);
+            if (error)
+                *error = QStringLiteral("写入 known_hosts 失败：%1")
+                             .arg(posixErrorString(EIO));
+            return false;
+        }
+        cursor += written;
+        remaining -= written;
+    }
+    int syncResult = 0;
+    do {
+        syncResult = ::fsync(fd);
+    } while (syncResult != 0 && errno == EINTR);
+    if (syncResult != 0) {
+        const int saved = errno;
+        restoreSize();
+        ::close(fd);
+        if (error)
+            *error = QStringLiteral("同步 known_hosts 失败：%1").arg(posixErrorString(saved));
+        return false;
+    }
+    if (::close(fd) != 0) {
+        if (error)
+            *error = QStringLiteral("关闭 known_hosts 失败：%1").arg(posixErrorString(errno));
+        return false;
+    }
     return true;
 }
 
@@ -1946,7 +2075,7 @@ bool BuiltinSshWorker::connectNode(int index, int localPort, QString *error)
     }
     libssh2_session_set_blocking(session, 1);
     libssh2_session_set_timeout(session, plan_.connectTimeout * 1000);
-    libssh2_session_banner_set(session, "SSH-2.0-zerminal_0.1.0");
+    libssh2_session_banner_set(session, "SSH-2.0-zerminal_" ZERMINAL_VERSION_STRING);
     emitConnectionProgress(index, SshConnectionStage::Handshake, SshConnectionState::Running);
     if (libssh2_session_handshake(session, fd) != 0) {
         const QString message = sessionError(session, QStringLiteral("SSH 握手失败"));

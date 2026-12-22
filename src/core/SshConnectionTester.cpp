@@ -8,6 +8,7 @@
 #include "core/SshCommandBuilder.h"
 
 #include <QDir>
+#include <atomic>
 #include <QFileInfo>
 #include <QPointer>
 #include <QProcess>
@@ -434,7 +435,7 @@ void SshConnectionTester::testProfile(const SshProfile &profile, const AppConfig
             return;
         }
         const QString message = QStringLiteral("连接成功 · 内置 SSH");
-        const int timeoutMs = qMax(20000, qMax(1, config.ssh.connectTimeout) * 1000 + 15000);
+        const int timeoutMs = qMax(20000, qBound(1, config.ssh.connectTimeout, 120) * 1000 + 15000);
         testBuiltin(plan, message, std::move(promptHandler), timeoutMs);
         return;
     }
@@ -500,17 +501,25 @@ void SshConnectionTester::testJumpHost(const JumpHost &jump, const AppConfigData
     }
 
     const QString jumpId = jump.id;
-    SshPromptHandler mapped = [promptHandler, jumpId](const SshPromptRequest &request) {
+    SshPromptHandler mapped = [promptHandler, jumpId](
+                                  const SshPromptRequest &request,
+                                  SshPromptResponseCallback callback,
+                                  SshPromptCancelledCallback isCancelled) {
         SshPromptRequest copy = request;
         const QString prefix = QStringLiteral("profile:") + jumpId + QLatin1Char(':');
         if (copy.vaultKey.startsWith(prefix)) {
             copy.vaultKey = QStringLiteral("jump:")
                 + copy.vaultKey.mid(QStringLiteral("profile:").size());
         }
-        return promptHandler ? promptHandler(copy) : SshPromptResponse();
+        if (!promptHandler) {
+            if (callback)
+                callback(SshPromptResponse());
+            return;
+        }
+        promptHandler(copy, std::move(callback), std::move(isCancelled));
     };
     const QString message = QStringLiteral("连接成功 · 内置 SSH");
-    const int timeoutMs = qMax(20000, qMax(1, config.ssh.connectTimeout) * 1000 + 15000);
+    const int timeoutMs = qMax(20000, qBound(1, config.ssh.connectTimeout, 120) * 1000 + 15000);
     testBuiltin(plan, message, mapped, timeoutMs);
 }
 
@@ -525,23 +534,50 @@ void SshConnectionTester::testBuiltin(const BuiltinSshPlan &plan, const QString 
     if (promptHandler) {
         QPointer<SshConnectionTester> self(this);
         QPointer<QTimer> expectedTimer(timer_);
-        wrapped = [self, expectedTimer, promptHandler](const SshPromptRequest &request) {
-            if (!self)
-                return SshPromptResponse();
+        wrapped = [self, expectedTimer, promptHandler](
+                      const SshPromptRequest &request,
+                      SshPromptResponseCallback callback,
+                      SshPromptCancelledCallback isCancelled) {
+            if (!self || !self->running_) {
+                if (callback)
+                    callback(SshPromptResponse());
+                return;
+            }
             const bool timerWasActive = expectedTimer && expectedTimer->isActive();
             const int interval = expectedTimer ? expectedTimer->interval() : 0;
             if (expectedTimer)
                 expectedTimer->stop();
-            SshPromptResponse response = promptHandler(request);
-            if (!self || !self->running_) {
-                cleanseString(&response.secret);
-                return SshPromptResponse();
-            }
-            if (timerWasActive && expectedTimer && self->timer_ == expectedTimer
-                && !expectedTimer->isActive()) {
-                expectedTimer->start(interval);
-            }
-            return response;
+            auto completed = std::make_shared<std::atomic<bool>>(false);
+            auto combinedCancelled = [self, isCancelled]() {
+                return !self || !self->running_
+                    || (isCancelled && isCancelled());
+            };
+            promptHandler(
+                request,
+                [self, expectedTimer, timerWasActive, interval, completed,
+                 completionCancelled = isCancelled,
+                 callback = std::move(callback)](SshPromptResponse response) mutable {
+                    if (completed->exchange(true)) {
+                        cleanseString(&response.secret);
+                        return;
+                    }
+                    if (!self || !self->running_
+                        || (completionCancelled && completionCancelled())) {
+                        cleanseString(&response.secret);
+                        if (callback)
+                            callback(SshPromptResponse());
+                        return;
+                    }
+                    if (timerWasActive && expectedTimer && self->timer_ == expectedTimer
+                        && !expectedTimer->isActive()) {
+                        expectedTimer->start(interval);
+                    }
+                    if (callback)
+                        callback(std::move(response));
+                    else
+                        cleanseString(&response.secret);
+                },
+                std::move(combinedCancelled));
         };
     }
     builtin_->setPromptHandler(wrapped);
@@ -671,9 +707,10 @@ void SshConnectionTester::startOpenSshProbe()
         if (!controlPath.isEmpty()) {
             options.controlPath = controlPath;
             openSshAuthControlPath_ = controlPath;
-            if (!probeProfile.extraArgs.trimmed().isEmpty())
-                probeProfile.extraArgs += QLatin1Char(' ');
-            probeProfile.extraArgs += QStringLiteral("-N -o ControlPersist=no");
+            const QString userExtraArgs = probeProfile.extraArgs.trimmed();
+            probeProfile.extraArgs = userExtraArgs.isEmpty()
+                ? QStringLiteral("-N -o ControlPersist=no")
+                : QStringLiteral("-N -o ControlPersist=no ") + userExtraArgs;
         } else {
             openSshProbeAuthOnly_ = false;
         }
@@ -697,6 +734,9 @@ void SshConnectionTester::startOpenSshProbe()
         return;
     }
     const QString target = args.takeLast();
+    QString separator;
+    if (!args.isEmpty() && args.last() == QLatin1String("--"))
+        separator = args.takeLast();
 
     QStringList command;
     if (build.usesConfigFile) {
@@ -719,14 +759,15 @@ void SshConnectionTester::startOpenSshProbe()
         const int nextPort = nextIsJump
             ? openSshJumps_.at(openSshProbeIndex_ + 1).port
             : openSshProfile_.port;
-        command << QStringLiteral("-W") << forwardTargetText(nextHost, nextPort) << target;
-    } else if (openSshProbeAuthOnly_) {
-        command << target;
-    } else {
-        command << target << QStringLiteral("true");
+        command << QStringLiteral("-W") << forwardTargetText(nextHost, nextPort);
     }
+    if (!separator.isEmpty())
+        command << separator;
+    command << target;
+    if (!openSshProbeForward_ && !openSshProbeAuthOnly_)
+        command << QStringLiteral("true");
 
-    const int timeoutMs = qBound(15000, qMax(1, openSshSettings_.connectTimeout) * 2000 + 5000,
+    const int timeoutMs = qBound(15000, qBound(1, openSshSettings_.connectTimeout, 120) * 2000 + 5000,
                                  120000);
     openSshStdout_.clear();
     openSshStderr_.clear();

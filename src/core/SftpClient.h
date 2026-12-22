@@ -32,7 +32,7 @@ struct SftpLaunchSpec {
     int reconnectIntervalMs = 2000;
 };
 
-using SftpPromptHandler = std::function<SshPromptResponse(const SshPromptRequest &)>;
+using SftpPromptHandler = SshPromptHandler;
 
 /// Backend-independent SFTP operations consumed by the SFTP panel.
 class SftpClient : public QObject {

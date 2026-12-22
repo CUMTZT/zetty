@@ -5,6 +5,8 @@
 #include "ui/IconPainter.h"
 #include "ui/ZDialog.h"
 
+#include <QByteArray>
+#include <QPointer>
 #include <QVBoxLayout>
 #include <QVector>
 #include <QMap>
@@ -20,6 +22,7 @@ namespace zerminal {
 class CredentialVault;
 class FontPreviewWidget;
 class SshConnectionTester;
+class SshTunnelManager;
 class ThemeCard;
 
 /// Full settings window with appearance, terminal, SFTP, host, jump host, vault,
@@ -32,7 +35,9 @@ public:
     SettingsDialog(const AppConfigData &config, CredentialVault *vault,
                    const QString &configDir, QWidget *parent = nullptr,
                    const QString &initialPage = QStringLiteral("appearance"),
-                   SshPromptHandler promptHandler = {});
+                   SshPromptHandler promptHandler = {},
+                   SshTunnelManager *tunnelManager = nullptr);
+    ~SettingsDialog() override;
 
     const AppConfigData &data() const { return data_; }
 
@@ -57,6 +62,10 @@ private:
     void rebuildJumps();
     void rebuildVault();
     void rebuildShortcuts();
+    void updateShortcutConflictMarkers();
+    bool prepareVaultMutation(QString *error = nullptr);
+    void finishVaultMutation();
+    bool rollbackVaultChanges(QString *error = nullptr);
     void resetShortcut(const QString &actionId);
     void clearLayout(QVBoxLayout *layout);
     QWidget *makeHostRow(int index);
@@ -79,6 +88,16 @@ private:
     CredentialVault *vault_ = nullptr;
     QString configDir_;
     SshPromptHandler promptHandler_;
+    QPointer<SshTunnelManager> tunnelManager_;
+    QByteArray vaultFileBackup_;
+    QByteArray vaultDiskHash_;
+    QString vaultSnapshotError_;
+    quint64 vaultPendingRevision_ = 0;
+    bool vaultFileExisted_ = false;
+    bool vaultExpectedExists_ = false;
+    bool vaultBackupCaptured_ = false;
+    bool vaultDiskStateKnown_ = false;
+    bool vaultMutated_ = false;
     SshConnectionTester *connectionTester_ = nullptr;
     QStackedWidget *pages_ = nullptr;
     QVector<QString> pageIds_;

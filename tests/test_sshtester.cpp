@@ -27,6 +27,7 @@ private slots:
     void builtinConnectionFailureFinishes();
     void unreferencedJumpHostUsesOpenSsh();
     void unreferencedKeyboardInteractiveJumpUsesBuiltin();
+    void promptHandlerSupportsAsyncCallbacks();
 };
 
 class EnvironmentGuard {
@@ -510,6 +511,69 @@ void TestSshTester::unreferencedKeyboardInteractiveJumpUsesBuiltin()
     QVERIFY(!QFileInfo::exists(dir.filePath(QStringLiteral("args.log"))));
     QCOMPARE(tester.diagnostics().size(), 1);
     QCOMPARE(tester.diagnostics().at(0).stage, SshConnectionStage::Tcp);
+}
+
+void TestSshTester::promptHandlerSupportsAsyncCallbacks()
+{
+    SshPromptRequest request;
+    request.type = SshPromptRequest::Password;
+    request.host = QStringLiteral("host.example");
+    request.user = QStringLiteral("user");
+
+    int syncCalls = 0;
+    SshPromptResponse syncResult;
+    SshPromptHandler syncHandler = [&syncCalls](const SshPromptRequest &) {
+        ++syncCalls;
+        SshPromptResponse response;
+        response.accepted = true;
+        response.secret = QStringLiteral("sync-secret");
+        return response;
+    };
+    syncHandler(request, [&syncResult](SshPromptResponse response) {
+        syncResult = response;
+    });
+    QCOMPARE(syncCalls, 1);
+    QVERIFY(syncResult.accepted);
+    QCOMPARE(syncResult.secret, QStringLiteral("sync-secret"));
+
+    SshPromptResponseCallback pending;
+    SshPromptHandler asyncHandler = [&pending](const SshPromptRequest &,
+                                               SshPromptResponseCallback callback) {
+        pending = std::move(callback);
+    };
+    int asyncCalls = 0;
+    SshPromptResponse asyncResult;
+    asyncHandler(request, [&asyncCalls, &asyncResult](SshPromptResponse response) {
+        ++asyncCalls;
+        asyncResult = response;
+    });
+    QCOMPARE(asyncCalls, 0);
+    QVERIFY(pending);
+    SshPromptResponse reply;
+    reply.accepted = true;
+    reply.secret = QStringLiteral("async-secret");
+    pending(reply);
+    pending(reply);
+    QCOMPARE(asyncCalls, 1);
+    QCOMPARE(asyncResult.secret, QStringLiteral("async-secret"));
+
+    int invoked = 0;
+    SshPromptResponse cancelledResult;
+    cancelledResult.accepted = true;
+    SshPromptHandler cancellable = [&invoked](const SshPromptRequest &,
+                                              SshPromptResponseCallback callback,
+                                              SshPromptCancelledCallback isCancelled) {
+        ++invoked;
+        if (callback)
+            callback(SshPromptResponse());
+        if (isCancelled)
+            (void)isCancelled();
+    };
+    cancellable(request, [&cancelledResult](SshPromptResponse response) {
+        cancelledResult = response;
+    }, []() { return true; });
+    QCOMPARE(invoked, 0);
+    QVERIFY(!cancelledResult.accepted);
 }
 
 QTEST_GUILESS_MAIN(TestSshTester)

@@ -71,6 +71,7 @@ private:
     QVector<Theme> themes_;
     QString currentId_;
     QString fallbackId_;
+    bool applied_ = false;
 };
 
 inline const Theme &theme()

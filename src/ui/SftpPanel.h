@@ -84,6 +84,7 @@ public:
 signals:
     void closed();
     void settingsChanged(const SftpSettings &settings);
+    void switchTerminalDirectoryRequested(const QString &remoteDirectory);
     void openTerminalRequested(const QString &remoteDirectory);
     void transferQueueChanged();
 
@@ -172,12 +173,13 @@ private:
     void startConnection();
     void navigate(const QString &path);
     void activateItem(QTreeWidgetItem *item);
-    QTreeWidgetItem *findItemForRemotePath(const QString &remotePath) const;
+    QTreeWidgetItem *findItemForRemotePath(const QString &remotePath);
     void populate(const QString &path,
                   const std::shared_ptr<const QVector<SftpEntry>> &entries,
                   bool holdBusy = false);
     void applyDisplayResult(const QString &path, QVector<SftpEntry> entries);
     void renderNextPage();
+    void renderAllEntries();
     void updateLoadMoreButton();
     void cancelDisplayRefresh();
     void handleConnectionLost(const QString &message);
@@ -276,6 +278,7 @@ private:
     void updateTransferControls();
     void showTransferQueueDialog();
     void refreshTransferQueueDialog();
+    void updateTransferQueueSelectionControls();
     quint64 selectedTransferTaskId() const;
     void movePendingTransfer(quint64 id, int delta);
     void removePendingTransfer(quint64 id);
@@ -325,6 +328,7 @@ private:
     QLabel *searchSummaryLabel_ = nullptr;
     QPushButton *searchReturnButton_ = nullptr;
     QTreeWidget *tree_ = nullptr;
+    QPointer<QMenu> contextMenu_;
     QPointer<QObject> activeInlineEditor_;
     QTreeWidgetItem *renamingItem_ = nullptr;
     QString renamingSourcePath_;

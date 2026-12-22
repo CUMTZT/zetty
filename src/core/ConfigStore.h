@@ -24,7 +24,8 @@ QString configFilePath(const QString &configDir);
 /// the first run (firstRun is set) or when an existing file was parsed.
 /// Returns false with an error message if the file exists but cannot be parsed.
 bool load(const QString &configDir, AppConfigData *out, QString *error,
-          bool *firstRun);
+          bool *firstRun, QStringList *warnings = nullptr,
+          int *omittedWarnings = nullptr);
 
 /// Atomically writes config.json.
 bool save(const QString &configDir, const AppConfigData &data, QString *error);
@@ -36,7 +37,8 @@ void normalize(AppConfigData *data);
 void rememberRecentProfile(AppConfigData *data, const QString &profileId);
 
 QJsonObject toJson(const AppConfigData &data);
-AppConfigData fromJson(const QJsonObject &object, QStringList *warnings = nullptr);
+AppConfigData fromJson(const QJsonObject &object, QStringList *warnings = nullptr,
+                       int *omittedWarnings = nullptr);
 
 QString newId();
 QStringList profileGroupNames(const QVector<SshProfile> &profiles);

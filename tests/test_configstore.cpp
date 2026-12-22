@@ -1,6 +1,7 @@
 #include "core/ConfigStore.h"
 
 #include <QFile>
+#include <QJsonArray>
 #include <QJsonDocument>
 #include <QTemporaryDir>
 #include <QtTest>
@@ -17,6 +18,8 @@ private slots:
     void sftpBookmarksNormalized();
     void recentProfilesAreTracked();
     void corruptFileReportsError();
+    void loadSurfacesWarnings();
+    void loadCapsWarningsAndCountsOmitted();
     void invalidRootReportsError();
     void saveIsPrivate();
     void configDirEnvironment();
@@ -47,8 +50,8 @@ void TestConfigStore::defaultsOnFirstRun()
     QCOMPARE(data.appearance.fontFamily, QStringLiteral("JetBrains Mono"));
     QVERIFY(data.appearance.fontSize > 1);
     QCOMPARE(data.appearance.cursorStyle, CursorStyle::Block);
-    QVERIFY(data.terminal.copyOnSelect);
-    QVERIFY(data.terminal.rightClickPaste);
+    QVERIFY(!data.terminal.copyOnSelect);
+    QVERIFY(!data.terminal.rightClickPaste);
     QCOMPARE(data.sftp.sortField, QStringLiteral("name"));
     QVERIFY(data.sftp.sortAscending);
     QVERIFY(data.sftp.directoriesFirst);
@@ -321,6 +324,59 @@ void TestConfigStore::corruptFileReportsError()
     QCOMPARE(data.appearance.themeId, QStringLiteral("tabby-dark"));
 }
 
+void TestConfigStore::loadSurfacesWarnings()
+{
+    QTemporaryDir dir;
+    QVERIFY(dir.isValid());
+    QJsonObject root;
+    root.insert(QStringLiteral("version"), 3);
+    root.insert(QStringLiteral("profiles"),
+                QJsonArray{QJsonObject{{QStringLiteral("id"), QStringLiteral("ok")},
+                                       {QStringLiteral("name"), QStringLiteral("ok")},
+                                       {QStringLiteral("host"), QStringLiteral("ok.example")}},
+                           QStringLiteral("not-an-object")});
+    QFile f(ConfigStore::configFilePath(dir.path()));
+    QVERIFY(f.open(QIODevice::WriteOnly));
+    f.write(QJsonDocument(root).toJson());
+    f.close();
+    AppConfigData data;
+    QString error;
+    QStringList warnings;
+    bool firstRun = true;
+    QVERIFY2(ConfigStore::load(dir.path(), &data, &error, &firstRun, &warnings),
+             qPrintable(error));
+    QVERIFY(!firstRun);
+    QVERIFY(!warnings.isEmpty());
+    QCOMPARE(data.profiles.size(), 1);
+    QCOMPARE(data.profiles.first().host, QStringLiteral("ok.example"));
+}
+
+void TestConfigStore::loadCapsWarningsAndCountsOmitted()
+{
+    QTemporaryDir dir;
+    QVERIFY(dir.isValid());
+    QJsonArray profiles;
+    for (int i = 0; i < 50; ++i)
+        profiles.append(QStringLiteral("bad-entry-%1").arg(i));
+    QJsonObject root;
+    root.insert(QStringLiteral("version"), 3);
+    root.insert(QStringLiteral("profiles"), profiles);
+    QFile f(ConfigStore::configFilePath(dir.path()));
+    QVERIFY(f.open(QIODevice::WriteOnly));
+    f.write(QJsonDocument(root).toJson());
+    f.close();
+    AppConfigData data;
+    QString error;
+    QStringList warnings;
+    int omitted = 0;
+    bool firstRun = true;
+    QVERIFY2(ConfigStore::load(dir.path(), &data, &error, &firstRun, &warnings, &omitted),
+             qPrintable(error));
+    QCOMPARE(warnings.size(), 32);
+    QCOMPARE(omitted, 18);
+    QVERIFY(data.profiles.isEmpty());
+}
+
 void TestConfigStore::invalidRootReportsError()
 {
     QTemporaryDir dir;
@@ -461,23 +517,34 @@ void TestConfigStore::hostGroupNormalization()
 
 void TestConfigStore::terminalClipboardDefaultsAndMigration()
 {
-    QJsonObject legacyRoot;
-    legacyRoot.insert(QStringLiteral("version"), 1);
-    legacyRoot.insert(QStringLiteral("terminal"),
-                      QJsonObject{{QStringLiteral("copyOnSelect"), false}});
-    AppConfigData legacy = ConfigStore::fromJson(legacyRoot);
-    QVERIFY(legacy.terminal.copyOnSelect);
-    QVERIFY(legacy.terminal.rightClickPaste);
-    QCOMPARE(legacy.version, 2);
+    QJsonObject v1Root;
+    v1Root.insert(QStringLiteral("version"), 1);
+    v1Root.insert(QStringLiteral("terminal"),
+                  QJsonObject{{QStringLiteral("copyOnSelect"), true},
+                              {QStringLiteral("rightClickPaste"), true}});
+    const AppConfigData migratedV1 = ConfigStore::fromJson(v1Root);
+    QVERIFY(!migratedV1.terminal.copyOnSelect);
+    QVERIFY(!migratedV1.terminal.rightClickPaste);
+    QCOMPARE(migratedV1.version, 3);
+
+    QJsonObject v2Root;
+    v2Root.insert(QStringLiteral("version"), 2);
+    v2Root.insert(QStringLiteral("terminal"),
+                  QJsonObject{{QStringLiteral("copyOnSelect"), true},
+                              {QStringLiteral("rightClickPaste"), true}});
+    const AppConfigData migratedV2 = ConfigStore::fromJson(v2Root);
+    QVERIFY(!migratedV2.terminal.copyOnSelect);
+    QVERIFY(!migratedV2.terminal.rightClickPaste);
+    QCOMPARE(migratedV2.version, 3);
 
     QJsonObject currentRoot;
-    currentRoot.insert(QStringLiteral("version"), 2);
+    currentRoot.insert(QStringLiteral("version"), 3);
     currentRoot.insert(QStringLiteral("terminal"),
-                       QJsonObject{{QStringLiteral("copyOnSelect"), false},
-                                   {QStringLiteral("rightClickPaste"), false}});
+                       QJsonObject{{QStringLiteral("copyOnSelect"), true},
+                                   {QStringLiteral("rightClickPaste"), true}});
     const AppConfigData current = ConfigStore::fromJson(currentRoot);
-    QVERIFY(!current.terminal.copyOnSelect);
-    QVERIFY(!current.terminal.rightClickPaste);
+    QVERIFY(current.terminal.copyOnSelect);
+    QVERIFY(current.terminal.rightClickPaste);
 }
 
 void TestConfigStore::savedSessionRoundTrip()

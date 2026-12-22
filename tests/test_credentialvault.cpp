@@ -6,6 +6,10 @@
 #include <QTemporaryDir>
 #include <QtTest>
 
+#ifdef Q_OS_UNIX
+#include <sys/stat.h>
+#endif
+
 using namespace zerminal;
 
 class TestCredentialVault : public QObject {
@@ -17,6 +21,7 @@ private slots:
     void masterPasswordChange();
     void masterPasswordRules();
     void filePermissionsAndPlaintext();
+    void whitespaceSecretsPreserved();
 };
 
 void TestCredentialVault::createAndPersist()
@@ -46,9 +51,12 @@ void TestCredentialVault::createAndPersist()
     QCOMPARE(vault.secret(QStringLiteral("jump:xyz")), QStringLiteral("跳板口令"));
     QCOMPARE(vault.keys().size(), 2);
 
-    // Setting an empty secret removes the entry.
+    // Setting an empty or whitespace-only secret removes the entry.
     QVERIFY2(vault.setSecret(QStringLiteral("profile:abc"), QString(), &error), qPrintable(error));
     QVERIFY(!vault.contains(QStringLiteral("profile:abc")));
+    QVERIFY2(vault.setSecret(QStringLiteral("profile:ws"), QStringLiteral(" \t "), &error),
+             qPrintable(error));
+    QVERIFY(!vault.contains(QStringLiteral("profile:ws")));
     QCOMPARE(vault.keys(), QStringList{QStringLiteral("jump:xyz")});
 
     vault.lock();
@@ -93,8 +101,9 @@ void TestCredentialVault::wrongPasswordAndTamper()
 
     QFile file(path);
     QVERIFY(file.open(QIODevice::ReadOnly));
-    QJsonObject root = QJsonDocument::fromJson(file.readAll()).object();
+    const QJsonObject original = QJsonDocument::fromJson(file.readAll()).object();
     file.close();
+    QJsonObject root = original;
     QByteArray cipher = QByteArray::fromBase64(root.value(QStringLiteral("ciphertext")).toString().toLatin1());
     QVERIFY(!cipher.isEmpty());
     cipher[0] = static_cast<char>(cipher[0] ^ 0x01);
@@ -104,6 +113,17 @@ void TestCredentialVault::wrongPasswordAndTamper()
     file.close();
 
     // Even with the right password, a modified ciphertext must fail the GCM tag.
+    QVERIFY(!other.unlock(QStringLiteral("master-pass-123"), &error));
+    QVERIFY(!other.isUnlocked());
+
+    // A v2 vault binds its version metadata through the GCM AAD; downgrading
+    // the persisted version to the legacy v1 format must not authenticate.
+    QVERIFY(original.value(QStringLiteral("version")).toInt() >= 2);
+    QJsonObject downgraded = original;
+    downgraded.insert(QStringLiteral("version"), 1);
+    QVERIFY(file.open(QIODevice::WriteOnly | QIODevice::Truncate));
+    file.write(QJsonDocument(downgraded).toJson());
+    file.close();
     QVERIFY(!other.unlock(QStringLiteral("master-pass-123"), &error));
     QVERIFY(!other.isUnlocked());
 }
@@ -161,10 +181,16 @@ void TestCredentialVault::filePermissionsAndPlaintext()
     const QString path = CredentialVault::vaultFilePath(dir.path());
     CredentialVault vault(path);
     QString error;
+#ifdef Q_OS_UNIX
+    const mode_t previousUmask = ::umask(0002);
+#endif
     QVERIFY2(vault.create(QStringLiteral("master-pass-123"), &error), qPrintable(error));
     QVERIFY2(vault.setSecret(QStringLiteral("profile:p1"), QStringLiteral("PLAINTEXT_MARKER_9381"),
                              &error),
              qPrintable(error));
+#ifdef Q_OS_UNIX
+    ::umask(previousUmask);
+#endif
     vault.lock();
     QFile file(path);
     QVERIFY(file.open(QIODevice::ReadOnly));
@@ -178,6 +204,29 @@ void TestCredentialVault::filePermissionsAndPlaintext()
     QVERIFY(perms.testFlag(QFileDevice::WriteOwner));
     QVERIFY(!perms.testFlag(QFileDevice::ReadGroup));
     QVERIFY(!perms.testFlag(QFileDevice::ReadOther));
+}
+
+void TestCredentialVault::whitespaceSecretsPreserved()
+{
+    QTemporaryDir dir;
+    QVERIFY(dir.isValid());
+    const QString path = CredentialVault::vaultFilePath(dir.path());
+    CredentialVault vault(path);
+    QString error;
+    QVERIFY2(vault.create(QStringLiteral("master-pass-123"), &error), qPrintable(error));
+    QVERIFY2(vault.setSecret(QStringLiteral("profile:p1:password"),
+                             QStringLiteral("  pw  "), &error),
+             qPrintable(error));
+    vault.lock();
+    CredentialVault reopened(path);
+    QVERIFY2(reopened.unlock(QStringLiteral("master-pass-123"), &error), qPrintable(error));
+    QCOMPARE(reopened.secret(QStringLiteral("profile:p1:password")), QStringLiteral("  pw  "));
+    QVERIFY2(reopened.changeMasterPassword(QStringLiteral("new-master-pass"), &error),
+             qPrintable(error));
+    reopened.lock();
+    CredentialVault changed(path);
+    QVERIFY2(changed.unlock(QStringLiteral("new-master-pass"), &error), qPrintable(error));
+    QCOMPARE(changed.secret(QStringLiteral("profile:p1:password")), QStringLiteral("  pw  "));
 }
 
 QTEST_GUILESS_MAIN(TestCredentialVault)

@@ -4,6 +4,7 @@
 #include "ui/TerminalSearchBar.h"
 #include "ui/TerminalView.h"
 
+#include <QAction>
 #include <QApplication>
 #include <QCheckBox>
 #include <QClipboard>
@@ -15,6 +16,7 @@
 #include <QFontMetricsF>
 #include <QLabel>
 #include <QLineEdit>
+#include <QMenu>
 #include <QMouseEvent>
 #include <QScrollBar>
 #include <QSignalSpy>
@@ -30,10 +32,10 @@ class TestTerminalTab : public QObject {
 
 private slots:
     void tabReachesShell();
-    void rightClickPastesClipboard();
+    void rightClickOpensMenuAndPastes();
     void largePasteIsRejected();
     void queuedPasteDrainsAfterBackpressure();
-    void copyOnSelectByDefault();
+    void selectionCopiesViaContextMenuByDefault();
     void selectionSurvivesWheelScroll();
     void selectionSurvivesStreamingOutput();
     void selectionClearsOnAlternateScreen();
@@ -83,7 +85,7 @@ void TestTerminalTab::tabReachesShell()
     view.stopSession();
 }
 
-void TestTerminalTab::rightClickPastesClipboard()
+void TestTerminalTab::rightClickOpensMenuAndPastes()
 {
     LaunchSpec spec;
     spec.program = QStringLiteral("/bin/bash");
@@ -102,19 +104,38 @@ void TestTerminalTab::rightClickPastesClipboard()
 
     const QString pasted = QStringLiteral("echo rightclick-ok");
     QApplication::clipboard()->setText(pasted);
-    QTimer guard;
-    guard.setSingleShot(true);
-    QObject::connect(&guard, &QTimer::timeout, []() {
-        if (QWidget *popup = QApplication::activePopupWidget())
-            popup->close();
+    bool triggered = false;
+    QTimer popupTimer;
+    popupTimer.setInterval(10);
+    int attempts = 0;
+    QObject::connect(&popupTimer, &QTimer::timeout, &view, [&]() {
+        auto *menu = qobject_cast<QMenu *>(QApplication::activePopupWidget());
+        if (!menu) {
+            if (++attempts > 200)
+                popupTimer.stop();
+            return;
+        }
+        popupTimer.stop();
+        for (QAction *action : menu->actions()) {
+            if (action->text() == QStringLiteral("粘贴")) {
+                if (action->isEnabled()) {
+                    triggered = true;
+                    menu->setActiveAction(action);
+                    QTest::keyClick(menu, Qt::Key_Return);
+                    return;
+                }
+                break;
+            }
+        }
+        menu->close();
     });
-    guard.start(1500);
+    popupTimer.start();
 
     const QPoint local(80, 80);
     QContextMenuEvent event(QContextMenuEvent::Mouse, local, view.mapToGlobal(local));
     QApplication::sendEvent(&view, &event);
-    guard.stop();
-    QVERIFY(event.isAccepted());
+    popupTimer.stop();
+    QVERIFY(triggered);
     QTRY_VERIFY(screenText(view).contains(pasted));
     view.stopSession();
 }
@@ -197,7 +218,7 @@ void TestTerminalTab::queuedPasteDrainsAfterBackpressure()
     view.stopSession();
 }
 
-void TestTerminalTab::copyOnSelectByDefault()
+void TestTerminalTab::selectionCopiesViaContextMenuByDefault()
 {
     LaunchSpec spec;
     spec.program = QStringLiteral("/bin/sh");
@@ -219,6 +240,43 @@ void TestTerminalTab::copyOnSelectByDefault()
     QVERIFY(!QApplication::clipboard()->text().contains(QStringLiteral("copyprobe")));
 
     QTest::mouseClick(&view, Qt::LeftButton, Qt::NoModifier, QPoint(25, 25));
+    QTest::qWait(50);
+    QVERIFY(!QApplication::clipboard()->text().contains(QStringLiteral("copyprobe")));
+
+    // Re-select and copy through the right-click context menu.
+    QTest::mouseDClick(&view, Qt::LeftButton, Qt::NoModifier, QPoint(25, 25));
+    QTest::qWait(50);
+    bool copied = false;
+    QTimer popupTimer;
+    popupTimer.setInterval(10);
+    int attempts = 0;
+    QObject::connect(&popupTimer, &QTimer::timeout, &view, [&]() {
+        auto *menu = qobject_cast<QMenu *>(QApplication::activePopupWidget());
+        if (!menu) {
+            if (++attempts > 200)
+                popupTimer.stop();
+            return;
+        }
+        popupTimer.stop();
+        for (QAction *action : menu->actions()) {
+            if (action->text() == QStringLiteral("复制")) {
+                if (action->isEnabled()) {
+                    copied = true;
+                    menu->setActiveAction(action);
+                    QTest::keyClick(menu, Qt::Key_Return);
+                    return;
+                }
+                break;
+            }
+        }
+        menu->close();
+    });
+    popupTimer.start();
+    const QPoint local(25, 25);
+    QContextMenuEvent event(QContextMenuEvent::Mouse, local, view.mapToGlobal(local));
+    QApplication::sendEvent(&view, &event);
+    popupTimer.stop();
+    QVERIFY(copied);
     QTRY_VERIFY(QApplication::clipboard()->text().contains(QStringLiteral("copyprobe")));
     view.stopSession();
 }

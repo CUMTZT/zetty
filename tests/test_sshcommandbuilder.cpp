@@ -450,6 +450,59 @@ void TestSshCommandBuilder::effectiveControlSharingPrecedence()
     QVERIFY2(templated.ok, qPrintable(templated.error));
     QCOMPARE(SshCommandBuilder::effectiveControlSharing(templated.args).state,
              SshControlSharing::Unknown);
+
+    // A trailing "--" must stay after generated options and immediately before
+    // the destination, while tokens after "--" are rejected as ambiguous.
+    p.extraArgs = QStringLiteral("-A --");
+    const SshBuildResult separated = SshCommandBuilder::build(
+        p, {}, SshSettings(), QStringLiteral("ssh"), options);
+    QVERIFY2(separated.ok, qPrintable(separated.error));
+    const int separator = separated.args.indexOf(QStringLiteral("--"));
+    QVERIFY(separator > 0);
+    QCOMPARE(separator + 1, separated.args.size() - 1);
+    QCOMPARE(separated.args.last(), QStringLiteral("target.example.com"));
+    bool sawControlPathBeforeSeparator = false;
+    for (int i = 0; i < separator; ++i) {
+        if (separated.args.at(i).contains(QStringLiteral("ControlPath="))) {
+            sawControlPathBeforeSeparator = true;
+            break;
+        }
+    }
+    QVERIFY(sawControlPathBeforeSeparator);
+    p.extraArgs = QStringLiteral("-- -A");
+    QVERIFY(!SshCommandBuilder::build(p, {}, SshSettings(), QStringLiteral("ssh"), options).ok);
+    p.extraArgs = QStringLiteral("-o --");
+    const SshBuildResult optionValue = SshCommandBuilder::build(
+        p, {}, SshSettings(), QStringLiteral("ssh"), options);
+    QVERIFY2(optionValue.ok, qPrintable(optionValue.error));
+    QCOMPARE(optionValue.args.last(), QStringLiteral("target.example.com"));
+
+    // sftp uses a different option table: -p is a flag while -P/-s take
+    // values; a value of "--" must not be mistaken for the separator.
+    SshBuildOptions sftpOptions;
+    sftpOptions.sftp = true;
+    sftpOptions.inheritOpenSshConfig = false;
+    p.extraArgs = QStringLiteral("-p --");
+    const SshBuildResult sftpFlag = SshCommandBuilder::build(
+        p, {}, SshSettings(), QStringLiteral("sftp"), sftpOptions);
+    QVERIFY2(sftpFlag.ok, qPrintable(sftpFlag.error));
+    const int sftpSep = sftpFlag.args.indexOf(QStringLiteral("--"));
+    QVERIFY(sftpSep > 0);
+    QCOMPARE(sftpSep + 1, sftpFlag.args.size() - 1);
+    QCOMPARE(sftpFlag.args.last(), QStringLiteral("target.example.com"));
+    p.extraArgs = QStringLiteral("-p -- -v");
+    QVERIFY(!SshCommandBuilder::build(p, {}, SshSettings(), QStringLiteral("sftp"),
+                                      sftpOptions).ok);
+    p.extraArgs = QStringLiteral("-P --");
+    const SshBuildResult sftpPortValue = SshCommandBuilder::build(
+        p, {}, SshSettings(), QStringLiteral("sftp"), sftpOptions);
+    QVERIFY2(sftpPortValue.ok, qPrintable(sftpPortValue.error));
+    QCOMPARE(sftpPortValue.args.last(), QStringLiteral("target.example.com"));
+    p.extraArgs = QStringLiteral("-s -- -v");
+    const SshBuildResult sftpSubsystemValue = SshCommandBuilder::build(
+        p, {}, SshSettings(), QStringLiteral("sftp"), sftpOptions);
+    QVERIFY2(sftpSubsystemValue.ok, qPrintable(sftpSubsystemValue.error));
+    QCOMPARE(sftpSubsystemValue.args.last(), QStringLiteral("target.example.com"));
 }
 
 QTEST_GUILESS_MAIN(TestSshCommandBuilder)

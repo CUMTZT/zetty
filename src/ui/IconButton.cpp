@@ -10,7 +10,44 @@
 #include <QPainter>
 #include <QPainterPath>
 
+#include <cmath>
+
 namespace zerminal {
+
+namespace {
+
+qreal linearChannel(int value)
+{
+    const qreal channel = qBound(0, value, 255) / 255.0;
+    return channel <= 0.04045
+        ? channel / 12.92
+        : std::pow((channel + 0.055) / 1.055, 2.4);
+}
+
+qreal relativeLuminance(const QColor &color)
+{
+    return 0.2126 * linearChannel(color.red())
+        + 0.7152 * linearChannel(color.green())
+        + 0.0722 * linearChannel(color.blue());
+}
+
+qreal contrastRatio(const QColor &a, const QColor &b)
+{
+    const qreal first = relativeLuminance(a) + 0.05;
+    const qreal second = relativeLuminance(b) + 0.05;
+    return first > second ? first / second : second / first;
+}
+
+QColor readableForeground(const QColor &background, const QColor &preferredLight,
+                          const QColor &preferredDark)
+{
+    return contrastRatio(background, preferredLight)
+            >= contrastRatio(background, preferredDark)
+        ? preferredLight
+        : preferredDark;
+}
+
+} // namespace
 
 IconButton::IconButton(IconType icon, Variant variant, const QSize &buttonSize, QWidget *parent)
     : QAbstractButton(parent)
@@ -85,7 +122,9 @@ void IconButton::paintEvent(QPaintEvent *)
     case Variant::Close:
         if (hovered_ || down) {
             bg = t.danger;
-            iconColor = t.accentText;
+            // Pick whichever of white/accentText has the better contrast on
+            // this theme's danger fill (some themes use bright coral fills).
+            iconColor = readableForeground(t.danger, QColor(Qt::white), t.accentText);
         } else {
             iconColor = t.textSecondary;
         }

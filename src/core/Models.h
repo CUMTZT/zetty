@@ -37,8 +37,8 @@ struct TerminalSettings {
     QString shell;              // empty -> $SHELL -> login shell -> /bin/bash
     QString workingDirectory;   // empty -> home directory
     int scrollbackLines = 5000;
-    bool copyOnSelect = true;   // legacy key: copy when clicking an existing selection
-    bool rightClickPaste = true;
+    bool copyOnSelect = false;  // legacy key: copy when clicking an existing selection
+    bool rightClickPaste = false;
 };
 
 struct SftpSettings {
@@ -176,6 +176,18 @@ inline bool isValidSessionRemoteDirectory(const QString &path)
     return true;
 }
 
+inline QString shellSingleQuoted(const QString &value)
+{
+    QString escaped = value;
+    escaped.replace(QLatin1Char('\''), QStringLiteral("'\\''"));
+    return QStringLiteral("'") + escaped + QStringLiteral("'");
+}
+
+inline QString remoteCdCommand(const QString &path)
+{
+    return QStringLiteral("cd %1\n").arg(shellSingleQuoted(path));
+}
+
 /// Recursive saved split tree. A leaf has isSplit == false and request set; a
 /// split node has isSplit == true, orientation/children/sizes set. Horizontal
 /// orientation means side-by-side panes (a vertical divider), vertical means
@@ -226,7 +238,7 @@ enum class LaunchBackend {
 };
 
 struct AppConfigData {
-    int version = 2;
+    int version = 3;
     AppearanceSettings appearance;
     TerminalSettings terminal;
     SftpSettings sftp;

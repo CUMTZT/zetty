@@ -290,9 +290,11 @@ void ProfileSelectorDialog::showEvent(QShowEvent *event)
     QDialog::showEvent(event);
     if (!sized_) {
         sized_ = true;
-        if (QWidget *p = parentWidget()) {
-            backdrop_ = p->window()->grab();
-            QRect target = p->window()->geometry();
+        QWidget *host = anchor_ ? anchor_.data() : parentWidget();
+        QWidget *window = host ? host->window() : nullptr;
+        if (window && window->isVisible()) {
+            backdrop_ = window->grab();
+            const QRect target = window->geometry();
             setGeometry(target);
         }
         updatePanelSize();
@@ -534,10 +536,12 @@ void ProfileSelectorDialog::updatePanelSize()
     int rowsHeight = 0;
     for (int i = 0; i < list_->count(); ++i)
         rowsHeight += list_->item(i)->sizeHint().height();
-    const int available = parentWidget() ? qMax(240, parentWidget()->height() - 140) : 520;
+    QWidget *host = anchor_ ? anchor_.data() : parentWidget();
+    QWidget *window = host ? host->window() : nullptr;
+    const int available = window ? qMax(240, window->height() - 140) : 520;
     const int listHeight = qBound(80, rowsHeight + 12, qMin(available, 500));
     list_->setFixedHeight(listHeight);
-    const int width = parentWidget() ? qBound(360, parentWidget()->width() - 60, 560) : 560;
+    const int width = window ? qBound(360, window->width() - 60, 560) : 560;
     panel_->setFixedWidth(width);
     panel_->setFixedHeight(listHeight + 56 + 10);
     positionPanel();

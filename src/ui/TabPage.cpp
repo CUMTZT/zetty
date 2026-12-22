@@ -166,8 +166,37 @@ TabPage::TabPage(const SessionNodeState &layout, const QVector<Pane *> &orderedP
     layout_->setSpacing(0);
     int index = 0;
     QWidget *root = buildTree(layout, orderedPanes, &index);
-    if (!root && !orderedPanes.isEmpty())
-        root = orderedPanes.first();
+    QVector<Pane *> fallbackPanes;
+    if (!root) {
+        for (Pane *pane : orderedPanes) {
+            if (pane && !fallbackPanes.contains(pane))
+                fallbackPanes.append(pane);
+        }
+    } else {
+        for (int i = qMax(0, index); i < orderedPanes.size(); ++i) {
+            Pane *pane = orderedPanes.at(i);
+            if (pane && !panes_.contains(pane) && !fallbackPanes.contains(pane))
+                fallbackPanes.append(pane);
+        }
+    }
+    QVector<QWidget *> roots;
+    if (root)
+        roots.append(root);
+    for (Pane *pane : fallbackPanes) {
+        attachPane(pane);
+        roots.append(pane);
+    }
+    if (roots.size() == 1) {
+        root = roots.first();
+    } else if (roots.size() > 1) {
+        auto *splitter = new PaneSplitter(Qt::Horizontal, this);
+        configureSplitter(splitter);
+        for (QWidget *widget : roots)
+            splitter->addWidget(widget);
+        root = splitter;
+    } else {
+        root = nullptr;
+    }
     if (root) {
         rootWidget_ = root;
         rootWidget_->setParent(this);

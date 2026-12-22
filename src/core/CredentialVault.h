@@ -3,6 +3,7 @@
 #include <QByteArray>
 #include <QMap>
 #include <QString>
+#include <QtGlobal>
 
 namespace zerminal {
 
@@ -24,6 +25,10 @@ public:
     static int kdfIterations() { return 210000; }
 
     QString filePath() const { return filePath_; }
+    /// Monotonically increasing in-process write counter.  UI coordinators use
+    /// it to detect writes performed through the shared vault while a dialog
+    /// is open.
+    quint64 writeRevision() const { return writeRevision_; }
     bool exists() const;
     bool isUnlocked() const { return unlocked_; }
 
@@ -46,17 +51,18 @@ private:
     bool deriveKey(const QString &password, const QByteArray &salt, int iterations,
                    QByteArray *key, QString *error) const;
     bool decryptEntries(const QString &password, const QByteArray &salt, int iterations,
-                        const QByteArray &iv, const QByteArray &tag,
+                        const QByteArray &iv, const QByteArray &aad, const QByteArray &tag,
                         const QByteArray &cipherText, QByteArray *key,
                         QMap<QString, QString> *entries, QString *error) const;
     bool writeEncrypted(const QMap<QString, QString> &entries, const QByteArray &key,
-                        const QByteArray &salt, int iterations, QString *error) const;
+                        const QByteArray &salt, int iterations, QString *error);
 
     QString filePath_;
     bool unlocked_ = false;
     QByteArray key_;
     QByteArray salt_;
     int iterations_ = 0;
+    quint64 writeRevision_ = 0;
     QMap<QString, QString> secrets_;
 };
 

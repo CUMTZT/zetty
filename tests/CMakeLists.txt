@@ -1,3 +1,10 @@
+if(ZERMINAL_ENABLE_SANITIZERS OR ZERMINAL_ENABLE_TSAN)
+    # Sanitizer instrumentation makes the UI event-loop tests noticeably slower.
+    set(ZERMINAL_TEST_TIMEOUT 120)
+else()
+    set(ZERMINAL_TEST_TIMEOUT 30)
+endif()
+
 function(zerminal_add_test target)
     add_executable(${target} ${target}.cpp)
     if(ARGV1 STREQUAL "UI")
@@ -28,36 +35,36 @@ set_tests_properties(test_builtinssh_integration PROPERTIES
     SKIP_REGULAR_EXPRESSION "SKIP +: TestBuiltinSshIntegration::initTestCase")
 
 zerminal_add_test(test_splitpane UI)
-set_tests_properties(test_splitpane test_ptyprocess PROPERTIES TIMEOUT 30)
+set_tests_properties(test_splitpane test_ptyprocess PROPERTIES TIMEOUT ${ZERMINAL_TEST_TIMEOUT})
 
 zerminal_add_test(test_homepage UI)
-set_tests_properties(test_homepage PROPERTIES TIMEOUT 30)
+set_tests_properties(test_homepage PROPERTIES TIMEOUT ${ZERMINAL_TEST_TIMEOUT})
 
 zerminal_add_test(test_tabmenu UI)
-set_tests_properties(test_tabmenu PROPERTIES TIMEOUT 30)
+set_tests_properties(test_tabmenu PROPERTIES TIMEOUT ${ZERMINAL_TEST_TIMEOUT})
 
 zerminal_add_test(test_shortcutbindings UI)
-set_tests_properties(test_shortcutbindings PROPERTIES TIMEOUT 30)
+set_tests_properties(test_shortcutbindings PROPERTIES TIMEOUT ${ZERMINAL_TEST_TIMEOUT})
 
 zerminal_add_test(test_profileeditor UI)
-set_tests_properties(test_profileeditor PROPERTIES TIMEOUT 30)
+set_tests_properties(test_profileeditor PROPERTIES TIMEOUT ${ZERMINAL_TEST_TIMEOUT})
 
 zerminal_add_test(test_closeconfirm UI)
-set_tests_properties(test_closeconfirm PROPERTIES TIMEOUT 30)
+set_tests_properties(test_closeconfirm PROPERTIES TIMEOUT ${ZERMINAL_TEST_TIMEOUT})
 
 zerminal_add_test(test_sftpsearch UI)
-set_tests_properties(test_sftpsearch PROPERTIES TIMEOUT 30)
+set_tests_properties(test_sftpsearch PROPERTIES TIMEOUT ${ZERMINAL_TEST_TIMEOUT})
 
 zerminal_add_test(test_sftpedit UI)
-set_tests_properties(test_sftpedit PROPERTIES TIMEOUT 30)
+set_tests_properties(test_sftpedit PROPERTIES TIMEOUT ${ZERMINAL_TEST_TIMEOUT})
 
 zerminal_add_test(test_sftpdragdrop UI)
-set_tests_properties(test_sftpdragdrop PROPERTIES TIMEOUT 30)
+set_tests_properties(test_sftpdragdrop PROPERTIES TIMEOUT ${ZERMINAL_TEST_TIMEOUT})
 
 zerminal_add_test(test_terminaltab UI)
-set_tests_properties(test_terminaltab PROPERTIES TIMEOUT 30)
+set_tests_properties(test_terminaltab PROPERTIES TIMEOUT ${ZERMINAL_TEST_TIMEOUT})
 
 zerminal_add_test(test_sshtester)
 
 zerminal_add_test(test_zdialog UI)
-set_tests_properties(test_zdialog PROPERTIES TIMEOUT 30)
+set_tests_properties(test_zdialog PROPERTIES TIMEOUT ${ZERMINAL_TEST_TIMEOUT})

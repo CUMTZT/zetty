@@ -192,7 +192,14 @@ bool SshTunnelManager::startTunnel(const SshTunnel &tunnel, const SshProfile &pr
                                    const QVector<JumpHost> &jumps,
                                    const SshSettings &sshSettings, QString *error)
 {
-    return startTunnelInternal(tunnel, profile, jumps, sshSettings, nullptr, error);
+    // The built-in backend builds its plan from the complete configuration
+    // snapshot.  Synthesize one from the supplied primitives so this overload
+    // honors the same contract as the AppConfigData overload.
+    AppConfigData tunnelConfig;
+    tunnelConfig.profiles.append(profile);
+    tunnelConfig.jumpHosts = jumps;
+    tunnelConfig.ssh = sshSettings;
+    return startTunnelInternal(tunnel, profile, jumps, sshSettings, &tunnelConfig, error);
 }
 
 bool SshTunnelManager::startTunnelInternal(const SshTunnel &tunnel,
@@ -339,14 +346,19 @@ bool SshTunnelManager::startTunnelInternal(const SshTunnel &tunnel,
         runtime.reusedControlMaster = true;
     }
 
+    SshProfile tunnelProfile = profile;
+    tunnelProfile.remoteCommand.clear();
     const SshBuildResult build =
-        SshCommandBuilder::build(profile, jumps, sshSettings, ssh, options);
+        SshCommandBuilder::build(tunnelProfile, jumps, sshSettings, ssh, options);
     if (!build.ok)
         return fail(build.error);
     QStringList args = build.args;
     if (args.isEmpty())
         return fail(QStringLiteral("生成 ssh 命令失败"));
     const QString target = args.takeLast();
+    QString separator;
+    if (!args.isEmpty() && args.last() == QLatin1String("--"))
+        separator = args.takeLast();
 
     if (build.usesConfigFile) {
         QString configError;
@@ -362,7 +374,10 @@ bool SshTunnelManager::startTunnelInternal(const SshTunnel &tunnel,
             << QStringLiteral("-o") << QStringLiteral("ExitOnForwardFailure=yes")
             << QStringLiteral("-o") << QStringLiteral("BatchMode=yes");
     command << args;
-    command << forwardFlag << forwardArgument << target;
+    command << forwardFlag << forwardArgument;
+    if (!separator.isEmpty())
+        command << separator;
+    command << target;
 
     QProcess *process = new QProcess(this);
     process->setProcessChannelMode(QProcess::MergedChannels);
