@@ -255,6 +255,9 @@ set(ZERMINAL_UI_SOURCES
     src/ui/SettingsTerminalPage.ui
     src/ui/MainWindow.h
     src/ui/MainWindow.cpp
+    src/ui/MainWindowTabs.cpp
+    src/ui/MainWindowSessions.cpp
+    src/ui/MainWindowPrompts.cpp
 )
 
 if(APPLE)
