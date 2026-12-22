@@ -229,6 +229,10 @@ set(ZERMINAL_UI_SOURCES
     src/ui/TabPage.cpp
     src/ui/SettingsDialog.h
     src/ui/SettingsDialog.cpp
+    src/ui/SettingsHostsPages.cpp
+    src/ui/SettingsVaultShortcutsPages.cpp
+    src/ui/SettingsWidgets.h
+    src/ui/SettingsWidgets.cpp
     src/ui/VaultTransactionController.h
     src/ui/VaultTransactionController.cpp
     src/ui/ProfileSelectorDialog.h
