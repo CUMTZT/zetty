@@ -143,8 +143,14 @@ set(ZERMINAL_CORE_SOURCES
     src/core/SftpTransfer.h
     src/core/KnownHostsStore.h
     src/core/KnownHostsStore.cpp
+    src/core/Socks5Protocol.h
+    src/core/Socks5Protocol.cpp
     src/core/BuiltinSshBackend.h
+    src/core/BuiltinSshInternal.h
     src/core/BuiltinSshBackend.cpp
+    src/core/BuiltinSshAuth.cpp
+    src/core/BuiltinSshTunnel.cpp
+    src/core/BuiltinSshSftpOps.cpp
 )
 
 add_library(zerminal_core STATIC ${ZERMINAL_CORE_SOURCES})

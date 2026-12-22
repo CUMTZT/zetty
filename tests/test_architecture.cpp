@@ -11,6 +11,7 @@
 #include "core/SftpPathUtils.h"
 #include "core/SftpSearchEngine.h"
 #include "core/SftpTransferQueue.h"
+#include "core/Socks5Protocol.h"
 #include "core/SplitTreeModel.h"
 #include "core/SshEndpointKey.h"
 #include "core/TerminalEmulator.h"
@@ -42,6 +43,7 @@ private slots:
     void sftpDirectoryDownloadScanAndUploadPlanner();
     void promptDirectoryParserCases();
     void knownHostsStoreCreatesPrivateFile();
+    void socks5ProtocolHandshakeAndAuth();
     void configRepositoryDomainSignalsAndEphemeral();
     void sshPromptBrokerSerializesAndCancels();
     void applicationContextComposesServices();
@@ -391,6 +393,67 @@ void TestArchitecture::knownHostsStoreCreatesPrivateFile()
     QCOMPARE(lines.size(), 2);
     QVERIFY(lines.at(0).startsWith("[example.com]:2222 ssh-ed25519 "));
     QVERIFY(lines.at(1).startsWith("second.example ssh-ed25519 "));
+}
+
+void TestArchitecture::socks5ProtocolHandshakeAndAuth()
+{
+    QVERIFY(constantTimeEquals(QByteArray("secret"), QByteArray("secret")));
+    QVERIFY(!constantTimeEquals(QByteArray("secret"), QByteArray("secreT")));
+    QVERIFY(!constantTimeEquals(QByteArray("short"), QByteArray("longer")));
+
+    // Authenticated handshake with pipelined Greeting + Auth + domain Request.
+    Socks5Config auth;
+    auth.authEnabled = true;
+    auth.username = QStringLiteral("alice");
+    auth.password = QStringLiteral("p@ss");
+
+    Socks5Stage stage = Socks5Stage::Greeting;
+    QByteArray in("\x05\x02\x00\x02", 4);
+    in.append(QByteArray("\x01\x05" "alice" "\x04" "p@ss", 12));
+    in.append(QByteArray("\x05\x01\x00\x03\x0b" "example.com" "\x00\x50", 18));
+    in.append(QByteArray("GET /"));
+    QByteArray out;
+
+    QCOMPARE(advanceSocks5(&stage, &in, &out, auth).step, Socks5Step::Continue);
+    QCOMPARE(stage, Socks5Stage::Auth);
+    QCOMPARE(advanceSocks5(&stage, &in, &out, auth).step, Socks5Step::Continue);
+    QCOMPARE(stage, Socks5Stage::Request);
+    const Socks5Result req = advanceSocks5(&stage, &in, &out, auth);
+    QCOMPARE(req.step, Socks5Step::OpenChannel);
+    QCOMPARE(req.target.host, QStringLiteral("example.com"));
+    QCOMPARE(req.target.port, 80);
+    QCOMPARE(in, QByteArray("GET /"));
+    QCOMPARE(out, QByteArray("\x05\x02\x01\x00", 4));
+
+    // Wrong password fails cleanly.
+    stage = Socks5Stage::Auth;
+    in = QByteArray("\x01\x05" "alice" "\x03" "bad", 11);
+    out.clear();
+    QCOMPARE(advanceSocks5(&stage, &in, &out, auth).step, Socks5Step::Failed);
+    QCOMPARE(stage, Socks5Stage::Failed);
+    QCOMPARE(out, QByteArray("\x01\x01", 2));
+
+    // No-auth IPv4 request + partial read handling.
+    Socks5Config noAuth;
+    stage = Socks5Stage::Greeting;
+    in = QByteArray("\x05\x01", 2);
+    out.clear();
+    QCOMPARE(advanceSocks5(&stage, &in, &out, noAuth).step, Socks5Step::NeedMoreData);
+    in.append('\x00');
+    QCOMPARE(advanceSocks5(&stage, &in, &out, noAuth).step, Socks5Step::Continue);
+    QCOMPARE(stage, Socks5Stage::Request);
+    in = QByteArray("\x05\x01\x00\x01\x7f\x00\x00\x01\x01\xbb", 10);
+    const Socks5Result ipv4 = advanceSocks5(&stage, &in, &out, noAuth);
+    QCOMPARE(ipv4.step, Socks5Step::OpenChannel);
+    QCOMPARE(ipv4.target.host, QStringLiteral("127.0.0.1"));
+    QCOMPARE(ipv4.target.port, 443);
+
+    // Unsupported command (BIND) returns 0x07 reply.
+    stage = Socks5Stage::Request;
+    in = QByteArray("\x05\x02\x00\x01\x7f\x00\x00\x01\x00\x50", 10);
+    out.clear();
+    QCOMPARE(advanceSocks5(&stage, &in, &out, noAuth).step, Socks5Step::Failed);
+    QCOMPARE(out, socks5Reply(0x07));
 }
 
 void TestArchitecture::configRepositoryDomainSignalsAndEphemeral()
