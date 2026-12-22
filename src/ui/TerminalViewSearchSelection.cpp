@@ -1,0 +1,477 @@
+#include "ui/TerminalView.h"
+#include "ui/TerminalViewInternal.h"
+#include "core/QtCompat.h"
+
+#include "core/BuiltinSshBackend.h"
+#include "core/PromptDirectoryParser.h"
+#include "core/PtyProcess.h"
+#include "core/TerminalEmulator.h"
+#include "core/TerminalLink.h"
+#include "ui/IconPainter.h"
+#include "ui/LocalFileDrop.h"
+#include "ui/ShortcutUtils.h"
+#include "ui/TerminalFont.h"
+#include "ui/Theme.h"
+
+#include <QAction>
+#include <QApplication>
+#include <QClipboard>
+#include <QContextMenuEvent>
+#include <QDragEnterEvent>
+#include <QDragMoveEvent>
+#include <QDropEvent>
+#include <QFocusEvent>
+#include <QInputMethodEvent>
+#include <QKeyEvent>
+#include <QKeySequence>
+#include <QMenu>
+#include <QMimeData>
+#include <QMouseEvent>
+#include <QPainter>
+#include <QPainterPath>
+#include <QPointer>
+#include <QResizeEvent>
+#include <QScrollBar>
+#include <QTimer>
+#include <QWheelEvent>
+
+#include <algorithm>
+#include <cmath>
+
+namespace zerminal {
+
+using namespace terminal_view;
+
+bool TerminalView::selectionContains(int globalRow, int col) const
+{
+    if (!hasSelection_)
+        return false;
+    const auto range = normalizedSelection(selectionAnchor_, selectionHead_);
+    const QPoint &start = range.first;
+    const QPoint &end = range.second;
+    if (globalRow < start.y() || globalRow > end.y())
+        return false;
+    if (globalRow == start.y() && col < start.x())
+        return false;
+    if (globalRow == end.y() && col > end.x())
+        return false;
+    return true;
+}
+
+void TerminalView::clearSelection()
+{
+    selecting_ = false;
+    const bool changed = hasSelection_;
+    hasSelection_ = false;
+    selectionAnchor_ = QPoint();
+    selectionHead_ = QPoint();
+    if (changed)
+        update();
+}
+
+void TerminalView::trimSelection(int rows)
+{
+    if (rows <= 0 || (!hasSelection_ && !selecting_))
+        return;
+    const auto range = normalizedSelection(selectionAnchor_, selectionHead_);
+    QPoint start = range.first;
+    QPoint end = range.second;
+    end.setY(end.y() - rows);
+    if (end.y() < 0) {
+        clearSelection();
+        return;
+    }
+    start.setY(start.y() - rows);
+    if (start.y() < 0)
+        start = QPoint(0, 0);
+    selectionAnchor_ = start;
+    selectionHead_ = end;
+    hasSelection_ = (selectionAnchor_ != selectionHead_);
+    update();
+}
+
+QPoint TerminalView::cellAt(const QPointF &pos) const
+{
+    if (cols_ < 1 || rows_ < 1)
+        return QPoint(0, 0);
+    const int col = static_cast<int>(std::floor((pos.x() - kPadLeft) / cellWidth_));
+    const int row = static_cast<int>(std::floor((pos.y() - kPadTop) / cellHeight_));
+    return QPoint(qBound(0, col, cols_ - 1), qBound(0, row, rows_ - 1));
+}
+
+void TerminalView::updateHoveredLink(const QPointF &pos)
+{
+    TerminalLinkMatch link;
+    if (pos.x() >= kPadLeft && pos.y() >= kPadTop
+        && pos.x() < kPadLeft + cols_ * cellWidth_
+        && pos.y() < kPadTop + rows_ * cellHeight_) {
+        const QPoint cell = cellAt(pos);
+        link = terminalLinkAt(*emulator_, globalRowForViewportRow(cell.y()), cell.x());
+    }
+    const bool same = link.url == hoveredLink_.url
+        && link.startRow == hoveredLink_.startRow
+        && link.startColumn == hoveredLink_.startColumn
+        && link.endRow == hoveredLink_.endRow
+        && link.endColumn == hoveredLink_.endColumn;
+    if (same)
+        return;
+    hoveredLink_ = link;
+    setCursor(link.url.isEmpty() ? Qt::IBeamCursor : Qt::PointingHandCursor);
+    update();
+}
+
+void TerminalView::clearHoveredLink()
+{
+    if (hoveredLink_.url.isEmpty())
+        return;
+    hoveredLink_ = TerminalLinkMatch();
+    setCursor(Qt::IBeamCursor);
+    update();
+}
+
+void TerminalView::updateSelectionTo(const QPoint &cell)
+{
+    if (!selecting_)
+        return;
+    selectionHead_ = QPoint(cell.x(), globalRowForViewportRow(cell.y()));
+    hasSelection_ = (selectionHead_ != selectionAnchor_);
+    update();
+}
+
+void TerminalView::selectWordAt(const QPoint &cell)
+{
+    const Row *line = lineForViewportRow(cell.y());
+    if (!line || cell.x() < 0 || cell.x() >= cols_ || line->cells.size() != cols_)
+        return;
+    const int cls = cellWordClass(line->cells.at(cell.x()));
+    int left = cell.x();
+    int right = cell.x();
+    if (cls == 2) {
+        while (left > 0 && cellWordClass(line->cells.at(left - 1)) == 2)
+            --left;
+        while (right + 1 < cols_ && cellWordClass(line->cells.at(right + 1)) == 2)
+            ++right;
+    }
+    const int selectionRow = globalRowForViewportRow(cell.y());
+    selectionAnchor_ = QPoint(left, selectionRow);
+    selectionHead_ = QPoint(right, selectionRow);
+    hasSelection_ = true;
+    selecting_ = false;
+    update();
+}
+
+QString TerminalView::selectionText() const
+{
+    if (!hasSelection_)
+        return QString();
+    const auto range = normalizedSelection(selectionAnchor_, selectionHead_);
+    const QPoint start = range.first;
+    const QPoint end = range.second;
+    QString result;
+    for (int row = start.y(); row <= end.y(); ++row) {
+        const Row *line = lineForGlobalRow(row);
+        if (!line || line->cells.isEmpty())
+            continue;
+        const int from = row == start.y() ? qBound(0, start.x(), cols_ - 1) : 0;
+        const int to = row == end.y() ? qBound(0, end.x(), cols_ - 1) : cols_ - 1;
+        QString lineText;
+        for (int col = from; col <= to && col < line->cells.size(); ++col) {
+            const Cell &cell = line->cells.at(col);
+            if (cell.width == 0)
+                continue;
+            lineText.append(cell.glyph);
+        }
+        while (lineText.endsWith(QLatin1Char(' ')))
+            lineText.chop(1);
+        result.append(lineText);
+        if (row < end.y()) {
+            if (!line->wrapped)
+                result.append(QLatin1Char('\n'));
+        }
+    }
+    return result;
+}
+
+bool TerminalView::hasNonWhitespaceSelection() const
+{
+    if (!hasSelection_)
+        return false;
+    const auto range = normalizedSelection(selectionAnchor_, selectionHead_);
+    const QPoint start = range.first;
+    const QPoint end = range.second;
+    for (int row = start.y(); row <= end.y(); ++row) {
+        const Row *line = lineForGlobalRow(row);
+        if (!line || line->cells.isEmpty())
+            continue;
+        const int from = row == start.y() ? qBound(0, start.x(), cols_ - 1) : 0;
+        const int to = row == end.y() ? qBound(0, end.x(), cols_ - 1) : cols_ - 1;
+        for (int col = from; col <= to && col < line->cells.size(); ++col) {
+            const Cell &cell = line->cells.at(col);
+            if (cell.width == 0)
+                continue;
+            for (const QChar ch : cell.glyph) {
+                if (!ch.isSpace())
+                    return true;
+            }
+        }
+    }
+    return false;
+}
+
+void TerminalView::copySelection()
+{
+    if (!hasSelection_)
+        return;
+    const QString text = selectionText();
+    if (!text.isEmpty()) {
+        QClipboard *clipboard = QApplication::clipboard();
+        if (clipboard)
+            clipboard->setText(text);
+        return;
+    }
+    // A whitespace-only selection clears the clipboard text.
+    if (QClipboard *clipboard = QApplication::clipboard())
+        clipboard->setText(text);
+}
+
+void TerminalView::selectAll()
+{
+    if (cols_ < 1 || rows_ < 1)
+        return;
+    selectionAnchor_ = QPoint(0, globalRowForViewportRow(0));
+    selectionHead_ = QPoint(cols_ - 1, globalRowForViewportRow(rows_ - 1));
+    hasSelection_ = true;
+    selecting_ = false;
+    update();
+}
+
+void TerminalView::clearScrollback()
+{
+    emulator_->clearScrollback();
+    setScrollOffset(0);
+    clearSelection();
+}
+
+void TerminalView::setSearchText(const QString &text, bool caseSensitive, bool useRegex)
+{
+    searchText_ = text;
+    searchCaseSensitive_ = caseSensitive;
+    searchRegex_ = useRegex;
+    searchDirty_ = false;
+    if (searchRefreshTimer_)
+        searchRefreshTimer_->stop();
+    if (searchText_.isEmpty()) {
+        searchMatches_.clear();
+        searchSegments_.clear();
+        currentSearchMatch_ = -1;
+        if (!searchError_.isEmpty()) {
+            searchError_.clear();
+            emit searchErrorChanged(searchError_);
+        }
+        emitSearchResults();
+        update();
+        return;
+    }
+    refreshSearchMatches(true, true);
+}
+
+void TerminalView::clearSearch()
+{
+    searchText_.clear();
+    searchMatches_.clear();
+    searchSegments_.clear();
+    searchRegex_ = false;
+    currentSearchMatch_ = -1;
+    searchDirty_ = false;
+    if (searchRefreshTimer_)
+        searchRefreshTimer_->stop();
+    if (!searchError_.isEmpty()) {
+        searchError_.clear();
+        emit searchErrorChanged(searchError_);
+    }
+    emitSearchResults();
+    update();
+}
+
+void TerminalView::findNextMatch()
+{
+    if (searchText_.isEmpty())
+        return;
+    if (searchDirty_) {
+        if (searchRefreshTimer_)
+            searchRefreshTimer_->stop();
+        refreshSearchMatches(false, false);
+    }
+    if (searchMatches_.isEmpty()) {
+        emitSearchResults();
+        return;
+    }
+    const int count = static_cast<int>(searchMatches_.size());
+    if (currentSearchMatch_ < 0)
+        currentSearchMatch_ = initialSearchMatchIndex();
+    else
+        currentSearchMatch_ = (currentSearchMatch_ + 1) % count;
+    ensureSearchMatchVisible(currentSearchMatch_);
+    emitSearchResults();
+    update();
+}
+
+void TerminalView::findPreviousMatch()
+{
+    if (searchText_.isEmpty())
+        return;
+    if (searchDirty_) {
+        if (searchRefreshTimer_)
+            searchRefreshTimer_->stop();
+        refreshSearchMatches(false, false);
+    }
+    if (searchMatches_.isEmpty()) {
+        emitSearchResults();
+        return;
+    }
+    const int count = static_cast<int>(searchMatches_.size());
+    if (currentSearchMatch_ < 0)
+        currentSearchMatch_ = initialSearchMatchIndex();
+    else
+        currentSearchMatch_ = (currentSearchMatch_ - 1 + count) % count;
+    ensureSearchMatchVisible(currentSearchMatch_);
+    emitSearchResults();
+    update();
+}
+
+void TerminalView::refreshSearchMatches(bool initial, bool reveal)
+{
+    if (searchText_.isEmpty()) {
+        searchMatches_.clear();
+        searchSegments_.clear();
+        currentSearchMatch_ = -1;
+        searchDirty_ = false;
+        if (!searchError_.isEmpty()) {
+            searchError_.clear();
+            emit searchErrorChanged(searchError_);
+        }
+        emitSearchResults();
+        update();
+        return;
+    }
+    const int oldIndex = currentSearchMatch_;
+    const int oldCount = static_cast<int>(searchMatches_.size());
+    TerminalSearchMatch previous;
+    if (oldIndex >= 0 && oldIndex < oldCount)
+        previous = searchMatches_.at(oldIndex);
+
+    QString error;
+    searchMatches_ =
+        findTerminalMatches(*emulator_, searchText_, searchCaseSensitive_, searchRegex_, &error);
+    if (searchError_ != error) {
+        searchError_ = error;
+        emit searchErrorChanged(searchError_);
+    }
+    if (searchMatches_.isEmpty()) {
+        currentSearchMatch_ = -1;
+    } else if (initial) {
+        currentSearchMatch_ = initialSearchMatchIndex();
+        if (reveal && currentSearchMatch_ >= 0)
+            ensureSearchMatchVisible(currentSearchMatch_);
+    } else if (oldIndex < 0) {
+        currentSearchMatch_ = initialSearchMatchIndex();
+    } else {
+        const int count = static_cast<int>(searchMatches_.size());
+        int restored = -1;
+        if (oldIndex >= 0) {
+            for (int i = 0; i < count; ++i) {
+                if (searchMatches_.at(i).row == previous.row
+                    && searchMatches_.at(i).startColumn == previous.startColumn
+                    && searchMatches_.at(i).endRow == previous.endRow
+                    && searchMatches_.at(i).endColumn == previous.endColumn) {
+                    restored = i;
+                    break;
+                }
+            }
+        }
+        currentSearchMatch_ = restored >= 0
+            ? restored : qBound(0, oldIndex, count - 1);
+    }
+    rebuildSearchSegments();
+    searchDirty_ = false;
+    emitSearchResults();
+    update();
+}
+
+int TerminalView::initialSearchMatchIndex() const
+{
+    if (searchMatches_.isEmpty())
+        return -1;
+    const int count = static_cast<int>(searchMatches_.size());
+    const int top = emulator_->isAlternateScreen()
+        ? 0 : qMax(0, emulator_->historySize() - scrollOffset_);
+    for (int i = 0; i < count; ++i) {
+        if (searchMatches_.at(i).row >= top)
+            return i;
+    }
+    return count - 1;
+}
+
+void TerminalView::ensureSearchMatchVisible(int index)
+{
+    if (index < 0 || index >= static_cast<int>(searchMatches_.size())
+        || emulator_->isAlternateScreen()) {
+        return;
+    }
+    const int history = emulator_->historySize();
+    const int top = history - scrollOffset_;
+    const int bottom = top + rows_ - 1;
+    const int row = searchMatches_.at(index).row;
+    if (row >= top && row <= bottom)
+        return;
+    const int targetTop = qBound(0, row - rows_ / 2, history);
+    setScrollOffset(history - targetTop);
+}
+
+void TerminalView::emitSearchResults()
+{
+    emit searchResultsChanged(currentSearchMatch_ >= 0 ? currentSearchMatch_ + 1 : 0,
+                              static_cast<int>(searchMatches_.size()));
+}
+
+void TerminalView::rebuildSearchSegments()
+{
+    searchSegments_.clear();
+    const int columns = qMax(1, cols_);
+    for (int i = 0; i < searchMatches_.size(); ++i) {
+        const TerminalSearchMatch &match = searchMatches_.at(i);
+        if (match.row == match.endRow) {
+            if (match.endColumn > match.startColumn) {
+                searchSegments_.append(
+                    SearchSegment{match.row, match.startColumn, match.endColumn, i});
+            }
+            continue;
+        }
+        searchSegments_.append(
+            SearchSegment{match.row, match.startColumn, columns, i});
+        for (int row = match.row + 1; row < match.endRow; ++row)
+            searchSegments_.append(SearchSegment{row, 0, columns, i});
+        if (match.endColumn > 0)
+            searchSegments_.append(SearchSegment{match.endRow, 0, match.endColumn, i});
+    }
+    std::sort(searchSegments_.begin(), searchSegments_.end(),
+              [](const SearchSegment &left, const SearchSegment &right) {
+                  if (left.row != right.row)
+                      return left.row < right.row;
+                  if (left.startColumn != right.startColumn)
+                      return left.startColumn < right.startColumn;
+                  if (left.endColumn != right.endColumn)
+                      return left.endColumn < right.endColumn;
+                  return left.matchIndex < right.matchIndex;
+              });
+}
+
+void TerminalView::scheduleSearchRefresh()
+{
+    if (searchText_.isEmpty() || !searchRefreshTimer_)
+        return;
+    searchDirty_ = true;
+    searchRefreshTimer_->start();
+}
+
+} // namespace zerminal
