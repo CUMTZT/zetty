@@ -1,8 +1,10 @@
 #pragma once
 
+#include "core/LocalUploadPlanner.h"
 #include "core/SftpClient.h"
 #include "core/SftpCopyJob.h"
 #include "core/SftpDeleteScan.h"
+#include "core/SftpDirectoryDownloadScan.h"
 #include "core/SftpSearchEngine.h"
 #include "core/SftpTransferQueue.h"
 
@@ -115,23 +117,6 @@ private:
         QString directory;
     };
 
-    struct DirectoryDownloadDirectory {
-        QString remotePath;
-        QString localPath;
-    };
-
-    struct DirectoryDownloadFile {
-        QString remotePath;
-        QString localPath;
-        qint64 size = 0;
-    };
-
-    struct LocalUploadFile {
-        QString localPath;
-        QString remotePath;
-        bool allowOverwrite = false;
-    };
-
     using TransferTask = SftpTransferTask;
 
     using SearchMode = SftpSearchMode;
@@ -212,11 +197,6 @@ private:
     void uploadDirectory();
     void startUploadDirectoryNext();
     void startUploadDirectoryFiles();
-    bool collectLocalUploadDirectory(const QString &localDirectory,
-                                     const QString &remoteDirectory,
-                                     QStringList *remoteDirectories,
-                                     QVector<LocalUploadFile> *files,
-                                     int *skipped, QString *error);
     void clearUploadDirectoryState();
     void uploadFiles();
     void startLocalFileUploads(const QStringList &files);
@@ -354,22 +334,11 @@ private:
     QString homePath_;
     QStringList initialListingFallbacks_;
     QList<PendingUpload> pendingUploads_;
-    bool directoryDownloadActive_ = false;
+    SftpDirectoryDownloadScan directoryDownloadScan_;
     bool directoryDownloadBatch_ = false;
-    QString directoryDownloadCurrentRemote_;
-    QString directoryDownloadCurrentLocal_;
-    QVector<DirectoryDownloadDirectory> directoryDownloadPending_;
-    QVector<DirectoryDownloadFile> directoryDownloadFiles_;
-    QSet<QString> directoryDownloadSeenDirs_;
-    QStringList directoryDownloadLocalDirs_;
-    int directoryDownloadSkipped_ = 0;
     int directoryDownloadBatchSkipped_ = 0;
-    bool uploadDirectoryActive_ = false;
+    LocalUploadPlanner uploadPlanner_;
     bool uploadDirectoryBatch_ = false;
-    bool uploadPlanHasDirectories_ = false;
-    QStringList uploadDirectoryPendingDirs_;
-    QVector<LocalUploadFile> uploadDirectoryFiles_;
-    int uploadDirectorySkipped_ = 0;
     int uploadDirectoryBatchSkipped_ = 0;
     bool deleteBatchActive_ = false;
     bool deleteSetupComplete_ = false;
@@ -405,8 +374,6 @@ private:
     QString transferSuccessStatus_;
     bool transfersAreUploads_ = false;
     bool transferCancelRequested_ = false;
-    bool directoryDownloadCancelRequested_ = false;
-    bool uploadDirectoryCancelRequested_ = false;
     QString filterText_;
     bool editingPath_ = false;
     QString moveSourcePath_;

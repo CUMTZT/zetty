@@ -132,10 +132,14 @@ set(ZERMINAL_CORE_SOURCES
     src/core/SftpCopyJob.cpp
     src/core/SftpDeleteScan.h
     src/core/SftpDeleteScan.cpp
+    src/core/SftpDirectoryDownloadScan.h
+    src/core/SftpDirectoryDownloadScan.cpp
     src/core/SftpSearchEngine.h
     src/core/SftpSearchEngine.cpp
     src/core/SftpTransferQueue.h
     src/core/SftpTransferQueue.cpp
+    src/core/LocalUploadPlanner.h
+    src/core/LocalUploadPlanner.cpp
     src/core/SftpTransfer.h
     src/core/KnownHostsStore.h
     src/core/KnownHostsStore.cpp

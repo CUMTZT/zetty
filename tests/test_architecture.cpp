@@ -2,9 +2,11 @@
 #include "app/ConfigRepository.h"
 #include "app/SshPromptBroker.h"
 #include "core/KnownHostsStore.h"
+#include "core/LocalUploadPlanner.h"
 #include "core/PromptDirectoryParser.h"
 #include "core/Result.h"
 #include "core/SftpDeleteScan.h"
+#include "core/SftpDirectoryDownloadScan.h"
 #include "core/SftpError.h"
 #include "core/SftpPathUtils.h"
 #include "core/SftpSearchEngine.h"
@@ -37,6 +39,7 @@ private slots:
     void sftpPathUtilsAndErrors();
     void sftpTransferQueueLifecycle();
     void sftpDeleteScanAndSearchEngine();
+    void sftpDirectoryDownloadScanAndUploadPlanner();
     void promptDirectoryParserCases();
     void knownHostsStoreCreatesPrivateFile();
     void configRepositoryDomainSignalsAndEphemeral();
@@ -246,6 +249,94 @@ void TestArchitecture::sftpDeleteScanAndSearchEngine()
     QVERIFY(search.isActive());
     search.reset();
     QVERIFY(!search.isActive());
+}
+
+void TestArchitecture::sftpDirectoryDownloadScanAndUploadPlanner()
+{
+    SftpDirectoryDownloadScan dl;
+    dl.start(QStringLiteral("/remote/root//"), QStringLiteral("/tmp/out"));
+    QVERIFY(dl.isActive());
+    const auto rootDir = dl.takeNextDirectory();
+    QCOMPARE(rootDir.remotePath, QStringLiteral("/remote/root"));
+    QCOMPARE(rootDir.localPath, QStringLiteral("/tmp/out"));
+
+    SftpEntry dot;
+    dot.name = QStringLiteral(".");
+    dot.isDirectory = true;
+    SftpEntry badName;
+    badName.name = QStringLiteral("a/b");
+    badName.isRegularFile = true;
+    SftpEntry symlink;
+    symlink.name = QStringLiteral("link");
+    symlink.isSymlink = true;
+    symlink.isDirectory = true;
+    SftpEntry sub;
+    sub.name = QStringLiteral("sub");
+    sub.isDirectory = true;
+    SftpEntry file;
+    file.name = QStringLiteral("data.bin");
+    file.isRegularFile = true;
+    file.size = 1234;
+    QCOMPARE(dl.processListing(rootDir.remotePath, {dot, badName, symlink, sub, file}),
+             SftpDirectoryDownloadScan::ListingStatus::Ok);
+    // badName and symlink skipped; dot ignored without incrementing skipped.
+    QCOMPARE(dl.skippedCount(), 2);
+    QCOMPARE(dl.files().size(), 1);
+    QCOMPARE(dl.files().at(0).localPath, QStringLiteral("/tmp/out/data.bin"));
+    QCOMPARE(dl.files().at(0).size, qint64(1234));
+    QCOMPARE(dl.localDirectories(),
+             (QStringList{QStringLiteral("/tmp/out"), QStringLiteral("/tmp/out/sub")}));
+    const auto subDir = dl.takeNextDirectory();
+    QCOMPARE(subDir.remotePath, QStringLiteral("/remote/root/sub"));
+    QCOMPARE(dl.takeNextDirectory().remotePath, QString());
+    dl.requestCancel();
+    QVERIFY(dl.isCancelRequested());
+    dl.clear();
+    QVERIFY(!dl.isActive());
+    QVERIFY(!dl.isCancelRequested());
+
+    QTemporaryDir temp;
+    QVERIFY(temp.isValid());
+    const QString rootPath = temp.filePath(QStringLiteral("proj"));
+    QVERIFY(QDir().mkpath(rootPath + QStringLiteral("/nested")));
+    QFile f(rootPath + QStringLiteral("/nested/hello.txt"));
+    QVERIFY(f.open(QIODevice::WriteOnly));
+    f.write("hi");
+    f.close();
+#ifdef Q_OS_UNIX
+    QVERIFY(QFile::link(rootPath, rootPath + QStringLiteral("/loop")));
+#endif
+
+    LocalUploadPlanner::Plan plan;
+    QString error;
+    QVERIFY2(LocalUploadPlanner::collectDirectory(
+                 rootPath, QStringLiteral("/remote/proj"), &plan, &error),
+             qPrintable(error));
+    QCOMPARE(plan.remoteDirectories,
+             (QStringList{QStringLiteral("/remote/proj"),
+                          QStringLiteral("/remote/proj/nested")}));
+    QCOMPARE(plan.files.size(), 1);
+    QCOMPARE(plan.files.at(0).remotePath,
+             QStringLiteral("/remote/proj/nested/hello.txt"));
+#ifdef Q_OS_UNIX
+    QCOMPARE(plan.skipped, 1);
+    LocalUploadPlanner::Plan symPlan;
+    QVERIFY(!LocalUploadPlanner::collectDirectory(
+        rootPath + QStringLiteral("/loop"), QStringLiteral("/remote/loop"),
+        &symPlan, &error));
+#endif
+
+    LocalUploadPlanner planner;
+    planner.start(std::move(plan));
+    QVERIFY(planner.isActive());
+    QVERIFY(planner.hasDirectories());
+    QCOMPARE(planner.takeNextDirectory(), QStringLiteral("/remote/proj"));
+    QCOMPARE(planner.takeNextDirectory(), QStringLiteral("/remote/proj/nested"));
+    QVERIFY(!planner.hasPendingDirectories());
+    planner.requestCancel();
+    QVERIFY(planner.isCancelRequested());
+    planner.clear();
+    QVERIFY(!planner.isActive());
 }
 
 void TestArchitecture::promptDirectoryParserCases()
