@@ -177,12 +177,13 @@ void TerminalView::consumePendingInput(int bytes)
 
 void TerminalView::flushPendingInput()
 {
-    if (flushingInput_ || pendingInputBytes() <= 0 || (!pty_ && !builtin_))
+    ITerminalTransport *transport = activeTransport();
+    if (flushingInput_ || pendingInputBytes() <= 0 || !transport)
         return;
     flushingInput_ = true;
-    if (pty_) {
+    if (!transport->isAsyncWriteManaged()) {
         while (pendingInputBytes() > 0) {
-            const qint64 capacity = pty_->writeCapacity();
+            const qint64 capacity = transport->writeCapacity();
             if (capacity <= 0)
                 break;
             const qint64 size = qMin<qint64>(
@@ -191,13 +192,12 @@ void TerminalView::flushPendingInput()
                 break;
             const QByteArray chunk =
                 pendingInput_.mid(pendingInputOffset_, static_cast<int>(size));
-            if (!pty_->write(chunk))
+            if (!transport->sendInput(chunk))
                 break;
             consumePendingInput(chunk.size());
         }
-    } else if (builtin_ && inFlightInputBytes_ == 0) {
-        const qint64 capacity =
-            BuiltinSshBackend::maxInputBufferBytes() - builtinInputPending_;
+    } else if (inFlightInputBytes_ == 0) {
+        const qint64 capacity = transport->writeCapacity() - builtinInputPending_;
         if (capacity > 0) {
             const qint64 size = qMin<qint64>(
                 kInputChunkBytes, qMin<qint64>(capacity, pendingInputBytes()));
@@ -205,7 +205,7 @@ void TerminalView::flushPendingInput()
                 const QByteArray chunk =
                     pendingInput_.mid(pendingInputOffset_, static_cast<int>(size));
                 inFlightInputBytes_ = size;
-                builtin_->write(chunk);
+                transport->sendInput(chunk);
             }
         }
     }

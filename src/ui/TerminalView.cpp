@@ -111,14 +111,22 @@ TerminalView::TerminalView(QWidget *parent)
 
 TerminalView::~TerminalView()
 {
-    if (pty_) {
-        disconnect(pty_, nullptr, this, nullptr);
-        pty_->stop();
+    if (ITerminalTransport *transport = activeTransport()) {
+        if (pty_)
+            disconnect(pty_, nullptr, this, nullptr);
+        if (builtin_)
+            disconnect(builtin_, nullptr, this, nullptr);
+        transport->stopTransport();
     }
-    if (builtin_) {
-        disconnect(builtin_, nullptr, this, nullptr);
-        builtin_->stop();
-    }
+}
+
+ITerminalTransport *TerminalView::activeTransport() const
+{
+    if (pty_)
+        return pty_;
+    if (builtin_)
+        return builtin_;
+    return nullptr;
 }
 
 void TerminalView::updateFontMetrics()
@@ -466,7 +474,8 @@ bool TerminalView::hasRunningProcess() const
 {
     if (!isSessionActive() || !currentSpec_.isLocal)
         return false;
-    return pty_ && pty_->hasForegroundJob();
+    ITerminalTransport *transport = activeTransport();
+    return transport && transport->hasForegroundJob();
 }
 
 void TerminalView::onBackendData(const QByteArray &data)
@@ -714,10 +723,8 @@ void TerminalView::recalcGrid()
     emulator_->resize(cols_, rows_);
     scheduleSearchRefresh();
     emit gridResized(cols_, rows_);
-    if (pty_)
-        pty_->resize(cols_, rows_);
-    if (builtin_)
-        builtin_->resize(cols_, rows_);
+    if (ITerminalTransport *transport = activeTransport())
+        transport->resizeTransport(cols_, rows_);
     scrollOffset_ = qBound(0, scrollOffset_, maxScrollOffset());
     lastHistorySize_ = emulator_->historySize();
     lastHistoryTrimmed_ = emulator_->historyTrimmedCount();

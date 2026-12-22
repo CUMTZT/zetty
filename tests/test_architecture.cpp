@@ -6,11 +6,15 @@
 #include "core/KnownHostsStore.h"
 #include "core/LocalUploadPlanner.h"
 #include "core/PromptDirectoryParser.h"
+#include "core/PtyProcess.h"
+#include "core/BuiltinSshBackend.h"
+#include "core/ITerminalTransport.h"
 #include "core/Result.h"
 #include "core/SftpDeleteScan.h"
 #include "core/SftpDirectoryDownloadScan.h"
 #include "core/SftpError.h"
 #include "core/SftpPathUtils.h"
+#include "core/SftpRetryPolicy.h"
 #include "core/SftpSearchEngine.h"
 #include "core/SftpTransferQueue.h"
 #include "core/Socks5Protocol.h"
@@ -51,6 +55,7 @@ private slots:
     void applicationContextComposesServices();
     void autoReconnectCoordinatorBackoffAndLimits();
     void tunnelCoordinatorTrackingAndCleanup();
+    void sftpRetryPolicyAndTerminalTransport();
 };
 
 void TestArchitecture::resultValueAndVoid()
@@ -618,6 +623,34 @@ void TestArchitecture::tunnelCoordinatorTrackingAndCleanup()
     coordinator.stopRemovedTunnels();
     coordinator.startAutoStartTunnels();
     coordinator.clearTracking();
+}
+
+void TestArchitecture::sftpRetryPolicyAndTerminalTransport()
+{
+    QCOMPARE(SftpRetryPolicy::maxAttempts(0), 1);
+    QCOMPARE(SftpRetryPolicy::maxAttempts(5), 5);
+    QCOMPARE(SftpRetryPolicy::backoffDelayMs(1000, 1), 1000);
+    QCOMPARE(SftpRetryPolicy::backoffDelayMs(1000, 2), 2000);
+    QCOMPARE(SftpRetryPolicy::backoffDelayMs(1000, 10), SftpRetryPolicy::kMaxBackoffMs);
+    QCOMPARE(SftpRetryPolicy::backoffDelaySeconds(5, 3), 20);
+    QVERIFY(SftpRetryPolicy::shouldScheduleReconnect(true, false, 0, 3));
+    QVERIFY(!SftpRetryPolicy::shouldScheduleReconnect(false, false, 0, 3));
+    QVERIFY(!SftpRetryPolicy::shouldScheduleReconnect(true, true, 0, 3));
+    QVERIFY(!SftpRetryPolicy::shouldScheduleReconnect(true, false, 3, 3));
+    QVERIFY(SftpRetryPolicy::isTransient(QStringLiteral("connection timed out")));
+    QVERIFY(!SftpRetryPolicy::isTransient(QStringLiteral("Permission denied（SFTP 3）")));
+
+    PtyProcess pty;
+    ITerminalTransport *ptyTransport = &pty;
+    QVERIFY(!ptyTransport->isAsyncWriteManaged());
+    QVERIFY(!ptyTransport->isTransportRunning());
+    QVERIFY(!ptyTransport->hasForegroundJob());
+
+    BuiltinSshBackend ssh;
+    ITerminalTransport *sshTransport = &ssh;
+    QVERIFY(sshTransport->isAsyncWriteManaged());
+    QVERIFY(!sshTransport->isTransportRunning());
+    QCOMPARE(sshTransport->writeCapacity(), BuiltinSshBackend::maxInputBufferBytes());
 }
 
 QTEST_GUILESS_MAIN(TestArchitecture)

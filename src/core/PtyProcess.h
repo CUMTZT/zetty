@@ -1,5 +1,6 @@
 #pragma once
 
+#include "core/ITerminalTransport.h"
 #include "core/Models.h"
 
 #include <QByteArray>
@@ -15,7 +16,7 @@ namespace zerminal {
 /// Data is delivered asynchronously through dataReceived(); exit status is
 /// reported through finished(). The child is placed in its own session by
 /// forkpty(), so it receives SIGHUP when the pane is closed.
-class PtyProcess : public QObject {
+class PtyProcess : public QObject, public ITerminalTransport {
     Q_OBJECT
 
 public:
@@ -24,9 +25,14 @@ public:
 
     bool start(const LaunchSpec &spec, int cols, int rows, QString *error = nullptr);
     bool write(const QByteArray &data);
-    qint64 writeCapacity() const;
+    bool sendInput(const QByteArray &data) override { return write(data); }
+    qint64 writeCapacity() const override;
+    bool isAsyncWriteManaged() const override { return false; }
     void resize(int cols, int rows);
+    void resizeTransport(int cols, int rows) override { resize(cols, rows); }
     void stop();
+    void stopTransport() override { stop(); }
+    bool isTransportRunning() const override { return isRunning(); }
 
     bool isRunning() const { return running_; }
     qint64 processId() const { return pid_; }
@@ -34,7 +40,7 @@ public:
     qint64 pendingWriteBytes() const { return writeBuffer_.size(); }
     /// True when a foreground job (for example vim, top or a suspended shell
     /// command) owns the PTY rather than the shell itself.
-    bool hasForegroundJob() const;
+    bool hasForegroundJob() const override;
 
 signals:
     void dataReceived(const QByteArray &data);

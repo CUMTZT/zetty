@@ -104,6 +104,7 @@ set(ZERMINAL_CORE_SOURCES
     src/core/SessionLauncher.cpp
     src/core/PtyProcess.h
     src/core/PtyProcess.cpp
+    src/core/ITerminalTransport.h
     src/core/TerminalEmulator.h
     src/core/TerminalEmulator.cpp
     src/core/PromptDirectoryParser.h
@@ -122,6 +123,7 @@ set(ZERMINAL_CORE_SOURCES
     src/core/SecureMemory.h
     src/core/SftpTypes.h
     src/core/SftpError.h
+    src/core/SftpRetryPolicy.h
     src/core/SftpPathUtils.h
     src/core/SftpClient.h
     src/core/SftpClientInternal.h

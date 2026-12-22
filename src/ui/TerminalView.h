@@ -24,6 +24,7 @@ class QDropEvent;
 namespace zerminal {
 
 class BuiltinSshBackend;
+class ITerminalTransport;
 class PtyProcess;
 class TerminalEmulator;
 
@@ -172,6 +173,7 @@ private:
     void appendNotice(const QString &message, bool error);
     void checkOpenSshConnectionReady();
     bool isRemoteSsh() const;
+    ITerminalTransport *activeTransport() const;
     void markSessionEstablished();
 
     void updateFontMetrics();

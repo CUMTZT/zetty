@@ -4,6 +4,7 @@
 #include "core/BoundedIo.h"
 #include "core/BuiltinSshBackend.h"
 #include "core/LocalStage.h"
+#include "core/SftpRetryPolicy.h"
 #include "core/SftpTransfer.h"
 #include "core/SshCommandBuilder.h"
 
@@ -503,16 +504,14 @@ private:
     {
         if (stopping_ || !reconnectActive_)
             return;
-        const int maxAttempts = qMax(1, spec_.reconnectMaxAttempts);
+        const int maxAttempts = SftpRetryPolicy::maxAttempts(spec_.reconnectMaxAttempts);
         if (reconnectAttempt_ >= maxAttempts) {
             finalizeConnection(lastConnectionError_);
             return;
         }
         ++reconnectAttempt_;
-        const int base = qMax(1, spec_.reconnectIntervalMs);
-        int delay = base;
-        for (int i = 1; i < reconnectAttempt_ && delay < 60000; ++i)
-            delay = qMin(60000, delay * 2);
+        const int delay =
+            SftpRetryPolicy::backoffDelayMs(spec_.reconnectIntervalMs, reconnectAttempt_);
         reconnectPending_ = true;
         emit reconnectScheduled(reconnectAttempt_, maxAttempts, delay,
                                 lastConnectionError_);

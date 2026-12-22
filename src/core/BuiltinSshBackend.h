@@ -1,5 +1,6 @@
 #pragma once
 
+#include "core/ITerminalTransport.h"
 #include "core/Models.h"
 #include "core/SftpTypes.h"
 #include "core/SshDiagnostics.h"
@@ -20,7 +21,7 @@ struct BuiltinSshSession;
 ///
 /// The worker thread handles socket I/O and libssh2. Password/passphrase/host
 /// key/MFA prompts are marshalled to the GUI thread through a prompt handler.
-class BuiltinSshBackend : public QObject {
+class BuiltinSshBackend : public QObject, public ITerminalTransport {
     Q_OBJECT
 
 public:
@@ -36,12 +37,22 @@ public:
     bool startTunnel(const BuiltinSshPlan &plan, const SshTunnel &tunnel,
                      QString *error = nullptr);
     void write(const QByteArray &data);
+    bool sendInput(const QByteArray &data) override
+    {
+        write(data);
+        return true;
+    }
+    qint64 writeCapacity() const override { return maxInputBufferBytes(); }
+    bool isAsyncWriteManaged() const override { return true; }
     /// Upper bound for buffered terminal input in the worker.
     static qint64 maxInputBufferBytes();
     /// Bytes accepted from the UI but not yet written to the remote shell.
     qint64 pendingWriteBytes() const;
     void resize(int cols, int rows);
+    void resizeTransport(int cols, int rows) override { resize(cols, rows); }
     void stop();
+    void stopTransport() override { stop(); }
+    bool isTransportRunning() const override { return isRunning(); }
 
     /// SFTP operations (valid after sftpReady()).
     void listSftpDirectory(const QString &path, bool resolveSymlinks = true);

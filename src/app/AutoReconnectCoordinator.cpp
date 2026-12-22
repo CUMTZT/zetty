@@ -1,5 +1,7 @@
 #include "app/AutoReconnectCoordinator.h"
 
+#include "core/SftpRetryPolicy.h"
+
 #include <QTimer>
 
 namespace zerminal {
@@ -16,10 +18,7 @@ AutoReconnectCoordinator::~AutoReconnectCoordinator()
 
 int AutoReconnectCoordinator::backoffDelaySeconds(int baseIntervalSeconds, int attempt)
 {
-    int delay = qBound(1, baseIntervalSeconds, 60);
-    for (int i = 1; i < attempt && delay < 60; ++i)
-        delay = qMin(60, delay * 2);
-    return delay;
+    return SftpRetryPolicy::backoffDelaySeconds(baseIntervalSeconds, attempt);
 }
 
 void AutoReconnectCoordinator::setCallbacks(Callbacks callbacks)
