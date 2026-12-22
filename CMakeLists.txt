@@ -222,7 +222,11 @@ set(ZERMINAL_UI_SOURCES
     src/ui/SftpEditManager.h
     src/ui/SftpEditManager.cpp
     src/ui/SftpPanel.h
+    src/ui/SftpPanelInternal.h
     src/ui/SftpPanel.cpp
+    src/ui/SftpPanelSearch.cpp
+    src/ui/SftpPanelTransfers.cpp
+    src/ui/SftpPanelActions.cpp
     src/ui/SftpTransferQueueDialog.h
     src/ui/SftpTransferQueueDialog.cpp
     src/ui/TabPage.h
