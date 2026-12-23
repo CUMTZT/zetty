@@ -1,0 +1,318 @@
+#include "core/ConfigStore.h"
+#include "core/ConfigStoreInternal.h"
+#include "core/ShortcutModel.h"
+
+#include <QHash>
+#include <QtMath>
+
+namespace zerminal {
+namespace ConfigStoreInternal {
+
+CleanNodeResult sanitizeSessionNode(const SessionNodeState &input, int depth,
+                                    int *paneCount, const QSet<QString> &profileIds)
+{
+    CleanNodeResult result;
+    if (!paneCount || depth > kMaxLayoutDepth)
+        return result;
+
+    if (!input.isSplit) {
+        if (*paneCount >= kMaxLayoutPanes)
+            return result;
+        if (input.request.isLocal) {
+            ++(*paneCount);
+            result.node.isSplit = false;
+            result.node.request = SessionRequest::local();
+            result.ok = true;
+            return result;
+        }
+        if (input.request.profileId.isEmpty()
+            || !profileIds.contains(input.request.profileId)) {
+            return result;
+        }
+        ++(*paneCount);
+        result.node.isSplit = false;
+        result.node.request = input.request;
+        if (!isValidSessionRemoteDirectory(result.node.request.remoteDirectory))
+            result.node.request.remoteDirectory.clear();
+        result.ok = true;
+        return result;
+    }
+
+    QVector<SessionNodeState> children;
+    const int paneCountBefore = *paneCount;
+    for (int i = 0; i < input.children.size() && *paneCount < kMaxLayoutPanes; ++i) {
+        const CleanNodeResult clean =
+            sanitizeSessionNode(input.children.at(i), depth + 1, paneCount, profileIds);
+        if (clean.ok)
+            children.append(clean.node);
+    }
+    if (children.isEmpty())
+        return result;
+    if (children.size() == 1) {
+        result.node = children.first();
+        result.ok = true;
+        return result;
+    }
+    if (*paneCount - paneCountBefore > kMaxLayoutPanes)
+        return result;
+
+    SessionNodeState split;
+    split.isSplit = true;
+    split.orientation = input.orientation == Qt::Vertical ? Qt::Vertical : Qt::Horizontal;
+    split.children = children;
+    if (input.sizes.size() == children.size()) {
+        bool sizesOk = true;
+        for (int size : input.sizes) {
+            if (size <= 0) {
+                sizesOk = false;
+                break;
+            }
+        }
+        if (sizesOk)
+            split.sizes = input.sizes;
+    }
+    result.node = split;
+    result.ok = true;
+    return result;
+}
+} // namespace ConfigStoreInternal
+
+namespace ConfigStore {
+
+void normalize(AppConfigData *data)
+{
+    if (!data)
+        return;
+
+    data->version = 3;
+
+    AppearanceSettings &a = data->appearance;
+    a.themeId = a.themeId.trimmed();
+    if (a.themeId.isEmpty())
+        a.themeId = QStringLiteral("tabby-dark");
+    a.fontFamily = a.fontFamily.trimmed();
+    if (a.fontFamily.isEmpty())
+        a.fontFamily = QStringLiteral("JetBrains Mono");
+    a.fontSize = qBound(8, a.fontSize, 48);
+    if (!qIsFinite(a.lineHeight))
+        a.lineHeight = 1.25;
+    a.lineHeight = qBound(1.0, a.lineHeight, 2.0);
+
+    TerminalSettings &t = data->terminal;
+    t.shell = t.shell.trimmed();
+    t.workingDirectory = t.workingDirectory.trimmed();
+    t.scrollbackLines = qBound(100, t.scrollbackLines, 200000);
+
+    SftpSettings &sftp = data->sftp;
+    sftp.sortField = sftp.sortField.trimmed().toLower();
+    if (sftp.sortField != QLatin1String("size")
+        && sftp.sortField != QLatin1String("modified")) {
+        sftp.sortField = QStringLiteral("name");
+    }
+    sftp.searchMaxDirectories =
+        qBound(1, sftp.searchMaxDirectories, kSftpSearchDirectoriesLimit);
+    sftp.searchMaxEntries =
+        qBound(1, sftp.searchMaxEntries, kSftpSearchEntriesLimit);
+    sftp.searchMaxResults =
+        qBound(1, sftp.searchMaxResults, kSftpSearchResultsLimit);
+    QStringList bookmarks;
+    using StringListSize = decltype(sftp.bookmarks.size());
+    bookmarks.reserve(qMin(sftp.bookmarks.size(),
+                           static_cast<StringListSize>(kSftpBookmarksLimit)));
+    for (const QString &raw : sftp.bookmarks) {
+        QString path = raw;
+        path.replace(QLatin1Char('\\'), QLatin1Char('/'));
+        while (path.contains(QLatin1String("//")))
+            path.replace(QLatin1String("//"), QLatin1String("/"));
+        if (path.size() > 1 && path.endsWith(QLatin1Char('/')))
+            path.chop(1);
+        if (!isValidSessionRemoteDirectory(path) || bookmarks.contains(path))
+            continue;
+        bookmarks.append(path);
+        if (bookmarks.size() >= kSftpBookmarksLimit)
+            break;
+    }
+    sftp.bookmarks = bookmarks;
+
+    data->ssh.connectTimeout = qBound(3, data->ssh.connectTimeout, 120);
+    data->session.reconnectAttempts = qBound(1, data->session.reconnectAttempts, 10);
+    data->session.reconnectInterval = qBound(1, data->session.reconnectInterval, 60);
+
+    WindowSettings &w = data->window;
+    w.width = qBound(720, w.width, 10000);
+    w.height = qBound(460, w.height, 10000);
+
+    QSet<QString> ids;
+
+    QVector<JumpHost> jumpHosts;
+    jumpHosts.reserve(data->jumpHosts.size());
+    for (JumpHost j : data->jumpHosts) {
+        j.id = j.id.trimmed();
+        j.name = j.name.trimmed();
+        j.host = j.host.trimmed();
+        j.user = j.user.trimmed();
+        j.identityFile = j.identityFile.trimmed();
+        if (j.host.isEmpty())
+            continue;
+        if (j.id.isEmpty() || ids.contains(j.id))
+            j.id = newId();
+        ids.insert(j.id);
+        if (j.name.isEmpty())
+            j.name = j.host;
+        if (j.port <= 0 || j.port > 65535)
+            j.port = 22;
+        j.authMethod = normalizedAuthMethod(j.authMethod);
+        jumpHosts.append(j);
+    }
+    data->jumpHosts = jumpHosts;
+
+    QSet<QString> jumpIds;
+    for (const JumpHost &j : data->jumpHosts)
+        jumpIds.insert(j.id);
+
+    QSet<QString> profileIds;
+    QVector<SshProfile> profiles;
+    profiles.reserve(data->profiles.size());
+    for (SshProfile p : data->profiles) {
+        p.id = p.id.trimmed();
+        p.name = p.name.trimmed();
+        p.group = p.group.trimmed();
+        if (p.group == QStringLiteral("未分组"))
+            p.group.clear();
+        if (p.group.size() > 48)
+            p.group = p.group.left(48);
+        p.host = p.host.trimmed();
+        p.user = p.user.trimmed();
+        p.identityFile = p.identityFile.trimmed();
+        p.extraArgs = p.extraArgs.trimmed();
+        p.backend = normalizedSshBackend(p.backend);
+        p.authMethod = normalizedAuthMethod(p.authMethod);
+        if (p.host.isEmpty())
+            continue;
+        if (p.id.isEmpty() || profileIds.contains(p.id))
+            p.id = newId();
+        profileIds.insert(p.id);
+        if (p.name.isEmpty())
+            p.name = p.host;
+        if (p.port <= 0 || p.port > 65535)
+            p.port = 22;
+        QStringList jumps;
+        for (const QString &rawId : p.jumpHostIds) {
+            const QString id = rawId.trimmed();
+            if (id.isEmpty() || !jumpIds.contains(id) || jumps.contains(id))
+                continue;
+            jumps.append(id);
+        }
+        p.jumpHostIds = jumps;
+        profiles.append(p);
+    }
+    data->profiles = profiles;
+
+    QSet<QString> tunnelIds;
+    QVector<SshTunnel> tunnels;
+    using TunnelListSize = decltype(data->tunnels.size());
+    tunnels.reserve(qMin(data->tunnels.size(),
+                         static_cast<TunnelListSize>(128)));
+    for (SshTunnel t : data->tunnels) {
+        t.id = t.id.trimmed();
+        t.name = t.name.trimmed();
+        t.profileId = t.profileId.trimmed();
+        t.type = t.type.trimmed().toLower();
+        t.listenAddress = t.listenAddress.trimmed();
+        t.targetHost = t.targetHost.trimmed();
+        t.socksUsername = t.socksUsername.trimmed();
+        if (!profileIds.contains(t.profileId))
+            continue;
+        if (t.type != QLatin1String("local") && t.type != QLatin1String("remote")
+            && t.type != QLatin1String("dynamic")) {
+            continue;
+        }
+        if (t.listenPort < 1 || t.listenPort > 65535)
+            continue;
+        if (t.type == QLatin1String("dynamic")) {
+            t.targetHost.clear();
+            t.targetPort = 0;
+            if (t.socksUsername.toUtf8().size() > 255)
+                t.socksUsername.clear();
+        } else if (t.targetHost.isEmpty() || t.targetPort < 1 || t.targetPort > 65535) {
+            continue;
+        }
+        if (t.type != QLatin1String("dynamic"))
+            t.socksUsername.clear();
+        if (t.id.isEmpty() || tunnelIds.contains(t.id))
+            t.id = newId();
+        tunnelIds.insert(t.id);
+        if (t.name.isEmpty()) {
+            if (t.type == QLatin1String("dynamic"))
+                t.name = QStringLiteral("SOCKS %1").arg(t.listenPort);
+            else if (t.type == QLatin1String("remote"))
+                t.name = QStringLiteral("远程转发 %1").arg(t.listenPort);
+            else
+                t.name = QStringLiteral("本地转发 %1").arg(t.listenPort);
+        }
+        tunnels.append(t);
+        if (tunnels.size() >= 128)
+            break;
+    }
+    data->tunnels = tunnels;
+
+    // Group names are identifiers in the sidebar, so merge case variants.
+    QHash<QString, QString> canonicalGroups;
+    for (SshProfile &p : data->profiles) {
+        if (p.group.isEmpty())
+            continue;
+        const QString key = p.group.toCaseFolded();
+        const auto it = canonicalGroups.constFind(key);
+        if (it != canonicalGroups.constEnd())
+            p.group = it.value();
+        else
+            canonicalGroups.insert(key, p.group);
+    }
+
+    QStringList recentProfiles;
+    for (const QString &rawId : data->recentProfileIds) {
+        const QString id = rawId.trimmed();
+        if (id.isEmpty() || !profileIds.contains(id) || recentProfiles.contains(id))
+            continue;
+        recentProfiles.append(id);
+        if (recentProfiles.size() >= kRecentProfileLimit)
+            break;
+    }
+    data->recentProfileIds = recentProfiles;
+
+    // Validate the saved tab/split layout against current profiles.
+    SessionLayoutState cleanedSession;
+    int paneCount = 0;
+    for (const SessionTabState &tab : data->savedSession.tabs) {
+        if (cleanedSession.tabs.size() >= ConfigStoreInternal::kMaxLayoutTabs)
+            break;
+        const ConfigStoreInternal::CleanNodeResult clean =
+            ConfigStoreInternal::sanitizeSessionNode(tab.root, 0, &paneCount, profileIds);
+        if (!clean.ok)
+            continue;
+        SessionTabState cleanTab;
+        cleanTab.root = clean.node;
+        cleanTab.customTitle = tab.customTitle.simplified().left(80);
+        cleanedSession.tabs.append(cleanTab);
+    }
+    if (cleanedSession.tabs.isEmpty())
+        cleanedSession.activeTab = 0;
+    else
+        cleanedSession.activeTab =
+            qBound(0, data->savedSession.activeTab, cleanedSession.tabs.size() - 1);
+    data->savedSession = cleanedSession;
+
+    QMap<QString, ShortcutState> shortcuts;
+    for (auto it = data->shortcuts.constBegin(); it != data->shortcuts.constEnd(); ++it) {
+        QString id = it.key().trimmed();
+        if (id.isEmpty())
+            continue;
+        const ShortcutState state = it.value();
+        if (validShortcutKeys(state.keys))
+            shortcuts.insert(id, state);
+    }
+    data->shortcuts = shortcuts;
+}
+
+} // namespace ConfigStore
+} // namespace zerminal

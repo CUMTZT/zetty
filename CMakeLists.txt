@@ -80,6 +80,9 @@ set(ZERMINAL_CORE_SOURCES
     src/core/Libssh2RaII.h
     src/core/ConfigStore.h
     src/core/ConfigStore.cpp
+    src/core/ConfigStoreInternal.h
+    src/core/ConfigStoreJson.cpp
+    src/core/ConfigStoreValidation.cpp
     src/core/SplitTreeModel.h
     src/core/SplitTreeModel.cpp
     src/core/SshEndpointKey.h
