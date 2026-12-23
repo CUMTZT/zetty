@@ -7,7 +7,7 @@
 #include <QLabel>
 #include <QListView>
 #include <QPushButton>
-#include <QSignalBlocker>
+#include <QScopedValueRollback>
 #include <QVBoxLayout>
 
 namespace zerminal {
@@ -65,6 +65,8 @@ SftpTransferQueueDialog::SftpTransferQueueDialog(QWidget *parent)
 
     connect(list_->selectionModel(), &QItemSelectionModel::selectionChanged, this,
             [this](const QItemSelection &, const QItemSelection &) {
+                if (refreshing_)
+                    return;
                 emit selectionChanged();
             });
     connect(moveUpButton_, &QPushButton::clicked, this, [this]() {
@@ -120,20 +122,24 @@ void SftpTransferQueueDialog::refresh(const SftpTransferQueue &queue, bool canMo
     const bool hadSelection = list_->selectionModel()
         && !list_->selectionModel()->selectedIndexes().isEmpty();
 
+    QScopedValueRollback<bool> refreshingGuard(refreshing_, true);
     QItemSelectionModel *selection = list_->selectionModel();
     if (selection) {
-        QSignalBlocker blocker(selection);
         model_->setQueue(queue);
         if (hadSelection && selectedId != 0) {
             const int selectedRow = model_->rowForTaskId(selectedId);
             if (selectedRow >= 0) {
-                selection->setCurrentIndex(
-                    model_->index(selectedRow, 0),
-                    QItemSelectionModel::ClearAndSelect | QItemSelectionModel::Rows);
-            } else {
+                const QModelIndex target = model_->index(selectedRow, 0);
+                if (selection->currentIndex() != target
+                    || !selection->isSelected(target)) {
+                    selection->setCurrentIndex(
+                        target,
+                        QItemSelectionModel::ClearAndSelect | QItemSelectionModel::Rows);
+                }
+            } else if (selection->hasSelection() || selection->currentIndex().isValid()) {
                 selection->clear();
             }
-        } else {
+        } else if (selection->hasSelection() || selection->currentIndex().isValid()) {
             selection->clear();
         }
     } else {

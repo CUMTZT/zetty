@@ -1,6 +1,7 @@
 #include "core/SftpClient.h"
 #include "ui/IconButton.h"
 #include "ui/SftpPanel.h"
+#include "ui/SftpTransferQueueModel.h"
 
 #include <QAbstractItemModel>
 #include <QAction>
@@ -61,6 +62,7 @@ private slots:
     void retryFailedCopy();
     void retryFailedMove();
     void transferQueuePauseReorder();
+    void transferQueueModelDiffSignals();
     void historyNavigation();
     void openTerminalAtCurrentDirectory();
     void bookmarkCurrentDirectory();
@@ -2429,6 +2431,121 @@ void TestSftpSearch::transferQueuePauseReorder()
     panel->shutdown();
     QTest::qWait(100);
     panel->close();
+}
+
+void TestSftpSearch::transferQueueModelDiffSignals()
+{
+    auto makeTask = [](quint64 id, const QString &name) {
+        SftpTransferTask task;
+        task.id = id;
+        task.upload = true;
+        task.localPath = QStringLiteral("/tmp/%1").arg(name);
+        task.remotePath = QStringLiteral("/remote/%1").arg(name);
+        return task;
+    };
+
+    // A pending task becoming active only changes its row data.
+    {
+        SftpTransferQueue queue;
+        queue.submitBatch({makeTask(10, QStringLiteral("a.txt")),
+                           makeTask(20, QStringLiteral("b.txt"))}, true);
+        SftpTransferQueueModel model;
+        model.setQueue(queue);
+        QCOMPARE(model.rowCount(), 2);
+
+        QSignalSpy inserted(&model, &QAbstractItemModel::rowsInserted);
+        QSignalSpy removed(&model, &QAbstractItemModel::rowsRemoved);
+        QSignalSpy moved(&model, &QAbstractItemModel::rowsMoved);
+        QSignalSpy changed(&model, &QAbstractItemModel::dataChanged);
+
+        queue.takeNextPending();
+        model.setQueue(queue);
+        QCOMPARE(inserted.count(), 0);
+        QCOMPARE(removed.count(), 0);
+        QCOMPARE(moved.count(), 0);
+        QCOMPARE(changed.count(), 1);
+        QCOMPARE(model.taskIdAt(0), quint64(10));
+        QVERIFY(model.index(0, 0).data(Qt::DisplayRole).toString()
+                    .contains(QStringLiteral("传输中")));
+    }
+
+    // Removing a middle row deletes it and inserts the new row without a move.
+    {
+        SftpTransferQueue queue;
+        queue.submitBatch({makeTask(10, QStringLiteral("a.txt")),
+                           makeTask(20, QStringLiteral("b.txt")),
+                           makeTask(30, QStringLiteral("c.txt"))}, true);
+        SftpTransferQueueModel model;
+        model.setQueue(queue);
+
+        QSignalSpy inserted(&model, &QAbstractItemModel::rowsInserted);
+        QSignalSpy removed(&model, &QAbstractItemModel::rowsRemoved);
+        QSignalSpy moved(&model, &QAbstractItemModel::rowsMoved);
+
+        queue.submitBatch({makeTask(10, QStringLiteral("a.txt")),
+                           makeTask(30, QStringLiteral("c.txt")),
+                           makeTask(40, QStringLiteral("d.txt"))}, true);
+        model.setQueue(queue);
+        QCOMPARE(removed.count(), 1);
+        QCOMPARE(inserted.count(), 1);
+        QCOMPARE(moved.count(), 0);
+        QCOMPARE(model.rowCount(), 3);
+        QCOMPARE(model.taskIdAt(0), quint64(10));
+        QCOMPARE(model.taskIdAt(1), quint64(30));
+        QCOMPARE(model.taskIdAt(2), quint64(40));
+    }
+
+    // Multiple out-of-order rows move upward without being removed.
+    {
+        SftpTransferQueue queue;
+        queue.submitBatch({makeTask(10, QStringLiteral("a.txt")),
+                           makeTask(20, QStringLiteral("b.txt")),
+                           makeTask(30, QStringLiteral("c.txt")),
+                           makeTask(40, QStringLiteral("d.txt"))}, true);
+        SftpTransferQueueModel model;
+        model.setQueue(queue);
+
+        QSignalSpy inserted(&model, &QAbstractItemModel::rowsInserted);
+        QSignalSpy removed(&model, &QAbstractItemModel::rowsRemoved);
+        QSignalSpy moved(&model, &QAbstractItemModel::rowsMoved);
+
+        queue.submitBatch({makeTask(40, QStringLiteral("d.txt")),
+                           makeTask(30, QStringLiteral("c.txt")),
+                           makeTask(20, QStringLiteral("b.txt")),
+                           makeTask(10, QStringLiteral("a.txt"))}, true);
+        model.setQueue(queue);
+        QCOMPARE(inserted.count(), 0);
+        QCOMPARE(removed.count(), 0);
+        QCOMPARE(moved.count(), 3);
+        for (int row = 0; row < 4; ++row)
+            QCOMPARE(model.taskIdAt(row), static_cast<quint64>(40 - row * 10));
+    }
+
+    // ID 0 rows are replaced rather than matched across refreshes.
+    {
+        SftpTransferQueue queue;
+        SftpTransferTask first = makeTask(0, QStringLiteral("zero-a.txt"));
+        first.state = SftpTransferTask::State::Succeeded;
+        queue.appendFinished(first);
+        SftpTransferQueueModel model;
+        model.setQueue(queue);
+        QCOMPARE(model.rowCount(), 1);
+        QVERIFY(model.index(0, 0).data(Qt::DisplayRole).toString()
+                    .contains(QStringLiteral("zero-a.txt")));
+
+        QSignalSpy removed(&model, &QAbstractItemModel::rowsRemoved);
+        QSignalSpy inserted(&model, &QAbstractItemModel::rowsInserted);
+        queue.clearAll();
+        SftpTransferTask second = makeTask(0, QStringLiteral("zero-b.txt"));
+        second.state = SftpTransferTask::State::Succeeded;
+        queue.appendFinished(second);
+        model.setQueue(queue);
+        QCOMPARE(removed.count(), 1);
+        QCOMPARE(inserted.count(), 1);
+        QCOMPARE(model.rowCount(), 1);
+        QVERIFY(model.index(0, 0).data(Qt::DisplayRole).toString()
+                    .contains(QStringLiteral("zero-b.txt")));
+    }
 }
 
 void TestSftpSearch::historyNavigation()

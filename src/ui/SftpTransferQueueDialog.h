@@ -43,6 +43,7 @@ private:
     QPushButton *retryButton_ = nullptr;
     QPushButton *pauseButton_ = nullptr;
     QPushButton *closeButton_ = nullptr;
+    bool refreshing_ = false;
 };
 
 } // namespace zerminal
