@@ -6,10 +6,7 @@
 
 #include <QElapsedTimer>
 
-#include <arpa/inet.h>
 #include <cerrno>
-#include <cstring>
-#include <netdb.h>
 #include <poll.h>
 #include <sys/socket.h>
 #include <unistd.h>
@@ -20,35 +17,12 @@ using namespace builtin_ssh;
 
 namespace {
 
-bool resolveTunnelTarget(const QString &host, int port,
-                         std::vector<TunnelAddress> *addresses)
+bool resolveTunnelTarget(const QString &host, int port, int timeoutMs,
+                         const std::atomic<bool> &cancel,
+                         std::vector<TunnelAddress> *addresses,
+                         QString *error = nullptr)
 {
-    if (!addresses)
-        return false;
-    addresses->clear();
-    const QByteArray hostBytes = host.toUtf8();
-    const QByteArray portBytes = QByteArray::number(port);
-    struct addrinfo hints;
-    std::memset(&hints, 0, sizeof(hints));
-    hints.ai_family = AF_UNSPEC;
-    hints.ai_socktype = SOCK_STREAM;
-    hints.ai_protocol = IPPROTO_TCP;
-    struct addrinfo *rawResults = nullptr;
-    if (::getaddrinfo(hostBytes.constData(), portBytes.constData(), &hints, &rawResults) != 0)
-        return false;
-    for (struct addrinfo *ai = rawResults; ai; ai = ai->ai_next) {
-        if (!ai->ai_addr || ai->ai_addrlen > sizeof(sockaddr_storage))
-            continue;
-        TunnelAddress entry;
-        entry.family = ai->ai_family;
-        entry.socktype = ai->ai_socktype;
-        entry.protocol = ai->ai_protocol;
-        entry.length = static_cast<socklen_t>(ai->ai_addrlen);
-        std::memcpy(&entry.address, ai->ai_addr, ai->ai_addrlen);
-        addresses->push_back(entry);
-    }
-    ::freeaddrinfo(rawResults);
-    return !addresses->empty();
+    return resolveHostAddresses(host, port, timeoutMs, cancel, addresses, error);
 }
 
 } // namespace
@@ -166,12 +140,20 @@ bool BuiltinSshWorker::setupTunnelForwarding(QString *error)
             }
             return false;
         }
+        const int connectTimeoutMs = plan_.connectTimeout > 0
+            ? plan_.connectTimeout * 1000 : 15000;
+        QString resolveError;
         if (!resolveTunnelTarget(tunnel_.targetHost, tunnel_.targetPort,
-                                 &tunnelTargetAddresses_)) {
+                                 connectTimeoutMs, session_->cancelled,
+                                 &tunnelTargetAddresses_, &resolveError)) {
             if (error) {
-                *error = QStringLiteral("无法解析本地转发目标 %1:%2")
-                             .arg(tunnel_.targetHost)
-                             .arg(tunnel_.targetPort);
+                *error = session_->cancelled.load()
+                    ? QStringLiteral("连接已取消")
+                    : QStringLiteral("无法解析本地转发目标 %1:%2：%3")
+                          .arg(tunnel_.targetHost)
+                          .arg(tunnel_.targetPort)
+                          .arg(resolveError.isEmpty() ? QStringLiteral("解析失败")
+                                                      : resolveError);
             }
             return false;
         }

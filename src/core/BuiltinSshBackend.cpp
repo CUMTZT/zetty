@@ -291,39 +291,34 @@ int connectTcp(const QString &host, int port, int timeoutMs,
 {
     if (error)
         error->clear();
-    const QByteArray hostBytes = host.toUtf8();
-    const QByteArray portBytes = QByteArray::number(port);
-    struct addrinfo hints;
-    std::memset(&hints, 0, sizeof(hints));
-    hints.ai_family = AF_UNSPEC;
-    hints.ai_socktype = SOCK_STREAM;
-    hints.ai_protocol = IPPROTO_TCP;
-
-    struct addrinfo *rawResults = nullptr;
-    const int gai = ::getaddrinfo(hostBytes.constData(), portBytes.constData(), &hints, &rawResults);
-    if (gai != 0) {
-        if (error)
-            *error = QStringLiteral("无法解析主机 %1：%2").arg(host, QString::fromLocal8Bit(gai_strerror(gai)));
-        return -1;
-    }
-    AddrInfoPtr results(rawResults);
 
     const qint64 deadline = timeoutMs > 0 ? timeoutMs : 15000;
     QElapsedTimer elapsed;
     elapsed.start();
+    std::vector<ResolvedAddress> addresses;
+    QString resolveError;
+    if (!resolveHostAddresses(host, port, static_cast<int>(deadline), cancel,
+                              &addresses, &resolveError)) {
+        if (error)
+            *error = resolveError;
+        return -1;
+    }
+
     QString lastError;
     int connectedFd = -1;
-    for (struct addrinfo *ai = results.get(); ai; ai = ai->ai_next) {
+    for (const ResolvedAddress &address : addresses) {
         if (cancel.load())
             break;
         const int remaining = qMax(200, static_cast<int>(deadline - elapsed.elapsed()));
-        UniqueFd fd(createSocket(ai->ai_family, ai->ai_socktype, ai->ai_protocol));
+        UniqueFd fd(createSocket(address.family, address.socktype, address.protocol));
         if (!fd.isValid()) {
             lastError = posixErrorString(errno);
             continue;
         }
         setNonBlocking(fd.get(), true);
-        int rc = ::connect(fd.get(), ai->ai_addr, ai->ai_addrlen);
+        int rc = ::connect(fd.get(),
+                           reinterpret_cast<const struct sockaddr *>(&address.address),
+                           address.length);
         if (rc != 0 && errno != EINPROGRESS) {
             lastError = posixErrorString(errno);
             continue;

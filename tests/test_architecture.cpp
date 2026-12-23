@@ -8,6 +8,7 @@
 #include "core/PromptDirectoryParser.h"
 #include "core/PtyProcess.h"
 #include "core/BuiltinSshBackend.h"
+#include "core/DnsResolver.h"
 #include "core/ITerminalTransport.h"
 #include "core/Result.h"
 #include "core/SftpDeleteScan.h"
@@ -58,6 +59,7 @@ private slots:
     void autoReconnectCoordinatorBackoffAndLimits();
     void tunnelCoordinatorTrackingAndCleanup();
     void sftpRetryPolicyAndTerminalTransport();
+    void dnsResolverNumericAndCancellation();
 };
 
 void TestArchitecture::resultValueAndVoid()
@@ -661,6 +663,28 @@ void TestArchitecture::sftpRetryPolicyAndTerminalTransport()
     QVERIFY(sshTransport->isAsyncWriteManaged());
     QVERIFY(!sshTransport->isTransportRunning());
     QCOMPARE(sshTransport->writeCapacity(), BuiltinSshBackend::maxInputBufferBytes());
+}
+
+void TestArchitecture::dnsResolverNumericAndCancellation()
+{
+    std::atomic<bool> cancel{false};
+    std::vector<ResolvedAddress> addresses;
+    QString error;
+    QVERIFY2(resolveHostAddresses(QStringLiteral("127.0.0.1"), 2222, 1000,
+                                  cancel, &addresses, &error),
+             qPrintable(error));
+    QVERIFY(!addresses.empty());
+    QCOMPARE(addresses.front().family, AF_INET);
+    QCOMPARE(addresses.front().socktype, SOCK_STREAM);
+    QVERIFY(addresses.front().length > 0);
+
+    cancel.store(true);
+    addresses.clear();
+    error.clear();
+    QVERIFY(!resolveHostAddresses(QStringLiteral("localhost"), 22, 1000,
+                                  cancel, &addresses, &error));
+    QVERIFY(addresses.empty());
+    QVERIFY(error.contains(QStringLiteral("取消")));
 }
 
 QTEST_GUILESS_MAIN(TestArchitecture)

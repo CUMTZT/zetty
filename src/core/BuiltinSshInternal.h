@@ -1,5 +1,6 @@
 #pragma once
 
+#include "core/DnsResolver.h"
 #include "core/Models.h"
 #include "core/SftpTypes.h"
 #include "core/Socks5Protocol.h"
@@ -107,13 +108,7 @@ private:
     int offset_ = 0;
 };
 
-struct TunnelAddress {
-    int family = AF_UNSPEC;
-    int socktype = SOCK_STREAM;
-    int protocol = 0;
-    sockaddr_storage address {};
-    socklen_t length = 0;
-};
+using TunnelAddress = ResolvedAddress;
 
 void ensureLibssh2();
 QString sessionError(LIBSSH2_SESSION *session, const QString &fallback);
