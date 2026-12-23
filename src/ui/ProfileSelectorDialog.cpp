@@ -44,7 +44,7 @@ QString profileDescription(const SshProfile &profile)
         : profile.user + QLatin1Char('@') + profile.host;
     if (profile.port != 22)
         address += QLatin1Char(':') + QString::number(profile.port);
-    if (ConfigStore::normalizedSshBackend(profile.backend) == QLatin1String("builtin"))
+    if (profile.backend == SshBackend::Builtin)
         address += QStringLiteral(" · 内置");
     if (!profile.jumpHostIds.isEmpty())
         address += QStringLiteral(" · 跳板 ×%1").arg(profile.jumpHostIds.size());

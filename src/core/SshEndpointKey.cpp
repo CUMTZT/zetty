@@ -10,15 +10,13 @@ SshEndpointKey::SshEndpointKey(const SshProfile &profile, const QVector<JumpHost
     : profile_(profile)
     , jumps_(jumps)
 {
-    profile_.backend = ConfigStore::normalizedSshBackend(profile_.backend);
 }
 
 bool SshEndpointKey::sameConnection(const SshProfile &a, const SshProfile &b)
 {
     return a.host == b.host && a.user == b.user && a.port == b.port
         && a.identityFile == b.identityFile && a.extraArgs == b.extraArgs
-        && ConfigStore::normalizedSshBackend(a.backend)
-            == ConfigStore::normalizedSshBackend(b.backend);
+        && a.backend == b.backend;
 }
 
 bool SshEndpointKey::sameJumpHost(const JumpHost &a, const JumpHost &b)
@@ -55,7 +53,7 @@ QByteArray SshEndpointKey::stableDigest() const
         hash.addData(utf8);
         hash.addData(";", 1);
     };
-    feed(profile_.backend);
+    feed(sshBackendToString(profile_.backend));
     feed(profile_.user);
     feed(profile_.host);
     feed(QString::number(profile_.port));

@@ -123,7 +123,7 @@ void TestConfigStore::roundTrip()
     p.identityFile = QStringLiteral("~/.ssh/db");
     p.extraArgs = QStringLiteral("-A");
     p.jumpHostIds = QStringList{j.id};
-    p.backend = QStringLiteral("builtin");
+    p.backend = SshBackend::Builtin;
     p.authMethod = SshAuthMethod::Password;
     data.profiles.append(p);
     data.recentProfileIds = QStringList{p.id, QStringLiteral("missing-profile")};
@@ -172,7 +172,7 @@ void TestConfigStore::roundTrip()
     QCOMPARE(loaded.profiles.first().group, QStringLiteral("生产环境"));
     QCOMPARE(loaded.profiles.first().jumpHostIds, QStringList{QStringLiteral("jump-fixed")});
     QCOMPARE(loaded.profiles.first().port, 5432);
-    QCOMPARE(loaded.profiles.first().backend, QStringLiteral("builtin"));
+    QCOMPARE(loaded.profiles.first().backend, SshBackend::Builtin);
     QCOMPARE(loaded.profiles.first().authMethod, SshAuthMethod::Password);
     QCOMPARE(loaded.recentProfileIds, QStringList{p.id});
     QVERIFY(QFile::exists(ConfigStore::configFilePath(dir.path())));
@@ -470,7 +470,7 @@ void TestConfigStore::normalizedBackendAndAuth()
                                  QStringLiteral("keyboard-interactive")}}});
     const AppConfigData data = ConfigStore::fromJson(root);
     QCOMPARE(data.jumpHosts.first().authMethod, SshAuthMethod::Agent);
-    QCOMPARE(data.profiles.first().backend, QStringLiteral("builtin"));
+    QCOMPARE(data.profiles.first().backend, SshBackend::Builtin);
     QCOMPARE(data.profiles.first().authMethod, SshAuthMethod::Auto);
     QCOMPARE(data.profiles.at(1).authMethod, SshAuthMethod::KeyboardInteractive);
     QVERIFY(data.session.restoreOnStartup);

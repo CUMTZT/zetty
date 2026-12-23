@@ -265,7 +265,7 @@ SshProfile testProfile()
     profile.name = QStringLiteral("拖拽上传");
     profile.host = QStringLiteral("localhost");
     profile.user = QStringLiteral("user");
-    profile.backend = QStringLiteral("openssh");
+    profile.backend = SshBackend::OpenSsh;
     return profile;
 }
 

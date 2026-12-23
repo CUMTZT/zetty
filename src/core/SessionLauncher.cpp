@@ -326,7 +326,7 @@ LaunchResult SessionLauncher::create(const SessionRequest &request,
     spec.sshJumpHosts = jumps;
     spec.sshSettings = config.ssh;
 
-    if (ConfigStore::normalizedSshBackend(effectiveProfile.backend) == QLatin1String("builtin")) {
+    if (effectiveProfile.backend == SshBackend::Builtin) {
         BuiltinSshPlan plan;
         plan.connectTimeout = qBound(1, config.ssh.connectTimeout, 120);
         plan.keepAlive = config.ssh.keepAlive;

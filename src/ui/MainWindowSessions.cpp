@@ -333,7 +333,7 @@ LaunchSpec MainWindow::fallbackLaunchSpec(const SessionRequest &request,
         if (profile.id != request.profileId)
             continue;
         spec.displayName = profile.name;
-        spec.backend = ConfigStore::normalizedSshBackend(profile.backend) == QLatin1String("builtin")
+        spec.backend = profile.backend == SshBackend::Builtin
             ? LaunchBackend::BuiltinSsh : LaunchBackend::Process;
         for (const QString &jumpId : profile.jumpHostIds) {
             for (const JumpHost &jump : data_.jumpHosts) {

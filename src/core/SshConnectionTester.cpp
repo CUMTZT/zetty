@@ -444,7 +444,7 @@ void SshConnectionTester::testProfile(const SshProfile &profile, const AppConfig
                        .arg(profile.name, endpointText(profile.user, profile.host, profile.port));
     initializeDiagnostics(profile, config, false);
 
-    if (ConfigStore::normalizedSshBackend(profile.backend) == QLatin1String("builtin")) {
+    if (profile.backend == SshBackend::Builtin) {
         BuiltinSshPlan plan;
         QString error;
         if (!SessionLauncher::buildBuiltinPlan(profile, config, &plan, &error)) {
@@ -491,24 +491,24 @@ void SshConnectionTester::testJumpHost(const JumpHost &jump, const AppConfigData
         if (!candidate.jumpHostIds.contains(jump.id))
             continue;
         referenced = true;
-        if (ConfigStore::normalizedSshBackend(candidate.backend) != QLatin1String("builtin")) {
+        if (candidate.backend != SshBackend::Builtin) {
             referencedOnlyByBuiltin = false;
             break;
         }
     }
     if (referenced && !referencedOnlyByBuiltin) {
-        profile.backend = QStringLiteral("openssh");
+        profile.backend = SshBackend::OpenSsh;
         testOpenSsh(profile, config, true);
         return;
     }
     const SshAuthMethod jumpAuth = jump.authMethod;
     if (!referenced && jumpAuth != SshAuthMethod::Password
         && jumpAuth != SshAuthMethod::KeyboardInteractive) {
-        profile.backend = QStringLiteral("openssh");
+        profile.backend = SshBackend::OpenSsh;
         testOpenSsh(profile, config, true);
         return;
     }
-    profile.backend = QStringLiteral("builtin");
+    profile.backend = SshBackend::Builtin;
 
     BuiltinSshPlan plan;
     QString error;

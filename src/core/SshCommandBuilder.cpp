@@ -623,7 +623,7 @@ QString SshCommandBuilder::sharedControlPath(const SshProfile &profile,
     add(QString::number(profile.port));
     add(profile.identityFile);
     add(profile.extraArgs);
-    add(profile.backend);
+    add(sshBackendToString(profile.backend));
     for (const JumpHost &jump : jumpHosts) {
         add(jump.id);
         add(jump.host);

@@ -179,7 +179,6 @@ void normalize(AppConfigData *data)
         p.user = p.user.trimmed();
         p.identityFile = p.identityFile.trimmed();
         p.extraArgs = p.extraArgs.trimmed();
-        p.backend = normalizedSshBackend(p.backend);
         if (p.host.isEmpty())
             continue;
         if (p.id.isEmpty() || profileIds.contains(p.id))

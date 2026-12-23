@@ -249,7 +249,7 @@ SshQuickConnectResult parseSshQuickConnect(const QString &input)
     result.profile.identityFile = identityFile;
     result.profile.extraArgs = quotedOptions.join(QLatin1Char(' '));
     result.profile.remoteCommand = remoteCommand;
-    result.profile.backend = QStringLiteral("openssh");
+    result.profile.backend = SshBackend::OpenSsh;
     result.profile.authMethod = SshAuthMethod::Auto;
     result.ok = true;
     return result;

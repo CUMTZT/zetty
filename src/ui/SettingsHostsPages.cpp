@@ -103,7 +103,7 @@ QWidget *SettingsDialog::makeHostRow(int index)
         address += QLatin1Char(':') + QString::number(profile.port);
     auto *subtitle = new QLabel(
         QStringLiteral("%1  ·  %2").arg(
-            ConfigStore::normalizedSshBackend(profile.backend) == QLatin1String("builtin")
+            profile.backend == SshBackend::Builtin
                 ? QStringLiteral("内置 SSH") : QStringLiteral("OpenSSH"),
             address),
         row);
@@ -333,7 +333,7 @@ void SettingsDialog::importProfiles()
         profile.name = alias;
         profile.group = QStringLiteral("SSH 配置");
         profile.host = alias;
-        profile.backend = QStringLiteral("openssh");
+        profile.backend = SshBackend::OpenSsh;
         profile.authMethod = SshAuthMethod::Auto;
         data_.profiles.append(profile);
     }

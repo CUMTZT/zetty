@@ -206,7 +206,7 @@ sleep 30
     profile.host = QStringLiteral("fake.example.com");
     profile.user = QStringLiteral("tester");
     profile.port = 2222;
-    profile.backend = QStringLiteral("openssh");
+    profile.backend = SshBackend::OpenSsh;
     config.profiles.append(profile);
 
     SshTunnel autoTunnel;
@@ -309,7 +309,7 @@ exit 0
     profile.host = QStringLiteral("interactive.example.com");
     profile.user = QStringLiteral("tester");
     profile.port = 2222;
-    profile.backend = QStringLiteral("openssh");
+    profile.backend = SshBackend::OpenSsh;
     config.profiles.append(profile);
 
     SshTunnel tunnel;

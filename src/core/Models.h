@@ -157,6 +157,29 @@ struct JumpHost {
     SshAuthMethod authMethod = SshAuthMethod::Auto;
 };
 
+enum class SshBackend {
+    OpenSsh = 0,
+    Builtin = 1,
+};
+
+inline QString sshBackendToString(SshBackend backend)
+{
+    switch (backend) {
+    case SshBackend::Builtin:
+        return QStringLiteral("builtin");
+    case SshBackend::OpenSsh:
+    default:
+        return QStringLiteral("openssh");
+    }
+}
+
+inline SshBackend sshBackendFromString(const QString &value)
+{
+    return value.trimmed().toLower() == QLatin1String("builtin")
+        ? SshBackend::Builtin
+        : SshBackend::OpenSsh;
+}
+
 struct SshProfile {
     QString id;
     QString name;
@@ -171,8 +194,8 @@ struct SshProfile {
     // Empty opens the normal interactive shell.
     QString remoteCommand;
     QStringList jumpHostIds;
-    // openssh (system ssh, supports ProxyJump) | builtin (libssh2 + vault).
-    QString backend = QStringLiteral("openssh");
+    // System ssh (supports ProxyJump) or built-in libssh2 + vault.
+    SshBackend backend = SshBackend::OpenSsh;
     // Built-in libssh2 backend only.
     SshAuthMethod authMethod = SshAuthMethod::Auto;
 };

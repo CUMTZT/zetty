@@ -110,7 +110,7 @@ void TestSshConfigImport::quickConnectCommandForms()
     QCOMPARE(shortForm.profile.user, QStringLiteral("deploy"));
     QCOMPARE(shortForm.profile.port, 22);
     QCOMPARE(shortForm.profile.name, QStringLiteral("deploy@example.com"));
-    QCOMPARE(shortForm.profile.backend, QStringLiteral("openssh"));
+    QCOMPARE(shortForm.profile.backend, SshBackend::OpenSsh);
 
     const SshQuickConnectResult portForm =
         parseSshQuickConnect(QStringLiteral("ssh -p 2222 deploy@example.com"));

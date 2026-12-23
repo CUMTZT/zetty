@@ -112,10 +112,9 @@ void TestArchitecture::sshEndpointKeyMatchesAndDigests()
     a.host = QStringLiteral("example.com");
     a.user = QStringLiteral("root");
     a.port = 22;
-    a.backend = QStringLiteral("openssh");
+    a.backend = SshBackend::OpenSsh;
 
     SshProfile b = a;
-    b.backend = QStringLiteral("OPENSSH");
     QVERIFY(SshEndpointKey::sameConnection(a, b));
 
     JumpHost j;

@@ -322,10 +322,12 @@ ProfileEditorDialog::ProfileEditorDialog(const SshProfile &profile,
     ui_->identityEdit->setText(profile.identityFile);
     ui_->extraArgsEdit->setText(profile.extraArgs);
 
-    ui_->backendCombo->addItem(QStringLiteral("OpenSSH（系统 ssh）"), QStringLiteral("openssh"));
-    ui_->backendCombo->addItem(QStringLiteral("内置 SSH（libssh2 + 保险库）"), QStringLiteral("builtin"));
+    ui_->backendCombo->addItem(QStringLiteral("OpenSSH（系统 ssh）"),
+                               sshBackendToString(SshBackend::OpenSsh));
+    ui_->backendCombo->addItem(QStringLiteral("内置 SSH（libssh2 + 保险库）"),
+                               sshBackendToString(SshBackend::Builtin));
     ui_->backendCombo->setCurrentIndex(qMax(
-        0, ui_->backendCombo->findData(ConfigStore::normalizedSshBackend(profile.backend))));
+        0, ui_->backendCombo->findData(sshBackendToString(profile.backend))));
 
     ui_->authCombo->addItem(QStringLiteral("自动（推荐）"), QStringLiteral("auto"));
     ui_->authCombo->addItem(QStringLiteral("密码"), QStringLiteral("password"));
@@ -391,8 +393,9 @@ ProfileEditorDialog::~ProfileEditorDialog()
 
 void ProfileEditorDialog::updateBackendUi()
 {
-    const QString backend = ui_->backendCombo->currentData().toString();
-    const bool builtin = backend == QLatin1String("builtin");
+    const SshBackend backend =
+        sshBackendFromString(ui_->backendCombo->currentData().toString());
+    const bool builtin = backend == SshBackend::Builtin;
     ui_->authLabel->setVisible(builtin);
     ui_->authCombo->setVisible(builtin);
     ui_->resolveConfigButton->setVisible(!builtin);
@@ -408,8 +411,8 @@ void ProfileEditorDialog::updateBackendUi()
 
 void ProfileEditorDialog::showResolvedConfig()
 {
-    if (ConfigStore::normalizedSshBackend(ui_->backendCombo->currentData().toString())
-        != QLatin1String("openssh")) {
+    if (sshBackendFromString(ui_->backendCombo->currentData().toString())
+        != SshBackend::OpenSsh) {
         return;
     }
     const QString host = ui_->hostEdit->text().trimmed();
@@ -523,7 +526,8 @@ void ProfileEditorDialog::submit()
     const QString user = ui_->userEdit->text().trimmed();
     const QString identity = ui_->identityEdit->text().trimmed();
     const QString extraArgs = ui_->extraArgsEdit->text().trimmed();
-    const QString backend = ui_->backendCombo->currentData().toString();
+    const SshBackend backend =
+        sshBackendFromString(ui_->backendCombo->currentData().toString());
     const SshAuthMethod auth =
         sshAuthMethodFromString(ui_->authCombo->currentData().toString());
     QString group = ui_->groupCombo->currentText().trimmed();
@@ -554,18 +558,18 @@ void ProfileEditorDialog::submit()
         ui_->userEdit->setFocus();
         return;
     }
-    if (backend == QLatin1String("builtin") && user.isEmpty()) {
+    if (backend == SshBackend::Builtin && user.isEmpty()) {
         setError(QStringLiteral("内置 SSH 必须填写用户名。"));
         ui_->userEdit->setFocus();
         return;
     }
-    if (backend == QLatin1String("builtin") && auth == SshAuthMethod::PublicKey
+    if (backend == SshBackend::Builtin && auth == SshAuthMethod::PublicKey
         && identity.isEmpty()) {
         setError(QStringLiteral("内置 SSH 使用公钥认证时必须填写私钥文件。"));
         ui_->identityEdit->setFocus();
         return;
     }
-    if (backend == QLatin1String("openssh") && !extraArgs.isEmpty()) {
+    if (backend == SshBackend::OpenSsh && !extraArgs.isEmpty()) {
         bool ok = true;
         QString parseError;
         SshCommandBuilder::splitArguments(extraArgs, &ok, &parseError);
@@ -583,7 +587,7 @@ void ProfileEditorDialog::submit()
     result_.user = user;
     result_.identityFile = identity;
     result_.extraArgs = extraArgs;
-    result_.backend = ConfigStore::normalizedSshBackend(backend);
+    result_.backend = backend;
     result_.authMethod = auth;
     result_.jumpHostIds.clear();
     for (int i = 0; i < ui_->jumpList->count(); ++i) {

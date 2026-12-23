@@ -81,11 +81,8 @@ void TunnelCoordinator::handleTunnelStateChanged(const QString &tunnelId)
             break;
         }
     }
-    if (!profile
-        || ConfigStore::normalizedSshBackend(profile->backend)
-               != QLatin1String("openssh")) {
+    if (!profile || profile->backend != SshBackend::OpenSsh)
         return;
-    }
 
     autoOpenedAuth_.insert(tunnelId);
     pendingAuthRetries_.insert(tunnelId);

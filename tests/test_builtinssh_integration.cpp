@@ -952,7 +952,7 @@ void TestBuiltinSshIntegration::forwardOnlyJumpConnectionTest()
     profile.port = targetPort_;
     profile.identityFile = identityFile_;
     profile.authMethod = SshAuthMethod::PublicKey;
-    profile.backend = QStringLiteral("openssh");
+    profile.backend = SshBackend::OpenSsh;
     profile.jumpHostIds = QStringList{jump.id};
 
     AppConfigData config;
@@ -1004,7 +1004,7 @@ void TestBuiltinSshIntegration::tunnelManagerForwardsToTarget()
     profile.port = targetPort_;
     profile.identityFile = identityFile_;
     profile.authMethod = SshAuthMethod::PublicKey;
-    profile.backend = QStringLiteral("openssh");
+    profile.backend = SshBackend::OpenSsh;
     SshSettings settings;
     settings.connectTimeout = 8;
     settings.keepAlive = false;
@@ -1123,7 +1123,7 @@ void TestBuiltinSshIntegration::builtinTunnelManagerForwardsToTarget()
     profile.port = targetPort_;
     profile.identityFile = identityFile_;
     profile.authMethod = SshAuthMethod::PublicKey;
-    profile.backend = QStringLiteral("builtin");
+    profile.backend = SshBackend::Builtin;
     AppConfigData config;
     config.profiles.append(profile);
     config.ssh.connectTimeout = 8;
@@ -2015,7 +2015,7 @@ void TestBuiltinSshIntegration::systemSftpOperations()
     spec.profile.user = user_;
     spec.profile.port = targetPort_;
     spec.profile.identityFile = identityFile_;
-    spec.profile.backend = QStringLiteral("openssh");
+    spec.profile.backend = SshBackend::OpenSsh;
     spec.sshSettings.connectTimeout = 8;
     spec.sshSettings.keepAlive = false;
     spec.knownHostsPath = knownHosts;
@@ -2298,7 +2298,7 @@ void TestBuiltinSshIntegration::systemSftpReusesOpenSshConnection()
     profile.user = user_;
     profile.port = targetPort_;
     profile.identityFile = dir_.filePath(QStringLiteral("id_rsa_unauthorized"));
-    profile.backend = QStringLiteral("openssh");
+    profile.backend = SshBackend::OpenSsh;
     {
         QProcess keygen;
         keygen.start(QStringLiteral("ssh-keygen"),
@@ -2393,7 +2393,7 @@ void TestBuiltinSshIntegration::systemSftpCleanupSurvivesMasterReplacement()
     sftpProfile.user = user_;
     sftpProfile.port = targetPort_;
     sftpProfile.identityFile = dir_.filePath(QStringLiteral("id_rsa_reconnect_unauthorized"));
-    sftpProfile.backend = QStringLiteral("openssh");
+    sftpProfile.backend = SshBackend::OpenSsh;
     sftpProfile.extraArgs = QStringLiteral("-l 2000");
     {
         QProcess keygen;
@@ -2534,7 +2534,7 @@ void TestBuiltinSshIntegration::systemSftpReportsProgress()
     spec.profile.port = targetPort_;
     spec.profile.identityFile = identityFile_;
     spec.profile.extraArgs = QStringLiteral("-l 2000");
-    spec.profile.backend = QStringLiteral("openssh");
+    spec.profile.backend = SshBackend::OpenSsh;
     spec.sshSettings.connectTimeout = 8;
     spec.sshSettings.keepAlive = false;
     spec.knownHostsPath = knownHosts;

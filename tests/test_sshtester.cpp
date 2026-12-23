@@ -158,7 +158,7 @@ static SshProfile testProfile()
     profile.host = QStringLiteral("host.example");
     profile.user = QStringLiteral("user");
     profile.port = 2222;
-    profile.backend = QStringLiteral("openssh");
+    profile.backend = SshBackend::OpenSsh;
     return profile;
 }
 
@@ -435,7 +435,7 @@ void TestSshTester::builtinConnectionFailureFinishes()
     profile.host = QStringLiteral("127.0.0.1");
     profile.user = QStringLiteral("nobody");
     profile.port = 1;
-    profile.backend = QStringLiteral("builtin");
+    profile.backend = SshBackend::Builtin;
     AppConfigData config;
     SshConnectionTester tester;
     QSignalSpy spy(&tester, &SshConnectionTester::finished);

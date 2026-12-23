@@ -292,7 +292,7 @@ QJsonObject toJson(const AppConfigData &data)
         o.insert(QStringLiteral("port"), p.port);
         o.insert(QStringLiteral("identityFile"), p.identityFile);
         o.insert(QStringLiteral("extraArgs"), p.extraArgs);
-        o.insert(QStringLiteral("backend"), p.backend);
+        o.insert(QStringLiteral("backend"), sshBackendToString(p.backend));
         o.insert(QStringLiteral("authMethod"), sshAuthMethodToString(p.authMethod));
         o.insert(QStringLiteral("jumpHosts"), stringListToJson(p.jumpHostIds));
         profilesArray.append(o);
@@ -447,7 +447,8 @@ AppConfigData fromJson(const QJsonObject &object, QStringList *warnings,
             p.identityFile = readString(o, "identityFile");
             p.extraArgs = readString(o, "extraArgs");
             p.jumpHostIds = readStringList(o.value(QStringLiteral("jumpHosts")));
-            p.backend = readString(o, "backend", QStringLiteral("openssh"));
+            p.backend = sshBackendFromString(
+                readString(o, "backend", QStringLiteral("openssh")));
             p.authMethod = sshAuthMethodFromString(
                 readString(o, "authMethod", QStringLiteral("auto")));
             data.profiles.append(p);

@@ -238,15 +238,15 @@ bool SshTunnelManager::startTunnelInternal(const SshTunnel &tunnel,
     if (!forwardOption(tunnel, &forwardFlag, &forwardArgument, &validationError))
         return fail(validationError);
 
-    const QString backend = ConfigStore::normalizedSshBackend(profile.backend);
+    const SshBackend backend = profile.backend;
     if (!runtime.tunnel.socksUsername.isEmpty()) {
-        if (backend != QLatin1String("builtin")) {
+        if (backend != SshBackend::Builtin) {
             return fail(QStringLiteral("SOCKS5 用户名/密码认证仅支持内置 SSH 隧道"));
         }
         if (runtime.tunnel.socksUsername.toUtf8().size() > 255)
             return fail(QStringLiteral("SOCKS5 用户名不能超过 255 字节"));
     }
-    if (backend == QLatin1String("builtin")) {
+    if (backend == SshBackend::Builtin) {
         if (!config)
             return fail(QStringLiteral("内置 SSH 隧道需要完整的主机配置"));
         BuiltinSshPlan plan;
@@ -293,7 +293,7 @@ bool SshTunnelManager::startTunnelInternal(const SshTunnel &tunnel,
             error->clear();
         return true;
     }
-    if (backend != QLatin1String("openssh"))
+    if (backend != SshBackend::OpenSsh)
         return fail(QStringLiteral("SSH 隧道只支持 OpenSSH 或内置 SSH 后端主机"));
 
     const QString ssh = SessionLauncher::findSshProgram();

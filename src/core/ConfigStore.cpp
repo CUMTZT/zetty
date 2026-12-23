@@ -100,9 +100,7 @@ CursorStyle cursorStyleFromString(const QString &value)
 
 QString normalizedSshBackend(const QString &value)
 {
-    return value.trimmed().toLower() == QLatin1String("builtin")
-        ? QStringLiteral("builtin")
-        : QStringLiteral("openssh");
+    return sshBackendToString(sshBackendFromString(value));
 }
 
 QString normalizedAuthMethod(const QString &value)

@@ -148,11 +148,11 @@ TunnelEditorDialog::TunnelEditorDialog(const SshTunnel &tunnel,
         QString label = profile.name == profile.host
             ? profile.name
             : QStringLiteral("%1 — %2").arg(profile.name, profile.host);
-        if (ConfigStore::normalizedSshBackend(profile.backend) == QLatin1String("builtin"))
+        if (profile.backend == SshBackend::Builtin)
             label += QStringLiteral("（内置 SSH）");
         profileCombo_->addItem(label, profile.id);
         profileCombo_->setItemData(profileCombo_->count() - 1,
-                                   ConfigStore::normalizedSshBackend(profile.backend),
+                                   sshBackendToString(profile.backend),
                                    Qt::UserRole + 1);
         if (profile.id == tunnel.profileId)
             selectedProfile = profileCombo_->count() - 1;
@@ -327,7 +327,9 @@ void TunnelEditorDialog::updateTypeUi()
     socksUsernameEdit_->setVisible(socksAuth);
     socksUsernameEdit_->setEnabled(socksAuth);
     const bool builtinProfile =
-        profileCombo_->currentData(Qt::UserRole + 1).toString() == QLatin1String("builtin");
+        sshBackendFromString(
+            profileCombo_->currentData(Qt::UserRole + 1).toString())
+        == SshBackend::Builtin;
     if (socksAuthCheck_->isChecked()) {
         socksAuthHint_->setText(
             builtinProfile
@@ -385,8 +387,9 @@ void TunnelEditorDialog::submit()
             socksUsernameEdit_->setFocus();
             return;
         }
-        if (profileCombo_->currentData(Qt::UserRole + 1).toString()
-            != QLatin1String("builtin")) {
+        if (sshBackendFromString(
+                profileCombo_->currentData(Qt::UserRole + 1).toString())
+            != SshBackend::Builtin) {
             error_->setText(
                 QStringLiteral("SOCKS5 用户名/密码认证仅支持内置 SSH 隧道。"));
             error_->show();
@@ -532,7 +535,7 @@ void TunnelManagerDialog::rebuildTunnels()
         QString profileText = profileName(tunnel.profileId);
         for (const SshProfile &profile : config->profiles) {
             if (profile.id == tunnel.profileId
-                && ConfigStore::normalizedSshBackend(profile.backend) == QLatin1String("builtin")) {
+                && profile.backend == SshBackend::Builtin) {
                 profileText += QStringLiteral("（内置 SSH）");
                 break;
             }

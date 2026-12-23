@@ -649,7 +649,7 @@ void TestProfileEditor::builtinTunnelOverloadBuildsPlan()
     profile.host = QStringLiteral("127.0.0.1");
     profile.user = QStringLiteral("nobody");
     profile.port = 1;
-    profile.backend = QStringLiteral("builtin");
+    profile.backend = SshBackend::Builtin;
     profile.authMethod = SshAuthMethod::Auto;
     SshSettings settings;
     settings.connectTimeout = 3;
@@ -728,7 +728,7 @@ void TestProfileEditor::importsSshConfigAliases()
     QCOMPARE(imported.name, QStringLiteral("beta"));
     QCOMPARE(imported.host, QStringLiteral("beta"));
     QCOMPARE(imported.group, QStringLiteral("SSH 配置"));
-    QCOMPARE(imported.backend, QStringLiteral("openssh"));
+    QCOMPARE(imported.backend, SshBackend::OpenSsh);
 }
 
 void TestProfileEditor::tunnelEditorBuildsLocalAndDynamicTunnels()
@@ -737,7 +737,7 @@ void TestProfileEditor::tunnelEditorBuildsLocalAndDynamicTunnels()
     profile.id = QStringLiteral("prod");
     profile.name = QStringLiteral("生产");
     profile.host = QStringLiteral("prod.example.com");
-    profile.backend = QStringLiteral("openssh");
+    profile.backend = SshBackend::OpenSsh;
     QVector<SshProfile> profiles = {profile};
 
     SshTunnel fresh;
@@ -815,12 +815,12 @@ void TestProfileEditor::tunnelEditorAcceptsBuiltinProfiles()
     openssh.id = QStringLiteral("ssh-host");
     openssh.name = QStringLiteral("OpenSSH 主机");
     openssh.host = QStringLiteral("ssh.example.com");
-    openssh.backend = QStringLiteral("openssh");
+    openssh.backend = SshBackend::OpenSsh;
     SshProfile builtin = openssh;
     builtin.id = QStringLiteral("builtin-host");
     builtin.name = QStringLiteral("内置主机");
     builtin.host = QStringLiteral("builtin.example.com");
-    builtin.backend = QStringLiteral("builtin");
+    builtin.backend = SshBackend::Builtin;
 
     SshTunnel fresh;
     fresh.profileId = builtin.id;
@@ -852,12 +852,12 @@ void TestProfileEditor::tunnelEditorConfiguresSocksAuth()
     openssh.id = QStringLiteral("ssh-host");
     openssh.name = QStringLiteral("OpenSSH 主机");
     openssh.host = QStringLiteral("ssh.example.com");
-    openssh.backend = QStringLiteral("openssh");
+    openssh.backend = SshBackend::OpenSsh;
     SshProfile builtin = openssh;
     builtin.id = QStringLiteral("builtin-host");
     builtin.name = QStringLiteral("内置主机");
     builtin.host = QStringLiteral("builtin.example.com");
-    builtin.backend = QStringLiteral("builtin");
+    builtin.backend = SshBackend::Builtin;
 
     SshTunnel fresh;
     fresh.profileId = builtin.id;
@@ -935,7 +935,7 @@ void TestProfileEditor::socksAuthRequiresBuiltinProfile()
     profile.id = QStringLiteral("ssh-host");
     profile.name = QStringLiteral("OpenSSH 主机");
     profile.host = QStringLiteral("ssh.example.com");
-    profile.backend = QStringLiteral("openssh");
+    profile.backend = SshBackend::OpenSsh;
     SshSettings settings;
     SshTunnel tunnel;
     tunnel.id = QStringLiteral("dynamic-auth");
@@ -960,7 +960,7 @@ void TestProfileEditor::tunnelManagerDialogAddsTunnel()
     profile.id = QStringLiteral("prod");
     profile.name = QStringLiteral("生产");
     profile.host = QStringLiteral("prod.example.com");
-    profile.backend = QStringLiteral("openssh");
+    profile.backend = SshBackend::OpenSsh;
     data.profiles.append(profile);
 
     SshTunnelManager manager;
@@ -1060,7 +1060,7 @@ void TestProfileEditor::builtinAuthMethodsIncludeKeyboardInteractive()
     profile.name = QStringLiteral("生产");
     profile.host = QStringLiteral("prod.example.com");
     profile.user = QStringLiteral("root");
-    profile.backend = QStringLiteral("builtin");
+    profile.backend = SshBackend::Builtin;
     ProfileEditorDialog profileDialog(profile, {}, {});
     auto *profileAuth =
         profileDialog.findChild<QComboBox *>(QStringLiteral("authCombo"));
@@ -1192,7 +1192,7 @@ OUT
     profile.name = QStringLiteral("生产数据库");
     profile.host = QStringLiteral("db-alias");
     profile.user = QStringLiteral("postgres");
-    profile.backend = QStringLiteral("openssh");
+    profile.backend = SshBackend::OpenSsh;
     ProfileEditorDialog dialog(profile, {}, {});
     auto *resolve =
         dialog.findChild<QPushButton *>(QStringLiteral("resolveConfigButton"));

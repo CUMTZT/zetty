@@ -639,7 +639,7 @@ done
     profile.name = QStringLiteral("Remote Dir");
     profile.host = QStringLiteral("127.0.0.1");
     profile.user = QStringLiteral("user");
-    profile.backend = QStringLiteral("openssh");
+    profile.backend = SshBackend::OpenSsh;
     profile.authMethod = SshAuthMethod::Auto;
     config.profiles.append(profile);
     ConfigStore::normalize(&config);
@@ -1118,7 +1118,7 @@ void TestSplitPane::closeWaitsForMultipleActiveTransfers()
     profile.name = QStringLiteral("多窗格 SFTP");
     profile.host = QStringLiteral("127.0.0.1");
     profile.user = QStringLiteral("user");
-    profile.backend = QStringLiteral("openssh");
+    profile.backend = SshBackend::OpenSsh;
     config.profiles.append(profile);
     for (int i = 0; i < 3; ++i) {
         SessionTabState tab;
@@ -1381,7 +1381,7 @@ void TestSplitPane::opensshWithoutControlMasterReportsUnknown()
     profile.user = userName;
     profile.port = port;
     profile.identityFile = dir.filePath(QStringLiteral("id_rsa"));
-    profile.backend = QStringLiteral("openssh");
+    profile.backend = SshBackend::OpenSsh;
     profile.authMethod = SshAuthMethod::PublicKey;
     profile.extraArgs = QStringLiteral(
         "-T -o BatchMode=yes -o StrictHostKeyChecking=yes "
@@ -1659,7 +1659,7 @@ void TestSplitPane::autoReconnectsSshAfterUnexpectedExit()
     profile.host = QStringLiteral("fake.example.com");
     profile.user = QStringLiteral("tester");
     profile.port = 2222;
-    profile.backend = QStringLiteral("openssh");
+    profile.backend = SshBackend::OpenSsh;
     config.profiles.append(profile);
     SessionTabState saved;
     saved.root.request = SessionRequest::ssh(profile.id);
@@ -1721,7 +1721,7 @@ void TestSplitPane::autoReconnectStopsAtAttemptLimit()
     profile.host = QStringLiteral("fake.example.com");
     profile.user = QStringLiteral("tester");
     profile.port = 2222;
-    profile.backend = QStringLiteral("openssh");
+    profile.backend = SshBackend::OpenSsh;
     config.profiles.append(profile);
     SessionTabState saved;
     saved.root.request = SessionRequest::ssh(profile.id);
@@ -1775,7 +1775,7 @@ void TestSplitPane::disabledAutoReconnectDoesNotRetry()
     profile.host = QStringLiteral("fake.example.com");
     profile.user = QStringLiteral("tester");
     profile.port = 2222;
-    profile.backend = QStringLiteral("openssh");
+    profile.backend = SshBackend::OpenSsh;
     config.profiles.append(profile);
     SessionTabState saved;
     saved.root.request = SessionRequest::ssh(profile.id);
