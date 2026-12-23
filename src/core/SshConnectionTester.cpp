@@ -1,8 +1,8 @@
 #include "core/SshConnectionTester.h"
 
-#include "core/BoundedIo.h"
 #include "core/BuiltinSshBackend.h"
 #include "core/ConfigStore.h"
+#include "core/ProcessRunner.h"
 #include "core/SecureMemory.h"
 #include "core/SessionLauncher.h"
 #include "core/SshCommandBuilder.h"
@@ -44,23 +44,6 @@ QString limitedDiagnostic(const QString &text)
     if (trimmed.size() <= 800)
         return trimmed;
     return trimmed.left(800) + QStringLiteral("…");
-}
-
-void drainProcessChannel(QProcess *process, QProcess::ProcessChannel channel,
-                         QByteArray *buffer, int maxBytes)
-{
-    if (!process || !buffer)
-        return;
-    const QProcess::ProcessChannel previous = process->readChannel();
-    process->setReadChannel(channel);
-    char chunk[8192];
-    for (;;) {
-        const qint64 n = process->read(chunk, sizeof(chunk));
-        if (n <= 0)
-            break;
-        appendBoundedTail(buffer, QByteArray(chunk, static_cast<int>(n)), maxBytes);
-    }
-    process->setReadChannel(previous);
 }
 
 struct OpenSshFailureInfo {
@@ -811,14 +794,14 @@ void SshConnectionTester::startOpenSshProbe()
     auto drainStdout = [this]() {
         if (!process_)
             return;
-        drainProcessChannel(process_, QProcess::StandardOutput, &openSshStdout_,
-                            256 * 1024);
+        ProcessRunner::drainChannel(process_, QProcess::StandardOutput, &openSshStdout_,
+                            256 * 1024, ProcessRunner::BufferPolicy::KeepTail);
     };
     auto drainStderr = [this]() {
         if (!process_)
             return;
-        drainProcessChannel(process_, QProcess::StandardError, &openSshStderr_,
-                            256 * 1024);
+        ProcessRunner::drainChannel(process_, QProcess::StandardError, &openSshStderr_,
+                            256 * 1024, ProcessRunner::BufferPolicy::KeepTail);
     };
     timer_ = new QTimer(this);
     timer_->setSingleShot(true);
@@ -864,10 +847,10 @@ void SshConnectionTester::finishOpenSshProbe(int exitCode, QProcess::ExitStatus 
     if (!running_ || !process_)
         return;
     constexpr int kMaxProbeOutput = 256 * 1024;
-    drainProcessChannel(process_, QProcess::StandardOutput, &openSshStdout_,
-                        kMaxProbeOutput);
-    drainProcessChannel(process_, QProcess::StandardError, &openSshStderr_,
-                        kMaxProbeOutput);
+    ProcessRunner::drainChannel(process_, QProcess::StandardOutput, &openSshStdout_,
+                        kMaxProbeOutput, ProcessRunner::BufferPolicy::KeepTail);
+    ProcessRunner::drainChannel(process_, QProcess::StandardError, &openSshStderr_,
+                        kMaxProbeOutput, ProcessRunner::BufferPolicy::KeepTail);
     const QString output = QString::fromLocal8Bit(openSshStdout_).trimmed();
     const QString error = QString::fromLocal8Bit(openSshStderr_).trimmed();
     const QString detail = error.isEmpty() ? output : error;

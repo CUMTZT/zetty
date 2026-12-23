@@ -119,6 +119,8 @@ set(ZERMINAL_CORE_SOURCES
     src/core/SshDiagnostics.h
     src/core/LocalStage.h
     src/core/BoundedIo.h
+    src/core/ProcessRunner.h
+    src/core/ProcessRunner.cpp
     src/core/PosixError.h
     src/core/SecureMemory.h
     src/core/SftpTypes.h

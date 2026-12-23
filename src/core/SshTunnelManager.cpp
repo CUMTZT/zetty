@@ -1,7 +1,7 @@
 #include "core/SshTunnelManager.h"
 
-#include "core/BoundedIo.h"
 #include "core/ConfigStore.h"
+#include "core/ProcessRunner.h"
 #include "core/SessionLauncher.h"
 #include "core/SshCommandBuilder.h"
 #include "core/TempConfigFile.h"
@@ -106,19 +106,6 @@ QString limitedText(const QString &text)
     if (trimmed.size() <= 800)
         return trimmed;
     return trimmed.left(800) + QStringLiteral("…");
-}
-
-void drainProcessTail(QProcess *process, QByteArray *output, int maxBytes)
-{
-    if (!process || !output)
-        return;
-    char buffer[8192];
-    for (;;) {
-        const qint64 n = process->read(buffer, sizeof(buffer));
-        if (n <= 0)
-            break;
-        appendBoundedTail(output, QByteArray(buffer, static_cast<int>(n)), maxBytes);
-    }
 }
 
 } // namespace
@@ -371,7 +358,8 @@ bool SshTunnelManager::startTunnelInternal(const SshTunnel &tunnel,
         auto it = runtimes_.find(id);
         if (it == runtimes_.end() || it->process != process)
             return;
-        drainProcessTail(process, &it->output, 128 * 1024);
+        ProcessRunner::drainCurrentChannel(process, &it->output, 128 * 1024,
+                                           ProcessRunner::BufferPolicy::KeepTail);
     });
     connect(process, QOverload<int, QProcess::ExitStatus>::of(&QProcess::finished), this,
             [this, id, process](int exitCode, QProcess::ExitStatus status) {
@@ -497,7 +485,8 @@ void SshTunnelManager::finishTunnel(const QString &tunnelId, QProcess *process, 
     if (it == runtimes_.end() || it->process != process)
         return;
     Runtime &runtime = *it;
-    drainProcessTail(process, &runtime.output, 128 * 1024);
+    ProcessRunner::drainCurrentChannel(process, &runtime.output, 128 * 1024,
+                                       ProcessRunner::BufferPolicy::KeepTail);
     process->disconnect(this);
     process->deleteLater();
     runtime.process = nullptr;

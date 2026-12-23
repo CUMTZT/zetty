@@ -1,6 +1,6 @@
 #include "core/SshConfigResolver.h"
 
-#include "core/BoundedIo.h"
+#include "core/ProcessRunner.h"
 #include "core/SessionLauncher.h"
 
 #include <QProcess>
@@ -18,20 +18,6 @@ bool hasControlOrSpace(const QString &value)
             return true;
     }
     return false;
-}
-
-QByteArray drainChannel(QProcess &process, QProcess::ProcessChannel channel, int maxBytes)
-{
-    QByteArray output;
-    process.setReadChannel(channel);
-    char buffer[8192];
-    for (;;) {
-        const qint64 n = process.read(buffer, sizeof(buffer));
-        if (n <= 0)
-            break;
-        appendBoundedTail(&output, QByteArray(buffer, static_cast<int>(n)), maxBytes);
-    }
-    return output;
 }
 
 QString processError(const QByteArray &stderrData, int exitCode)
@@ -81,10 +67,14 @@ SshResolvedConfig resolveSshConfigHost(const QString &host, const QString &sshPr
         result.error = QStringLiteral("ssh -G 解析超时");
         return result;
     }
-    const QByteArray stdoutData =
-        drainChannel(process, QProcess::StandardOutput, kMaxResolverOutputBytes);
-    const QByteArray stderrData =
-        drainChannel(process, QProcess::StandardError, kMaxResolverOutputBytes);
+    QByteArray stdoutData;
+    ProcessRunner::drainChannel(&process, QProcess::StandardOutput, &stdoutData,
+                                kMaxResolverOutputBytes,
+                                ProcessRunner::BufferPolicy::KeepTail);
+    QByteArray stderrData;
+    ProcessRunner::drainChannel(&process, QProcess::StandardError, &stderrData,
+                                kMaxResolverOutputBytes,
+                                ProcessRunner::BufferPolicy::KeepTail);
     if (process.exitStatus() != QProcess::NormalExit || process.exitCode() != 0) {
         result.error = processError(stderrData, process.exitCode());
         return result;

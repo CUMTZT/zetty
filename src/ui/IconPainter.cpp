@@ -3,7 +3,6 @@
 #include <QCoreApplication>
 #include <QCache>
 #include <QFontDatabase>
-#include <QHash>
 #include <QImage>
 #include <QPainter>
 #include <QPainterPath>

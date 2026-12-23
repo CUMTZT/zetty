@@ -25,11 +25,6 @@ inline constexpr int kMaxSftpProcessErrorBytes = 1024 * 1024;
 extern std::atomic<int> g_pendingRemoteCleanups;
 
 int shutdownStopWaitMs(int defaultMs);
-void retireKilledProcess(QProcess *proc, std::function<void()> cleanup = {});
-void finishKilledProcess(QProcess *proc, int waitMs,
-                         std::function<void()> cleanup = {});
-void drainQProcessChannel(QProcess *process, QProcess::ProcessChannel channel,
-                          QByteArray *buffer, int maxBytes);
 bool batchSafe(const QString &value);
 QString quoteSftpArgument(const QString &value);
 QString textFromBytes(const QByteArray &bytes);

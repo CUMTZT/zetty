@@ -4,6 +4,7 @@
 #include "core/BoundedIo.h"
 #include "core/BuiltinSshBackend.h"
 #include "core/LocalStage.h"
+#include "core/ProcessRunner.h"
 #include "core/SftpRetryPolicy.h"
 #include "core/SftpTransfer.h"
 #include "core/SshCommandBuilder.h"
@@ -356,7 +357,7 @@ public:
                         QFile::remove(temp);
                 };
             }
-            finishKilledProcess(proc, shutdownStopWaitMs(1000), std::move(cleanup));
+            ProcessRunner::finishKilledProcess(proc, shutdownStopWaitMs(1000), std::move(cleanup));
         } else {
             for (const QString &temp : canceledDownloadTemps)
                 QFile::remove(temp);
@@ -867,14 +868,12 @@ private:
         connect(proc, &QProcess::readyReadStandardOutput, this, [this, proc]() {
             if (process_ != proc)
                 return;
-            drainQProcessChannel(proc, QProcess::StandardOutput, &processStdout_,
-                                 kMaxSftpProcessOutputBytes);
+            ProcessRunner::drainChannel(proc, QProcess::StandardOutput, &processStdout_, kMaxSftpProcessOutputBytes, ProcessRunner::BufferPolicy::KeepHead);
         });
         connect(proc, &QProcess::readyReadStandardError, this, [this, proc]() {
             if (process_ != proc)
                 return;
-            drainQProcessChannel(proc, QProcess::StandardError, &processStderr_,
-                                 kMaxSftpProcessErrorBytes);
+            ProcessRunner::drainChannel(proc, QProcess::StandardError, &processStderr_, kMaxSftpProcessErrorBytes, ProcessRunner::BufferPolicy::KeepHead);
         });
         connect(process_, &QProcess::started, this, [this, batch]() {
             if (!process_)
@@ -909,10 +908,8 @@ private:
         if (!proc)
             return;
         process_ = nullptr;
-        drainQProcessChannel(proc, QProcess::StandardOutput, &processStdout_,
-                             kMaxSftpProcessOutputBytes);
-        drainQProcessChannel(proc, QProcess::StandardError, &processStderr_,
-                             kMaxSftpProcessErrorBytes);
+        ProcessRunner::drainChannel(proc, QProcess::StandardOutput, &processStdout_, kMaxSftpProcessOutputBytes, ProcessRunner::BufferPolicy::KeepHead);
+        ProcessRunner::drainChannel(proc, QProcess::StandardError, &processStderr_, kMaxSftpProcessErrorBytes, ProcessRunner::BufferPolicy::KeepHead);
         QByteArray out;
         out.swap(processStdout_);
         QByteArray err;
@@ -1020,11 +1017,11 @@ private:
         connect(proc, &QProcess::readyReadStandardOutput, this, [this, proc]() {
             if (pollProcess_ != proc)
                 return;
-            drainQProcessChannel(proc, QProcess::StandardOutput, &pollOutput_, 256 * 1024);
+            ProcessRunner::drainChannel(proc, QProcess::StandardOutput, &pollOutput_, 256 * 1024, ProcessRunner::BufferPolicy::KeepHead);
         });
         connect(proc, QOverload<int, QProcess::ExitStatus>::of(&QProcess::finished), this,
                 [this, proc, pollRemote](int exitCode, QProcess::ExitStatus status) {
-                    drainQProcessChannel(proc, QProcess::StandardOutput, &pollOutput_, 256 * 1024);
+                    ProcessRunner::drainChannel(proc, QProcess::StandardOutput, &pollOutput_, 256 * 1024, ProcessRunner::BufferPolicy::KeepHead);
                     const QByteArray output = pollOutput_;
                     pollOutput_.clear();
                     proc->deleteLater();
@@ -1068,7 +1065,7 @@ private:
             QProcess *proc = pollProcess_;
             pollProcess_ = nullptr;
             QObject::disconnect(proc, nullptr, this, nullptr);
-            finishKilledProcess(proc, shutdownStopWaitMs(300));
+            ProcessRunner::finishKilledProcess(proc, shutdownStopWaitMs(300));
         }
         pollOutput_.clear();
         transferJob_ = Job();
