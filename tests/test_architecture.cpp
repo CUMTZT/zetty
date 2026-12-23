@@ -8,6 +8,7 @@
 #include "core/PromptDirectoryParser.h"
 #include "core/PtyProcess.h"
 #include "core/BuiltinSshBackend.h"
+#include "core/CredentialVaultKey.h"
 #include "core/DnsResolver.h"
 #include "core/ITerminalTransport.h"
 #include "core/Result.h"
@@ -60,6 +61,7 @@ private slots:
     void tunnelCoordinatorTrackingAndCleanup();
     void sftpRetryPolicyAndTerminalTransport();
     void dnsResolverNumericAndCancellation();
+    void credentialVaultKeyEncodeAndParse();
 };
 
 void TestArchitecture::resultValueAndVoid()
@@ -685,6 +687,37 @@ void TestArchitecture::dnsResolverNumericAndCancellation()
                                   cancel, &addresses, &error));
     QVERIFY(addresses.empty());
     QVERIFY(error.contains(QStringLiteral("取消")));
+}
+
+void TestArchitecture::credentialVaultKeyEncodeAndParse()
+{
+    QCOMPARE(CredentialVaultKey::profile(QStringLiteral("p1"),
+                                         CredentialVaultKey::Kind::Password),
+             QStringLiteral("profile:p1:password"));
+    QCOMPARE(CredentialVaultKey::jump(QStringLiteral("j1"),
+                                      CredentialVaultKey::Kind::Passphrase),
+             QStringLiteral("jump:j1:passphrase"));
+    QCOMPARE(CredentialVaultKey::tunnel(QStringLiteral("t1"),
+                                        CredentialVaultKey::Kind::SocksPassword),
+             QStringLiteral("tunnel:t1:socks-password"));
+
+    CredentialVaultKey::Parts parts;
+    QVERIFY(CredentialVaultKey::parse(QStringLiteral("profile:p1:password"), &parts));
+    QCOMPARE(parts.owner, CredentialVaultKey::Owner::Profile);
+    QCOMPARE(parts.id, QStringLiteral("p1"));
+    QCOMPARE(parts.kind, CredentialVaultKey::Kind::Password);
+
+    QVERIFY(CredentialVaultKey::parse(QStringLiteral("jump:j1:passphrase"), &parts));
+    QCOMPARE(parts.owner, CredentialVaultKey::Owner::Jump);
+    QCOMPARE(parts.kind, CredentialVaultKey::Kind::Passphrase);
+
+    QVERIFY(CredentialVaultKey::parse(QStringLiteral("tunnel:t1:socks-password"), &parts));
+    QCOMPARE(parts.owner, CredentialVaultKey::Owner::Tunnel);
+    QCOMPARE(parts.kind, CredentialVaultKey::Kind::SocksPassword);
+
+    QVERIFY(!CredentialVaultKey::parse(QStringLiteral("profile::password"), &parts));
+    QVERIFY(!CredentialVaultKey::parse(QStringLiteral("profile:p1:unknown"), &parts));
+    QVERIFY(!CredentialVaultKey::parse(QStringLiteral("unknown:p1:password"), &parts));
 }
 
 QTEST_GUILESS_MAIN(TestArchitecture)

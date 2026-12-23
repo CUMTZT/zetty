@@ -784,16 +784,12 @@ QString BuiltinSshWorker::hopTitle(int index) const
     return QStringLiteral("目标主机 · %1").arg(name);
 }
 
-QString BuiltinSshWorker::hopVaultPrefix(int index) const
+QString BuiltinSshWorker::hopVaultKey(int index, CredentialVaultKey::Kind kind) const
 {
     const BuiltinSshHop &hop = hopAt(index);
-    return (index < plan_.jumps.size() ? QStringLiteral("jump:") : QStringLiteral("profile:"))
-        + hop.id;
-}
-
-QString BuiltinSshWorker::hopVaultKey(int index, const QString &kind) const
-{
-    return hopVaultPrefix(index) + QLatin1Char(':') + kind;
+    if (index < plan_.jumps.size())
+        return CredentialVaultKey::jump(hop.id, kind);
+    return CredentialVaultKey::profile(hop.id, kind);
 }
 
 void BuiltinSshWorker::emitConnectionProgress(int index, SshConnectionStage stage,

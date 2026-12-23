@@ -2,6 +2,7 @@
 #include "ui/SettingsWidgets.h"
 
 #include "core/CredentialVault.h"
+#include "core/CredentialVaultKey.h"
 #include "core/ShortcutModel.h"
 #include "ui/Editors.h"
 #include "ui/IconButton.h"
@@ -149,47 +150,38 @@ QWidget *SettingsDialog::buildShortcutsPage()
 
 QString SettingsDialog::vaultEntryLabel(const QString &key) const
 {
-    QString prefix;
-    QString id;
+    CredentialVaultKey::Parts parts;
+    if (!CredentialVaultKey::parse(key, &parts))
+        return key;
     QString kind;
-    if (key.startsWith(QLatin1String("profile:"))) {
-        prefix = QStringLiteral("profile:");
-    } else if (key.startsWith(QLatin1String("jump:"))) {
-        prefix = QStringLiteral("jump:");
-    } else if (key.startsWith(QLatin1String("tunnel:"))) {
-        prefix = QStringLiteral("tunnel:");
+    switch (parts.kind) {
+    case CredentialVaultKey::Kind::Password:
+        kind = QStringLiteral("密码");
+        break;
+    case CredentialVaultKey::Kind::Passphrase:
+        kind = QStringLiteral("密钥口令");
+        break;
+    case CredentialVaultKey::Kind::SocksPassword:
+        kind = QStringLiteral("SOCKS5 密码");
+        break;
     }
-    if (!prefix.isEmpty()) {
-        QString rest = key.mid(prefix.size());
-        if (rest.endsWith(QLatin1String(":password"))) {
-            id = rest.left(rest.size() - 9);
-            kind = QStringLiteral("密码");
-        } else if (rest.endsWith(QLatin1String(":passphrase"))) {
-            id = rest.left(rest.size() - 11);
-            kind = QStringLiteral("密钥口令");
-        } else if (rest.endsWith(QLatin1String(":socks-password"))) {
-            id = rest.left(rest.size() - 15);
-            kind = QStringLiteral("SOCKS5 密码");
-        }
-    }
-    if (prefix == QLatin1String("profile:")) {
+    switch (parts.owner) {
+    case CredentialVaultKey::Owner::Profile:
         for (const SshProfile &profile : data_.profiles) {
-            if (profile.id == id) {
+            if (profile.id == parts.id) {
                 return QStringLiteral("SSH 主机 · %1 · %2").arg(profile.name, kind);
             }
         }
         return QStringLiteral("SSH 主机 · （已删除的主机）· %1").arg(kind);
-    }
-    if (prefix == QLatin1String("jump:")) {
+    case CredentialVaultKey::Owner::Jump:
         for (const JumpHost &jump : data_.jumpHosts) {
-            if (jump.id == id)
+            if (jump.id == parts.id)
                 return QStringLiteral("跳板机 · %1 · %2").arg(jump.name, kind);
         }
         return QStringLiteral("跳板机 · （已删除的跳板机）· %1").arg(kind);
-    }
-    if (prefix == QLatin1String("tunnel:")) {
+    case CredentialVaultKey::Owner::Tunnel:
         for (const SshTunnel &tunnel : data_.tunnels) {
-            if (tunnel.id == id) {
+            if (tunnel.id == parts.id) {
                 return QStringLiteral("隧道 · %1 · %2")
                     .arg(tunnel.name.isEmpty() ? tunnel.type : tunnel.name, kind);
             }

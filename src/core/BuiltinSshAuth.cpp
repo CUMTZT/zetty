@@ -166,7 +166,7 @@ BuiltinSshWorker::AuthResult BuiltinSshWorker::tryPublicKey(int index, LIBSSH2_S
     if (keyFileLooksEncrypted(privatePath)) {
         SshPromptRequest request;
         request.type = SshPromptRequest::Passphrase;
-        request.vaultKey = hopVaultKey(index, QStringLiteral("passphrase"));
+        request.vaultKey = hopVaultKey(index, CredentialVaultKey::Kind::Passphrase);
         request.hopTitle = hopTitle(index);
         request.host = hop.host;
         request.port = hop.port;
@@ -200,7 +200,7 @@ BuiltinSshWorker::AuthResult BuiltinSshWorker::tryPassword(int index, LIBSSH2_SE
     const BuiltinSshHop &hop = hopAt(index);
     SshPromptRequest request;
     request.type = SshPromptRequest::Password;
-    request.vaultKey = hopVaultKey(index, QStringLiteral("password"));
+    request.vaultKey = hopVaultKey(index, CredentialVaultKey::Kind::Password);
     request.hopTitle = hopTitle(index);
     request.host = hop.host;
     request.port = hop.port;

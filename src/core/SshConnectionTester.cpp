@@ -2,6 +2,7 @@
 
 #include "core/BuiltinSshBackend.h"
 #include "core/ConfigStore.h"
+#include "core/CredentialVaultKey.h"
 #include "core/ProcessRunner.h"
 #include "core/SecureMemory.h"
 #include "core/SessionLauncher.h"
@@ -522,10 +523,11 @@ void SshConnectionTester::testJumpHost(const JumpHost &jump, const AppConfigData
                                   SshPromptResponseCallback callback,
                                   SshPromptCancelledCallback isCancelled) {
         SshPromptRequest copy = request;
-        const QString prefix = QStringLiteral("profile:") + jumpId + QLatin1Char(':');
-        if (copy.vaultKey.startsWith(prefix)) {
-            copy.vaultKey = QStringLiteral("jump:")
-                + copy.vaultKey.mid(QStringLiteral("profile:").size());
+        CredentialVaultKey::Parts parts;
+        if (CredentialVaultKey::parse(copy.vaultKey, &parts)
+            && parts.owner == CredentialVaultKey::Owner::Profile
+            && parts.id == jumpId) {
+            copy.vaultKey = CredentialVaultKey::jump(parts.id, parts.kind);
         }
         if (!promptHandler) {
             if (callback)

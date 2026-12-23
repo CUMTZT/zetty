@@ -58,8 +58,8 @@ void BuiltinSshWorker::startTunnel(BuiltinSshPlan plan, SshTunnel tunnel)
     if (socksAuthEnabled_) {
         SshPromptRequest request;
         request.type = SshPromptRequest::SocksPassword;
-        request.vaultKey =
-            QStringLiteral("tunnel:%1:socks-password").arg(tunnel_.id);
+        request.vaultKey = CredentialVaultKey::tunnel(
+            tunnel_.id, CredentialVaultKey::Kind::SocksPassword);
         request.hopTitle = tunnel_.name.trimmed().isEmpty()
             ? QStringLiteral("SOCKS5 动态隧道")
             : QStringLiteral("SOCKS5 动态隧道 · %1").arg(tunnel_.name.trimmed());
