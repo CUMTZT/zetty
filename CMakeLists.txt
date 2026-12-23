@@ -236,6 +236,8 @@ set(ZERMINAL_UI_SOURCES
     src/ui/ZTabBar.cpp
     src/ui/TitleBar.h
     src/ui/TitleBar.cpp
+    src/ui/WindowDragHelper.h
+    src/ui/WindowDragHelper.cpp
     src/ui/TerminalView.h
     src/ui/TerminalViewInternal.h
     src/ui/TerminalView.cpp

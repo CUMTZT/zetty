@@ -4,6 +4,7 @@
 #include "ui/IconButton.h"
 #include "ui/IconPainter.h"
 #include "ui/Theme.h"
+#include "ui/WindowDragHelper.h"
 
 #include <QApplication>
 #include <QHBoxLayout>
@@ -44,8 +45,7 @@ protected:
     void mousePressEvent(QMouseEvent *event) override
     {
         if (event->button() == Qt::LeftButton) {
-            dragging_ = true;
-            offset_ = mouseGlobalPosition(event) - dialog_->window()->frameGeometry().topLeft();
+            windowDrag_.begin(dialog_->window(), event, 0);
             event->accept();
             return;
         }
@@ -54,8 +54,7 @@ protected:
 
     void mouseMoveEvent(QMouseEvent *event) override
     {
-        if (dragging_ && (event->buttons() & Qt::LeftButton)) {
-            dialog_->window()->move(mouseGlobalPosition(event) - offset_);
+        if (windowDrag_.move(dialog_->window(), event)) {
             event->accept();
             return;
         }
@@ -64,7 +63,7 @@ protected:
 
     void mouseReleaseEvent(QMouseEvent *event) override
     {
-        dragging_ = false;
+        windowDrag_.end();
         QWidget::mouseReleaseEvent(event);
     }
 
@@ -72,8 +71,7 @@ private:
     QWidget *dialog_ = nullptr;
     QLabel *title_ = nullptr;
     IconButton *close_ = nullptr;
-    bool dragging_ = false;
-    QPoint offset_;
+    WindowDragHelper windowDrag_;
 };
 
 namespace {

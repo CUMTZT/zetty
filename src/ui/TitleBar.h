@@ -2,9 +2,9 @@
 
 #include "core/Models.h"
 #include "ui/IconPainter.h"
+#include "ui/WindowDragHelper.h"
 
 #include <QMap>
-#include <QPoint>
 #include <QWidget>
 
 namespace zerminal {
@@ -48,12 +48,7 @@ private:
     IconButton *maximizeButton_ = nullptr;
     IconButton *closeButton_ = nullptr;
     QMap<QString, ShortcutState> shortcuts_;
-
-    bool dragging_ = false;
-    bool wasMaximized_ = false;
-    QPoint dragOffset_;
-    qreal pressFraction_ = 0.5;
-    QPoint pressGlobal_;
+    WindowDragHelper windowDrag_;
 };
 
 } // namespace zerminal

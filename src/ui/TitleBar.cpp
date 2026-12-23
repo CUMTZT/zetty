@@ -124,14 +124,7 @@ void TitleBar::paintEvent(QPaintEvent *)
 void TitleBar::mousePressEvent(QMouseEvent *event)
 {
     if (event->button() == Qt::LeftButton) {
-        dragging_ = true;
-        wasMaximized_ = window()->isMaximized();
-        dragOffset_ = mouseGlobalPosition(event) - window()->frameGeometry().topLeft();
-        pressGlobal_ = mouseGlobalPosition(event);
-        if (window()->width() > 0) {
-            pressFraction_ = (mouseGlobalPosition(event).x() - window()->frameGeometry().left())
-                / static_cast<qreal>(window()->width());
-        }
+        windowDrag_.begin(window(), event);
         event->accept();
         return;
     }
@@ -140,33 +133,18 @@ void TitleBar::mousePressEvent(QMouseEvent *event)
 
 void TitleBar::mouseMoveEvent(QMouseEvent *event)
 {
-    if (!dragging_ || !(event->buttons() & Qt::LeftButton)) {
+    if (!windowDrag_.isDragging() || !(event->buttons() & Qt::LeftButton)) {
         QWidget::mouseMoveEvent(event);
         return;
     }
-    if ((mouseGlobalPosition(event) - pressGlobal_).manhattanLength() < 3)
-        return;
-    const QPoint global = mouseGlobalPosition(event);
-    if (wasMaximized_) {
-        QRect normal = window()->normalGeometry();
-        if (normal.width() <= 0)
-            normal = QRect(0, 0, 1180, 760);
-        window()->showNormal();
-        const int newX = global.x() - qRound(normal.width() * pressFraction_);
-        const int newY = global.y() - dragOffset_.y();
-        window()->move(newX, newY);
-        dragOffset_ = global - window()->frameGeometry().topLeft();
-        wasMaximized_ = false;
-    } else {
-        window()->move(global - dragOffset_);
-    }
-    event->accept();
+    if (windowDrag_.move(window(), event))
+        event->accept();
 }
 
 void TitleBar::mouseReleaseEvent(QMouseEvent *event)
 {
     if (event->button() == Qt::LeftButton) {
-        dragging_ = false;
+        windowDrag_.end();
         event->accept();
         return;
     }
@@ -176,7 +154,7 @@ void TitleBar::mouseReleaseEvent(QMouseEvent *event)
 void TitleBar::mouseDoubleClickEvent(QMouseEvent *event)
 {
     if (event->button() == Qt::LeftButton) {
-        dragging_ = false;
+        windowDrag_.end();
         emit maximizeToggleRequested();
         event->accept();
         return;

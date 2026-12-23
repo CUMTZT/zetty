@@ -1,5 +1,7 @@
 #pragma once
 
+#include "ui/WindowDragHelper.h"
+
 #include <QVector>
 #include <QWidget>
 
@@ -91,7 +93,7 @@ private:
     bool closeHover_ = false;
     qreal totalWidth_ = 0;
     qreal scrollOffset_ = 0;
-    bool dragging_ = false;
+    WindowDragHelper windowDrag_;
     bool tabDragging_ = false;
     int tabPressIndex_ = -1;
     int tabDropIndex_ = -1;
@@ -104,10 +106,6 @@ private:
     QVector<qreal> tabMoveStarts_;
     int tabDragScrollDirection_ = 0;
     QPointF tabDragLocalPos_;
-    bool wasMaximized_ = false;
-    QPoint dragOffset_;
-    QPoint pressGlobal_;
-    qreal pressFraction_ = 0.0;
 };
 
 } // namespace zerminal

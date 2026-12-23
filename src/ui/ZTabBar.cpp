@@ -308,7 +308,7 @@ void ZTabBar::beginTabDrag(const QPoint &globalPos)
     if (pixmap.isNull())
         return;
     tabDragging_ = true;
-    dragging_ = false;
+    windowDrag_.end();
     updateTabDragOffsets();
     tabDragOffset_ = globalPos - mapToGlobal(visualRect.topLeft().toPoint());
     tabDragGhost_ = new TabDragGhost(pixmap, this);
@@ -422,20 +422,12 @@ void ZTabBar::mousePressEvent(QMouseEvent *event)
     const int index = indexAt(mouseLocalPosition(event), &onClose);
     if (event->button() == Qt::LeftButton) {
         clearTabDrag();
-        dragging_ = false;
+        windowDrag_.end();
         if (index < 0) {
             // Empty tab-strip space belongs to our window chrome. Start the
             // move here instead of relying on mouse-event propagation, which
             // does not reach the parent title bar for accepted child widgets.
-            dragging_ = true;
-            wasMaximized_ = window()->isMaximized();
-            dragOffset_ = mouseGlobalPosition(event) - window()->frameGeometry().topLeft();
-            pressGlobal_ = mouseGlobalPosition(event);
-            if (window()->width() > 0) {
-                pressFraction_ =
-                    (mouseGlobalPosition(event).x() - window()->frameGeometry().left())
-                    / static_cast<qreal>(window()->width());
-            }
+            windowDrag_.begin(window(), event, 3);
             event->accept();
             return;
         }
@@ -478,23 +470,9 @@ void ZTabBar::mouseMoveEvent(QMouseEvent *event)
             return;
         }
     }
-    if (dragging_ && (event->buttons() & Qt::LeftButton)) {
-        if ((mouseGlobalPosition(event) - pressGlobal_).manhattanLength() < 3)
-            return;
-        const QPoint global = mouseGlobalPosition(event);
-        if (wasMaximized_) {
-            QRect normal = window()->normalGeometry();
-            if (normal.width() <= 0)
-                normal = QRect(0, 0, 1180, 760);
-            window()->showNormal();
-            window()->move(global.x() - qRound(normal.width() * pressFraction_),
-                           global.y() - dragOffset_.y());
-            dragOffset_ = global - window()->frameGeometry().topLeft();
-            wasMaximized_ = false;
-        } else {
-            window()->move(global - dragOffset_);
-        }
-        event->accept();
+    if (windowDrag_.isDragging() && (event->buttons() & Qt::LeftButton)) {
+        if (windowDrag_.move(window(), event))
+            event->accept();
         return;
     }
     updateHover(mouseLocalPosition(event));
@@ -520,8 +498,8 @@ void ZTabBar::mouseReleaseEvent(QMouseEvent *event)
             return;
         }
     }
-    if (dragging_ && event->button() == Qt::LeftButton) {
-        dragging_ = false;
+    if (windowDrag_.isDragging() && event->button() == Qt::LeftButton) {
+        windowDrag_.end();
         event->accept();
         return;
     }
@@ -543,7 +521,7 @@ void ZTabBar::contextMenuEvent(QContextMenuEvent *event)
 void ZTabBar::mouseDoubleClickEvent(QMouseEvent *event)
 {
     if (event->button() == Qt::LeftButton && indexAt(mouseLocalPosition(event), nullptr) < 0) {
-        dragging_ = false;
+        windowDrag_.end();
         clearTabDrag();
         if (window()->isMaximized() || window()->isFullScreen())
             window()->showNormal();
@@ -557,7 +535,7 @@ void ZTabBar::mouseDoubleClickEvent(QMouseEvent *event)
 
 void ZTabBar::leaveEvent(QEvent *event)
 {
-    if (!dragging_ && !tabDragging_) {
+    if (!windowDrag_.isDragging() && !tabDragging_) {
         hover_ = -1;
         closeHover_ = false;
         unsetCursor();
