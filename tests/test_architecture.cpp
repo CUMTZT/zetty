@@ -24,6 +24,7 @@
 #include "core/SplitTreeModel.h"
 #include "core/SshEndpointKey.h"
 #include "core/TerminalEmulator.h"
+#include "core/TerminalSelection.h"
 #include "core/UnixFd.h"
 
 #include <QFile>
@@ -64,6 +65,7 @@ private slots:
     void dnsResolverNumericAndCancellation();
     void credentialVaultKeyEncodeAndParse();
     void loggingLevelConfiguration();
+    void terminalSelectionStateAndTrim();
 };
 
 void TestArchitecture::resultValueAndVoid()
@@ -740,6 +742,45 @@ void TestArchitecture::loggingLevelConfiguration()
     QVERIFY(configureLogLevel(QStringLiteral("error")));
     QVERIFY(!QLoggingCategory("zerminal.test").isWarningEnabled());
     QVERIFY(QLoggingCategory("zerminal.test").isCriticalEnabled());
+}
+
+void TestArchitecture::terminalSelectionStateAndTrim()
+{
+    TerminalSelection selection;
+    QVERIFY(!selection.isActive());
+    QVERIFY(!selection.isDragging());
+
+    selection.beginDrag(QPoint(2, 3));
+    QVERIFY(selection.isDragging());
+    QVERIFY(!selection.isActive());
+    selection.extendDrag(QPoint(5, 3));
+    QVERIFY(selection.isActive());
+    QVERIFY(selection.contains(3, 4));
+    QVERIFY(!selection.contains(3, 1));
+    QVERIFY(!selection.contains(2, 4));
+    selection.finishDrag();
+    QVERIFY(!selection.isDragging());
+    QVERIFY(selection.isActive());
+
+    selection.trimTop(2);
+    QVERIFY(selection.isActive());
+    QCOMPARE(selection.anchor(), QPoint(2, 1));
+    QCOMPARE(selection.head(), QPoint(5, 1));
+    selection.trimTop(2);
+    QVERIFY(!selection.isActive());
+    QVERIFY(!selection.isDragging());
+
+    selection.setActiveRange(QPoint(4, 4), QPoint(1, 1));
+    const TerminalSelection::Range range = selection.normalizedRange();
+    QCOMPARE(range.first, QPoint(1, 1));
+    QCOMPARE(range.second, QPoint(4, 4));
+    QVERIFY(selection.contains(1, 2));
+    QVERIFY(!selection.contains(1, 0));
+
+    selection.beginDrag(QPoint(3, 2));
+    selection.trimTop(3);
+    QVERIFY(!selection.isActive());
+    QVERIFY(!selection.isDragging());
 }
 
 QTEST_GUILESS_MAIN(TestArchitecture)

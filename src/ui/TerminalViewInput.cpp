@@ -259,7 +259,7 @@ bool TerminalView::handleClipboardShortcut(QKeyEvent *event)
     QKeySequence copySequence(effectiveShortcutKeys(QStringLiteral("copy"), shortcuts_.value(QStringLiteral("copy"))).value(0));
     QKeySequence pasteSequence(effectiveShortcutKeys(QStringLiteral("paste"), shortcuts_.value(QStringLiteral("paste"))).value(0));
     if (!copySequence.isEmpty() && eventSequence == copySequence) {
-        if (hasSelection_)
+        if (selection_.isActive())
             copySelection();
         event->accept();
         return true;
@@ -272,7 +272,7 @@ bool TerminalView::handleClipboardShortcut(QKeyEvent *event)
     const bool ctrl = modifiers.testFlag(Qt::ControlModifier);
     const bool shift = modifiers.testFlag(Qt::ShiftModifier);
     if (ctrl && event->key() == Qt::Key_Insert) {
-        if (hasSelection_)
+        if (selection_.isActive())
             copySelection();
         event->accept();
         return true;
@@ -390,7 +390,7 @@ void TerminalView::mousePressEvent(QMouseEvent *event)
     }
 
     const int selectionRow = globalRowForViewportRow(cell.y());
-    if (terminalSettings_.copyOnSelect && hasSelection_ && !shift && !linkPress
+    if (terminalSettings_.copyOnSelect && selection_.isActive() && !shift && !linkPress
         && selectionContains(selectionRow, cell.x())) {
         copySelection();
         clearSelection();
@@ -398,15 +398,11 @@ void TerminalView::mousePressEvent(QMouseEvent *event)
         event->accept();
         return;
     }
-    if (shift && hasSelection_) {
-        selectionHead_ = QPoint(cell.x(), selectionRow);
-        selecting_ = true;
+    if (shift && selection_.isActive()) {
+        selection_.extendActiveHead(QPoint(cell.x(), selectionRow));
         update();
     } else {
-        selectionAnchor_ = QPoint(cell.x(), selectionRow);
-        selectionHead_ = selectionAnchor_;
-        hasSelection_ = false;
-        selecting_ = true;
+        selection_.beginDrag(QPoint(cell.x(), selectionRow));
         update();
     }
     event->accept();
@@ -503,7 +499,7 @@ void TerminalView::mouseMoveEvent(QMouseEvent *event)
         event->accept();
         return;
     }
-    if (selecting_ && event->buttons().testFlag(Qt::LeftButton)) {
+    if (selection_.isDragging() && event->buttons().testFlag(Qt::LeftButton)) {
         updateSelectionTo(cellAt(pos));
         event->accept();
         return;
@@ -522,11 +518,9 @@ void TerminalView::mouseReleaseEvent(QMouseEvent *event)
         event->accept();
         return;
     }
-    if (event->button() == Qt::LeftButton && selecting_) {
-        selecting_ = false;
-        if (!hasSelection_) {
-            selectionAnchor_ = QPoint();
-            selectionHead_ = QPoint();
+    if (event->button() == Qt::LeftButton && selection_.isDragging()) {
+        selection_.finishDrag();
+        if (!selection_.isActive()) {
             if (!pressedLink.url.isEmpty()) {
                 update();
                 emit urlActivated(pressedLink.url);
@@ -611,7 +605,7 @@ void TerminalView::contextMenuEvent(QContextMenuEvent *event)
   QAction *copy = menu.addAction(makeIcon(IconType::Copy, t.textSecondary, 16),
                                     QStringLiteral("复制"));
     copy->setShortcut(QKeySequence(shortcutTexts(QStringLiteral("copy"), shortcuts_).value(0)));
-    copy->setEnabled(hasSelection_ && hasNonWhitespaceSelection());
+    copy->setEnabled(selection_.isActive() && hasNonWhitespaceSelection());
     QAction *paste = menu.addAction(makeIcon(IconType::Paste, t.textSecondary, 16),
                                      QStringLiteral("粘贴"));
     paste->setShortcut(QKeySequence(shortcutTexts(QStringLiteral("paste"), shortcuts_).value(0)));

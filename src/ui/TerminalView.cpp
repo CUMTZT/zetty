@@ -311,8 +311,7 @@ bool TerminalView::startSession(const LaunchSpec &spec)
     inputRejectCooldown_.invalidate();
     imePreedit_.clear();
     mouseReportButton_ = -1;
-    hasSelection_ = false;
-    selecting_ = false;
+    selection_.clear();
     emulator_->reset();
     lastHistorySize_ = emulator_->historySize();
     lastHistoryTrimmed_ = emulator_->historyTrimmedCount();

@@ -5,6 +5,7 @@
 #include "core/TerminalEmulator.h"
 #include "core/TerminalLink.h"
 #include "core/TerminalSearch.h"
+#include "core/TerminalSelection.h"
 
 #include <QElapsedTimer>
 #include <QFontMetricsF>
@@ -332,13 +333,10 @@ private:
     qint64 builtinInputPending_ = 0;
     bool flushingInput_ = false;
 
-    bool selecting_ = false;
-    bool hasSelection_ = false;
     // Selection coordinates are stored in the full buffer (scrollback plus
     // screen) row space, so scrolling the viewport does not change what is
     // selected. Paint and hit-testing translate them to viewport rows.
-    QPoint selectionAnchor_;
-    QPoint selectionHead_;
+    TerminalSelection selection_;
     QString searchText_;
     bool searchCaseSensitive_ = false;
     bool searchRegex_ = false;

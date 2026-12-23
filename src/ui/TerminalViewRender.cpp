@@ -196,7 +196,7 @@ void TerminalView::paintEvent(QPaintEvent *event)
         return;
 
     const qreal lineOffset = (cellHeight_ - fontLineHeight_) / 2.0 + fontAscent_;
-    const auto range = normalizedSelection(selectionAnchor_, selectionHead_);
+    const auto range = selection_.normalizedRange();
     const QPoint selStart = range.first;
     const QPoint selEnd = range.second;
     const int selStartViewport = viewportRowForGlobalRow(selStart.y());
@@ -249,7 +249,7 @@ void TerminalView::paintEvent(QPaintEvent *event)
         }
 
         // 2. Selection overlay.
-        if (hasSelection_ && row >= selStartViewport && row <= selEndViewport) {
+        if (selection_.isActive() && row >= selStartViewport && row <= selEndViewport) {
             const int from =
                 row == selStartViewport ? qBound(0, selStart.x(), cols_ - 1) : 0;
             const int to =

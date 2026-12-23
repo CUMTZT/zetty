@@ -126,6 +126,8 @@ set(ZERMINAL_CORE_SOURCES
     src/core/TerminalSearch.cpp
     src/core/TerminalLink.h
     src/core/TerminalLink.cpp
+    src/core/TerminalSelection.h
+    src/core/TerminalSelection.cpp
     src/core/CredentialVault.h
     src/core/CredentialVault.cpp
     src/core/CredentialVaultKey.h

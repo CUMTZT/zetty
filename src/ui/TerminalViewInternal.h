@@ -3,8 +3,6 @@
 #include "core/TerminalEmulator.h"
 
 #include <QColor>
-#include <QPair>
-#include <QPoint>
 #include <QString>
 #include <Qt>
 
@@ -23,13 +21,6 @@ constexpr qint64 kMaxPasteBytes = 4 * 1024 * 1024;
 constexpr qint64 kMaxQueuedInputBytes = 8 * 1024 * 1024;
 constexpr qint64 kMaxTerminalReplyBytes = 1 * 1024 * 1024;
 constexpr qint64 kInputChunkBytes = 256 * 1024;
-
-inline QPair<QPoint, QPoint> normalizedSelection(const QPoint &a, const QPoint &b)
-{
-    if (a.y() < b.y() || (a.y() == b.y() && a.x() <= b.x()))
-        return qMakePair(a, b);
-    return qMakePair(b, a);
-}
 
 inline QColor blendColor(const QColor &a, const QColor &b, qreal amount)
 {

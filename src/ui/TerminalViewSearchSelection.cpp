@@ -52,49 +52,20 @@ constexpr int kAsyncSearchRowThreshold = 256;
 
 bool TerminalView::selectionContains(int globalRow, int col) const
 {
-    if (!hasSelection_)
-        return false;
-    const auto range = normalizedSelection(selectionAnchor_, selectionHead_);
-    const QPoint &start = range.first;
-    const QPoint &end = range.second;
-    if (globalRow < start.y() || globalRow > end.y())
-        return false;
-    if (globalRow == start.y() && col < start.x())
-        return false;
-    if (globalRow == end.y() && col > end.x())
-        return false;
-    return true;
+    return selection_.contains(globalRow, col);
 }
 
 void TerminalView::clearSelection()
 {
-    selecting_ = false;
-    const bool changed = hasSelection_;
-    hasSelection_ = false;
-    selectionAnchor_ = QPoint();
-    selectionHead_ = QPoint();
-    if (changed)
+    if (selection_.clear())
         update();
 }
 
 void TerminalView::trimSelection(int rows)
 {
-    if (rows <= 0 || (!hasSelection_ && !selecting_))
+    if (rows <= 0 || (!selection_.isActive() && !selection_.isDragging()))
         return;
-    const auto range = normalizedSelection(selectionAnchor_, selectionHead_);
-    QPoint start = range.first;
-    QPoint end = range.second;
-    end.setY(end.y() - rows);
-    if (end.y() < 0) {
-        clearSelection();
-        return;
-    }
-    start.setY(start.y() - rows);
-    if (start.y() < 0)
-        start = QPoint(0, 0);
-    selectionAnchor_ = start;
-    selectionHead_ = end;
-    hasSelection_ = (selectionAnchor_ != selectionHead_);
+    selection_.trimTop(rows);
     update();
 }
 
@@ -146,10 +117,9 @@ void TerminalView::clearHoveredLink()
 
 void TerminalView::updateSelectionTo(const QPoint &cell)
 {
-    if (!selecting_)
+    if (!selection_.isDragging())
         return;
-    selectionHead_ = QPoint(cell.x(), globalRowForViewportRow(cell.y()));
-    hasSelection_ = (selectionHead_ != selectionAnchor_);
+    selection_.extendDrag(QPoint(cell.x(), globalRowForViewportRow(cell.y())));
     update();
 }
 
@@ -168,18 +138,15 @@ void TerminalView::selectWordAt(const QPoint &cell)
             ++right;
     }
     const int selectionRow = globalRowForViewportRow(cell.y());
-    selectionAnchor_ = QPoint(left, selectionRow);
-    selectionHead_ = QPoint(right, selectionRow);
-    hasSelection_ = true;
-    selecting_ = false;
+    selection_.setActiveRange(QPoint(left, selectionRow), QPoint(right, selectionRow));
     update();
 }
 
 QString TerminalView::selectionText() const
 {
-    if (!hasSelection_)
+    if (!selection_.isActive())
         return QString();
-    const auto range = normalizedSelection(selectionAnchor_, selectionHead_);
+    const auto range = selection_.normalizedRange();
     const QPoint start = range.first;
     const QPoint end = range.second;
     QString result;
@@ -209,9 +176,9 @@ QString TerminalView::selectionText() const
 
 bool TerminalView::hasNonWhitespaceSelection() const
 {
-    if (!hasSelection_)
+    if (!selection_.isActive())
         return false;
-    const auto range = normalizedSelection(selectionAnchor_, selectionHead_);
+    const auto range = selection_.normalizedRange();
     const QPoint start = range.first;
     const QPoint end = range.second;
     for (int row = start.y(); row <= end.y(); ++row) {
@@ -237,7 +204,7 @@ bool TerminalView::hasNonWhitespaceSelection() const
 
 void TerminalView::copySelection()
 {
-    if (!hasSelection_)
+    if (!selection_.isActive())
         return;
     const QString text = selectionText();
     if (!text.isEmpty()) {
@@ -255,10 +222,8 @@ void TerminalView::selectAll()
 {
     if (cols_ < 1 || rows_ < 1)
         return;
-    selectionAnchor_ = QPoint(0, globalRowForViewportRow(0));
-    selectionHead_ = QPoint(cols_ - 1, globalRowForViewportRow(rows_ - 1));
-    hasSelection_ = true;
-    selecting_ = false;
+    selection_.setActiveRange(QPoint(0, globalRowForViewportRow(0)),
+                              QPoint(cols_ - 1, globalRowForViewportRow(rows_ - 1)));
     update();
 }
 
