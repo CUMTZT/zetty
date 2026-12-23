@@ -213,7 +213,7 @@ sleep 30
     autoTunnel.id = QStringLiteral("auto-tunnel");
     autoTunnel.name = QStringLiteral("自动隧道");
     autoTunnel.profileId = profile.id;
-    autoTunnel.type = QStringLiteral("local");
+    autoTunnel.type = TunnelType::Local;
     autoTunnel.listenAddress = QStringLiteral("127.0.0.1");
     autoTunnel.listenPort = 15432;
     autoTunnel.targetHost = QStringLiteral("127.0.0.1");
@@ -316,7 +316,7 @@ exit 0
     tunnel.id = QStringLiteral("interactive-tunnel");
     tunnel.name = QStringLiteral("交互认证隧道");
     tunnel.profileId = profile.id;
-    tunnel.type = QStringLiteral("local");
+    tunnel.type = TunnelType::Local;
     tunnel.listenAddress = QStringLiteral("127.0.0.1");
     tunnel.listenPort = 15434;
     tunnel.targetHost = QStringLiteral("127.0.0.1");

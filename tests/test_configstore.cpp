@@ -688,7 +688,7 @@ void TestConfigStore::tunnelRoundTripAndNormalization()
     tunnel.id = QStringLiteral("tunnel-1");
     tunnel.name = QStringLiteral("数据库");
     tunnel.profileId = profile.id;
-    tunnel.type = QStringLiteral("local");
+    tunnel.type = TunnelType::Local;
     tunnel.listenAddress = QStringLiteral("127.0.0.1");
     tunnel.listenPort = 15432;
     tunnel.targetHost = QStringLiteral("db.internal");
@@ -704,7 +704,7 @@ void TestConfigStore::tunnelRoundTripAndNormalization()
     QCOMPARE(loaded.tunnels.first().id, tunnel.id);
     QCOMPARE(loaded.tunnels.first().name, tunnel.name);
     QCOMPARE(loaded.tunnels.first().profileId, profile.id);
-    QCOMPARE(loaded.tunnels.first().type, QStringLiteral("local"));
+    QCOMPARE(loaded.tunnels.first().type, TunnelType::Local);
     QCOMPARE(loaded.tunnels.first().listenPort, 15432);
     QCOMPARE(loaded.tunnels.first().targetHost, QStringLiteral("db.internal"));
     QCOMPARE(loaded.tunnels.first().targetPort, 5432);
@@ -721,7 +721,7 @@ void TestConfigStore::tunnelRoundTripAndNormalization()
     normalized.tunnels.append(noProfile);
     SshTunnel dynamicTunnel = tunnel;
     dynamicTunnel.id = QStringLiteral("dynamic");
-    dynamicTunnel.type = QStringLiteral("dynamic");
+    dynamicTunnel.type = TunnelType::Dynamic;
     dynamicTunnel.targetHost = QStringLiteral("stale");
     dynamicTunnel.targetPort = 99;
     dynamicTunnel.listenPort = 1080;
@@ -737,7 +737,7 @@ void TestConfigStore::tunnelRoundTripAndNormalization()
     for (const SshTunnel &t : normalized.tunnels) {
         if (t.id == QStringLiteral("dynamic")) {
             foundDynamic = true;
-            QCOMPARE(t.type, QStringLiteral("dynamic"));
+            QCOMPARE(t.type, TunnelType::Dynamic);
             QVERIFY(t.targetHost.isEmpty());
             QCOMPARE(t.targetPort, 0);
         }
@@ -765,7 +765,7 @@ void TestConfigStore::socksAuthRoundTripAndNormalization()
     dynamic.id = QStringLiteral("socks-auth");
     dynamic.name = QStringLiteral("SOCKS 认证");
     dynamic.profileId = profile.id;
-    dynamic.type = QStringLiteral("dynamic");
+    dynamic.type = TunnelType::Dynamic;
     dynamic.listenAddress = QStringLiteral("127.0.0.1");
     dynamic.listenPort = 1080;
     dynamic.socksUsername = QStringLiteral("proxy-user");
@@ -783,7 +783,7 @@ void TestConfigStore::socksAuthRoundTripAndNormalization()
     normalized.tunnels.append(dynamic);
     SshTunnel local = dynamic;
     local.id = QStringLiteral("local-auth");
-    local.type = QStringLiteral("local");
+    local.type = TunnelType::Local;
     local.targetHost = QStringLiteral("127.0.0.1");
     local.targetPort = 5432;
     normalized.tunnels.append(local);

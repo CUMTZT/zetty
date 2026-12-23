@@ -1016,7 +1016,7 @@ void TestBuiltinSshIntegration::tunnelManagerForwardsToTarget()
     local.id = QStringLiteral("local");
     local.name = QStringLiteral("本地");
     local.profileId = profile.id;
-    local.type = QStringLiteral("local");
+    local.type = TunnelType::Local;
     local.listenAddress = QStringLiteral("127.0.0.1");
     local.listenPort = localPort;
     local.targetHost = QStringLiteral("127.0.0.1");
@@ -1054,7 +1054,7 @@ void TestBuiltinSshIntegration::tunnelManagerForwardsToTarget()
     remote.id = QStringLiteral("remote");
     remote.name = QStringLiteral("远程");
     remote.profileId = profile.id;
-    remote.type = QStringLiteral("remote");
+    remote.type = TunnelType::Remote;
     remote.listenAddress = QStringLiteral("127.0.0.1");
     remote.listenPort = remotePort;
     remote.targetHost = QStringLiteral("127.0.0.1");
@@ -1088,7 +1088,7 @@ void TestBuiltinSshIntegration::tunnelManagerForwardsToTarget()
     dynamic.id = QStringLiteral("dynamic");
     dynamic.name = QStringLiteral("SOCKS");
     dynamic.profileId = profile.id;
-    dynamic.type = QStringLiteral("dynamic");
+    dynamic.type = TunnelType::Dynamic;
     dynamic.listenAddress = QStringLiteral("127.0.0.1");
     dynamic.listenPort = socksPort;
     QVERIFY2(manager.startTunnel(dynamic, profile, {}, settings, &error),
@@ -1149,7 +1149,7 @@ void TestBuiltinSshIntegration::builtinTunnelManagerForwardsToTarget()
     local.id = QStringLiteral("builtin-local");
     local.name = QStringLiteral("内置本地");
     local.profileId = profile.id;
-    local.type = QStringLiteral("local");
+    local.type = TunnelType::Local;
     local.listenAddress = QStringLiteral("127.0.0.1");
     local.listenPort = localPort;
     local.targetHost = QStringLiteral("127.0.0.1");
@@ -1193,7 +1193,7 @@ void TestBuiltinSshIntegration::builtinTunnelManagerForwardsToTarget()
     remote.id = QStringLiteral("builtin-remote");
     remote.name = QStringLiteral("内置远程");
     remote.profileId = profile.id;
-    remote.type = QStringLiteral("remote");
+    remote.type = TunnelType::Remote;
     remote.listenAddress = QStringLiteral("127.0.0.1");
     remote.listenPort = remotePort;
     remote.targetHost = QStringLiteral("127.0.0.1");
@@ -1225,7 +1225,7 @@ void TestBuiltinSshIntegration::builtinTunnelManagerForwardsToTarget()
     dynamic.id = QStringLiteral("builtin-dynamic");
     dynamic.name = QStringLiteral("内置 SOCKS");
     dynamic.profileId = profile.id;
-    dynamic.type = QStringLiteral("dynamic");
+    dynamic.type = TunnelType::Dynamic;
     dynamic.listenAddress = QStringLiteral("127.0.0.1");
     dynamic.listenPort = socksPort;
     QVERIFY2(manager.startTunnel(dynamic, config, &error), qPrintable(error));

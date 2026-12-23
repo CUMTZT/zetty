@@ -113,11 +113,45 @@ struct SshProfile {
 /// local (-L), remote (-R), or dynamic SOCKS (-D).  listenAddress is the bind
 /// address on the local/remote side; targetHost/targetPort are unused by
 /// dynamic tunnels.
+enum class TunnelType {
+    Local = 0,
+    Remote = 1,
+    Dynamic = 2,
+    Unknown = 3,
+};
+
+inline QString tunnelTypeToString(TunnelType type)
+{
+    switch (type) {
+    case TunnelType::Local:
+        return QStringLiteral("local");
+    case TunnelType::Remote:
+        return QStringLiteral("remote");
+    case TunnelType::Dynamic:
+        return QStringLiteral("dynamic");
+    case TunnelType::Unknown:
+        return QString();
+    }
+    return QString();
+}
+
+inline TunnelType tunnelTypeFromString(const QString &value)
+{
+    const QString normalized = value.trimmed().toLower();
+    if (normalized == QLatin1String("local"))
+        return TunnelType::Local;
+    if (normalized == QLatin1String("remote"))
+        return TunnelType::Remote;
+    if (normalized == QLatin1String("dynamic"))
+        return TunnelType::Dynamic;
+    return TunnelType::Unknown;
+}
+
 struct SshTunnel {
     QString id;
     QString name;
     QString profileId;
-    QString type = QStringLiteral("local");
+    TunnelType type = TunnelType::Local;
     QString listenAddress;
     int listenPort = 0;
     QString targetHost;

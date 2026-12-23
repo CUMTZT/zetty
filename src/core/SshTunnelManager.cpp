@@ -58,7 +58,7 @@ QString listenSpec(const SshTunnel &tunnel)
 
 bool forwardOption(const SshTunnel &tunnel, QString *option, QString *argument, QString *error)
 {
-    const QString type = tunnel.type.trimmed().toLower();
+    const TunnelType type = tunnel.type;
     if (!validBindAddress(tunnel.listenAddress.trimmed())) {
         if (error)
             *error = QStringLiteral("监听地址无效：不能包含空格或 @，且不能以 - 开头");
@@ -69,16 +69,20 @@ bool forwardOption(const SshTunnel &tunnel, QString *option, QString *argument, 
             *error = QStringLiteral("监听端口必须在 1-65535 之间");
         return false;
     }
-    if (type == QLatin1String("dynamic")) {
+    if (type == TunnelType::Dynamic) {
         if (option)
             *option = QStringLiteral("-D");
         if (argument)
             *argument = listenSpec(tunnel);
         return true;
     }
-    if (type != QLatin1String("local") && type != QLatin1String("remote")) {
-        if (error)
-            *error = QStringLiteral("未知的隧道类型：%1").arg(tunnel.type);
+    if (type != TunnelType::Local && type != TunnelType::Remote) {
+        if (error) {
+            const QString typeText = tunnelTypeToString(type);
+            *error = QStringLiteral("未知的隧道类型：%1")
+                         .arg(typeText.isEmpty() ? QStringLiteral("unknown")
+                                                 : typeText);
+        }
         return false;
     }
     if (!validTargetHost(tunnel.targetHost.trimmed())) {
@@ -92,7 +96,7 @@ bool forwardOption(const SshTunnel &tunnel, QString *option, QString *argument, 
         return false;
     }
     if (option)
-        *option = type == QLatin1String("remote") ? QStringLiteral("-R") : QStringLiteral("-L");
+        *option = type == TunnelType::Remote ? QStringLiteral("-R") : QStringLiteral("-L");
     if (argument) {
         *argument = listenSpec(tunnel) + QLatin1Char(':')
             + bracketedHost(tunnel.targetHost.trimmed()) + QLatin1Char(':')
@@ -206,9 +210,8 @@ bool SshTunnelManager::startTunnelInternal(const SshTunnel &tunnel,
         backend->deleteLater();
     }
     runtime.tunnel = tunnel;
-    runtime.tunnel.type = runtime.tunnel.type.trimmed().toLower();
     runtime.tunnel.socksUsername = runtime.tunnel.socksUsername.trimmed();
-    if (runtime.tunnel.type != QLatin1String("dynamic"))
+    if (runtime.tunnel.type != TunnelType::Dynamic)
         runtime.tunnel.socksUsername.clear();
     runtime.configFile.reset();
     QByteArray().swap(runtime.output);
@@ -283,7 +286,8 @@ bool SshTunnelManager::startTunnelInternal(const SshTunnel &tunnel,
             return fail(startError.isEmpty() ? QStringLiteral("无法启动内置 SSH 隧道")
                                              : startError);
         }
-        qCInfo(lcTunnel) << "Builtin tunnel started:" << id << runtime.tunnel.type;
+        qCInfo(lcTunnel) << "Builtin tunnel started:" << id
+                         << tunnelTypeToString(runtime.tunnel.type);
         emit tunnelStateChanged(id);
         if (error)
             error->clear();
@@ -378,7 +382,8 @@ bool SshTunnelManager::startTunnelInternal(const SshTunnel &tunnel,
         runtime.process = nullptr;
         return fail(message);
     }
-    qCInfo(lcTunnel) << "OpenSSH tunnel started:" << id << runtime.tunnel.type;
+    qCInfo(lcTunnel) << "OpenSSH tunnel started:" << id
+                     << tunnelTypeToString(runtime.tunnel.type);
     emit tunnelStateChanged(id);
     QTimer::singleShot(350, this, [this, id, generation]() {
         auto it = runtimes_.find(id);
@@ -569,7 +574,7 @@ QString SshTunnelManager::friendlyError(const Runtime &runtime, int exitCode,
         || lower.contains(QStringLiteral("cannot listen to port"))
         || lower.contains(QStringLiteral("could not request local forwarding"))) {
         return QStringLiteral("%1端口 %2 已被占用")
-            .arg(runtime.tunnel.type == QLatin1String("remote")
+            .arg(runtime.tunnel.type == TunnelType::Remote
                      ? QStringLiteral("远端") : QStringLiteral("本地"))
             .arg(runtime.tunnel.listenPort);
     }

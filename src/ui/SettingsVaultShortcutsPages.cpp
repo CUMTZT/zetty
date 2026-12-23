@@ -183,7 +183,9 @@ QString SettingsDialog::vaultEntryLabel(const QString &key) const
         for (const SshTunnel &tunnel : data_.tunnels) {
             if (tunnel.id == parts.id) {
                 return QStringLiteral("隧道 · %1 · %2")
-                    .arg(tunnel.name.isEmpty() ? tunnel.type : tunnel.name, kind);
+                    .arg(tunnel.name.isEmpty() ? tunnelTypeToString(tunnel.type)
+                                               : tunnel.name,
+                         kind);
             }
         }
         return QStringLiteral("隧道 · （已删除的隧道）· %1").arg(kind);

@@ -63,22 +63,20 @@ QString listenText(const SshTunnel &tunnel)
 
 QString tunnelSummary(const SshTunnel &tunnel)
 {
-    const QString type = tunnel.type.trimmed().toLower();
-    if (type == QLatin1String("dynamic"))
+    if (tunnel.type == TunnelType::Dynamic)
         return QStringLiteral("动态 SOCKS %1").arg(listenText(tunnel));
     const QString target = bracketedHost(tunnel.targetHost) + QLatin1Char(':')
         + QString::number(tunnel.targetPort);
-    if (type == QLatin1String("remote"))
+    if (tunnel.type == TunnelType::Remote)
         return QStringLiteral("远程 %1 → %2").arg(listenText(tunnel), target);
     return QStringLiteral("本地 %1 → %2").arg(listenText(tunnel), target);
 }
 
 QString defaultTunnelName(const SshTunnel &tunnel)
 {
-    const QString type = tunnel.type.trimmed().toLower();
-    if (type == QLatin1String("dynamic"))
+    if (tunnel.type == TunnelType::Dynamic)
         return QStringLiteral("SOCKS %1").arg(tunnel.listenPort);
-    if (type == QLatin1String("remote"))
+    if (tunnel.type == TunnelType::Remote)
         return QStringLiteral("远程转发 %1").arg(tunnel.listenPort);
     return QStringLiteral("本地转发 %1").arg(tunnel.listenPort);
 }
@@ -174,10 +172,13 @@ TunnelEditorDialog::TunnelEditorDialog(const SshTunnel &tunnel,
 
     typeCombo_ = new QComboBox(formWidget);
     typeCombo_->setObjectName(QStringLiteral("tunnelTypeCombo"));
-    typeCombo_->addItem(QStringLiteral("本地转发（-L）"), QStringLiteral("local"));
-    typeCombo_->addItem(QStringLiteral("远程转发（-R）"), QStringLiteral("remote"));
-    typeCombo_->addItem(QStringLiteral("动态 SOCKS（-D）"), QStringLiteral("dynamic"));
-    const int typeIndex = typeCombo_->findData(tunnel.type.trimmed().toLower());
+    typeCombo_->addItem(QStringLiteral("本地转发（-L）"),
+                        tunnelTypeToString(TunnelType::Local));
+    typeCombo_->addItem(QStringLiteral("远程转发（-R）"),
+                        tunnelTypeToString(TunnelType::Remote));
+    typeCombo_->addItem(QStringLiteral("动态 SOCKS（-D）"),
+                        tunnelTypeToString(TunnelType::Dynamic));
+    const int typeIndex = typeCombo_->findData(tunnelTypeToString(tunnel.type));
     typeCombo_->setCurrentIndex(typeIndex >= 0 ? typeIndex : 0);
     {
         QLabel *label = fieldLabel(QStringLiteral("类型"), formWidget);
@@ -306,9 +307,10 @@ TunnelEditorDialog::TunnelEditorDialog(const SshTunnel &tunnel,
 
 void TunnelEditorDialog::updateTypeUi()
 {
-    const QString type = typeCombo_->currentData().toString();
-    const bool dynamic = type == QLatin1String("dynamic");
-    const bool remote = type == QLatin1String("remote");
+    const TunnelType type =
+        tunnelTypeFromString(typeCombo_->currentData().toString());
+    const bool dynamic = type == TunnelType::Dynamic;
+    const bool remote = type == TunnelType::Remote;
     listenAddressLabel_->setText(remote ? QStringLiteral("远端监听地址")
                                         : QStringLiteral("本地监听地址"));
     listenPortLabel_->setText(remote ? QStringLiteral("远端监听端口")
@@ -347,7 +349,8 @@ void TunnelEditorDialog::submit()
         profileCombo_->setFocus();
         return;
     }
-    const QString type = typeCombo_->currentData().toString();
+    const TunnelType type =
+        tunnelTypeFromString(typeCombo_->currentData().toString());
     const QString listenAddress = listenAddressEdit_->text().trimmed();
     if (!validAddress(listenAddress)) {
         error_->setText(
@@ -356,7 +359,7 @@ void TunnelEditorDialog::submit()
         listenAddressEdit_->setFocus();
         return;
     }
-    if (type != QLatin1String("dynamic")) {
+    if (type != TunnelType::Dynamic) {
         const QString targetHost = targetHostEdit_->text().trimmed();
         if (!validTargetHost(targetHost)) {
             error_->setText(
@@ -368,7 +371,7 @@ void TunnelEditorDialog::submit()
     }
 
     QString socksUsername;
-    if (type == QLatin1String("dynamic") && socksAuthCheck_->isChecked()) {
+    if (type == TunnelType::Dynamic && socksAuthCheck_->isChecked()) {
         socksUsername = socksUsernameEdit_->text().trimmed();
         if (socksUsername.isEmpty()) {
             error_->setText(QStringLiteral("请填写 SOCKS5 用户名。"));
@@ -399,7 +402,7 @@ void TunnelEditorDialog::submit()
     result.listenPort = listenPortSpin_->value();
     result.autoStart = autoStartCheck_->isChecked();
     result.socksUsername = socksUsername;
-    if (type == QLatin1String("dynamic")) {
+    if (type == TunnelType::Dynamic) {
         result.targetHost.clear();
         result.targetPort = 0;
     } else {
@@ -536,7 +539,7 @@ void TunnelManagerDialog::rebuildTunnels()
         }
         QString subtitleText =
             QStringLiteral("%1  ·  %2").arg(profileText, tunnelSummary(tunnel));
-        if (tunnel.type.trimmed().toLower() == QLatin1String("dynamic")
+        if (tunnel.type == TunnelType::Dynamic
             && !tunnel.socksUsername.trimmed().isEmpty()) {
             subtitleText += QStringLiteral("  ·  SOCKS5 认证");
         }
@@ -678,7 +681,7 @@ void TunnelManagerDialog::addTunnel()
     }
 
     SshTunnel fresh;
-    fresh.type = QStringLiteral("local");
+    fresh.type = TunnelType::Local;
     fresh.listenPort = 8080;
     fresh.targetHost = QStringLiteral("127.0.0.1");
     fresh.targetPort = 80;

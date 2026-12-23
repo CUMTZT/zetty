@@ -217,19 +217,16 @@ void normalize(AppConfigData *data)
         t.id = t.id.trimmed();
         t.name = t.name.trimmed();
         t.profileId = t.profileId.trimmed();
-        t.type = t.type.trimmed().toLower();
         t.listenAddress = t.listenAddress.trimmed();
         t.targetHost = t.targetHost.trimmed();
         t.socksUsername = t.socksUsername.trimmed();
         if (!profileIds.contains(t.profileId))
             continue;
-        if (t.type != QLatin1String("local") && t.type != QLatin1String("remote")
-            && t.type != QLatin1String("dynamic")) {
+        if (t.type == TunnelType::Unknown)
             continue;
-        }
         if (t.listenPort < 1 || t.listenPort > 65535)
             continue;
-        if (t.type == QLatin1String("dynamic")) {
+        if (t.type == TunnelType::Dynamic) {
             t.targetHost.clear();
             t.targetPort = 0;
             if (t.socksUsername.toUtf8().size() > 255)
@@ -237,15 +234,15 @@ void normalize(AppConfigData *data)
         } else if (t.targetHost.isEmpty() || t.targetPort < 1 || t.targetPort > 65535) {
             continue;
         }
-        if (t.type != QLatin1String("dynamic"))
+        if (t.type != TunnelType::Dynamic)
             t.socksUsername.clear();
         if (t.id.isEmpty() || tunnelIds.contains(t.id))
             t.id = newId();
         tunnelIds.insert(t.id);
         if (t.name.isEmpty()) {
-            if (t.type == QLatin1String("dynamic"))
+            if (t.type == TunnelType::Dynamic)
                 t.name = QStringLiteral("SOCKS %1").arg(t.listenPort);
-            else if (t.type == QLatin1String("remote"))
+            else if (t.type == TunnelType::Remote)
                 t.name = QStringLiteral("远程转发 %1").arg(t.listenPort);
             else
                 t.name = QStringLiteral("本地转发 %1").arg(t.listenPort);

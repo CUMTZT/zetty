@@ -31,8 +31,7 @@ void BuiltinSshWorker::startTunnel(BuiltinSshPlan plan, SshTunnel tunnel)
 {
     plan_ = plan;
     tunnel_ = tunnel;
-    tunnel_.type = tunnel_.type.trimmed().toLower();
-    socksAuthEnabled_ = tunnel_.type == QLatin1String("dynamic")
+    socksAuthEnabled_ = tunnel_.type == TunnelType::Dynamic
         && !tunnel_.socksUsername.trimmed().isEmpty();
     socksUsername_ = socksAuthEnabled_ ? tunnel_.socksUsername.trimmed() : QString();
     socksPassword_.clear();
@@ -116,7 +115,7 @@ bool BuiltinSshWorker::setupTunnelForwarding(QString *error)
             *error = QStringLiteral("内部错误：没有可用的 SSH 会话");
         return false;
     }
-    if (tunnel_.type == QLatin1String("remote")) {
+    if (tunnel_.type == TunnelType::Remote) {
         const QString bindAddress = tunnel_.listenAddress.trimmed();
         const QByteArray bindHost = bindAddress.isEmpty()
             ? QByteArrayLiteral("localhost")
@@ -159,9 +158,13 @@ bool BuiltinSshWorker::setupTunnelForwarding(QString *error)
         }
         return true;
     }
-    if (tunnel_.type != QLatin1String("local") && tunnel_.type != QLatin1String("dynamic")) {
-        if (error)
-            *error = QStringLiteral("未知的隧道类型：%1").arg(tunnel_.type);
+    if (tunnel_.type != TunnelType::Local && tunnel_.type != TunnelType::Dynamic) {
+        if (error) {
+            const QString typeText = tunnelTypeToString(tunnel_.type);
+            *error = QStringLiteral("未知的隧道类型：%1")
+                         .arg(typeText.isEmpty() ? QStringLiteral("unknown")
+                                                 : typeText);
+        }
         return false;
     }
 
@@ -624,7 +627,7 @@ void BuiltinSshWorker::pumpTunnel()
     if (!finalSession_)
         return;
     tunnelBlockDirections_ = 0;
-    const bool dynamic = tunnel_.type == QLatin1String("dynamic");
+    const bool dynamic = tunnel_.type == TunnelType::Dynamic;
 
     if (tunnelListenFd_ >= 0) {
         for (;;) {

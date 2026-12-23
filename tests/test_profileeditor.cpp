@@ -435,7 +435,7 @@ void TestProfileEditor::deleteProfileWarnsAndRemovesTunnels()
     tunnel.id = QStringLiteral("tunnel-1");
     tunnel.name = QStringLiteral("数据库");
     tunnel.profileId = profile.id;
-    tunnel.type = QStringLiteral("local");
+    tunnel.type = TunnelType::Local;
     tunnel.listenAddress = QStringLiteral("127.0.0.1");
     tunnel.listenPort = 15432;
     tunnel.targetHost = QStringLiteral("db.internal");
@@ -657,7 +657,7 @@ void TestProfileEditor::builtinTunnelOverloadBuildsPlan()
     tunnel.id = QStringLiteral("builtin-dynamic");
     tunnel.name = QStringLiteral("内置隧道");
     tunnel.profileId = profile.id;
-    tunnel.type = QStringLiteral("dynamic");
+    tunnel.type = TunnelType::Dynamic;
     tunnel.listenAddress = QStringLiteral("127.0.0.1");
     tunnel.listenPort = 65534;
 
@@ -774,7 +774,7 @@ void TestProfileEditor::tunnelEditorBuildsLocalAndDynamicTunnels()
     QCOMPARE(dialog.result(), int(QDialog::Accepted));
     QCOMPARE(dialog.tunnel().name, QStringLiteral("PostgreSQL"));
     QCOMPARE(dialog.tunnel().profileId, profile.id);
-    QCOMPARE(dialog.tunnel().type, QStringLiteral("remote"));
+    QCOMPARE(dialog.tunnel().type, TunnelType::Remote);
     QCOMPARE(dialog.tunnel().listenAddress, QStringLiteral("127.0.0.1"));
     QCOMPARE(dialog.tunnel().listenPort, 15432);
     QCOMPARE(dialog.tunnel().targetHost, QStringLiteral("db.internal"));
@@ -802,7 +802,7 @@ void TestProfileEditor::tunnelEditorBuildsLocalAndDynamicTunnels()
     QVERIFY(dynamicSave);
     dynamicSave->click();
     QCOMPARE(dynamicDialog.result(), int(QDialog::Accepted));
-    QCOMPARE(dynamicDialog.tunnel().type, QStringLiteral("dynamic"));
+    QCOMPARE(dynamicDialog.tunnel().type, TunnelType::Dynamic);
     QVERIFY(dynamicDialog.tunnel().targetHost.isEmpty());
     QCOMPARE(dynamicDialog.tunnel().targetPort, 0);
     QVERIFY(!dynamicDialog.tunnel().autoStart);
@@ -861,7 +861,7 @@ void TestProfileEditor::tunnelEditorConfiguresSocksAuth()
 
     SshTunnel fresh;
     fresh.profileId = builtin.id;
-    fresh.type = QStringLiteral("dynamic");
+    fresh.type = TunnelType::Dynamic;
     fresh.listenPort = 1080;
     TunnelEditorDialog dialog(fresh, {openssh, builtin});
     auto *type = dialog.findChild<QComboBox *>(QStringLiteral("tunnelTypeCombo"));
@@ -941,7 +941,7 @@ void TestProfileEditor::socksAuthRequiresBuiltinProfile()
     tunnel.id = QStringLiteral("dynamic-auth");
     tunnel.name = QStringLiteral("SOCKS 认证");
     tunnel.profileId = profile.id;
-    tunnel.type = QStringLiteral("dynamic");
+    tunnel.type = TunnelType::Dynamic;
     tunnel.listenAddress = QStringLiteral("127.0.0.1");
     tunnel.listenPort = 1080;
     tunnel.socksUsername = QStringLiteral("proxy-user");
@@ -1012,7 +1012,7 @@ void TestProfileEditor::tunnelManagerDialogAddsTunnel()
     const SshTunnel &tunnel = data.tunnels.first();
     QCOMPARE(tunnel.name, QStringLiteral("数据库"));
     QCOMPARE(tunnel.profileId, profile.id);
-    QCOMPARE(tunnel.type, QStringLiteral("local"));
+    QCOMPARE(tunnel.type, TunnelType::Local);
     QCOMPARE(tunnel.listenPort, 15432);
     QCOMPARE(tunnel.targetHost, QStringLiteral("db.internal"));
     QCOMPARE(tunnel.targetPort, 5432);
@@ -1277,7 +1277,7 @@ void TestProfileEditor::vaultLabelsTunnelSocksCredentials()
     SshTunnel tunnel;
     tunnel.id = QStringLiteral("tunnel-1");
     tunnel.name = QStringLiteral("浏览器代理");
-    tunnel.type = QStringLiteral("dynamic");
+    tunnel.type = TunnelType::Dynamic;
     tunnel.listenPort = 1080;
     tunnel.socksUsername = QStringLiteral("proxy-user");
     config.tunnels.append(tunnel);

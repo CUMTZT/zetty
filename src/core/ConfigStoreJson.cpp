@@ -306,7 +306,7 @@ QJsonObject toJson(const AppConfigData &data)
         o.insert(QStringLiteral("id"), t.id);
         o.insert(QStringLiteral("name"), t.name);
         o.insert(QStringLiteral("profile"), t.profileId);
-        o.insert(QStringLiteral("type"), t.type);
+        o.insert(QStringLiteral("type"), tunnelTypeToString(t.type));
         o.insert(QStringLiteral("listenAddress"), t.listenAddress);
         o.insert(QStringLiteral("listenPort"), t.listenPort);
         o.insert(QStringLiteral("targetHost"), t.targetHost);
@@ -466,7 +466,7 @@ AppConfigData fromJson(const QJsonObject &object, QStringList *warnings,
             t.id = readString(o, "id");
             t.name = readString(o, "name");
             t.profileId = readString(o, "profile");
-            t.type = readString(o, "type", QStringLiteral("local"));
+            t.type = tunnelTypeFromString(readString(o, "type", QStringLiteral("local")));
             t.listenAddress = readString(o, "listenAddress");
             t.listenPort = readInt(o, "listenPort", 0);
             t.targetHost = readString(o, "targetHost");
