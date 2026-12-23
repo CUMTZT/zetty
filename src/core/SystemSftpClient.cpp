@@ -7,6 +7,7 @@
 #include "core/SftpRetryPolicy.h"
 #include "core/SftpTransfer.h"
 #include "core/SshCommandBuilder.h"
+#include "core/TempConfigFile.h"
 
 #include <QDateTime>
 #include <QCoreApplication>
@@ -25,7 +26,6 @@
 #include <QRegularExpression>
 #include <QSet>
 #include <QStandardPaths>
-#include <QTemporaryFile>
 #include <QTimer>
 #include <QtConcurrent>
 
@@ -215,7 +215,9 @@ public:
                                 QStringLiteral("-o"), QStringLiteral("BatchMode=yes")});
         if (build.usesConfigFile) {
             QString configError;
-            configFile_ = materializeConfig(build.configText, &configError);
+            configFile_ = TempConfigFile::materialize(
+                QStringLiteral("zerminal-sftp-XXXXXX"), QStringLiteral("SFTP"),
+                build.configText, &configError);
             if (!configFile_) {
                 if (error)
                     *error = configError;

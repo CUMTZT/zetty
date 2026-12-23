@@ -2,11 +2,11 @@
 
 #include "core/ConfigStore.h"
 #include "core/SshCommandBuilder.h"
+#include "core/TempConfigFile.h"
 
 #include <QDir>
 #include <QFileInfo>
 #include <QStandardPaths>
-#include <QTemporaryFile>
 #include <QUuid>
 
 #include <pwd.h>
@@ -118,27 +118,6 @@ QString resolveWorkingDirectory(const QString &raw, QString *error)
     return info.absoluteFilePath();
 }
 
-std::shared_ptr<QFile> writeSshConfig(const QString &text, QString *error)
-{
-    auto file = std::make_shared<QTemporaryFile>(
-        QDir(QDir::tempPath()).filePath(QStringLiteral("zerminal-ssh-XXXXXX")));
-    file->setAutoRemove(true);
-    if (!file->open()) {
-        if (error)
-            *error = QStringLiteral("无法创建临时 SSH 配置：%1").arg(file->errorString());
-        return nullptr;
-    }
-    const QByteArray bytes = text.toUtf8();
-    if (file->write(bytes) != bytes.size() || !file->flush()) {
-        if (error)
-            *error = QStringLiteral("无法写入临时 SSH 配置：%1").arg(file->errorString());
-        return nullptr;
-    }
-    file->setPermissions(QFileDevice::ReadOwner | QFileDevice::WriteOwner);
-    file->close();
-    return file;
-}
-
 } // namespace
 
 bool SessionLauncher::buildBuiltinPlan(const SshProfile &profile, const AppConfigData &config,
@@ -151,11 +130,8 @@ bool SessionLauncher::buildBuiltinPlan(const SshProfile &profile, const AppConfi
     *plan = BuiltinSshPlan();
     plan->connectTimeout = qBound(1, config.ssh.connectTimeout, 120);
     plan->keepAlive = config.ssh.keepAlive;
-    const QByteArray knownHostsOverride = qgetenv("ZERMINAL_KNOWN_HOSTS");
-    if (!knownHostsOverride.isEmpty())
-        plan->knownHostsPath = QString::fromLocal8Bit(knownHostsOverride);
-    else
-        plan->knownHostsPath = QDir(QDir::homePath()).filePath(QStringLiteral(".ssh/known_hosts"));
+    plan->knownHostsPath = TempConfigFile::knownHostsPath(
+        QDir(QDir::homePath()).filePath(QStringLiteral(".ssh/known_hosts")));
 
     plan->target.id = profile.id;
     plan->target.name = profile.name;
@@ -354,12 +330,8 @@ LaunchResult SessionLauncher::create(const SessionRequest &request,
         BuiltinSshPlan plan;
         plan.connectTimeout = qBound(1, config.ssh.connectTimeout, 120);
         plan.keepAlive = config.ssh.keepAlive;
-        const QByteArray knownHostsOverride = qgetenv("ZERMINAL_KNOWN_HOSTS");
-        if (!knownHostsOverride.isEmpty()) {
-            plan.knownHostsPath = QString::fromLocal8Bit(knownHostsOverride);
-        } else {
-            plan.knownHostsPath = QDir(QDir::homePath()).filePath(QStringLiteral(".ssh/known_hosts"));
-        }
+        plan.knownHostsPath = TempConfigFile::knownHostsPath(
+            QDir(QDir::homePath()).filePath(QStringLiteral(".ssh/known_hosts")));
         plan.target.id = effectiveProfile.id;
         plan.target.name = effectiveProfile.name;
         plan.target.host = effectiveProfile.host;
@@ -439,7 +411,9 @@ LaunchResult SessionLauncher::create(const SessionRequest &request,
 
     if (build.usesConfigFile) {
         QString error;
-        std::shared_ptr<QFile> configFile = writeSshConfig(build.configText, &error);
+        std::shared_ptr<QFile> configFile = TempConfigFile::materialize(
+            QStringLiteral("zerminal-ssh-XXXXXX"), QStringLiteral("SSH"),
+            build.configText, &error);
         if (!configFile) {
             result.error = error;
             return result;

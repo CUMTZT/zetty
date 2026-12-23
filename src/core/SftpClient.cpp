@@ -6,6 +6,7 @@
 #include "core/LocalStage.h"
 #include "core/SftpTransfer.h"
 #include "core/SshCommandBuilder.h"
+#include "core/TempConfigFile.h"
 
 #include <QDateTime>
 #include <QCoreApplication>
@@ -24,7 +25,6 @@
 #include <QRegularExpression>
 #include <QSet>
 #include <QStandardPaths>
-#include <QTemporaryFile>
 #include <QTimer>
 #include <QtConcurrent>
 
@@ -354,32 +354,6 @@ SftpEntryList parseListing(const QByteArray &output)
     return entries;
 }
 
-std::shared_ptr<QFile> materializeConfig(const QString &text, QString *error)
-{
-    auto file = std::make_shared<QTemporaryFile>(
-        QDir(QDir::tempPath()).filePath(QStringLiteral("zerminal-sftp-XXXXXX")));
-    file->setAutoRemove(true);
-    if (!file->open()) {
-        if (error)
-            *error = QStringLiteral("无法创建临时 SFTP 配置：%1").arg(file->errorString());
-        return nullptr;
-    }
-    if (!file->setPermissions(QFileDevice::ReadOwner | QFileDevice::WriteOwner)) {
-        if (error)
-            *error = QStringLiteral("无法设置临时 SFTP 配置权限：%1").arg(file->errorString());
-        file->close();
-        return nullptr;
-    }
-    const QByteArray bytes = text.toUtf8();
-    if (file->write(bytes) != bytes.size() || !file->flush()) {
-        if (error)
-            *error = QStringLiteral("无法写入临时 SFTP 配置：%1").arg(file->errorString());
-        return nullptr;
-    }
-    file->close();
-    return file;
-}
-
 } // namespace sftpInternal
 
 using namespace sftpInternal;
@@ -452,9 +426,7 @@ SftpLaunchSpec sftpLaunchSpecForSession(const LaunchSpec &launch,
     spec.sshSettings = launch.sshSettings;
     spec.controlPath = launch.sshControlPath;
     spec.initialDirectory = initialDirectory;
-    const QByteArray knownHostsOverride = qgetenv("ZERMINAL_KNOWN_HOSTS");
-    if (!knownHostsOverride.isEmpty())
-        spec.knownHostsPath = QString::fromLocal8Bit(knownHostsOverride);
+    spec.knownHostsPath = TempConfigFile::knownHostsOverride();
     if (launch.backend == LaunchBackend::BuiltinSsh) {
         spec.useSystemSftp = false;
         spec.builtinPlan = launch.builtinSsh;

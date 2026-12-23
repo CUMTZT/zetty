@@ -4,12 +4,12 @@
 #include "core/ConfigStore.h"
 #include "core/SessionLauncher.h"
 #include "core/SshCommandBuilder.h"
+#include "core/TempConfigFile.h"
 
 #include <QDir>
 #include <QFile>
 #include <QFileInfo>
 #include <QProcess>
-#include <QTemporaryFile>
 #include <QTimer>
 
 namespace zerminal {
@@ -98,27 +98,6 @@ bool forwardOption(const SshTunnel &tunnel, QString *option, QString *argument, 
             + QString::number(tunnel.targetPort);
     }
     return true;
-}
-
-std::shared_ptr<QFile> materializeConfig(const QString &text, QString *error)
-{
-    auto file = std::make_shared<QTemporaryFile>(
-        QDir(QDir::tempPath()).filePath(QStringLiteral("zerminal-tunnel-XXXXXX")));
-    file->setAutoRemove(true);
-    if (!file->open()) {
-        if (error)
-            *error = QStringLiteral("无法创建隧道临时配置：%1").arg(file->errorString());
-        return nullptr;
-    }
-    const QByteArray bytes = text.toUtf8();
-    if (file->write(bytes) != bytes.size() || !file->flush()) {
-        if (error)
-            *error = QStringLiteral("无法写入隧道临时配置：%1").arg(file->errorString());
-        return nullptr;
-    }
-    file->setPermissions(QFileDevice::ReadOwner | QFileDevice::WriteOwner);
-    file->close();
-    return file;
 }
 
 QString limitedText(const QString &text)
@@ -333,9 +312,9 @@ bool SshTunnelManager::startTunnelInternal(const SshTunnel &tunnel,
     const QString userConfig = QDir(QDir::homePath()).filePath(QStringLiteral(".ssh/config"));
     if (QFileInfo::exists(userConfig) && QFileInfo(userConfig).isFile())
         options.userConfigPath = userConfig;
-    const QByteArray knownHostsOverride = qgetenv("ZERMINAL_KNOWN_HOSTS");
+    const QString knownHostsOverride = TempConfigFile::knownHostsOverride();
     if (!knownHostsOverride.isEmpty())
-        options.knownHostsPath = QString::fromLocal8Bit(knownHostsOverride);
+        options.knownHostsPath = knownHostsOverride;
 
     const QString controlPath = controlPathLookup_
         ? controlPathLookup_(profile, jumps)
@@ -362,7 +341,9 @@ bool SshTunnelManager::startTunnelInternal(const SshTunnel &tunnel,
 
     if (build.usesConfigFile) {
         QString configError;
-        runtime.configFile = materializeConfig(build.configText, &configError);
+        runtime.configFile = TempConfigFile::materialize(
+            QStringLiteral("zerminal-tunnel-XXXXXX"), QStringLiteral("隧道"),
+            build.configText, &configError);
         if (!runtime.configFile)
             return fail(configError);
     }

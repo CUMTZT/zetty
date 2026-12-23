@@ -45,7 +45,6 @@ QString octalPermissions(quint32 permissions);
 quint32 modeFromPermissions(const QString &permissions);
 quint32 parseMtime(const QString &month, const QString &day, const QString &timeOrYear);
 SftpEntryList parseListing(const QByteArray &output);
-std::shared_ptr<QFile> materializeConfig(const QString &text, QString *error);
 
 SftpClient *createLibssh2SftpClient(const SftpLaunchSpec &spec,
                                     SftpPromptHandler promptHandler,

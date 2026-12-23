@@ -6,6 +6,7 @@
 #include "core/SecureMemory.h"
 #include "core/SessionLauncher.h"
 #include "core/SshCommandBuilder.h"
+#include "core/TempConfigFile.h"
 
 #include <QDir>
 #include <atomic>
@@ -13,7 +14,6 @@
 #include <QFileSystemWatcher>
 #include <QPointer>
 #include <QProcess>
-#include <QTemporaryFile>
 #include <QTimer>
 #include <QUuid>
 
@@ -235,27 +235,6 @@ QString addBatchModeToJumpBlocks(QString text)
         }
     }
     return lines.join(QLatin1Char('\n'));
-}
-
-std::shared_ptr<QFile> materializeSshConfig(const QString &text, QString *error)
-{
-    auto file = std::make_shared<QTemporaryFile>(
-        QDir(QDir::tempPath()).filePath(QStringLiteral("zerminal-ssh-test-XXXXXX")));
-    file->setAutoRemove(true);
-    if (!file->open()) {
-        if (error)
-            *error = QStringLiteral("无法创建临时 SSH 配置：%1").arg(file->errorString());
-        return nullptr;
-    }
-    const QByteArray bytes = text.toUtf8();
-    if (file->write(bytes) != bytes.size() || !file->flush()) {
-        if (error)
-            *error = QStringLiteral("无法写入临时 SSH 配置：%1").arg(file->errorString());
-        return nullptr;
-    }
-    file->setPermissions(QFileDevice::ReadOwner | QFileDevice::WriteOwner);
-    file->close();
-    return file;
 }
 
 } // namespace
@@ -750,9 +729,9 @@ void SshConnectionTester::startOpenSshProbe()
     const QString userConfig = QDir(QDir::homePath()).filePath(QStringLiteral(".ssh/config"));
     if (QFileInfo::exists(userConfig) && QFileInfo(userConfig).isFile())
         options.userConfigPath = userConfig;
-    const QByteArray knownHostsOverride = qgetenv("ZERMINAL_KNOWN_HOSTS");
+    const QString knownHostsOverride = TempConfigFile::knownHostsOverride();
     if (!knownHostsOverride.isEmpty())
-        options.knownHostsPath = QString::fromLocal8Bit(knownHostsOverride);
+        options.knownHostsPath = knownHostsOverride;
     SshProfile probeProfile = openSshProfile_;
     probeProfile.remoteCommand.clear();
     if (openSshProbeAuthOnly_) {
@@ -795,8 +774,9 @@ void SshConnectionTester::startOpenSshProbe()
     QStringList command;
     if (build.usesConfigFile) {
         QString configError;
-        configFile_ = materializeSshConfig(addBatchModeToJumpBlocks(build.configText),
-                                           &configError);
+        configFile_ = TempConfigFile::materialize(
+            QStringLiteral("zerminal-ssh-test-XXXXXX"), QStringLiteral("SSH"),
+            addBatchModeToJumpBlocks(build.configText), &configError);
         if (!configFile_) {
             failOpenSshProbe(SshConnectionStage::LocalConfig, false, configError);
             return;

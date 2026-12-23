@@ -125,6 +125,8 @@ set(ZERMINAL_CORE_SOURCES
     src/core/SftpError.h
     src/core/SftpRetryPolicy.h
     src/core/SftpPathUtils.h
+    src/core/TempConfigFile.h
+    src/core/TempConfigFile.cpp
     src/core/SftpClient.h
     src/core/SftpClientInternal.h
     src/core/SftpClient.cpp
