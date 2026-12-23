@@ -223,6 +223,9 @@ void TerminalView::applyTerminalSettings(const TerminalSettings &settings)
 
 void TerminalView::releaseChannel()
 {
+    cancelSearchJob();
+    searchPendingNavigation_ = SearchPendingNavigation::None;
+    searchRefreshPending_ = false;
     clearPendingInput();
     initialInput_.clear();
     if (initialInputTimer_)
@@ -535,6 +538,9 @@ void TerminalView::onBackendFinished(int exitCode, bool normalExit, const QStrin
     const bool unexpected = isRemoteSsh() && !oneShotRemoteCommand
         && (!normalExit || exitCode != 0 || !wasEstablished);
     stopOpenSshReadinessWatch();
+    cancelSearchJob();
+    searchPendingNavigation_ = SearchPendingNavigation::None;
+    searchRefreshPending_ = false;
     connectionStatusText_.clear();
     state_ = State::Exited;
     clearPendingInput();
@@ -556,19 +562,33 @@ void TerminalView::beginOpenSshReadinessWatch(const QString &path)
 {
     stopOpenSshReadinessWatch();
     monitoredControlPath_ = path;
-    if (!sshReadyWatcher_ || path.isEmpty())
+    if (path.isEmpty())
         return;
     const QFileInfo info(path);
+    if (info.exists()) {
+        stopOpenSshReadinessWatch();
+        connectionStatusText_.clear();
+        state_ = State::Running;
+        markSessionEstablished();
+        return;
+    }
+    if (!sshReadyWatcher_)
+        return;
     const QString directory = info.absolutePath();
-    if (!directory.isEmpty() && QDir(directory).exists())
+    if (!directory.isEmpty() && QDir(directory).exists()) {
         sshReadyWatcher_->addPath(directory);
-    if (info.exists())
-        sshReadyWatcher_->addPath(path);
+        if (QFileInfo::exists(path)) {
+            stopOpenSshReadinessWatch();
+            connectionStatusText_.clear();
+            state_ = State::Running;
+            markSessionEstablished();
+            return;
+        }
+    }
     if (sshReadyWatcher_->files().isEmpty() && sshReadyWatcher_->directories().isEmpty()) {
         if (sshReadyTimer_)
             sshReadyTimer_->start();
     }
-    checkOpenSshConnectionReady();
 }
 
 void TerminalView::stopOpenSshReadinessWatch()
@@ -593,8 +613,42 @@ void TerminalView::checkOpenSshConnectionReady()
         stopOpenSshReadinessWatch();
         return;
     }
-    if (!QFileInfo::exists(monitoredControlPath_))
-        return;
+    if (!QFileInfo::exists(monitoredControlPath_)) {
+        const QFileInfo info(monitoredControlPath_);
+        const QString directory = info.absolutePath();
+        const bool directoryExists = !directory.isEmpty() && QDir(directory).exists();
+        if (sshReadyWatcher_) {
+            if (directoryExists) {
+                const bool retrying =
+                    sshReadyTimer_ && sshReadyTimer_->isActive();
+                if (retrying && sshReadyWatcher_->directories().contains(directory))
+                    sshReadyWatcher_->removePath(directory);
+                if (!sshReadyWatcher_->directories().contains(directory))
+                    sshReadyWatcher_->addPath(directory);
+            } else {
+                const QStringList stale = sshReadyWatcher_->directories();
+                for (const QString &watched : stale) {
+                    if (!QDir(watched).exists())
+                        sshReadyWatcher_->removePath(watched);
+                }
+            }
+        }
+        if (!QFileInfo::exists(monitoredControlPath_)) {
+            if (sshReadyWatcher_) {
+                const bool watching = directoryExists
+                    && sshReadyWatcher_->directories().contains(directory);
+                if (watching) {
+                    if (sshReadyTimer_)
+                        sshReadyTimer_->stop();
+                } else if (sshReadyTimer_ && !sshReadyTimer_->isActive()) {
+                    sshReadyTimer_->start();
+                }
+            } else if (sshReadyTimer_ && !sshReadyTimer_->isActive()) {
+                sshReadyTimer_->start();
+            }
+            return;
+        }
+    }
     stopOpenSshReadinessWatch();
     connectionStatusText_.clear();
     state_ = State::Running;
@@ -623,6 +677,11 @@ void TerminalView::onEmulatorContentChanged()
         scrollOffset_ = 0;
         if (resetChanged || altChanged)
             clearSelection();
+        if (altChanged || resetChanged) {
+            cancelSearchJob();
+            searchPendingNavigation_ = SearchPendingNavigation::None;
+            searchRefreshPending_ = false;
+        }
     } else {
         if (trimmed > 0)
             trimSelection(trimmed);

@@ -614,14 +614,20 @@ void SftpPanel::beginUploadScan(const QStringList &directories, const QStringLis
             self->uploadScanWatcher_ = nullptr;
         self->uploadScanActive_ = false;
         self->uploadScanCancel_.reset();
-        const UploadScanResult result = watcher->result();
-        if (result.canceled || self->closedByUser_ || self->shutdownRequested_) {
+        UploadScanResult result = watcher->result();
+        const bool closing = self->closedByUser_ || self->shutdownRequested_;
+        const bool disconnected = self->connectionClosed_ || self->reconnecting_;
+        const bool contextValid = self->ready_ && !closing && !disconnected;
+        if (result.canceled || !contextValid) {
             if (self->cancelButton_)
                 self->cancelButton_->hide();
             if (self->progressBar_)
                 self->progressBar_->hide();
-            self->setBusy(false);
-            self->setStatus(QStringLiteral("目录上传已取消"));
+            if (contextValid) {
+                self->setBusy(false);
+                if (result.canceled)
+                    self->setStatus(QStringLiteral("目录上传已取消"));
+            }
             return;
         }
         if (!result.ok) {
@@ -630,14 +636,16 @@ void SftpPanel::beginUploadScan(const QStringList &directories, const QStringLis
             if (self->progressBar_)
                 self->progressBar_->hide();
             self->setBusy(false);
+            self->setStatus(result.errorTitle == QStringLiteral("上传")
+                                ? QStringLiteral("上传失败")
+                                : QStringLiteral("目录扫描失败"),
+                            true);
             self->showError(result.errorTitle.isEmpty() ? QStringLiteral("上传目录")
                                                         : result.errorTitle,
                             result.error);
             return;
         }
-        if (!self->ready_ || self->closedByUser_ || self->shutdownRequested_
-            || self->connectionClosed_ || self->reconnecting_
-            || self->currentPath_ != targetDirectory) {
+        if (self->currentPath_ != targetDirectory) {
             if (self->cancelButton_)
                 self->cancelButton_->hide();
             if (self->progressBar_)

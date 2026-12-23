@@ -326,7 +326,7 @@ void SshConnectionTester::cleanupProbe()
 void SshConnectionTester::startAuthWatch()
 {
     stopAuthWatch();
-    if (!openSshProbeAuthOnly_ || openSshAuthControlPath_.isEmpty())
+    if (!running_ || !openSshProbeAuthOnly_ || openSshAuthControlPath_.isEmpty())
         return;
     authWatcher_ = new QFileSystemWatcher(this);
     connect(authWatcher_, &QFileSystemWatcher::fileChanged, this,
@@ -870,10 +870,13 @@ void SshConnectionTester::startOpenSshProbe()
         failOpenSshProbe(SshConnectionStage::LocalConfig, false,
                          process_->errorString());
     });
+    QProcess *const startedProcess = process_;
     timer_->start(timeoutMs);
-    process_->start(openSshProgram_, command);
     if (openSshProbeAuthOnly_)
         startAuthWatch();
+    if (!running_ || !process_ || process_ != startedProcess)
+        return;
+    process_->start(openSshProgram_, command);
 }
 
 void SshConnectionTester::finishOpenSshProbe(int exitCode, QProcess::ExitStatus status)

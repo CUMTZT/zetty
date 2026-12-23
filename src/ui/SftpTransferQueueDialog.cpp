@@ -205,8 +205,10 @@ void SftpTransferQueueDialog::refresh(const SftpTransferQueue &queue, bool canMo
             item->setText(row.text);
         if (item->toolTip() != row.toolTip)
             item->setToolTip(row.toolTip);
-        const int currentRow = list_->row(item);
-        if (currentRow != targetRow) {
+        if (targetRow >= list_->count() || list_->item(targetRow) != item) {
+            int currentRow = -1;
+            if (item->listWidget() == list_)
+                currentRow = list_->row(item);
             if (currentRow >= 0)
                 list_->takeItem(currentRow);
             list_->insertItem(targetRow, item);

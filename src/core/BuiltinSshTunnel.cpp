@@ -166,7 +166,15 @@ bool BuiltinSshWorker::setupTunnelForwarding(QString *error)
             }
             return false;
         }
-        resolveTunnelTarget(tunnel_.targetHost, tunnel_.targetPort, &tunnelTargetAddresses_);
+        if (!resolveTunnelTarget(tunnel_.targetHost, tunnel_.targetPort,
+                                 &tunnelTargetAddresses_)) {
+            if (error) {
+                *error = QStringLiteral("无法解析本地转发目标 %1:%2")
+                             .arg(tunnel_.targetHost)
+                             .arg(tunnel_.targetPort);
+            }
+            return false;
+        }
         return true;
     }
     if (tunnel_.type != QLatin1String("local") && tunnel_.type != QLatin1String("dynamic")) {
@@ -199,6 +207,7 @@ bool BuiltinSshWorker::runTunnelLoop(QString *error)
     }
     setNonBlocking(finalFd_, true);
     libssh2_session_set_blocking(finalSession_, 0);
+    tunnelFatalError_.clear();
     if (keepAlive_) {
         libssh2_keepalive_config(finalSession_, 1, kKeepAliveIntervalSeconds);
         keepAliveTimer_.start();
@@ -206,24 +215,40 @@ bool BuiltinSshWorker::runTunnelLoop(QString *error)
 
     while (!session_->cancelled.load()) {
         pumpTunnel();
+        if (!tunnelFatalError_.isEmpty()) {
+            if (error)
+                *error = tunnelFatalError_;
+            return false;
+        }
         if (session_->cancelled.load())
             break;
 
         if (keepAlive_ && keepAliveTimer_.elapsed() >= 15000) {
             int secondsToNext = kKeepAliveIntervalSeconds;
-            libssh2_keepalive_send(finalSession_, &secondsToNext);
+            if (libssh2_keepalive_send(finalSession_, &secondsToNext)
+                == LIBSSH2_ERROR_EAGAIN) {
+                noteTunnelBlockDirections();
+            }
             keepAliveTimer_.restart();
         }
 
         std::vector<struct pollfd> fds;
         int finalIndex = -1;
         int listenIndex = -1;
-        short finalEvents = POLLIN;
-        const int directions = libssh2_session_block_directions(finalSession_);
-        if (directions & LIBSSH2_SESSION_BLOCK_INBOUND)
+        short finalEvents = 0;
+        if (tunnelBlockDirections_ & LIBSSH2_SESSION_BLOCK_INBOUND)
             finalEvents |= POLLIN;
-        if (directions & LIBSSH2_SESSION_BLOCK_OUTBOUND)
+        if (tunnelBlockDirections_ & LIBSSH2_SESSION_BLOCK_OUTBOUND)
             finalEvents |= POLLOUT;
+        bool hasActiveChannelOpen = false;
+        for (const TunnelClient &client : tunnelClients_) {
+            if (client.channelOpenActive) {
+                hasActiveChannelOpen = true;
+                break;
+            }
+        }
+        if (tunnelForwardListener_ || hasActiveChannelOpen)
+            finalEvents |= POLLIN;
         if (finalFd_ >= 0) {
             struct pollfd pfd;
             pfd.fd = finalFd_;
@@ -244,8 +269,14 @@ bool BuiltinSshWorker::runTunnelLoop(QString *error)
             if (client.fd < 0)
                 continue;
             short events = 0;
-            if (client.channelOpenPending) {
+            if (client.channelOpenRequested) {
+                // Register the fd with no requested events so POLLHUP still
+                // wakes the loop if the local peer disconnects while queued.
                 events = 0;
+#ifdef POLLRDHUP
+                if (!client.localReadClosed)
+                    events |= POLLRDHUP;
+#endif
             } else if (client.localConnectPending) {
                 events = POLLOUT;
             } else {
@@ -263,7 +294,7 @@ bool BuiltinSshWorker::runTunnelLoop(QString *error)
                 if (!client.toClient.isEmpty())
                     events |= POLLOUT;
             }
-            if (events == 0)
+            if (events == 0 && !client.channelOpenRequested)
                 continue;
             struct pollfd pfd;
             pfd.fd = client.fd;
@@ -309,27 +340,104 @@ bool BuiltinSshWorker::runTunnelLoop(QString *error)
     return true;
 }
 
+void BuiltinSshWorker::noteTunnelBlockDirections()
+{
+    if (!finalSession_)
+        return;
+    const int directions = libssh2_session_block_directions(finalSession_);
+    tunnelBlockDirections_ |=
+        directions & (LIBSSH2_SESSION_BLOCK_INBOUND | LIBSSH2_SESSION_BLOCK_OUTBOUND);
+}
+
 BuiltinSshWorker::TunnelOpenState BuiltinSshWorker::pumpTunnelChannelOpen(
     TunnelClient &client)
 {
-    if (!finalSession_ || session_->cancelled.load()) {
+    if (!finalSession_ || session_->cancelled.load())
         return TunnelOpenState::Failed;
-    }
     LIBSSH2_CHANNEL *channel = libssh2_channel_direct_tcpip_ex(
         finalSession_, client.channelHost.constData(), client.channelPort,
         "127.0.0.1", 0);
     if (channel) {
         client.channel = channel;
-        client.channelOpenPending = false;
         client.channelHost.clear();
         return TunnelOpenState::Opened;
     }
-    const int err = libssh2_session_last_errno(finalSession_);
-    if (err == LIBSSH2_ERROR_EAGAIN)
+    if (libssh2_session_last_errno(finalSession_) == LIBSSH2_ERROR_EAGAIN) {
+        noteTunnelBlockDirections();
         return TunnelOpenState::Pending;
-    client.channelOpenPending = false;
+    }
     client.channelHost.clear();
     return TunnelOpenState::Failed;
+}
+
+void BuiltinSshWorker::dispatchTunnelChannelOpens()
+{
+    if (!finalSession_ || session_->cancelled.load())
+        return;
+    const qint64 timeoutMs = plan_.connectTimeout > 0
+        ? static_cast<qint64>(plan_.connectTimeout) * 1000
+        : 15000;
+    for (;;) {
+        TunnelClient *active = nullptr;
+        for (TunnelClient &client : tunnelClients_) {
+            if (client.channelOpenActive) {
+                active = &client;
+                break;
+            }
+        }
+        if (!active) {
+            for (TunnelClient &client : tunnelClients_) {
+                if (client.fatal || client.channelOpenActive
+                    || !client.channelOpenRequested) {
+                    continue;
+                }
+                client.channelOpenActive = true;
+                client.channelOpenTimer.start();
+                active = &client;
+                break;
+            }
+            if (!active)
+                return;
+        }
+        if (active->fatal) {
+            active->channelOpenActive = false;
+            active->channelOpenRequested = false;
+            continue;
+        }
+        if (active->channelOpenTimer.elapsed() >= timeoutMs) {
+            tunnelFatalError_ = QStringLiteral("建立隧道转发通道超时");
+            return;
+        }
+        const TunnelOpenState state = pumpTunnelChannelOpen(*active);
+        if (state == TunnelOpenState::Pending)
+            return;
+        active->channelOpenActive = false;
+        active->channelOpenRequested = false;
+        if (state == TunnelOpenState::Opened) {
+            if (active->channelOpenCanceled || active->fatal
+                || session_->cancelled.load()) {
+                LIBSSH2_CHANNEL *channel = active->channel;
+                active->channel = nullptr;
+                if (channel && finalSession_) {
+                    libssh2_session_set_blocking(finalSession_, 1);
+                    libssh2_channel_free(channel);
+                    libssh2_session_set_blocking(finalSession_, 0);
+                }
+                active->channelOpenCanceled = false;
+                active->channelReplyToSocks = false;
+                active->fatal = true;
+            } else {
+                finishTunnelChannelOpen(*active);
+            }
+        } else if (active->channelOpenCanceled) {
+            active->channelOpenCanceled = false;
+            active->channelReplyToSocks = false;
+            active->channelHost.clear();
+            active->fatal = true;
+        } else {
+            failTunnelChannelOpen(*active);
+        }
+    }
 }
 
 void BuiltinSshWorker::beginTunnelChannelOpen(TunnelClient &client,
@@ -339,16 +447,17 @@ void BuiltinSshWorker::beginTunnelChannelOpen(TunnelClient &client,
     client.channelHost = host;
     client.channelPort = port;
     client.channelReplyToSocks = replyToSocks;
-    client.channelOpenPending = true;
-    const TunnelOpenState state = pumpTunnelChannelOpen(client);
-    if (state == TunnelOpenState::Opened)
-        finishTunnelChannelOpen(client);
-    else if (state == TunnelOpenState::Failed)
-        failTunnelChannelOpen(client);
+    client.channelOpenRequested = true;
+    client.channelOpenActive = false;
+    client.channelOpenCanceled = false;
 }
 
 void BuiltinSshWorker::finishTunnelChannelOpen(TunnelClient &client)
 {
+    client.channelHost.clear();
+    client.channelOpenRequested = false;
+    client.channelOpenActive = false;
+    client.channelOpenCanceled = false;
     if (!client.channelReplyToSocks)
         return;
     client.channelReplyToSocks = false;
@@ -360,8 +469,10 @@ void BuiltinSshWorker::finishTunnelChannelOpen(TunnelClient &client)
 
 void BuiltinSshWorker::failTunnelChannelOpen(TunnelClient &client)
 {
-    client.channelOpenPending = false;
     client.channelHost.clear();
+    client.channelOpenRequested = false;
+    client.channelOpenActive = false;
+    client.channelOpenCanceled = false;
     if (client.channelReplyToSocks) {
         client.channelReplyToSocks = false;
         client.toClient.append(socks5Reply(0x01));
@@ -380,7 +491,7 @@ bool BuiltinSshWorker::startTunnelLocalConnect(TunnelClient &client)
         return false;
     }
     client.nextTunnelAddress = 0;
-    client.connectTimer.start();
+    client.connectTimer.invalidate();
     client.localConnectPending = true;
     pumpTunnelLocalConnect(client);
     return !client.fatal;
@@ -390,7 +501,9 @@ void BuiltinSshWorker::pumpTunnelLocalConnect(TunnelClient &client)
 {
     if (!client.localConnectPending)
         return;
-    const qint64 timeoutMs = qMax(1000, plan_.connectTimeout * 1000);
+    const qint64 timeoutMs = plan_.connectTimeout > 0
+        ? static_cast<qint64>(plan_.connectTimeout) * 1000
+        : 15000;
     if (client.fd >= 0) {
         struct pollfd pfd;
         pfd.fd = client.fd;
@@ -409,20 +522,22 @@ void BuiltinSshWorker::pumpTunnelLocalConnect(TunnelClient &client)
             }
             session_->closeSocket(client.fd);
             client.fd = -1;
+            client.connectTimer.invalidate();
         } else if (pr < 0 && errno != EINTR) {
             session_->closeSocket(client.fd);
             client.fd = -1;
-        } else if (client.connectTimer.elapsed() >= timeoutMs) {
+            client.connectTimer.invalidate();
+        } else if (client.connectTimer.isValid()
+                   && client.connectTimer.elapsed() >= timeoutMs) {
             session_->closeSocket(client.fd);
             client.fd = -1;
+            client.connectTimer.invalidate();
         } else {
             return;
         }
     }
 
     while (client.nextTunnelAddress < static_cast<int>(tunnelTargetAddresses_.size())) {
-        if (client.connectTimer.elapsed() >= timeoutMs)
-            break;
         const TunnelAddress &address =
             tunnelTargetAddresses_[static_cast<size_t>(client.nextTunnelAddress++)];
         const int fd = createSocket(address.family, address.socktype, address.protocol);
@@ -452,6 +567,7 @@ void BuiltinSshWorker::pumpTunnelLocalConnect(TunnelClient &client)
                 return;
             }
             client.fd = fd;
+            client.connectTimer.start();
             return;
         }
         ::close(fd);
@@ -525,6 +641,7 @@ void BuiltinSshWorker::pumpTunnel()
 {
     if (!finalSession_)
         return;
+    tunnelBlockDirections_ = 0;
     const bool dynamic = tunnel_.type == QLatin1String("dynamic");
 
     if (tunnelListenFd_ >= 0) {
@@ -562,8 +679,13 @@ void BuiltinSshWorker::pumpTunnel()
         for (;;) {
             LIBSSH2_CHANNEL *channel =
                 libssh2_channel_forward_accept(tunnelForwardListener_);
-            if (!channel)
+            if (!channel) {
+                if (libssh2_session_last_errno(finalSession_)
+                    == LIBSSH2_ERROR_EAGAIN) {
+                    noteTunnelBlockDirections();
+                }
                 break;
+            }
             if (tunnelClients_.size() >= static_cast<size_t>(kMaxTunnelClients)
                 || session_->cancelled.load()) {
                 TunnelClient temp;
@@ -582,20 +704,55 @@ void BuiltinSshWorker::pumpTunnel()
         }
     }
 
+    dispatchTunnelChannelOpens();
+    if (!tunnelFatalError_.isEmpty())
+        return;
+
     for (TunnelClient &client : tunnelClients_) {
         if (client.fatal)
             continue;
-        if (client.channelOpenPending) {
-            const TunnelOpenState state = pumpTunnelChannelOpen(client);
-            if (state == TunnelOpenState::Pending)
-                continue;
-            if (state == TunnelOpenState::Opened)
-                finishTunnelChannelOpen(client);
-            else {
-                failTunnelChannelOpen(client);
-                if (client.fatal)
-                    continue;
+        if (client.channelOpenRequested) {
+            if (client.fd >= 0 && !client.channelOpenCanceled) {
+                struct pollfd localPoll;
+                localPoll.fd = client.fd;
+                localPoll.events = 0;
+                localPoll.revents = 0;
+                const int pollResult = ::poll(&localPoll, 1, 0);
+                const bool hardPollError = pollResult > 0
+                    && (localPoll.revents & (POLLERR | POLLHUP | POLLNVAL));
+                bool hardRecvError = false;
+                if (!client.localReadClosed) {
+                    char peek = 0;
+                    ssize_t peeked = 0;
+                    do {
+                        peeked = ::recv(client.fd, &peek, 1, MSG_PEEK);
+                    } while (peeked < 0 && errno == EINTR);
+                    if (peeked == 0) {
+                        // A client may half-close its write side immediately
+                        // after sending the request; keep the fd open for the
+                        // SOCKS/forwarded reply.
+                        client.localReadClosed = true;
+                    } else if (peeked < 0 && errno != EAGAIN
+                               && errno != EWOULDBLOCK) {
+                        hardRecvError = true;
+                    }
+                }
+                if (hardPollError || hardRecvError) {
+                    session_->closeSocket(client.fd);
+                    client.fd = -1;
+                    client.localReadClosed = true;
+                    if (client.channelOpenActive) {
+                        client.channelOpenCanceled = true;
+                    } else {
+                        client.channelOpenRequested = false;
+                        client.channelHost.clear();
+                        client.channelReplyToSocks = false;
+                        client.fatal = true;
+                    }
+                }
             }
+            if (client.channelOpenRequested)
+                continue;
         }
         if (client.fd < 0)
             continue;
@@ -633,7 +790,7 @@ void BuiltinSshWorker::pumpTunnel()
                 }
             }
             processTunnelSocks(client);
-            if (!client.channelOpenPending && client.channel == nullptr
+            if (!client.channelOpenRequested && client.channel == nullptr
                 && !client.socksFailed
                 && (client.localReadClosed
                     || client.handshake.size() >= kMaxSocksHandshake)) {
@@ -659,10 +816,14 @@ void BuiltinSshWorker::pumpTunnel()
                     if (received == 0) {
                         if (libssh2_channel_eof(client.channel))
                             client.remoteReadClosed = true;
+                        else
+                            noteTunnelBlockDirections();
                         break;
                     }
-                    if (received == LIBSSH2_ERROR_EAGAIN)
+                    if (received == LIBSSH2_ERROR_EAGAIN) {
+                        noteTunnelBlockDirections();
                         break;
+                    }
                     if (libssh2_channel_eof(client.channel))
                         client.remoteReadClosed = true;
                     else
@@ -722,8 +883,10 @@ void BuiltinSshWorker::pumpTunnel()
                     client.toRemote.consume(static_cast<int>(sent));
                     continue;
                 }
-                if (sent == LIBSSH2_ERROR_EAGAIN)
+                if (sent == LIBSSH2_ERROR_EAGAIN) {
+                    noteTunnelBlockDirections();
                     break;
+                }
                 client.fatal = true;
                 break;
             }
@@ -731,7 +894,9 @@ void BuiltinSshWorker::pumpTunnel()
             if (client.localReadClosed && client.toRemote.isEmpty()
                 && !client.remoteWriteClosed) {
                 const int rc = libssh2_channel_send_eof(client.channel);
-                if (rc == 0 || rc != LIBSSH2_ERROR_EAGAIN)
+                if (rc == LIBSSH2_ERROR_EAGAIN)
+                    noteTunnelBlockDirections();
+                else
                     client.remoteWriteClosed = true;
             }
         } else {
@@ -752,6 +917,9 @@ void BuiltinSshWorker::pumpTunnel()
             }
         }
     }
+    dispatchTunnelChannelOpens();
+    if (!tunnelFatalError_.isEmpty())
+        return;
     dropFinishedTunnelClients();
 }
 
@@ -781,6 +949,8 @@ void BuiltinSshWorker::cleanupTunnel()
         tunnelListenFd_ = -1;
     }
     tunnelTargetAddresses_.clear();
+    tunnelBlockDirections_ = 0;
+    tunnelFatalError_.clear();
     cleanseString(&socksPassword_);
     cleanseString(&socksUsername_);
     socksAuthEnabled_ = false;

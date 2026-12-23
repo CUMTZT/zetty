@@ -929,10 +929,12 @@ bool BuiltinSshBackend::startWorker(const BuiltinSshPlan &plan, int cols, int ro
             }, Qt::QueuedConnection);
     connect(worker, &BuiltinSshWorker::dataReceived, this,
             [this, session](const QByteArray &data) {
-                if (!session->cancelled.load())
-                    emit dataReceived(data);
+                QPointer<BuiltinSshBackend> self(this);
+                if (self && !session->cancelled.load())
+                    emit self->dataReceived(data);
                 session->queuedOutputBytes.fetch_sub(static_cast<int>(data.size()));
-                emit outputDrained();
+                if (self)
+                    emit self->outputDrained();
             }, Qt::QueuedConnection);
     connect(worker, &BuiltinSshWorker::connected, this, &BuiltinSshBackend::connected);
     connect(worker, &BuiltinSshWorker::writeRejected, this,
@@ -1294,6 +1296,7 @@ void BuiltinSshWorker::startConnection(BuiltinSshPlan plan, int cols, int rows)
         ioTimer_->start();
     keepAliveTimer_.start();
     emit connected();
+    QTimer::singleShot(0, this, &BuiltinSshWorker::pump);
 }
 
 void BuiltinSshWorker::startSftp(BuiltinSshPlan plan)
@@ -1369,10 +1372,6 @@ void BuiltinSshWorker::onOutputDrained()
 {
     if (finished_)
         return;
-    if (readNotifier_ && session_
-        && session_->queuedOutputBytes.load() < kMaxQueuedOutput) {
-        readNotifier_->setEnabled(true);
-    }
     pump();
 }
 
@@ -1388,12 +1387,11 @@ void BuiltinSshWorker::pump()
     if (finished_ || !finalSession_ || !channel_)
         return;
 
-    bool needWriteNotifier = false;
+    int blockDirections = 0;
     auto noteBlockDirection = [&]() {
-        if (libssh2_session_block_directions(finalSession_)
-            & LIBSSH2_SESSION_BLOCK_OUTBOUND) {
-            needWriteNotifier = true;
-        }
+        const int directions = libssh2_session_block_directions(finalSession_);
+        blockDirections |= directions
+            & (LIBSSH2_SESSION_BLOCK_INBOUND | LIBSSH2_SESSION_BLOCK_OUTBOUND);
     };
 
     if (resizePending_ && plan_.requestPty) {
@@ -1499,10 +1497,13 @@ void BuiltinSshWorker::pump()
 
     const bool hasOutputRoom =
         session_->queuedOutputBytes.load() < kMaxQueuedOutput;
+    const bool outboundOnly =
+        (blockDirections & LIBSSH2_SESSION_BLOCK_OUTBOUND) != 0
+        && (blockDirections & LIBSSH2_SESSION_BLOCK_INBOUND) == 0;
     if (readNotifier_)
-        readNotifier_->setEnabled(hasOutputRoom);
+        readNotifier_->setEnabled(hasOutputRoom && !outboundOnly);
     if (writeNotifier_)
-        writeNotifier_->setEnabled(needWriteNotifier);
+        writeNotifier_->setEnabled((blockDirections & LIBSSH2_SESSION_BLOCK_OUTBOUND) != 0);
 
     const bool moreBuffered = budget > 0 && incoming.size() >= budget
         && readResult > 0 && readEagain == false;

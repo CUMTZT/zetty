@@ -652,6 +652,7 @@ SftpPanel::SftpPanel(const SftpLaunchSpec &spec, SftpPromptHandler promptHandler
         clearDirectoryDownloadScan();
         directoryDownloadBatch_ = false;
         directoryDownloadBatchSkipped_ = 0;
+        cancelUploadScan();
         clearUploadDirectoryState();
         uploadDirectoryBatch_ = false;
         uploadDirectoryBatchSkipped_ = 0;
@@ -1979,6 +1980,17 @@ void SftpPanel::handleConnectionLost(const QString &message)
         finishPathEdit();
     resolvingSymlinkPath_.clear();
     cancelDisplayRefresh();
+    const bool wasUploadScanning = uploadScanActive_;
+    cancelUploadScan();
+    if (wasUploadScanning && !directoryDownloadScan_.isActive()
+        && !deleteScan_.isActive() && !deleteBatchActive_
+        && !permissionBatchActive_ && !copyJob_
+        && transferRemaining_ == 0) {
+        if (cancelButton_)
+            cancelButton_->hide();
+        if (progressBar_)
+            progressBar_->hide();
+    }
     if (reconnectButton_)
         reconnectButton_->hide();
     setBusy(true);
@@ -1994,6 +2006,17 @@ void SftpPanel::handleReconnectScheduled(int attempt, int maxAttempts, int delay
         return;
     reconnecting_ = true;
     ready_ = false;
+    const bool wasUploadScanning = uploadScanActive_;
+    cancelUploadScan();
+    if (wasUploadScanning && !directoryDownloadScan_.isActive()
+        && !deleteScan_.isActive() && !deleteBatchActive_
+        && !permissionBatchActive_ && !copyJob_
+        && transferRemaining_ == 0) {
+        if (cancelButton_)
+            cancelButton_->hide();
+        if (progressBar_)
+            progressBar_->hide();
+    }
     if (reconnectButton_)
         reconnectButton_->hide();
     setBusy(true);

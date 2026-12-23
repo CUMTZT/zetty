@@ -1,5 +1,6 @@
 #include "ui/IconPainter.h"
 
+#include <QCoreApplication>
 #include <QFontDatabase>
 #include <QHash>
 #include <QImage>
@@ -480,10 +481,38 @@ void paintIcon(QPainter &painter, const QRectF &rect, IconType type, const QColo
     paintVectorIcon(painter, rect, type, color, strokeWidth);
 }
 
+QHash<quint64, QIcon> &iconCacheStorage()
+{
+    static QHash<quint64, QIcon> cache;
+    return cache;
+}
+
+bool &iconCachePostRoutineRegistered()
+{
+    static bool registered = false;
+    return registered;
+}
+
+void clearMakeIconCache()
+{
+    iconCacheStorage().clear();
+    iconCachePostRoutineRegistered() = false;
+}
+
+QHash<quint64, QIcon> &makeIconCache()
+{
+    if (!iconCachePostRoutineRegistered() && QCoreApplication::instance()
+        && !QCoreApplication::closingDown()) {
+        qAddPostRoutine(clearMakeIconCache);
+        iconCachePostRoutineRegistered() = true;
+    }
+    return iconCacheStorage();
+}
+
 QIcon makeIcon(IconType type, const QColor &color, int pixelSize)
 {
     constexpr int kMaxIconCacheEntries = 256;
-    static QHash<quint64, QIcon> cache;
+    QHash<quint64, QIcon> &cache = makeIconCache();
     const quint64 key =
         (static_cast<quint64>(color.rgba()) << 32)
         | (static_cast<quint64>(static_cast<unsigned>(type)) << 16)
@@ -501,9 +530,11 @@ QIcon makeIcon(IconType type, const QColor &color, int pixelSize)
     painter.end();
     pixmap.setDevicePixelRatio(scale);
     QIcon icon(pixmap);
-    if (cache.size() >= kMaxIconCacheEntries)
-        cache.clear();
-    cache.insert(key, icon);
+    if (!QCoreApplication::closingDown()) {
+        if (cache.size() >= kMaxIconCacheEntries)
+            cache.clear();
+        cache.insert(key, icon);
+    }
     return icon;
 }
 

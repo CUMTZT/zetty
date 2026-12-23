@@ -236,7 +236,10 @@ private:
         int channelPort = 0;
         int nextTunnelAddress = 0;
         QElapsedTimer connectTimer;
-        bool channelOpenPending = false;
+        QElapsedTimer channelOpenTimer;
+        bool channelOpenRequested = false;
+        bool channelOpenActive = false;
+        bool channelOpenCanceled = false;
         bool channelReplyToSocks = false;
         bool localConnectPending = false;
         bool localReadClosed = false;
@@ -300,10 +303,12 @@ private:
     bool runTunnelLoop(QString *error);
     void pumpTunnel();
     TunnelOpenState pumpTunnelChannelOpen(TunnelClient &client);
+    void dispatchTunnelChannelOpens();
     void beginTunnelChannelOpen(TunnelClient &client, const QByteArray &host, int port,
                                 bool replyToSocks);
     void finishTunnelChannelOpen(TunnelClient &client);
     void failTunnelChannelOpen(TunnelClient &client);
+    void noteTunnelBlockDirections();
     bool startTunnelLocalConnect(TunnelClient &client);
     void pumpTunnelLocalConnect(TunnelClient &client);
     void processTunnelSocks(TunnelClient &client);
@@ -343,6 +348,8 @@ private:
     int tunnelListenFd_ = -1;
     LIBSSH2_LISTENER *tunnelForwardListener_ = nullptr;
     std::vector<TunnelClient> tunnelClients_;
+    int tunnelBlockDirections_ = 0;
+    QString tunnelFatalError_;
 };
 
 } // namespace zerminal

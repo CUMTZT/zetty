@@ -332,6 +332,7 @@ private:
     bool searchCaseSensitive_ = false;
     bool searchRegex_ = false;
     bool searchDirty_ = false;
+    bool searchRefreshPending_ = false;
     QString searchError_;
     QVector<TerminalSearchMatch> searchMatches_;
     struct SearchSegment {

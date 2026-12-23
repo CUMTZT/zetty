@@ -261,6 +261,9 @@ void TerminalView::selectAll()
 
 void TerminalView::clearScrollback()
 {
+    cancelSearchJob();
+    searchPendingNavigation_ = SearchPendingNavigation::None;
+    searchRefreshPending_ = false;
     emulator_->clearScrollback();
     setScrollOffset(0);
     clearSelection();
@@ -272,6 +275,7 @@ void TerminalView::setSearchText(const QString &text, bool caseSensitive, bool u
     searchCaseSensitive_ = caseSensitive;
     searchRegex_ = useRegex;
     searchDirty_ = false;
+    searchRefreshPending_ = false;
     searchPendingNavigation_ = SearchPendingNavigation::None;
     if (searchRefreshTimer_)
         searchRefreshTimer_->stop();
@@ -294,6 +298,7 @@ void TerminalView::setSearchText(const QString &text, bool caseSensitive, bool u
 void TerminalView::clearSearch()
 {
     cancelSearchJob();
+    searchRefreshPending_ = false;
     searchPendingNavigation_ = SearchPendingNavigation::None;
     searchText_.clear();
     searchMatches_.clear();
@@ -401,6 +406,7 @@ void TerminalView::cancelSearchJob()
 void TerminalView::startAsyncSearch(bool initial, bool reveal)
 {
     cancelSearchJob();
+    searchRefreshPending_ = false;
     const int oldIndex = currentSearchMatch_;
     const int oldCount = static_cast<int>(searchMatches_.size());
     TerminalSearchMatch previous;
@@ -427,6 +433,12 @@ void TerminalView::startAsyncSearch(bool initial, bool reveal)
         const SearchJobResult result = watcher->result();
         applySearchMatches(result.matches, result.error, initial, reveal,
                            oldIndex, previous);
+        if (searchRefreshPending_) {
+            searchRefreshPending_ = false;
+            const bool carryInitial = initial && result.matches.isEmpty();
+            refreshSearchMatches(carryInitial, carryInitial && reveal);
+            return;
+        }
         const SearchPendingNavigation nav = searchPendingNavigation_;
         searchPendingNavigation_ = SearchPendingNavigation::None;
         if (nav == SearchPendingNavigation::Next)
@@ -489,6 +501,8 @@ void TerminalView::refreshSearchMatches(bool initial, bool reveal)
 {
     if (searchText_.isEmpty()) {
         cancelSearchJob();
+        searchPendingNavigation_ = SearchPendingNavigation::None;
+        searchRefreshPending_ = false;
         searchMatches_.clear();
         searchSegments_.clear();
         currentSearchMatch_ = -1;
@@ -502,10 +516,17 @@ void TerminalView::refreshSearchMatches(bool initial, bool reveal)
         return;
     }
     if (searchRequiresBackgroundScan()) {
+        if (searchWatcher_ && !initial) {
+            searchRefreshPending_ = true;
+            searchDirty_ = true;
+            return;
+        }
+        searchRefreshPending_ = false;
         startAsyncSearch(initial, reveal);
         return;
     }
     cancelSearchJob();
+    searchRefreshPending_ = false;
     const int oldIndex = currentSearchMatch_;
     const int oldCount = static_cast<int>(searchMatches_.size());
     TerminalSearchMatch previous;
@@ -516,6 +537,12 @@ void TerminalView::refreshSearchMatches(bool initial, bool reveal)
     const QVector<TerminalSearchMatch> matches =
         findTerminalMatches(*emulator_, searchText_, searchCaseSensitive_, searchRegex_, &error);
     applySearchMatches(matches, error, initial, reveal, oldIndex, previous);
+    const SearchPendingNavigation nav = searchPendingNavigation_;
+    searchPendingNavigation_ = SearchPendingNavigation::None;
+    if (nav == SearchPendingNavigation::Next)
+        findNextMatch();
+    else if (nav == SearchPendingNavigation::Previous)
+        findPreviousMatch();
 }
 
 int TerminalView::initialSearchMatchIndex() const

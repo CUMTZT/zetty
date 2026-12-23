@@ -31,6 +31,7 @@
 #include <QKeySequence>
 #include <QLabel>
 #include <QLineEdit>
+#include <QVector>
 #include <QMenu>
 #include <QPlainTextEdit>
 #include <QPushButton>
@@ -471,10 +472,14 @@ void MainWindow::startNextPendingBuiltin()
         QPointer<TerminalView> view = pane->view();
         pane->startSession(item.second);
         auto finish = std::make_shared<bool>(false);
-        auto advance = [this, finish]() {
+        auto connections = std::make_shared<QVector<QMetaObject::Connection>>();
+        auto advance = [this, finish, connections]() {
             if (*finish)
                 return;
             *finish = true;
+            for (const QMetaObject::Connection &connection : *connections)
+                QObject::disconnect(connection);
+            connections->clear();
             startingBuiltin_ = false;
             QTimer::singleShot(0, this, &MainWindow::startNextPendingBuiltin);
         };
@@ -482,12 +487,13 @@ void MainWindow::startNextPendingBuiltin()
             advance();
             return;
         }
-        connect(view.data(), &TerminalView::stateChanged, this,
+        connections->append(connect(view.data(), &TerminalView::stateChanged, this,
                 [guard, view, advance]() {
             if (!guard || !view || view->state() != TerminalView::State::Starting)
                 advance();
-        });
-        connect(view.data(), &QObject::destroyed, this, [advance]() { advance(); });
+        }));
+        connections->append(connect(view.data(), &QObject::destroyed, this,
+                [advance]() { advance(); }));
         return;
     }
 }
