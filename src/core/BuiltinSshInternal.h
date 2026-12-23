@@ -122,6 +122,7 @@ QString sftpError(LIBSSH2_SESSION *session, LIBSSH2_SFTP *sftp,
 bool setNonBlocking(int fd, bool enabled);
 int createSocket(int family, int type, int protocol);
 int acceptSocket(int listener);
+bool createSocketPair(int fds[2]);
 int connectTcp(const QString &host, int port, int timeoutMs,
                const std::atomic<bool> &cancel, QString *error);
 int createTunnelListener(const QString &address, int port, int *errorCode,
@@ -130,15 +131,15 @@ QString hostKeyTypeName(const char *key, size_t keyLen);
 QString hostKeyFingerprint(const char *key, size_t keyLen);
 bool keyFileLooksEncrypted(const QString &path);
 
-// Jump relay: bridges a direct-tcpip channel on one libssh2 session to a local
-// loopback listener so each libssh2 session stays single-threaded.
+// Jump relay: bridges a direct-tcpip channel on one libssh2 session to a
+// socketpair so each libssh2 session stays single-threaded.
 class Relay {
 public:
     Relay(LIBSSH2_SESSION *session, LIBSSH2_CHANNEL *channel, int sessionFd);
     ~Relay();
 
     bool start(QString *error);
-    int port() const { return port_; }
+    int takePeerFd();
     LIBSSH2_CHANNEL *channel() const { return channel_; }
     LIBSSH2_SESSION *session() const { return session_; }
     void stop();
@@ -149,9 +150,8 @@ private:
     LIBSSH2_SESSION *session_ = nullptr;
     LIBSSH2_CHANNEL *channel_ = nullptr;
     int sessionFd_ = -1;
-    int listenFd_ = -1;
+    int peerFd_ = -1;
     int clientFd_ = -1;
-    int port_ = 0;
     std::atomic<bool> stop_{false};
     std::thread thread_;
 };
@@ -271,7 +271,7 @@ private:
     QString hopVaultPrefix(int index) const;
     QString hopVaultKey(int index, const QString &kind) const;
 
-    bool connectNode(int index, int localPort, QString *error);
+    bool connectNode(int index, int relayFd, QString *error);
     bool connectAll(QString *error);
     bool authenticateNode(int index, LIBSSH2_SESSION *session, QString *error);
     bool verifyHostKey(int index, LIBSSH2_SESSION *session, QString *error);
