@@ -7,6 +7,7 @@
 #include "core/PtyProcess.h"
 #include "core/TerminalEmulator.h"
 #include "core/TerminalLink.h"
+#include "core/TerminalTextExtractor.h"
 #include "ui/IconPainter.h"
 #include "ui/LocalFileDrop.h"
 #include "ui/ShortcutUtils.h"
@@ -189,12 +190,12 @@ QString TerminalView::selectionText() const
         const int from = row == start.y() ? qBound(0, start.x(), cols_ - 1) : 0;
         const int to = row == end.y() ? qBound(0, end.x(), cols_ - 1) : cols_ - 1;
         QString lineText;
-        for (int col = from; col <= to && col < line->cells.size(); ++col) {
-            const Cell &cell = line->cells.at(col);
-            if (cell.width == 0)
-                continue;
-            lineText.append(cell.glyph);
-        }
+        TerminalTextRowOptions options;
+        options.columns = cols_;
+        options.row = row;
+        options.firstColumn = from;
+        options.lastColumnInclusive = to;
+        appendTerminalRowText(*line, &lineText, nullptr, nullptr, options);
         while (lineText.endsWith(QLatin1Char(' ')))
             lineText.chop(1);
         result.append(lineText);
@@ -219,14 +220,16 @@ bool TerminalView::hasNonWhitespaceSelection() const
             continue;
         const int from = row == start.y() ? qBound(0, start.x(), cols_ - 1) : 0;
         const int to = row == end.y() ? qBound(0, end.x(), cols_ - 1) : cols_ - 1;
-        for (int col = from; col <= to && col < line->cells.size(); ++col) {
-            const Cell &cell = line->cells.at(col);
-            if (cell.width == 0)
-                continue;
-            for (const QChar ch : cell.glyph) {
-                if (!ch.isSpace())
-                    return true;
-            }
+        QString lineText;
+        TerminalTextRowOptions options;
+        options.columns = cols_;
+        options.row = row;
+        options.firstColumn = from;
+        options.lastColumnInclusive = to;
+        appendTerminalRowText(*line, &lineText, nullptr, nullptr, options);
+        for (const QChar ch : lineText) {
+            if (!ch.isSpace())
+                return true;
         }
     }
     return false;

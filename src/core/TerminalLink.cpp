@@ -1,6 +1,7 @@
 #include "core/TerminalLink.h"
 
 #include "core/TerminalEmulator.h"
+#include "core/TerminalTextExtractor.h"
 
 #include <QRegularExpression>
 #include <QVector>
@@ -8,11 +9,6 @@
 namespace zerminal {
 
 namespace {
-
-struct TextPosition {
-    int row = 0;
-    int column = 0;
-};
 
 int trimUrlEnd(const QString &text, int start, int end)
 {
@@ -90,53 +86,32 @@ TerminalLinkMatch terminalLinkAt(const TerminalEmulator &emulator, int row,
 
     constexpr int kMaxLinkContextRows = 20;
     constexpr int kMaxLinkTextChars = 8192;
-    int startRow = row;
-    while (startRow > 0 && row - startRow < kMaxLinkContextRows
-           && rowAt(startRow - 1).wrapped) {
-        --startRow;
-    }
-    int endRow = row;
-    while (endRow + 1 < totalRows && endRow - row < kMaxLinkContextRows
-           && rowAt(endRow).wrapped) {
-        ++endRow;
-    }
+    const TerminalLogicalRange range = terminalLogicalLineRange(
+        row, totalRows, rowAt, kMaxLinkContextRows, kMaxLinkContextRows);
+    const int startRow = range.startRow;
+    const int endRow = range.endRow;
 
     const int columns = emulator.cols();
     QString text;
-    QVector<TextPosition> positions;
-    TextPosition lineEnd;
+    QVector<TerminalTextPosition> positions;
+    TerminalTextPosition lineEnd;
     int clickIndex = -1;
     bool truncated = false;
     for (int currentRow = startRow; currentRow <= endRow && !truncated; ++currentRow) {
-        const Row &line = rowAt(currentRow);
-        int currentColumn = 0;
-        while (currentColumn < columns && currentColumn < line.cells.size()) {
-            const Cell &cell = line.cells.at(currentColumn);
-            if (cell.width <= 0) {
-                ++currentColumn;
-                continue;
-            }
-            const int width = qMax(1, cell.width);
-            if (currentRow == row && column >= currentColumn
-                && column < currentColumn + width) {
-                clickIndex = text.size();
-            }
-            const QString glyph = cell.attrs.hidden ? QStringLiteral(" ") : cell.glyph;
-            if (text.size() + glyph.size() > kMaxLinkTextChars) {
-                truncated = true;
-                break;
-            }
-            if (cell.attrs.hidden) {
-                text.append(QLatin1Char(' '));
-                positions.append(TextPosition{currentRow, currentColumn});
-            } else {
-                for (int i = 0; i < cell.glyph.size(); ++i)
-                    positions.append(TextPosition{currentRow, currentColumn});
-                text.append(cell.glyph);
-            }
-            currentColumn += width;
-            lineEnd = TextPosition{currentRow, currentColumn};
-        }
+        TerminalTextRowOptions options;
+        options.columns = columns;
+        options.row = currentRow;
+        options.hiddenAsSpace = true;
+        options.maxChars = kMaxLinkTextChars;
+        options.clickColumn = currentRow == row ? column : -1;
+        options.initialLineEnd = lineEnd;
+        const TerminalTextRowResult extracted = appendTerminalRowText(
+            rowAt(currentRow), &text, nullptr, &positions, options);
+        lineEnd = extracted.lineEnd;
+        if (extracted.clickIndex >= 0)
+            clickIndex = extracted.clickIndex;
+        if (extracted.truncated)
+            truncated = true;
     }
 
     int length = text.size();
@@ -144,7 +119,7 @@ TerminalLinkMatch terminalLinkAt(const TerminalEmulator &emulator, int row,
         --length;
     if (clickIndex < 0 || clickIndex >= length)
         return result;
-    TextPosition endBoundary = lineEnd;
+    TerminalTextPosition endBoundary = lineEnd;
     if (length < text.size())
         endBoundary = positions.at(length);
     text.truncate(length);
@@ -170,8 +145,8 @@ TerminalLinkMatch terminalLinkAt(const TerminalEmulator &emulator, int row,
         const QUrl url(value, QUrl::TolerantMode);
         if (!url.isValid() || url.scheme().isEmpty())
             return result;
-        const TextPosition startPosition = positions.at(start);
-        const TextPosition endPosition = positions.at(end);
+        const TerminalTextPosition startPosition = positions.at(start);
+        const TerminalTextPosition endPosition = positions.at(end);
         result.url = url;
         result.startRow = startPosition.row;
         result.startColumn = startPosition.column;

@@ -1,6 +1,7 @@
 #include "core/TerminalSearch.h"
 
 #include "core/TerminalEmulator.h"
+#include "core/TerminalTextExtractor.h"
 
 #include <QRegularExpression>
 #include <QtGlobal>
@@ -12,44 +13,6 @@ namespace zerminal {
 namespace {
 
 constexpr int kMaxTerminalMatches = 10000;
-
-struct CellSpan {
-    qsizetype textOffset = 0;
-    int row = 0;
-    int column = 0;
-};
-
-struct TextPosition {
-    int row = 0;
-    int column = 0;
-};
-
-void appendSearchableRow(const Row &row, int globalRow, int columns, QString *text,
-                         QVector<CellSpan> *spans, TextPosition *lineEnd)
-{
-    int column = 0;
-    while (column < columns && column < row.cells.size()) {
-        const Cell &cell = row.cells.at(column);
-        if (cell.width <= 0) {
-            ++column;
-            continue;
-        }
-        if (cell.attrs.hidden) {
-            spans->append(CellSpan{text->size(), globalRow, column});
-            text->append(QLatin1Char(' '));
-            column += qMax(1, cell.width);
-            if (lineEnd)
-                *lineEnd = TextPosition{globalRow, column};
-            continue;
-        }
-        if (!cell.glyph.isEmpty())
-            spans->append(CellSpan{text->size(), globalRow, column});
-        text->append(cell.glyph);
-        column += qMax(1, cell.width);
-        if (lineEnd)
-            *lineEnd = TextPosition{globalRow, column};
-    }
-}
 
 template <typename RowAt>
 QVector<TerminalSearchMatch> searchTerminalRows(
@@ -85,23 +48,29 @@ QVector<TerminalSearchMatch> searchTerminalRows(
         caseSensitive ? Qt::CaseSensitive : Qt::CaseInsensitive;
 
     QString text;
-    QVector<CellSpan> spans;
+    QVector<TerminalTextCellSpan> spans;
     int row = 0;
     while (row < totalRows && matches.size() < kMaxTerminalMatches) {
         if (isCancelled())
             return matches;
-        int groupEnd = row;
-        while (groupEnd + 1 < totalRows && rowAt(groupEnd).wrapped)
-            ++groupEnd;
+        const TerminalLogicalRange range =
+            terminalLogicalLineRange(row, totalRows, rowAt, 0, totalRows);
+        const int groupEnd = range.endRow;
 
         text.clear();
         spans.clear();
-        TextPosition lineEnd{groupEnd, 0};
+        TerminalTextPosition lineEnd{groupEnd, 0};
         for (int current = row; current <= groupEnd; ++current) {
             if (isCancelled())
                 return matches;
-            appendSearchableRow(rowAt(current), current, columns, &text,
-                                &spans, &lineEnd);
+            TerminalTextRowOptions options;
+            options.columns = columns;
+            options.row = current;
+            options.hiddenAsSpace = true;
+            options.initialLineEnd = lineEnd;
+            const TerminalTextRowResult extracted = appendTerminalRowText(
+                rowAt(current), &text, &spans, nullptr, options);
+            lineEnd = extracted.lineEnd;
         }
 
         const qsizetype originalSize = text.size();
@@ -112,18 +81,18 @@ QVector<TerminalSearchMatch> searchTerminalRows(
             row = groupEnd + 1;
             continue;
         }
-        auto positionForOffset = [&](qsizetype offset) -> TextPosition {
+        auto positionForOffset = [&](qsizetype offset) -> TerminalTextPosition {
             if (offset >= length) {
-                TextPosition boundary = lineEnd;
+                TerminalTextPosition boundary = lineEnd;
                 if (length < originalSize) {
                     auto it = std::upper_bound(
                         spans.cbegin(), spans.cend(), length,
-                        [](qsizetype value, const CellSpan &span) {
+                        [](qsizetype value, const TerminalTextCellSpan &span) {
                             return value < span.textOffset;
                         });
                     if (it != spans.cbegin()) {
                         --it;
-                        boundary = TextPosition{it->row, it->column};
+                        boundary = TerminalTextPosition{it->row, it->column};
                     }
                 }
                 return boundary;
@@ -132,21 +101,22 @@ QVector<TerminalSearchMatch> searchTerminalRows(
                 return lineEnd;
             auto it = std::upper_bound(
                 spans.cbegin(), spans.cend(), offset,
-                [](qsizetype value, const CellSpan &span) {
+                [](qsizetype value, const TerminalTextCellSpan &span) {
                     return value < span.textOffset;
                 });
-            if (it == spans.cbegin())
-                return TextPosition{spans.first().row, spans.first().column};
+            if (it == spans.cbegin()) {
+                return TerminalTextPosition{spans.first().row, spans.first().column};
+            }
             --it;
-            return TextPosition{it->row, it->column};
+            return TerminalTextPosition{it->row, it->column};
         };
         text.truncate(static_cast<int>(length));
 
         auto appendMatch = [&](qsizetype index, qsizetype end) {
             if (matches.size() >= kMaxTerminalMatches)
                 return false;
-            const TextPosition startPosition = positionForOffset(index);
-            const TextPosition endPosition = positionForOffset(end);
+            const TerminalTextPosition startPosition = positionForOffset(index);
+            const TerminalTextPosition endPosition = positionForOffset(end);
             TerminalSearchMatch match;
             match.row = startPosition.row;
             match.startColumn = startPosition.column;
