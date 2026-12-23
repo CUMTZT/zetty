@@ -183,14 +183,21 @@ void TerminalView::updateFontMetrics()
     cjkBoldFont_ = scaledCjkFont(boldFont_);
     cjkItalicFont_ = scaledCjkFont(italicFont_);
     cjkBoldItalicFont_ = scaledCjkFont(boldItalicFont_);
+    baseFontMetrics_ = QFontMetricsF(baseFont_);
+    boldFontMetrics_ = QFontMetricsF(boldFont_);
+    italicFontMetrics_ = QFontMetricsF(italicFont_);
+    boldItalicFontMetrics_ = QFontMetricsF(boldItalicFont_);
+    cjkFontMetrics_ = QFontMetricsF(cjkFont_);
+    cjkBoldFontMetrics_ = QFontMetricsF(cjkBoldFont_);
+    cjkItalicFontMetrics_ = QFontMetricsF(cjkItalicFont_);
+    cjkBoldItalicFontMetrics_ = QFontMetricsF(cjkBoldItalicFont_);
 
-    const QFontMetricsF metrics(baseFont_);
-    cellWidth_ = metrics.horizontalAdvance(QLatin1Char('M'));
+    cellWidth_ = baseFontMetrics_.horizontalAdvance(QLatin1Char('M'));
     if (cellWidth_ <= 1.0)
-        cellWidth_ = qMax<qreal>(5.0, metrics.averageCharWidth());
-    fontLineHeight_ = qMax<qreal>(1.0, metrics.height());
-    fontAscent_ = metrics.ascent();
-    fontDescent_ = metrics.descent();
+        cellWidth_ = qMax<qreal>(5.0, baseFontMetrics_.averageCharWidth());
+    fontLineHeight_ = qMax<qreal>(1.0, baseFontMetrics_.height());
+    fontAscent_ = baseFontMetrics_.ascent();
+    fontDescent_ = baseFontMetrics_.descent();
     const qreal lineHeight = qBound(1.0, appearance_.lineHeight, 2.0);
     cellHeight_ = qMax(fontLineHeight_, std::ceil(fontLineHeight_ * lineHeight));
     setFont(baseFont_);

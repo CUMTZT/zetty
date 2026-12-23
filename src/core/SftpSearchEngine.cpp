@@ -86,11 +86,14 @@ bool SftpSearchEngine::processListing(const QString &path, const QVector<SftpEnt
             break;
         }
         ++entriesChecked_;
-        const QString remotePath = joinRemotePath(path, entry.name);
+        QString remotePath;
+        bool remotePathBuilt = false;
         const bool matched = !useExpression
             ? entry.name.contains(pattern_, Qt::CaseInsensitive)
             : expression_.match(entry.name).hasMatch();
         if (matched) {
+            remotePath = joinRemotePath(path, entry.name);
+            remotePathBuilt = true;
             SftpSearchHit hit;
             hit.entry = entry;
             hit.relativePath = relativePrefix + entry.name;
@@ -103,10 +106,13 @@ bool SftpSearchEngine::processListing(const QString &path, const QVector<SftpEnt
                 break;
             }
         }
-        if (recursive_ && entry.isDirectory && !entry.isSymlink
-            && !seenDirs_.contains(remotePath)) {
-            seenDirs_.insert(remotePath);
-            queue_.append(remotePath);
+        if (recursive_ && entry.isDirectory && !entry.isSymlink) {
+            if (!remotePathBuilt)
+                remotePath = joinRemotePath(path, entry.name);
+            if (!seenDirs_.contains(remotePath)) {
+                seenDirs_.insert(remotePath);
+                queue_.append(remotePath);
+            }
         }
     }
     return !truncated_;

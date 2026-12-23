@@ -90,35 +90,47 @@ const std::array<QString, 256> &latin1Glyphs()
     return glyphs;
 }
 
+struct GlyphCacheEntry {
+    uint codepoint = 0xffffffffu;
+    QString glyph;
+};
+
+std::array<GlyphCacheEntry, 512> &glyphCache()
+{
+    thread_local std::array<GlyphCacheEntry, 512> cache;
+    return cache;
+}
+
+QString internCodepointGlyph(uint cp, const ushort *units, int unitCount)
+{
+    if ((cp >= 0x20 && cp < 0x7f) || (cp >= 0xa0 && cp < 0x100))
+        return latin1Glyphs()[cp];
+    std::array<GlyphCacheEntry, 512> &cache = glyphCache();
+    GlyphCacheEntry &entry = cache[static_cast<size_t>(cp % cache.size())];
+    if (entry.codepoint != cp) {
+        entry.codepoint = cp;
+        entry.glyph = QString::fromUtf16(units, unitCount);
+    }
+    return entry.glyph;
+}
+
 QString internGlyph(const QString &glyph)
 {
     if (glyph.isEmpty())
         return QString();
-    uint cp = 0;
     if (glyph.size() == 1) {
         const ushort unit = glyph.at(0).unicode();
-        if ((unit >= 0x20 && unit < 0x7f) || (unit >= 0xa0 && unit < 0x100))
-            return latin1Glyphs()[unit];
-        cp = unit;
-    } else if (glyph.size() == 2 && glyph.at(0).isHighSurrogate()
-               && glyph.at(1).isLowSurrogate()) {
-        cp = QChar::surrogateToUcs4(glyph.at(0), glyph.at(1));
-    } else {
-        return glyph;
+        return internCodepointGlyph(unit, &unit, 1);
     }
-
-    struct Entry {
-        uint codepoint = 0xffffffffu;
-        QString glyph;
-    };
-    constexpr int kCacheSize = 512;
-    thread_local std::array<Entry, kCacheSize> cache;
-    Entry &entry = cache[static_cast<size_t>(cp % kCacheSize)];
-    if (entry.codepoint != cp) {
-        entry.codepoint = cp;
-        entry.glyph = glyph;
+    if (glyph.size() == 2 && glyph.at(0).isHighSurrogate()
+        && glyph.at(1).isLowSurrogate()) {
+        const ushort units[2] = {
+            glyph.at(0).unicode(), glyph.at(1).unicode(),
+        };
+        const uint cp = QChar::surrogateToUcs4(glyph.at(0), glyph.at(1));
+        return internCodepointGlyph(cp, units, 2);
     }
-    return entry.glyph;
+    return glyph;
 }
 
 } // namespace
@@ -870,6 +882,17 @@ void TerminalEmulator::processText(const QString &text)
                 }
                 for (; i < end; ++i)
                     printAscii(text.at(i).unicode());
+                continue;
+            }
+        }
+        if (state_ == ParseState::Ground && !unit.isSurrogate()
+            && cp >= 0x20 && cp != 0x7f && !(cp >= 0x80 && cp <= 0x9f)) {
+            const int charset = activeCharset_ == 0 ? g0_ : g1_;
+            if (!(charset == CharsetDecSpecial && cp >= 0x60 && cp <= 0x7e)) {
+                const ushort glyphUnit = static_cast<ushort>(cp);
+                printGlyph(internCodepointGlyph(cp, &glyphUnit, 1),
+                           cp);
+                ++i;
                 continue;
             }
         }

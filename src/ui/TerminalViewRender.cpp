@@ -277,9 +277,19 @@ void TerminalView::paintEvent(QPaintEvent *event)
                     : (cell.attrs.bold
                            ? (cell.attrs.italic ? boldItalicFont_ : boldFont_)
                            : (cell.attrs.italic ? italicFont_ : baseFont_));
+                const QFontMetricsF &fm = cjk
+                    ? (cell.attrs.bold
+                           ? (cell.attrs.italic ? cjkBoldItalicFontMetrics_
+                                                : cjkBoldFontMetrics_)
+                           : (cell.attrs.italic ? cjkItalicFontMetrics_
+                                                : cjkFontMetrics_))
+                    : (cell.attrs.bold
+                           ? (cell.attrs.italic ? boldItalicFontMetrics_
+                                                : boldFontMetrics_)
+                           : (cell.attrs.italic ? italicFontMetrics_
+                                                : baseFontMetrics_));
                 painter.setFont(font);
                 painter.setPen(fg);
-                const QFontMetricsF fm(font);
                 const qreal textWidth = fm.horizontalAdvance(cell.glyph);
                 const qreal x = kPadLeft + col * cellWidth_
                     + qMax<qreal>(0.0, (2.0 * cellWidth_ - textWidth) / 2.0);

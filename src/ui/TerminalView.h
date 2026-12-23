@@ -7,6 +7,7 @@
 #include "core/TerminalSearch.h"
 
 #include <QElapsedTimer>
+#include <QFontMetricsF>
 #include <QFutureWatcher>
 #include <QPoint>
 #include <QMap>
@@ -285,6 +286,14 @@ private:
     QFont cjkBoldFont_;
     QFont cjkItalicFont_;
     QFont cjkBoldItalicFont_;
+    QFontMetricsF baseFontMetrics_{QFont()};
+    QFontMetricsF boldFontMetrics_{QFont()};
+    QFontMetricsF italicFontMetrics_{QFont()};
+    QFontMetricsF boldItalicFontMetrics_{QFont()};
+    QFontMetricsF cjkFontMetrics_{QFont()};
+    QFontMetricsF cjkBoldFontMetrics_{QFont()};
+    QFontMetricsF cjkItalicFontMetrics_{QFont()};
+    QFontMetricsF cjkBoldItalicFontMetrics_{QFont()};
     qreal cellWidth_ = 8.5;
     qreal cellHeight_ = 18.0;
     qreal fontAscent_ = 12.0;
