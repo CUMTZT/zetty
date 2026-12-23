@@ -41,8 +41,37 @@ struct TerminalSettings {
     bool rightClickPaste = false;
 };
 
+enum class SftpSortField {
+    Name = 0,
+    Size = 1,
+    Modified = 2,
+};
+
+inline QString sftpSortFieldToString(SftpSortField field)
+{
+    switch (field) {
+    case SftpSortField::Size:
+        return QStringLiteral("size");
+    case SftpSortField::Modified:
+        return QStringLiteral("modified");
+    case SftpSortField::Name:
+    default:
+        return QStringLiteral("name");
+    }
+}
+
+inline SftpSortField sftpSortFieldFromString(const QString &value)
+{
+    const QString normalized = value.trimmed().toLower();
+    if (normalized == QLatin1String("size"))
+        return SftpSortField::Size;
+    if (normalized == QLatin1String("modified"))
+        return SftpSortField::Modified;
+    return SftpSortField::Name;
+}
+
 struct SftpSettings {
-    QString sortField = QStringLiteral("name");  // name | size | modified
+    SftpSortField sortField = SftpSortField::Name;
     bool sortAscending = true;
     bool directoriesFirst = true;
     int searchMaxDirectories = 2000;

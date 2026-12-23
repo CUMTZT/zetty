@@ -387,14 +387,18 @@ QWidget *SettingsDialog::buildSftpPage()
     auto *sortLabel = new QLabel(QStringLiteral("列表排序"), card);
     auto *sortCombo = new QComboBox(card);
     sortCombo->setObjectName(QStringLiteral("sftpSortFieldCombo"));
-    sortCombo->addItem(QStringLiteral("名称"), QStringLiteral("name"));
-    sortCombo->addItem(QStringLiteral("大小"), QStringLiteral("size"));
-    sortCombo->addItem(QStringLiteral("修改时间"), QStringLiteral("modified"));
+    sortCombo->addItem(QStringLiteral("名称"),
+                       sftpSortFieldToString(SftpSortField::Name));
+    sortCombo->addItem(QStringLiteral("大小"),
+                       sftpSortFieldToString(SftpSortField::Size));
+    sortCombo->addItem(QStringLiteral("修改时间"),
+                       sftpSortFieldToString(SftpSortField::Modified));
     sortCombo->setCurrentIndex(
-        qMax(0, sortCombo->findData(data_.sftp.sortField)));
+        qMax(0, sortCombo->findData(sftpSortFieldToString(data_.sftp.sortField))));
     connect(sortCombo, QOverload<int>::of(&QComboBox::currentIndexChanged), this,
             [this, sortCombo](int) {
-                data_.sftp.sortField = sortCombo->currentData().toString();
+                data_.sftp.sortField =
+                    sftpSortFieldFromString(sortCombo->currentData().toString());
             });
     grid->addWidget(sortLabel, 0, 0);
     grid->addWidget(sortCombo, 0, 1);

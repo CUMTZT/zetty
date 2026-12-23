@@ -2787,7 +2787,7 @@ void TestSftpSearch::sortAndFilterPreserveSelection()
     beta->setSelected(true);
 
     SftpSettings preferences;
-    preferences.sortField = QStringLiteral("size");
+    preferences.sortField = SftpSortField::Size;
     preferences.sortAscending = true;
     preferences.directoriesFirst = true;
     panel->applySftpSettings(preferences);
@@ -2830,7 +2830,7 @@ void TestSftpSearch::applySftpPreferences()
                      });
 
     SftpSettings preferences;
-    preferences.sortField = QStringLiteral("size");
+    preferences.sortField = SftpSortField::Size;
     preferences.sortAscending = false;
     preferences.directoriesFirst = false;
     preferences.searchMaxDirectories = 17;
@@ -2845,7 +2845,7 @@ void TestSftpSearch::applySftpPreferences()
 
     QVERIFY(triggerSortAction(*panel, QStringLiteral("名称")));
     QCOMPARE(changes, 1);
-    QCOMPARE(last.sortField, QStringLiteral("name"));
+    QCOMPARE(last.sortField, SftpSortField::Name);
     QCOMPARE(last.sortAscending, false);
     QCOMPARE(last.directoriesFirst, false);
     QCOMPARE(last.searchMaxDirectories, 17);

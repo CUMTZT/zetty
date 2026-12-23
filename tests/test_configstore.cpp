@@ -52,7 +52,7 @@ void TestConfigStore::defaultsOnFirstRun()
     QCOMPARE(data.appearance.cursorStyle, CursorStyle::Block);
     QVERIFY(!data.terminal.copyOnSelect);
     QVERIFY(!data.terminal.rightClickPaste);
-    QCOMPARE(data.sftp.sortField, QStringLiteral("name"));
+    QCOMPARE(data.sftp.sortField, SftpSortField::Name);
     QVERIFY(data.sftp.sortAscending);
     QVERIFY(data.sftp.directoriesFirst);
     QCOMPARE(data.sftp.searchMaxDirectories, 2000);
@@ -82,7 +82,7 @@ void TestConfigStore::roundTrip()
     data.terminal.scrollbackLines = 9000;
     data.terminal.copyOnSelect = true;
     data.terminal.rightClickPaste = false;
-    data.sftp.sortField = QStringLiteral("modified");
+    data.sftp.sortField = SftpSortField::Modified;
     data.sftp.sortAscending = false;
     data.sftp.directoriesFirst = false;
     data.sftp.searchMaxDirectories = 42;
@@ -144,7 +144,7 @@ void TestConfigStore::roundTrip()
     QCOMPARE(loaded.terminal.scrollbackLines, 9000);
     QCOMPARE(loaded.terminal.copyOnSelect, true);
     QCOMPARE(loaded.terminal.rightClickPaste, false);
-    QCOMPARE(loaded.sftp.sortField, QStringLiteral("modified"));
+    QCOMPARE(loaded.sftp.sortField, SftpSortField::Modified);
     QCOMPARE(loaded.sftp.sortAscending, false);
     QCOMPARE(loaded.sftp.directoriesFirst, false);
     QCOMPARE(loaded.sftp.searchMaxDirectories, 42);
@@ -264,7 +264,7 @@ void TestConfigStore::normalizeInvalidEntries()
     QVERIFY(data.appearance.lineHeight <= 2.0);
     QCOMPARE(data.appearance.cursorStyle, CursorStyle::Block);
     QCOMPARE(data.terminal.scrollbackLines, 100);
-    QCOMPARE(data.sftp.sortField, QStringLiteral("name"));
+    QCOMPARE(data.sftp.sortField, SftpSortField::Name);
     QCOMPARE(data.sftp.searchMaxDirectories, 1);
     QCOMPARE(data.sftp.searchMaxEntries, kSftpSearchEntriesLimit);
     QCOMPARE(data.sftp.searchMaxResults, 1);

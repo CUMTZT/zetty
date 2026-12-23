@@ -222,7 +222,8 @@ QJsonObject toJson(const AppConfigData &data)
     root.insert(QStringLiteral("terminal"), terminal);
 
     QJsonObject sftp;
-    sftp.insert(QStringLiteral("sortField"), data.sftp.sortField);
+    sftp.insert(QStringLiteral("sortField"),
+                sftpSortFieldToString(data.sftp.sortField));
     sftp.insert(QStringLiteral("sortAscending"), data.sftp.sortAscending);
     sftp.insert(QStringLiteral("directoriesFirst"), data.sftp.directoriesFirst);
     sftp.insert(QStringLiteral("searchMaxDirectories"), data.sftp.searchMaxDirectories);
@@ -355,8 +356,8 @@ AppConfigData fromJson(const QJsonObject &object, QStringList *warnings,
     }
 
     const QJsonObject sftp = object.value(QStringLiteral("sftp")).toObject();
-    data.sftp.sortField =
-        readString(sftp, "sortField", data.sftp.sortField);
+    data.sftp.sortField = sftpSortFieldFromString(
+        readString(sftp, "sortField", sftpSortFieldToString(data.sftp.sortField)));
     data.sftp.sortAscending =
         readBool(sftp, "sortAscending", data.sftp.sortAscending);
     data.sftp.directoriesFirst =

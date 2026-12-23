@@ -1938,12 +1938,18 @@ void SftpPanel::applySftpSettings(const SftpSettings &settings)
 {
     const bool previous = applyingSftpSettings_;
     applyingSftpSettings_ = true;
-    if (settings.sortField == QLatin1String("size"))
+    switch (settings.sortField) {
+    case SftpSortField::Size:
         sortColumn_ = SortColumn::Size;
-    else if (settings.sortField == QLatin1String("modified"))
+        break;
+    case SftpSortField::Modified:
         sortColumn_ = SortColumn::Modified;
-    else
+        break;
+    case SftpSortField::Name:
+    default:
         sortColumn_ = SortColumn::Name;
+        break;
+    }
     sortAscending_ = settings.sortAscending;
     directoriesFirst_ = settings.directoriesFirst;
     SftpSearchLimits boundedLimits;
@@ -2179,11 +2185,11 @@ SftpSettings SftpPanel::currentSettings() const
 {
     SftpSettings settings;
     if (sortColumn_ == SortColumn::Size)
-        settings.sortField = QStringLiteral("size");
+        settings.sortField = SftpSortField::Size;
     else if (sortColumn_ == SortColumn::Modified)
-        settings.sortField = QStringLiteral("modified");
+        settings.sortField = SftpSortField::Modified;
     else
-        settings.sortField = QStringLiteral("name");
+        settings.sortField = SftpSortField::Name;
     settings.sortAscending = sortAscending_;
     settings.directoriesFirst = directoriesFirst_;
     settings.searchMaxDirectories = searchEngine_.limits().maxDirectories;

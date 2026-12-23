@@ -104,11 +104,6 @@ void normalize(AppConfigData *data)
     t.scrollbackLines = qBound(100, t.scrollbackLines, 200000);
 
     SftpSettings &sftp = data->sftp;
-    sftp.sortField = sftp.sortField.trimmed().toLower();
-    if (sftp.sortField != QLatin1String("size")
-        && sftp.sortField != QLatin1String("modified")) {
-        sftp.sortField = QStringLiteral("name");
-    }
     sftp.searchMaxDirectories =
         qBound(1, sftp.searchMaxDirectories, kSftpSearchDirectoriesLimit);
     sftp.searchMaxEntries =

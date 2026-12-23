@@ -219,7 +219,7 @@ void TestShortcutBindings::sftpPreferencesPageUpdatesConfig()
     QTemporaryDir dir;
     QVERIFY(dir.isValid());
     AppConfigData config;
-    config.sftp.sortField = QStringLiteral("modified");
+    config.sftp.sortField = SftpSortField::Modified;
     config.sftp.sortAscending = false;
     config.sftp.directoriesFirst = false;
     config.sftp.searchMaxDirectories = 123;
@@ -269,7 +269,7 @@ void TestShortcutBindings::sftpPreferencesPageUpdatesConfig()
     maxDirectories->setValue(22);
     maxEntries->setValue(2222);
     maxResults->setValue(33);
-    QCOMPARE(dialog.data().sftp.sortField, QStringLiteral("size"));
+    QCOMPARE(dialog.data().sftp.sortField, SftpSortField::Size);
     QCOMPARE(dialog.data().sftp.sortAscending, true);
     QCOMPARE(dialog.data().sftp.directoriesFirst, true);
     QCOMPARE(dialog.data().sftp.searchMaxDirectories, 22);
