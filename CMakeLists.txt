@@ -150,6 +150,8 @@ set(ZERMINAL_CORE_SOURCES
     src/core/SftpEntryFormat.cpp
     src/core/SftpEntryModel.h
     src/core/SftpEntryModel.cpp
+    src/core/SftpOperationState.h
+    src/core/SftpOperationState.cpp
     src/core/TempConfigFile.h
     src/core/TempConfigFile.cpp
     src/core/SftpClient.h
