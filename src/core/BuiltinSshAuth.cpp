@@ -394,7 +394,7 @@ bool BuiltinSshWorker::authenticateNode(int index, LIBSSH2_SESSION *session, QSt
             *error = QStringLiteral("%1 未填写用户名").arg(hopTitle(index));
         return false;
     }
-    const QString method = ConfigStore::normalizedAuthMethod(hop.authMethod);
+    const SshAuthMethod method = hop.authMethod;
     const QString title = hopTitle(index);
     QStringList attempts;
 
@@ -404,25 +404,25 @@ bool BuiltinSshWorker::authenticateNode(int index, LIBSSH2_SESSION *session, QSt
         return false;
     };
 
-    if (method == QLatin1String("agent")) {
+    if (method == SshAuthMethod::Agent) {
         const AuthResult r = tryAgent(index, session);
         if (r.status == AuthStatus::Ok)
             return true;
         return abortWith(QStringLiteral("%1 认证失败：%2").arg(title, r.message));
     }
-    if (method == QLatin1String("publickey")) {
+    if (method == SshAuthMethod::PublicKey) {
         const AuthResult r = tryPublicKey(index, session);
         if (r.status == AuthStatus::Ok)
             return true;
         return abortWith(QStringLiteral("%1 认证失败：%2").arg(title, r.message));
     }
-    if (method == QLatin1String("password")) {
+    if (method == SshAuthMethod::Password) {
         const AuthResult r = tryPassword(index, session);
         if (r.status == AuthStatus::Ok)
             return true;
         return abortWith(QStringLiteral("%1 认证失败：%2").arg(title, r.message));
     }
-    if (method == QLatin1String("keyboard-interactive")) {
+    if (method == SshAuthMethod::KeyboardInteractive) {
         const AuthResult r = tryKeyboardInteractive(index, session);
         if (r.status == AuthStatus::Ok)
             return true;

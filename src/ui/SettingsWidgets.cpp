@@ -4,7 +4,6 @@
 #include <QEnterEvent>
 #endif
 
-#include "core/ConfigStore.h"
 #include "ui/IconPainter.h"
 
 #include <QFontMetrics>
@@ -48,18 +47,21 @@ QLabel *chipLabel(const QString &text, QWidget *parent)
     return label;
 }
 
-QString authDisplayName(const QString &authMethod)
+QString authDisplayName(SshAuthMethod authMethod)
 {
-    const QString auth = ConfigStore::normalizedAuthMethod(authMethod);
-    if (auth == QLatin1String("password"))
+    switch (authMethod) {
+    case SshAuthMethod::Password:
         return QStringLiteral("密码认证");
-    if (auth == QLatin1String("keyboard-interactive"))
+    case SshAuthMethod::KeyboardInteractive:
         return QStringLiteral("键盘交互 / OTP");
-    if (auth == QLatin1String("publickey"))
+    case SshAuthMethod::PublicKey:
         return QStringLiteral("公钥认证");
-    if (auth == QLatin1String("agent"))
+    case SshAuthMethod::Agent:
         return QStringLiteral("SSH Agent");
-    return QStringLiteral("自动认证");
+    case SshAuthMethod::Auto:
+    default:
+        return QStringLiteral("自动认证");
+    }
 }
 
 } // namespace settings_ui

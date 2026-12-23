@@ -16,7 +16,7 @@ namespace settings_ui {
 QLabel *hintLabel(const QString &text, QWidget *parent);
 QLabel *sectionLabel(const QString &text, QWidget *parent);
 QLabel *chipLabel(const QString &text, QWidget *parent);
-QString authDisplayName(const QString &authMethod);
+QString authDisplayName(SshAuthMethod authMethod);
 
 } // namespace settings_ui
 

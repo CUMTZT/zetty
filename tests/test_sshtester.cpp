@@ -463,7 +463,7 @@ void TestSshTester::unreferencedJumpHostUsesOpenSsh()
     jump.host = QStringLiteral("jump.example");
     jump.user = QStringLiteral("ops");
     jump.port = 2200;
-    jump.authMethod = QStringLiteral("auto");
+    jump.authMethod = SshAuthMethod::Auto;
     config.jumpHosts.append(jump);
 
     SshConnectionTester tester;
@@ -499,7 +499,7 @@ void TestSshTester::unreferencedKeyboardInteractiveJumpUsesBuiltin()
     jump.host = QStringLiteral("127.0.0.1");
     jump.user = QStringLiteral("ops");
     jump.port = 1;
-    jump.authMethod = QStringLiteral("keyboard-interactive");
+    jump.authMethod = SshAuthMethod::KeyboardInteractive;
     config.jumpHosts.append(jump);
 
     SshConnectionTester tester;

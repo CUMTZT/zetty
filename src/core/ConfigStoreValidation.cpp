@@ -156,7 +156,6 @@ void normalize(AppConfigData *data)
             j.name = j.host;
         if (j.port <= 0 || j.port > 65535)
             j.port = 22;
-        j.authMethod = normalizedAuthMethod(j.authMethod);
         jumpHosts.append(j);
     }
     data->jumpHosts = jumpHosts;
@@ -181,7 +180,6 @@ void normalize(AppConfigData *data)
         p.identityFile = p.identityFile.trimmed();
         p.extraArgs = p.extraArgs.trimmed();
         p.backend = normalizedSshBackend(p.backend);
-        p.authMethod = normalizedAuthMethod(p.authMethod);
         if (p.host.isEmpty())
             continue;
         if (p.id.isEmpty() || profileIds.contains(p.id))

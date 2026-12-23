@@ -276,7 +276,7 @@ QJsonObject toJson(const AppConfigData &data)
         o.insert(QStringLiteral("user"), j.user);
         o.insert(QStringLiteral("port"), j.port);
         o.insert(QStringLiteral("identityFile"), j.identityFile);
-        o.insert(QStringLiteral("authMethod"), j.authMethod);
+        o.insert(QStringLiteral("authMethod"), sshAuthMethodToString(j.authMethod));
         jumpsArray.append(o);
     }
     root.insert(QStringLiteral("jumpHosts"), jumpsArray);
@@ -293,7 +293,7 @@ QJsonObject toJson(const AppConfigData &data)
         o.insert(QStringLiteral("identityFile"), p.identityFile);
         o.insert(QStringLiteral("extraArgs"), p.extraArgs);
         o.insert(QStringLiteral("backend"), p.backend);
-        o.insert(QStringLiteral("authMethod"), p.authMethod);
+        o.insert(QStringLiteral("authMethod"), sshAuthMethodToString(p.authMethod));
         o.insert(QStringLiteral("jumpHosts"), stringListToJson(p.jumpHostIds));
         profilesArray.append(o);
     }
@@ -422,7 +422,8 @@ AppConfigData fromJson(const QJsonObject &object, QStringList *warnings,
             j.user = readString(o, "user");
             j.port = readInt(o, "port", 22);
             j.identityFile = readString(o, "identityFile");
-            j.authMethod = readString(o, "authMethod", QStringLiteral("auto"));
+            j.authMethod = sshAuthMethodFromString(
+                readString(o, "authMethod", QStringLiteral("auto")));
             data.jumpHosts.append(j);
         }
     }
@@ -447,7 +448,8 @@ AppConfigData fromJson(const QJsonObject &object, QStringList *warnings,
             p.extraArgs = readString(o, "extraArgs");
             p.jumpHostIds = readStringList(o.value(QStringLiteral("jumpHosts")));
             p.backend = readString(o, "backend", QStringLiteral("openssh"));
-            p.authMethod = readString(o, "authMethod", QStringLiteral("auto"));
+            p.authMethod = sshAuthMethodFromString(
+                readString(o, "authMethod", QStringLiteral("auto")));
             data.profiles.append(p);
         }
     }

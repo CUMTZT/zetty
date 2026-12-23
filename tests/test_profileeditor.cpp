@@ -650,7 +650,7 @@ void TestProfileEditor::builtinTunnelOverloadBuildsPlan()
     profile.user = QStringLiteral("nobody");
     profile.port = 1;
     profile.backend = QStringLiteral("builtin");
-    profile.authMethod = QStringLiteral("auto");
+    profile.authMethod = SshAuthMethod::Auto;
     SshSettings settings;
     settings.connectTimeout = 3;
     SshTunnel tunnel;
@@ -1079,7 +1079,7 @@ void TestProfileEditor::builtinAuthMethodsIncludeKeyboardInteractive()
     profileSave->click();
     QCOMPARE(profileDialog.result(), int(QDialog::Accepted));
     QCOMPARE(profileDialog.profile().authMethod,
-             QStringLiteral("keyboard-interactive"));
+             SshAuthMethod::KeyboardInteractive);
 
     JumpHost jump;
     jump.name = QStringLiteral("堡垒机");
@@ -1100,7 +1100,7 @@ void TestProfileEditor::builtinAuthMethodsIncludeKeyboardInteractive()
     jumpSave->click();
     QCOMPARE(jumpDialog.result(), int(QDialog::Accepted));
     QCOMPARE(jumpDialog.jumpHost().authMethod,
-             QStringLiteral("keyboard-interactive"));
+             SshAuthMethod::KeyboardInteractive);
 }
 
 void TestProfileEditor::keyboardInteractivePromptAllowsEmptyResponse()

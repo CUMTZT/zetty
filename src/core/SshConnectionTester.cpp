@@ -501,9 +501,9 @@ void SshConnectionTester::testJumpHost(const JumpHost &jump, const AppConfigData
         testOpenSsh(profile, config, true);
         return;
     }
-    const QString jumpAuth = ConfigStore::normalizedAuthMethod(jump.authMethod);
-    if (!referenced && jumpAuth != QLatin1String("password")
-        && jumpAuth != QLatin1String("keyboard-interactive")) {
+    const SshAuthMethod jumpAuth = jump.authMethod;
+    if (!referenced && jumpAuth != SshAuthMethod::Password
+        && jumpAuth != SshAuthMethod::KeyboardInteractive) {
         profile.backend = QStringLiteral("openssh");
         testOpenSsh(profile, config, true);
         return;

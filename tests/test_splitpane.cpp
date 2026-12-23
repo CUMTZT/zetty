@@ -640,7 +640,7 @@ done
     profile.host = QStringLiteral("127.0.0.1");
     profile.user = QStringLiteral("user");
     profile.backend = QStringLiteral("openssh");
-    profile.authMethod = QStringLiteral("auto");
+    profile.authMethod = SshAuthMethod::Auto;
     config.profiles.append(profile);
     ConfigStore::normalize(&config);
 
@@ -1382,7 +1382,7 @@ void TestSplitPane::opensshWithoutControlMasterReportsUnknown()
     profile.port = port;
     profile.identityFile = dir.filePath(QStringLiteral("id_rsa"));
     profile.backend = QStringLiteral("openssh");
-    profile.authMethod = QStringLiteral("publickey");
+    profile.authMethod = SshAuthMethod::PublicKey;
     profile.extraArgs = QStringLiteral(
         "-T -o BatchMode=yes -o StrictHostKeyChecking=yes "
         "-o GlobalKnownHostsFile=/dev/null -o ControlMaster=no");

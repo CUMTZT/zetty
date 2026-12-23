@@ -334,7 +334,7 @@ void SettingsDialog::importProfiles()
         profile.group = QStringLiteral("SSH 配置");
         profile.host = alias;
         profile.backend = QStringLiteral("openssh");
-        profile.authMethod = QStringLiteral("auto");
+        profile.authMethod = SshAuthMethod::Auto;
         data_.profiles.append(profile);
     }
     ConfigStore::normalize(&data_);

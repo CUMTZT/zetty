@@ -58,7 +58,7 @@ void TestSessionLauncher::builtinRequiresUsername()
     profile.user = QString();
     profile.port = 22;
     profile.backend = QStringLiteral("builtin");
-    profile.authMethod = QStringLiteral("password");
+    profile.authMethod = SshAuthMethod::Password;
     config.profiles.append(profile);
     ConfigStore::normalize(&config);
 
@@ -78,7 +78,7 @@ void TestSessionLauncher::builtinPlanCarriesJumpHosts()
     jump.user = QStringLiteral("ops");
     jump.port = 2200;
     jump.identityFile = QStringLiteral("/tmp/jump-key");
-    jump.authMethod = QStringLiteral("publickey");
+    jump.authMethod = SshAuthMethod::PublicKey;
     config.jumpHosts.append(jump);
 
     SshProfile profile;
@@ -89,7 +89,7 @@ void TestSessionLauncher::builtinPlanCarriesJumpHosts()
     profile.port = 2222;
     profile.identityFile = QStringLiteral("/tmp/target-key");
     profile.backend = QStringLiteral("builtin");
-    profile.authMethod = QStringLiteral("publickey");
+    profile.authMethod = SshAuthMethod::PublicKey;
     profile.jumpHostIds = QStringList{jump.id};
     config.profiles.append(profile);
     ConfigStore::normalize(&config);
@@ -123,7 +123,7 @@ void TestSessionLauncher::remoteDirectoryStartsInteractiveShell()
     profile.host = QStringLiteral("example.com");
     profile.user = QStringLiteral("alice");
     profile.backend = QStringLiteral("builtin");
-    profile.authMethod = QStringLiteral("auto");
+    profile.authMethod = SshAuthMethod::Auto;
     profile.remoteCommand = QStringLiteral("echo original");
     config.profiles.append(profile);
     ConfigStore::normalize(&config);
@@ -181,7 +181,7 @@ void TestSessionLauncher::sftpSpecUsesLaunchSnapshot()
     profile.host = QStringLiteral("target.example.com");
     profile.user = QStringLiteral("alice");
     profile.backend = QStringLiteral("builtin");
-    profile.authMethod = QStringLiteral("auto");
+    profile.authMethod = SshAuthMethod::Auto;
     profile.jumpHostIds = QStringList{jump.id};
     config.profiles.append(profile);
     ConfigStore::normalize(&config);
@@ -227,7 +227,7 @@ void TestSessionLauncher::opensshControlPathsAreUnique()
     profile.host = QStringLiteral("localhost");
     profile.user = QStringLiteral("user");
     profile.backend = QStringLiteral("openssh");
-    profile.authMethod = QStringLiteral("auto");
+    profile.authMethod = SshAuthMethod::Auto;
     config.profiles.append(profile);
     ConfigStore::normalize(&config);
 

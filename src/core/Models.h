@@ -107,6 +107,45 @@ struct WindowSettings {
     bool maximized = false;
 };
 
+enum class SshAuthMethod {
+    Auto = 0,
+    Password = 1,
+    PublicKey = 2,
+    Agent = 3,
+    KeyboardInteractive = 4,
+};
+
+inline QString sshAuthMethodToString(SshAuthMethod method)
+{
+    switch (method) {
+    case SshAuthMethod::Password:
+        return QStringLiteral("password");
+    case SshAuthMethod::PublicKey:
+        return QStringLiteral("publickey");
+    case SshAuthMethod::Agent:
+        return QStringLiteral("agent");
+    case SshAuthMethod::KeyboardInteractive:
+        return QStringLiteral("keyboard-interactive");
+    case SshAuthMethod::Auto:
+    default:
+        return QStringLiteral("auto");
+    }
+}
+
+inline SshAuthMethod sshAuthMethodFromString(const QString &value)
+{
+    const QString normalized = value.trimmed().toLower();
+    if (normalized == QLatin1String("password"))
+        return SshAuthMethod::Password;
+    if (normalized == QLatin1String("publickey"))
+        return SshAuthMethod::PublicKey;
+    if (normalized == QLatin1String("agent"))
+        return SshAuthMethod::Agent;
+    if (normalized == QLatin1String("keyboard-interactive"))
+        return SshAuthMethod::KeyboardInteractive;
+    return SshAuthMethod::Auto;
+}
+
 struct JumpHost {
     QString id;
     QString name;
@@ -114,8 +153,8 @@ struct JumpHost {
     QString user;
     int port = 22;
     QString identityFile;
-    // Built-in libssh2 backend only: auto | password | publickey | agent.
-    QString authMethod = QStringLiteral("auto");
+    // Built-in libssh2 backend only.
+    SshAuthMethod authMethod = SshAuthMethod::Auto;
 };
 
 struct SshProfile {
@@ -134,8 +173,8 @@ struct SshProfile {
     QStringList jumpHostIds;
     // openssh (system ssh, supports ProxyJump) | builtin (libssh2 + vault).
     QString backend = QStringLiteral("openssh");
-    // Built-in libssh2 backend only: auto | password | publickey | agent.
-    QString authMethod = QStringLiteral("auto");
+    // Built-in libssh2 backend only.
+    SshAuthMethod authMethod = SshAuthMethod::Auto;
 };
 
 /// An OpenSSH forwarding configured independently of a terminal.  The type is
@@ -280,7 +319,7 @@ struct BuiltinSshHop {
     QString host;
     QString user;
     QString identityFile;
-    QString authMethod = QStringLiteral("auto");
+    SshAuthMethod authMethod = SshAuthMethod::Auto;
     int port = 22;
 };
 

@@ -67,7 +67,7 @@ QByteArray SshEndpointKey::stableDigest() const
         feed(jump.host);
         feed(QString::number(jump.port));
         feed(jump.identityFile);
-        feed(jump.authMethod);
+        feed(sshAuthMethodToString(jump.authMethod));
     }
     return hash.result().toHex();
 }

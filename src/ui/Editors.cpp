@@ -334,7 +334,7 @@ ProfileEditorDialog::ProfileEditorDialog(const SshProfile &profile,
     ui_->authCombo->addItem(QStringLiteral("公钥文件"), QStringLiteral("publickey"));
     ui_->authCombo->addItem(QStringLiteral("SSH Agent"), QStringLiteral("agent"));
     ui_->authCombo->setCurrentIndex(qMax(
-        0, ui_->authCombo->findData(ConfigStore::normalizedAuthMethod(profile.authMethod))));
+        0, ui_->authCombo->findData(sshAuthMethodToString(profile.authMethod))));
 
     for (const JumpHost &jump : jumpHosts_) {
         QString text = jump.name;
@@ -524,7 +524,8 @@ void ProfileEditorDialog::submit()
     const QString identity = ui_->identityEdit->text().trimmed();
     const QString extraArgs = ui_->extraArgsEdit->text().trimmed();
     const QString backend = ui_->backendCombo->currentData().toString();
-    const QString auth = ui_->authCombo->currentData().toString();
+    const SshAuthMethod auth =
+        sshAuthMethodFromString(ui_->authCombo->currentData().toString());
     QString group = ui_->groupCombo->currentText().trimmed();
     if (group == QStringLiteral("未分组")) {
         group.clear();
@@ -558,7 +559,7 @@ void ProfileEditorDialog::submit()
         ui_->userEdit->setFocus();
         return;
     }
-    if (backend == QLatin1String("builtin") && auth == QLatin1String("publickey")
+    if (backend == QLatin1String("builtin") && auth == SshAuthMethod::PublicKey
         && identity.isEmpty()) {
         setError(QStringLiteral("内置 SSH 使用公钥认证时必须填写私钥文件。"));
         ui_->identityEdit->setFocus();
@@ -583,7 +584,7 @@ void ProfileEditorDialog::submit()
     result_.identityFile = identity;
     result_.extraArgs = extraArgs;
     result_.backend = ConfigStore::normalizedSshBackend(backend);
-    result_.authMethod = ConfigStore::normalizedAuthMethod(auth);
+    result_.authMethod = auth;
     result_.jumpHostIds.clear();
     for (int i = 0; i < ui_->jumpList->count(); ++i) {
         const QListWidgetItem *item = ui_->jumpList->item(i);
@@ -623,7 +624,7 @@ JumpHostEditorDialog::JumpHostEditorDialog(const JumpHost &jumpHost, QWidget *pa
     ui_->authCombo->addItem(QStringLiteral("公钥文件"), QStringLiteral("publickey"));
     ui_->authCombo->addItem(QStringLiteral("SSH Agent"), QStringLiteral("agent"));
     ui_->authCombo->setCurrentIndex(qMax(
-        0, ui_->authCombo->findData(ConfigStore::normalizedAuthMethod(jumpHost.authMethod))));
+        0, ui_->authCombo->findData(sshAuthMethodToString(jumpHost.authMethod))));
 
     connect(ui_->browseIdentityButton, &QPushButton::clicked, this,
             &JumpHostEditorDialog::browseIdentity);
@@ -656,7 +657,8 @@ void JumpHostEditorDialog::submit()
     const QString host = ui_->hostEdit->text().trimmed();
     const QString user = ui_->userEdit->text().trimmed();
     const QString identity = ui_->identityEdit->text().trimmed();
-    const QString auth = ConfigStore::normalizedAuthMethod(ui_->authCombo->currentData().toString());
+    const SshAuthMethod auth =
+        sshAuthMethodFromString(ui_->authCombo->currentData().toString());
     if (name.isEmpty()) {
         setError(QStringLiteral("请填写跳板机名称。"));
         ui_->nameEdit->setFocus();
@@ -672,7 +674,7 @@ void JumpHostEditorDialog::submit()
         ui_->userEdit->setFocus();
         return;
     }
-    if (auth == QLatin1String("publickey") && identity.isEmpty()) {
+    if (auth == SshAuthMethod::PublicKey && identity.isEmpty()) {
         setError(QStringLiteral("使用公钥认证时必须填写私钥文件。"));
         ui_->identityEdit->setFocus();
         return;

@@ -50,7 +50,7 @@ bool tokenHasSpaceOrControl(const QString &value)
 
 QString builtinSshValidationError(const QString &label, const QString &host,
                                   const QString &user, int port,
-                                  const QString &authMethod,
+                                  SshAuthMethod authMethod,
                                   const QString &identityFile)
 {
     if (host.trimmed().isEmpty())
@@ -69,7 +69,7 @@ QString builtinSshValidationError(const QString &label, const QString &host,
         return QStringLiteral("%1的端口必须在 1-65535 之间").arg(label);
     if (identityFile.contains(QLatin1Char('\n')) || identityFile.contains(QLatin1Char('\r')))
         return QStringLiteral("%1的私钥路径无效").arg(label);
-    if (authMethod == QLatin1String("publickey") && identityFile.trimmed().isEmpty())
+    if (authMethod == SshAuthMethod::PublicKey && identityFile.trimmed().isEmpty())
         return QStringLiteral("%1使用公钥认证时必须填写私钥文件").arg(label);
     return QString();
 }
@@ -139,7 +139,7 @@ bool SessionLauncher::buildBuiltinPlan(const SshProfile &profile, const AppConfi
     plan->target.user = profile.user;
     plan->target.port = profile.port;
     plan->target.identityFile = profile.identityFile;
-    plan->target.authMethod = ConfigStore::normalizedAuthMethod(profile.authMethod);
+    plan->target.authMethod = profile.authMethod;
 
     QString validation = builtinSshValidationError(
         QStringLiteral("SSH 主机“%1”").arg(profile.name), plan->target.host,
@@ -171,7 +171,7 @@ bool SessionLauncher::buildBuiltinPlan(const SshProfile &profile, const AppConfi
         hop.user = found->user;
         hop.port = found->port;
         hop.identityFile = found->identityFile;
-        hop.authMethod = ConfigStore::normalizedAuthMethod(found->authMethod);
+        hop.authMethod = found->authMethod;
         validation = builtinSshValidationError(
             QStringLiteral("跳板机“%1”").arg(hop.name), hop.host, hop.user,
             hop.port, hop.authMethod, hop.identityFile);
@@ -338,7 +338,7 @@ LaunchResult SessionLauncher::create(const SessionRequest &request,
         plan.target.user = effectiveProfile.user;
         plan.target.port = effectiveProfile.port;
         plan.target.identityFile = effectiveProfile.identityFile;
-        plan.target.authMethod = ConfigStore::normalizedAuthMethod(effectiveProfile.authMethod);
+        plan.target.authMethod = effectiveProfile.authMethod;
 
         QString validation = builtinSshValidationError(
             QStringLiteral("SSH 主机“%1”").arg(effectiveProfile.name), plan.target.host,
@@ -356,7 +356,7 @@ LaunchResult SessionLauncher::create(const SessionRequest &request,
             hop.user = jump.user;
             hop.port = jump.port;
             hop.identityFile = jump.identityFile;
-            hop.authMethod = ConfigStore::normalizedAuthMethod(jump.authMethod);
+            hop.authMethod = jump.authMethod;
             validation = builtinSshValidationError(
                 QStringLiteral("跳板机“%1”").arg(hop.name), hop.host, hop.user,
                 hop.port, hop.authMethod, hop.identityFile);

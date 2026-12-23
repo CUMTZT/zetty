@@ -110,7 +110,7 @@ void TestConfigStore::roundTrip()
     j.user = QStringLiteral("ops");
     j.port = 2200;
     j.identityFile = QStringLiteral("~/.ssh/jump");
-    j.authMethod = QStringLiteral("agent");
+    j.authMethod = SshAuthMethod::Agent;
     data.jumpHosts.append(j);
 
     SshProfile p;
@@ -124,7 +124,7 @@ void TestConfigStore::roundTrip()
     p.extraArgs = QStringLiteral("-A");
     p.jumpHostIds = QStringList{j.id};
     p.backend = QStringLiteral("builtin");
-    p.authMethod = QStringLiteral("password");
+    p.authMethod = SshAuthMethod::Password;
     data.profiles.append(p);
     data.recentProfileIds = QStringList{p.id, QStringLiteral("missing-profile")};
 
@@ -166,14 +166,14 @@ void TestConfigStore::roundTrip()
     QCOMPARE(loaded.jumpHosts.size(), 1);
     QCOMPARE(loaded.jumpHosts.first().name, QStringLiteral("堡垒机"));
     QCOMPARE(loaded.jumpHosts.first().port, 2200);
-    QCOMPARE(loaded.jumpHosts.first().authMethod, QStringLiteral("agent"));
+    QCOMPARE(loaded.jumpHosts.first().authMethod, SshAuthMethod::Agent);
     QCOMPARE(loaded.profiles.size(), 1);
     QCOMPARE(loaded.profiles.first().name, QStringLiteral("数据库"));
     QCOMPARE(loaded.profiles.first().group, QStringLiteral("生产环境"));
     QCOMPARE(loaded.profiles.first().jumpHostIds, QStringList{QStringLiteral("jump-fixed")});
     QCOMPARE(loaded.profiles.first().port, 5432);
     QCOMPARE(loaded.profiles.first().backend, QStringLiteral("builtin"));
-    QCOMPARE(loaded.profiles.first().authMethod, QStringLiteral("password"));
+    QCOMPARE(loaded.profiles.first().authMethod, SshAuthMethod::Password);
     QCOMPARE(loaded.recentProfileIds, QStringList{p.id});
     QVERIFY(QFile::exists(ConfigStore::configFilePath(dir.path())));
 }
@@ -469,10 +469,10 @@ void TestConfigStore::normalizedBackendAndAuth()
                                 {QStringLiteral("authMethod"),
                                  QStringLiteral("keyboard-interactive")}}});
     const AppConfigData data = ConfigStore::fromJson(root);
-    QCOMPARE(data.jumpHosts.first().authMethod, QStringLiteral("agent"));
+    QCOMPARE(data.jumpHosts.first().authMethod, SshAuthMethod::Agent);
     QCOMPARE(data.profiles.first().backend, QStringLiteral("builtin"));
-    QCOMPARE(data.profiles.first().authMethod, QStringLiteral("auto"));
-    QCOMPARE(data.profiles.at(1).authMethod, QStringLiteral("keyboard-interactive"));
+    QCOMPARE(data.profiles.first().authMethod, SshAuthMethod::Auto);
+    QCOMPARE(data.profiles.at(1).authMethod, SshAuthMethod::KeyboardInteractive);
     QVERIFY(data.session.restoreOnStartup);
     QVERIFY(data.session.autoReconnectSsh);
 }

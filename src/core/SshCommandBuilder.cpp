@@ -630,7 +630,7 @@ QString SshCommandBuilder::sharedControlPath(const SshProfile &profile,
         add(jump.user);
         add(QString::number(jump.port));
         add(jump.identityFile);
-        add(jump.authMethod);
+        add(sshAuthMethodToString(jump.authMethod));
     }
     static const QString processToken =
         QStringLiteral("%1-%2")
