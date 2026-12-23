@@ -285,7 +285,7 @@ void SftpPanel::requestNextDeleteScanDirectory()
         return;
     }
     setStatus(QStringLiteral("正在检查目录…"));
-    client_->listDirectory(nextDir, false);
+    deleteScanRequestId_ = client_->listDirectory(nextDir, false);
 }
 
 void SftpPanel::handleDeleteDirectoryListing(
@@ -344,6 +344,7 @@ void SftpPanel::finishDeleteScan()
 void SftpPanel::clearDeleteScanState()
 {
     deleteScan_.clear();
+    deleteScanRequestId_ = kInvalidSftpRequestId;
     deleteRequestedEntries_.clear();
 }
 
@@ -398,6 +399,7 @@ void SftpPanel::beginDeletePlan(const QStringList &files, QStringList directorie
     deleteRemaining_ = files.size() + directories.size();
     deleteTotalCount_ = selectedCount;
     deleteErrors_.clear();
+    deleteRequestIds_.clear();
     std::sort(directories.begin(), directories.end(),
               [](const QString &a, const QString &b) {
                   const int depthA = a.count(QLatin1Char('/'));
@@ -407,14 +409,18 @@ void SftpPanel::beginDeletePlan(const QStringList &files, QStringList directorie
                   return a > b;
               });
     for (const QString &file : files) {
-        client_->removeFile(file);
+        const SftpRequestId requestId = client_->removeFile(file);
         if (closedByUser_ || shutdownRequested_)
             return;
+        if (requestId != kInvalidSftpRequestId)
+            deleteRequestIds_.insert(requestId);
     }
     for (const QString &directory : directories) {
-        client_->removeDirectory(directory);
+        const SftpRequestId requestId = client_->removeDirectory(directory);
         if (closedByUser_ || shutdownRequested_)
             return;
+        if (requestId != kInvalidSftpRequestId)
+            deleteRequestIds_.insert(requestId);
     }
     deleteSetupComplete_ = true;
     if (deleteRemaining_ == 0)
@@ -432,6 +438,7 @@ void SftpPanel::finishDeleteBatch()
     deleteRemaining_ = 0;
     deleteTotalCount_ = 0;
     deleteErrors_.clear();
+    deleteRequestIds_.clear();
     progressBar_->hide();
     setBusy(false);
     if (!errors.isEmpty()) {
@@ -588,6 +595,7 @@ void SftpPanel::changePermissions(const QList<EntrySelection> &entries)
     permissionSkippedSymlinks_ = skippedSymlinks;
     permissionFailedCount_ = 0;
     permissionErrors_.clear();
+    permissionRequestIds_.clear();
     setBusy(true);
     progressBar_->hide();
     setStatus(targets.size() > 1
@@ -596,11 +604,14 @@ void SftpPanel::changePermissions(const QList<EntrySelection> &entries)
     for (const EntrySelection &target : targets) {
         if (!guard)
             return;
-        guard->client_->chmodPath(target.remotePath, selectedMode);
+        const SftpRequestId requestId =
+            guard->client_->chmodPath(target.remotePath, selectedMode);
         if (!guard || guard->closedByUser_ || guard->shutdownRequested_
             || guard->connectionClosed_) {
             return;
         }
+        if (requestId != kInvalidSftpRequestId)
+            guard->permissionRequestIds_.insert(requestId);
     }
     permissionSetupComplete_ = true;
     if (permissionRemaining_ == 0)
@@ -623,6 +634,7 @@ void SftpPanel::finishPermissionBatch()
     permissionSkippedSymlinks_ = 0;
     permissionFailedCount_ = 0;
     permissionErrors_.clear();
+    permissionRequestIds_.clear();
 
     const bool failed = failedCount > 0;
     QString status;
@@ -842,7 +854,7 @@ void SftpPanel::commitInlineRename(QTreeWidgetItem *item, int column)
         }
         setBusy(true);
         progressBar_->hide();
-        client_->createDirectory(targetPath);
+        activeOperationRequestId_ = client_->createDirectory(targetPath);
         return;
     }
     const QString targetPath = joinRemotePath(parentRemotePath(sourcePath), newName);
@@ -850,7 +862,7 @@ void SftpPanel::commitInlineRename(QTreeWidgetItem *item, int column)
         return;
     setBusy(true);
     progressBar_->hide();
-    client_->renamePath(sourcePath, targetPath);
+    activeOperationRequestId_ = client_->renamePath(sourcePath, targetPath);
 }
 
 void SftpPanel::removeNewEntryPlaceholder()
@@ -1093,7 +1105,7 @@ void SftpPanel::commitPathEdit()
         moveInProgress_ = true;
         moveDestinationPath_ = targetPath;
         setBusy(true);
-        client_->renamePath(sourcePath, targetPath);
+        activeOperationRequestId_ = client_->renamePath(sourcePath, targetPath);
         return;
     }
 

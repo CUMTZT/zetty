@@ -157,11 +157,14 @@ void SftpPanel::startNextTransferTask()
                   : QStringLiteral("正在%1 %2…")
                         .arg(task.upload ? QStringLiteral("上传") : QStringLiteral("下载"),
                              name));
-    if (task.upload)
-        client_->uploadFile(task.localPath, task.remotePath, task.allowOverwrite);
-    else
-        client_->downloadFile(task.remotePath, task.localPath, task.totalSize,
-                              task.allowOverwrite);
+    if (task.upload) {
+        activeTransferRequestId_ =
+            client_->uploadFile(task.localPath, task.remotePath, task.allowOverwrite);
+    } else {
+        activeTransferRequestId_ =
+            client_->downloadFile(task.remotePath, task.localPath, task.totalSize,
+                                  task.allowOverwrite);
+    }
     updateTransferControls();
     emit transferQueueChanged();
 }
@@ -183,6 +186,7 @@ void SftpPanel::finishTransferBatch(bool canceled)
     const bool customSuccessStatus = !transferSuccessStatus_.isEmpty();
     const QString customSuccessText = transferSuccessStatus_;
     transferSuccessStatus_.clear();
+    activeTransferRequestId_ = kInvalidSftpRequestId;
     transferCancelRequested_ = false;
     transferPaused_ = false;
     transferRemaining_ = 0;
@@ -754,7 +758,7 @@ void SftpPanel::startUploadDirectoryNext()
     const QString remoteDirectory = uploadPlanner_.takeNextDirectory();
     setStatus(QStringLiteral("正在创建目录 %1")
                   .arg(QFileInfo(remoteDirectory).fileName()));
-    client_->createDirectory(remoteDirectory);
+    uploadMkdirRequestId_ = client_->createDirectory(remoteDirectory);
 }
 
 void SftpPanel::startUploadDirectoryFiles()
@@ -787,6 +791,7 @@ void SftpPanel::startUploadDirectoryFiles()
 void SftpPanel::clearUploadDirectoryState()
 {
     uploadPlanner_.clear();
+    uploadMkdirRequestId_ = kInvalidSftpRequestId;
 }
 
 void SftpPanel::startLocalFileUploads(const QStringList &files)
@@ -1346,7 +1351,8 @@ void SftpPanel::requestNextDirectoryDownload()
         directoryDownloadScan_.takeNextDirectory();
     setStatus(QStringLiteral("正在扫描目录… 已发现 %1 个文件")
                   .arg(directoryDownloadScan_.files().size()));
-    client_->listDirectory(directory.remotePath, false);
+    directoryDownloadRequestId_ =
+        client_->listDirectory(directory.remotePath, false);
 }
 
 void SftpPanel::handleDirectoryDownloadListing(
@@ -1433,6 +1439,7 @@ void SftpPanel::abortDirectoryDownload(const QString &error)
 void SftpPanel::clearDirectoryDownloadScan()
 {
     directoryDownloadScan_.clear();
+    directoryDownloadRequestId_ = kInvalidSftpRequestId;
 }
 
 } // namespace zerminal

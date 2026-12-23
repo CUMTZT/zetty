@@ -246,6 +246,7 @@ void SftpPanel::startSearch(const QString &pattern, SearchMode mode, bool recurs
     searchEngine_.start(currentPath_, pattern, mode, recursive);
     displayShowsSearch_ = false;
     requestedPath_.clear();
+    navigationRequestId_ = kInvalidSftpRequestId;
 
     searchSummaryBar_->show();
     searchReturnButton_->setText(QStringLiteral("停止搜索"));
@@ -268,7 +269,7 @@ void SftpPanel::requestNextSearchDirectory()
     }
     QString path;
     if (searchEngine_.takeNextDirectory(&path) == SftpSearchEngine::NextStep::List) {
-        client_->listDirectory(path, false);
+        searchRequestId_ = client_->listDirectory(path, false);
         return;
     }
     finishSearch();
@@ -347,6 +348,7 @@ void SftpPanel::finishSearch()
 void SftpPanel::resetSearchState()
 {
     searchEngine_.reset();
+    searchRequestId_ = kInvalidSftpRequestId;
     displayShowsSearch_ = false;
     if (searchSummaryBar_)
         searchSummaryBar_->hide();

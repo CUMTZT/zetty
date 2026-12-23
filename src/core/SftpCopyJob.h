@@ -46,13 +46,14 @@ public:
                                      QSet<QString> *used);
 
     void handleDirectoryListed(const QString &path, const QVector<SftpEntry> &entries,
-                               const QString &error);
+                               const QString &error, SftpRequestId requestId);
     void handleTransferProgress(const QString &localPath, const QString &remotePath,
-                                qint64 done, qint64 total);
+                                qint64 done, qint64 total, SftpRequestId requestId);
     void handleTransferFinished(bool success, const QString &localPath,
-                                const QString &remotePath, const QString &error);
+                                const QString &remotePath, const QString &error,
+                                SftpRequestId requestId);
     void handleOperationFinished(const QString &action, bool success, const QString &path,
-                                 const QString &error);
+                                 const QString &error, SftpRequestId requestId);
 
 signals:
     void statusChanged(const QString &status);
@@ -107,6 +108,10 @@ private:
     QString scanCurrentSource_;
     QString scanCurrentTarget_;
     int scanCurrentDepth_ = 0;
+    SftpRequestId scanRequestId_ = kInvalidSftpRequestId;
+    SftpRequestId mkdirRequestId_ = kInvalidSftpRequestId;
+    QSet<SftpRequestId> activeTransferIds_;
+    QSet<SftpRequestId> cleanupRequestIds_;
     std::unique_ptr<QTemporaryDir> temp_;
     Phase phase_ = Phase::Idle;
     int downloadRemaining_ = 0;

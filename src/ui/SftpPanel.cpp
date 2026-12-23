@@ -233,28 +233,41 @@ SftpPanel::SftpPanel(const SftpLaunchSpec &spec, SftpPromptHandler promptHandler
         navigate(path);
     });
     connect(client_, &SftpClient::directoryListed, this,
-            [this](const QString &path, const QVector<SftpEntry> &entries, const QString &error) {
+            [this](const QString &path, const QVector<SftpEntry> &entries,
+                   const QString &error, SftpRequestId requestId) {
                 QPointer<SftpPanel> guard(this);
                 if (copyJob_) {
-                    copyJob_->handleDirectoryListed(path, entries, error);
+                    copyJob_->handleDirectoryListed(path, entries, error, requestId);
                     return;
                 }
-                if (deleteScan_.isActive() && path == deleteScan_.currentDirectory()) {
+                if (deleteScan_.isActive()
+                    && requestId != kInvalidSftpRequestId
+                    && requestId == deleteScanRequestId_) {
+                    deleteScanRequestId_ = kInvalidSftpRequestId;
                     handleDeleteDirectoryListing(path, entries, error);
                     return;
                 }
                 if (directoryDownloadScan_.isActive()
-                    && path == directoryDownloadScan_.currentRemote()) {
+                    && requestId != kInvalidSftpRequestId
+                    && requestId == directoryDownloadRequestId_) {
+                    directoryDownloadRequestId_ = kInvalidSftpRequestId;
                     handleDirectoryDownloadListing(path, entries, error);
                     return;
                 }
-                if (!searchEngine_.pendingPath().isEmpty() && path == searchEngine_.pendingPath()) {
+                if (!searchEngine_.pendingPath().isEmpty()
+                    && requestId != kInvalidSftpRequestId
+                    && requestId == searchRequestId_) {
+                    searchRequestId_ = kInvalidSftpRequestId;
                     handleSearchDirectoryListed(path, entries, error);
                     return;
                 }
-                if (!ready_ || closedByUser_ || requestedPath_.isEmpty() || path != requestedPath_)
+                if (!ready_ || closedByUser_ || requestedPath_.isEmpty()
+                    || requestId == kInvalidSftpRequestId
+                    || requestId != navigationRequestId_) {
                     return;
+                }
                 requestedPath_.clear();
+                navigationRequestId_ = kInvalidSftpRequestId;
                 if (!error.isEmpty()) {
                     pendingNavigationStatus_.clear();
                     clearPendingViewState();
@@ -343,9 +356,15 @@ SftpPanel::SftpPanel(const SftpLaunchSpec &spec, SftpPromptHandler promptHandler
                     setBusy(false);
             });
     connect(client_, &SftpClient::symlinkResolved, this,
-            [this](const QString &path, bool isDirectory, const QString &error) {
-                if (resolvingSymlinkPath_.isEmpty() || path != resolvingSymlinkPath_)
+            [this](const QString &path, bool isDirectory, const QString &error,
+                   SftpRequestId requestId) {
+                if (resolvingSymlinkPath_.isEmpty()
+                    || requestId == kInvalidSftpRequestId
+                    || requestId != resolvingSymlinkRequestId_
+                    || path != resolvingSymlinkPath_) {
                     return;
+                }
+                resolvingSymlinkRequestId_ = kInvalidSftpRequestId;
                 resolvingSymlinkPath_.clear();
                 setBusy(false);
                 if (!error.isEmpty()) {
@@ -365,11 +384,15 @@ SftpPanel::SftpPanel(const SftpLaunchSpec &spec, SftpPromptHandler promptHandler
             });
     connect(client_, &SftpClient::transferRetrying, this,
             [this](const QString &local, const QString &remote, int attempt,
-                   int maxAttempts, const QString &error) {
+                   int maxAttempts, const QString &error, SftpRequestId requestId) {
                 Q_UNUSED(local);
                 Q_UNUSED(error);
                 if (copyJob_)
                     return;
+                if (requestId == kInvalidSftpRequestId
+                    || requestId != activeTransferRequestId_) {
+                    return;
+                }
                 const QString name = QFileInfo(remote).fileName();
                 const QString direction = transfersAreUploads_
                     ? QStringLiteral("上传") : QStringLiteral("下载");
@@ -382,9 +405,15 @@ SftpPanel::SftpPanel(const SftpLaunchSpec &spec, SftpPromptHandler promptHandler
                 setStatus(status);
             });
     connect(client_, &SftpClient::transferProgress, this,
-            [this](const QString &local, const QString &remote, qint64 done, qint64 total) {
+            [this](const QString &local, const QString &remote, qint64 done,
+                   qint64 total, SftpRequestId requestId) {
                 if (copyJob_) {
-                    copyJob_->handleTransferProgress(local, remote, done, total);
+                    copyJob_->handleTransferProgress(local, remote, done, total,
+                                                     requestId);
+                    return;
+                }
+                if (requestId == kInvalidSftpRequestId
+                    || requestId != activeTransferRequestId_) {
                     return;
                 }
                 Q_UNUSED(local);
@@ -414,11 +443,18 @@ SftpPanel::SftpPanel(const SftpLaunchSpec &spec, SftpPromptHandler promptHandler
                 }
             });
     connect(client_, &SftpClient::transferFinished, this,
-            [this](bool success, const QString &local, const QString &remote, const QString &error) {
+            [this](bool success, const QString &local, const QString &remote,
+                   const QString &error, SftpRequestId requestId) {
                 if (copyJob_) {
-                    copyJob_->handleTransferFinished(success, local, remote, error);
+                    copyJob_->handleTransferFinished(success, local, remote, error,
+                                                     requestId);
                     return;
                 }
+                if (requestId == kInvalidSftpRequestId
+                    || requestId != activeTransferRequestId_) {
+                    return;
+                }
+                activeTransferRequestId_ = kInvalidSftpRequestId;
                 const bool cancelRequested = transferCancelRequested_;
                 const auto &active = transferQueue_.current();
                 if (!active
@@ -469,9 +505,10 @@ SftpPanel::SftpPanel(const SftpLaunchSpec &spec, SftpPromptHandler promptHandler
             });
     connect(client_, &SftpClient::operationFinished, this,
             [this](const QString &actionRef, bool success, const QString &pathRef,
-                   const QString &errorRef) {
+                   const QString &errorRef, SftpRequestId requestId) {
                 if (copyJob_) {
-                    copyJob_->handleOperationFinished(actionRef, success, pathRef, errorRef);
+                    copyJob_->handleOperationFinished(actionRef, success, pathRef,
+                                                      errorRef, requestId);
                     return;
                 }
                 const QString actionCopy = actionRef;
@@ -483,7 +520,9 @@ SftpPanel::SftpPanel(const SftpLaunchSpec &spec, SftpPromptHandler promptHandler
                 const QString &error = errorCopy;
                 if (deleteBatchActive_
                     && (action == QLatin1String("unlink")
-                        || action == QLatin1String("rmdir"))) {
+                        || action == QLatin1String("rmdir"))
+                    && requestId != kInvalidSftpRequestId
+                    && deleteRequestIds_.remove(requestId)) {
                     --deleteRemaining_;
                     if (!success && deleteErrors_.size() < 200) {
                         deleteErrors_.append(
@@ -495,7 +534,9 @@ SftpPanel::SftpPanel(const SftpLaunchSpec &spec, SftpPromptHandler promptHandler
                         finishDeleteBatch();
                     return;
                 }
-                if (permissionBatchActive_ && action == QLatin1String("chmod")) {
+                if (permissionBatchActive_ && action == QLatin1String("chmod")
+                    && requestId != kInvalidSftpRequestId
+                    && permissionRequestIds_.remove(requestId)) {
                     --permissionRemaining_;
                     if (!success) {
                         ++permissionFailedCount_;
@@ -510,7 +551,10 @@ SftpPanel::SftpPanel(const SftpLaunchSpec &spec, SftpPromptHandler promptHandler
                         finishPermissionBatch();
                     return;
                 }
-                if (uploadPlanner_.isActive() && action == QLatin1String("mkdir")) {
+                if (uploadPlanner_.isActive() && action == QLatin1String("mkdir")
+                    && requestId != kInvalidSftpRequestId
+                    && requestId == uploadMkdirRequestId_) {
+                    uploadMkdirRequestId_ = kInvalidSftpRequestId;
                     if (uploadPlanner_.isCancelRequested()) {
                         clearUploadDirectoryState();
                         progressBar_->hide();
@@ -535,6 +579,11 @@ SftpPanel::SftpPanel(const SftpLaunchSpec &spec, SftpPromptHandler promptHandler
                     startUploadDirectoryNext();
                     return;
                 }
+                if (requestId == kInvalidSftpRequestId
+                    || requestId != activeOperationRequestId_) {
+                    return;
+                }
+                activeOperationRequestId_ = kInvalidSftpRequestId;
                 const bool moved = moveInProgress_;
                 moveInProgress_ = false;
                 setBusy(false);
@@ -577,7 +626,8 @@ SftpPanel::SftpPanel(const SftpLaunchSpec &spec, SftpPromptHandler promptHandler
                         if (retry && guard->canOperate() && guard->client_) {
                             guard->moveInProgress_ = true;
                             guard->setBusy(true);
-                            guard->client_->renamePath(path, retryDestination);
+                            guard->activeOperationRequestId_ =
+                                guard->client_->renamePath(path, retryDestination);
                             return;
                         }
                     }
@@ -642,12 +692,17 @@ SftpPanel::SftpPanel(const SftpLaunchSpec &spec, SftpPromptHandler promptHandler
         clipboardEntries_.clear();
         pendingNavigationStatus_.clear();
         requestedPath_.clear();
+        navigationRequestId_ = kInvalidSftpRequestId;
+        activeTransferRequestId_ = kInvalidSftpRequestId;
+        activeOperationRequestId_ = kInvalidSftpRequestId;
+        searchRequestId_ = kInvalidSftpRequestId;
         clearPendingViewState();
         if (editingPath_)
             finishPathEdit();
         moveInProgress_ = false;
         moveDestinationPath_.clear();
         resolvingSymlinkPath_.clear();
+        resolvingSymlinkRequestId_ = kInvalidSftpRequestId;
         cancelDisplayRefresh();
         clearDirectoryDownloadScan();
         directoryDownloadBatch_ = false;
@@ -661,6 +716,7 @@ SftpPanel::SftpPanel(const SftpLaunchSpec &spec, SftpPromptHandler promptHandler
         deleteRemaining_ = 0;
         deleteTotalCount_ = 0;
         deleteErrors_.clear();
+        deleteRequestIds_.clear();
         permissionBatchActive_ = false;
         permissionSetupComplete_ = false;
         permissionRemaining_ = 0;
@@ -668,6 +724,7 @@ SftpPanel::SftpPanel(const SftpLaunchSpec &spec, SftpPromptHandler promptHandler
         permissionSkippedSymlinks_ = 0;
         permissionFailedCount_ = 0;
         permissionErrors_.clear();
+        permissionRequestIds_.clear();
         if (deleteScan_.isActive())
             progressBar_->hide();
         clearDeleteScanState();
@@ -792,12 +849,23 @@ void SftpPanel::shutdown()
     cancelUploadScan();
     clearUploadDirectoryState();
     deleteErrors_.clear();
+    deleteRequestIds_.clear();
     permissionErrors_.clear();
     permissionFailedCount_ = 0;
+    permissionRequestIds_.clear();
     transferQueue_.clearAll();
     transferRemaining_ = 0;
     transferTotal_ = 0;
+    activeTransferRequestId_ = kInvalidSftpRequestId;
+    uploadMkdirRequestId_ = kInvalidSftpRequestId;
+    activeOperationRequestId_ = kInvalidSftpRequestId;
+    navigationRequestId_ = kInvalidSftpRequestId;
+    resolvingSymlinkPath_.clear();
+    resolvingSymlinkRequestId_ = kInvalidSftpRequestId;
     searchEngine_.reset();
+    searchRequestId_ = kInvalidSftpRequestId;
+    deleteScanRequestId_ = kInvalidSftpRequestId;
+    directoryDownloadRequestId_ = kInvalidSftpRequestId;
     navigationHistory_.clear();
     navigationIndex_ = -1;
     if (client_) {
@@ -1442,7 +1510,7 @@ void SftpPanel::navigate(const QString &path)
     requestedPath_ = target;
     setBusy(true);
     setStatus(QStringLiteral("读取目录…"));
-    client_->listDirectory(requestedPath_, false);
+    navigationRequestId_ = client_->listDirectory(requestedPath_, false);
 }
 
 void SftpPanel::activateItem(QTreeWidgetItem *item)
@@ -1468,7 +1536,7 @@ void SftpPanel::activateItem(QTreeWidgetItem *item)
         resolvingSymlinkPath_ = remotePath;
         setBusy(true);
         setStatus(QStringLiteral("正在解析符号链接…"));
-        client_->resolveSymlink(remotePath);
+        resolvingSymlinkRequestId_ = client_->resolveSymlink(remotePath);
         return;
     }
     downloadItems({entrySelection(*item)});
@@ -1979,6 +2047,7 @@ void SftpPanel::handleConnectionLost(const QString &message)
     if (editingPath_)
         finishPathEdit();
     resolvingSymlinkPath_.clear();
+    resolvingSymlinkRequestId_ = kInvalidSftpRequestId;
     cancelDisplayRefresh();
     const bool wasUploadScanning = uploadScanActive_;
     cancelUploadScan();

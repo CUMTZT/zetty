@@ -100,6 +100,10 @@ void SftpCopyJob::start()
     cleanupFailed_ = false;
     cancelRequested_ = false;
     totalScannedBytes_ = 0;
+    scanRequestId_ = kInvalidSftpRequestId;
+    mkdirRequestId_ = kInvalidSftpRequestId;
+    activeTransferIds_.clear();
+    cleanupRequestIds_.clear();
 
     for (const Source &source : sources_) {
         if (source.remotePath.isEmpty() || source.targetPath.isEmpty())
@@ -179,18 +183,22 @@ void SftpCopyJob::requestNextDirectory()
         finish(false, QStringLiteral("SFTP 连接已关闭"));
         return;
     }
-    client_->listDirectory(directory.source, false);
+    scanRequestId_ = client_->listDirectory(directory.source, false);
 }
 
 void SftpCopyJob::handleDirectoryListed(const QString &path,
                                         const QVector<SftpEntry> &entries,
-                                        const QString &error)
+                                        const QString &error,
+                                        SftpRequestId requestId)
 {
-    if (phase_ != Phase::Scanning || path != scanCurrentSource_)
+    if (phase_ != Phase::Scanning || requestId == kInvalidSftpRequestId
+        || requestId != scanRequestId_) {
         return;
+    }
     const QString source = scanCurrentSource_;
     const QString target = scanCurrentTarget_;
     const int depth = scanCurrentDepth_;
+    scanRequestId_ = kInvalidSftpRequestId;
     scanCurrentSource_.clear();
     scanCurrentTarget_.clear();
     scanCurrentDepth_ = 0;
@@ -270,28 +278,41 @@ void SftpCopyJob::beginDownloads()
             self->finish(false, QStringLiteral("SFTP 连接已关闭"));
             return;
         }
-        self->client_->downloadFile(file.source, file.localPath, file.size, false);
+        const SftpRequestId requestId =
+            self->client_->downloadFile(file.source, file.localPath, file.size, false);
         if (!self || self->phase_ != Phase::Downloading)
             return;
+        if (requestId != kInvalidSftpRequestId)
+            self->activeTransferIds_.insert(requestId);
     }
 }
 
 void SftpCopyJob::handleTransferProgress(const QString &localPath,
                                          const QString &remotePath,
-                                         qint64 done, qint64 total)
+                                         qint64 done, qint64 total,
+                                         SftpRequestId requestId)
 {
     Q_UNUSED(localPath);
     if (phase_ != Phase::Downloading && phase_ != Phase::Uploading)
         return;
+    if (requestId == kInvalidSftpRequestId
+        || !activeTransferIds_.contains(requestId)) {
+        return;
+    }
     const QString name = QFileInfo(remotePath).fileName();
     emit progress(name.isEmpty() ? remotePath : name, done, total);
 }
 
 void SftpCopyJob::handleTransferFinished(bool success, const QString &localPath,
                                          const QString &remotePath,
-                                         const QString &error)
+                                         const QString &error,
+                                         SftpRequestId requestId)
 {
     Q_UNUSED(localPath);
+    if (requestId == kInvalidSftpRequestId
+        || !activeTransferIds_.remove(requestId)) {
+        return;
+    }
     if (phase_ == Phase::Downloading) {
         if (!success && firstError_.isEmpty()) {
             firstError_ = errorOr(error, QStringLiteral("无法下载文件：%1").arg(remotePath));
@@ -371,14 +392,17 @@ void SftpCopyJob::requestNextMkdir()
         return;
     }
     const Directory directory = pendingMkdirs_.takeFirst();
-    client_->createDirectory(directory.target);
+    mkdirRequestId_ = client_->createDirectory(directory.target);
 }
 
 void SftpCopyJob::handleOperationFinished(const QString &action, bool success,
-                                          const QString &path, const QString &error)
+                                          const QString &path, const QString &error,
+                                          SftpRequestId requestId)
 {
     if (phase_ == Phase::Cleaning
-        && (action == QLatin1String("unlink") || action == QLatin1String("rmdir"))) {
+        && (action == QLatin1String("unlink") || action == QLatin1String("rmdir"))
+        && requestId != kInvalidSftpRequestId
+        && cleanupRequestIds_.remove(requestId)) {
         if (!success)
             cleanupFailed_ = true;
         if (--cleanupRemaining_ > 0)
@@ -386,8 +410,11 @@ void SftpCopyJob::handleOperationFinished(const QString &action, bool success,
         finishFailure();
         return;
     }
-    if (phase_ != Phase::CreatingDirectories || action != QLatin1String("mkdir"))
+    if (phase_ != Phase::CreatingDirectories || action != QLatin1String("mkdir")
+        || requestId == kInvalidSftpRequestId || requestId != mkdirRequestId_) {
         return;
+    }
+    mkdirRequestId_ = kInvalidSftpRequestId;
     if (success) {
         createdDirectories_.append(path);
     } else if (firstError_.isEmpty()) {
@@ -425,9 +452,11 @@ void SftpCopyJob::beginFailureCleanup()
             self->finish(false, QStringLiteral("SFTP 连接已关闭"));
             return;
         }
-        self->client_->removeFile(file);
+        const SftpRequestId requestId = self->client_->removeFile(file);
         if (!self || self->phase_ != Phase::Cleaning)
             return;
+        if (requestId != kInvalidSftpRequestId)
+            self->cleanupRequestIds_.insert(requestId);
     }
     for (int i = createdDirectories.size() - 1; i >= 0; --i) {
         if (!self)
@@ -436,9 +465,12 @@ void SftpCopyJob::beginFailureCleanup()
             self->finish(false, QStringLiteral("SFTP 连接已关闭"));
             return;
         }
-        self->client_->removeDirectory(createdDirectories.at(i));
+        const SftpRequestId requestId =
+            self->client_->removeDirectory(createdDirectories.at(i));
         if (!self || self->phase_ != Phase::Cleaning)
             return;
+        if (requestId != kInvalidSftpRequestId)
+            self->cleanupRequestIds_.insert(requestId);
     }
 }
 
@@ -498,9 +530,12 @@ void SftpCopyJob::beginUploads()
             self->finish(false, QStringLiteral("SFTP 连接已关闭"));
             return;
         }
-        self->client_->uploadFile(file.localPath, file.target, false);
+        const SftpRequestId requestId =
+            self->client_->uploadFile(file.localPath, file.target, false);
         if (!self || self->phase_ != Phase::Uploading)
             return;
+        if (requestId != kInvalidSftpRequestId)
+            self->activeTransferIds_.insert(requestId);
     }
 }
 
@@ -527,6 +562,10 @@ void SftpCopyJob::cleanup()
     scanCurrentSource_.clear();
     scanCurrentTarget_.clear();
     scanCurrentDepth_ = 0;
+    scanRequestId_ = kInvalidSftpRequestId;
+    mkdirRequestId_ = kInvalidSftpRequestId;
+    activeTransferIds_.clear();
+    cleanupRequestIds_.clear();
     totalScannedBytes_ = 0;
 }
 

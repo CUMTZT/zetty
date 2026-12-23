@@ -324,6 +324,7 @@ private:
     QString currentPath_;
     QStringList bookmarks_;
     QString resolvingSymlinkPath_;
+    SftpRequestId resolvingSymlinkRequestId_ = kInvalidSftpRequestId;
     QVector<SftpEntry> displayEntries_;
     QString displayPath_;
     bool displayShowsSearch_ = false;
@@ -345,13 +346,16 @@ private:
     int navigationIndex_ = -1;
     int pendingHistoryIndex_ = -1;
     QString requestedPath_;
+    SftpRequestId navigationRequestId_ = kInvalidSftpRequestId;
     QString homePath_;
     QStringList initialListingFallbacks_;
     QList<PendingUpload> pendingUploads_;
     SftpDirectoryDownloadScan directoryDownloadScan_;
+    SftpRequestId directoryDownloadRequestId_ = kInvalidSftpRequestId;
     bool directoryDownloadBatch_ = false;
     int directoryDownloadBatchSkipped_ = 0;
     LocalUploadPlanner uploadPlanner_;
+    SftpRequestId uploadMkdirRequestId_ = kInvalidSftpRequestId;
     QFutureWatcher<UploadScanResult> *uploadScanWatcher_ = nullptr;
     std::shared_ptr<std::atomic<bool>> uploadScanCancel_;
     quint64 uploadScanGeneration_ = 0;
@@ -363,6 +367,7 @@ private:
     int deleteRemaining_ = 0;
     int deleteTotalCount_ = 0;
     QStringList deleteErrors_;
+    QSet<SftpRequestId> deleteRequestIds_;
     bool permissionBatchActive_ = false;
     bool permissionSetupComplete_ = false;
     int permissionRemaining_ = 0;
@@ -370,7 +375,9 @@ private:
     int permissionSkippedSymlinks_ = 0;
     int permissionFailedCount_ = 0;
     QStringList permissionErrors_;
+    QSet<SftpRequestId> permissionRequestIds_;
     SftpDeleteScan deleteScan_;
+    SftpRequestId deleteScanRequestId_ = kInvalidSftpRequestId;
     QList<EntrySelection> deleteRequestedEntries_;
     SftpTransferQueue transferQueue_;
     bool transferPaused_ = false;
@@ -390,6 +397,7 @@ private:
     int transferTotal_ = 0;
     QString transferError_;
     QString transferSuccessStatus_;
+    SftpRequestId activeTransferRequestId_ = kInvalidSftpRequestId;
     bool transfersAreUploads_ = false;
     bool transferCancelRequested_ = false;
     QString filterText_;
@@ -410,6 +418,8 @@ private:
     int pendingScrollValue_ = 0;
 
     SftpSearchEngine searchEngine_;
+    SftpRequestId searchRequestId_ = kInvalidSftpRequestId;
+    SftpRequestId activeOperationRequestId_ = kInvalidSftpRequestId;
 };
 
 } // namespace zerminal
