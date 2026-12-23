@@ -167,21 +167,24 @@ public slots:
     void writeData(const QByteArray &data);
     void resizePty(int cols, int rows);
     void requestStop();
-    void listSftpDirectory(const QString &path, bool resolveSymlinks);
-    void resolveSftpPath(const QString &path);
+    void listSftpDirectory(const QString &path, bool resolveSymlinks,
+                           zerminal::SftpRequestId requestId);
+    void resolveSftpPath(const QString &path, zerminal::SftpRequestId requestId);
     void uploadSftpFile(const QString &localPath, const QString &remotePath,
                         bool allowOverwrite, quint64 transferId,
                         const QString &tempRemotePath, bool resume,
-                        bool keepTempOnFailure);
+                        bool keepTempOnFailure, zerminal::SftpRequestId requestId);
     void downloadSftpFile(const QString &remotePath, const QString &localPath,
                           bool allowOverwrite, quint64 transferId,
                           const QString &tempLocalPath, bool resume,
-                          bool keepTempOnFailure);
-    void createSftpDirectory(const QString &path);
-    void removeSftpFile(const QString &path);
-    void removeSftpDirectory(const QString &path);
-    void renameSftpPath(const QString &sourcePath, const QString &destinationPath);
-    void chmodSftpPath(const QString &path, quint32 mode);
+                          bool keepTempOnFailure, zerminal::SftpRequestId requestId);
+    void createSftpDirectory(const QString &path, zerminal::SftpRequestId requestId);
+    void removeSftpFile(const QString &path, zerminal::SftpRequestId requestId);
+    void removeSftpDirectory(const QString &path, zerminal::SftpRequestId requestId);
+    void renameSftpPath(const QString &sourcePath, const QString &destinationPath,
+                        zerminal::SftpRequestId requestId);
+    void chmodSftpPath(const QString &path, quint32 mode,
+                       zerminal::SftpRequestId requestId);
     void onOutputDrained();
 
 signals:
@@ -194,16 +197,21 @@ signals:
     void inputBufferChanged(qint64 pendingBytes, qint64 acceptedBytes);
     void sftpReady(const QString &homePath);
     void sftpDirectoryListed(const QString &path, const zerminal::SftpEntryList &entries,
-                             const QString &error);
-    void sftpPathResolved(const QString &path, bool isDirectory, const QString &error);
+                             const QString &error, zerminal::SftpRequestId requestId);
+    void sftpPathResolved(const QString &path, bool isDirectory, const QString &error,
+                          zerminal::SftpRequestId requestId);
     void sftpTransferProgress(const QString &localPath, const QString &remotePath,
-                              qint64 done, qint64 total);
+                              qint64 done, qint64 total,
+                              zerminal::SftpRequestId requestId);
     void sftpTransferFinished(bool success, const QString &localPath,
-                              const QString &remotePath, const QString &error);
+                              const QString &remotePath, const QString &error,
+                              zerminal::SftpRequestId requestId);
     void sftpTransferRetrying(const QString &localPath, const QString &remotePath,
-                              int attempt, int maxAttempts, const QString &error);
+                              int attempt, int maxAttempts, const QString &error,
+                              zerminal::SftpRequestId requestId);
     void sftpOperationFinished(const QString &action, bool success, const QString &path,
-                               const QString &error);
+                               const QString &error,
+                               zerminal::SftpRequestId requestId);
 
 private slots:
     void pump();

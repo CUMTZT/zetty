@@ -55,24 +55,33 @@ public:
     bool isTransportRunning() const override { return isRunning(); }
 
     /// SFTP operations (valid after sftpReady()).
-    void listSftpDirectory(const QString &path, bool resolveSymlinks = true);
-    void resolveSftpPath(const QString &path);
+    void listSftpDirectory(const QString &path, bool resolveSymlinks = true,
+                           SftpRequestId requestId = kInvalidSftpRequestId);
+    void resolveSftpPath(const QString &path,
+                         SftpRequestId requestId = kInvalidSftpRequestId);
     void uploadSftpFile(const QString &localPath, const QString &remotePath,
                         bool allowOverwrite = false,
                         const QString &tempRemotePath = QString(),
                         bool resume = false,
-                        bool keepTempOnFailure = false);
+                        bool keepTempOnFailure = false,
+                        SftpRequestId requestId = kInvalidSftpRequestId);
     void downloadSftpFile(const QString &remotePath, const QString &localPath,
                           bool allowOverwrite = false,
                           const QString &tempLocalPath = QString(),
                           bool resume = false,
-                          bool keepTempOnFailure = false);
+                          bool keepTempOnFailure = false,
+                          SftpRequestId requestId = kInvalidSftpRequestId);
     void cancelSftpTransfers();
-    void createSftpDirectory(const QString &path);
-    void removeSftpFile(const QString &path);
-    void removeSftpDirectory(const QString &path);
-    void renameSftpPath(const QString &sourcePath, const QString &destinationPath);
-    void chmodSftpPath(const QString &path, quint32 mode);
+    void createSftpDirectory(const QString &path,
+                             SftpRequestId requestId = kInvalidSftpRequestId);
+    void removeSftpFile(const QString &path,
+                        SftpRequestId requestId = kInvalidSftpRequestId);
+    void removeSftpDirectory(const QString &path,
+                             SftpRequestId requestId = kInvalidSftpRequestId);
+    void renameSftpPath(const QString &sourcePath, const QString &destinationPath,
+                        SftpRequestId requestId = kInvalidSftpRequestId);
+    void chmodSftpPath(const QString &path, quint32 mode,
+                       SftpRequestId requestId = kInvalidSftpRequestId);
 
     bool isRunning() const { return session_ != nullptr; }
 
@@ -93,16 +102,21 @@ signals:
 
     void sftpReady(const QString &homePath);
     void sftpDirectoryListed(const QString &path, const zerminal::SftpEntryList &entries,
-                             const QString &error);
-    void sftpPathResolved(const QString &path, bool isDirectory, const QString &error);
+                             const QString &error, zerminal::SftpRequestId requestId);
+    void sftpPathResolved(const QString &path, bool isDirectory, const QString &error,
+                          zerminal::SftpRequestId requestId);
     void sftpTransferProgress(const QString &localPath, const QString &remotePath,
-                              qint64 done, qint64 total);
+                              qint64 done, qint64 total,
+                              zerminal::SftpRequestId requestId);
     void sftpTransferFinished(bool success, const QString &localPath,
-                              const QString &remotePath, const QString &error);
+                              const QString &remotePath, const QString &error,
+                              zerminal::SftpRequestId requestId);
     void sftpTransferRetrying(const QString &localPath, const QString &remotePath,
-                              int attempt, int maxAttempts, const QString &error);
+                              int attempt, int maxAttempts, const QString &error,
+                              zerminal::SftpRequestId requestId);
     void sftpOperationFinished(const QString &action, bool success, const QString &path,
-                               const QString &error);
+                               const QString &error,
+                               zerminal::SftpRequestId requestId);
 
 private:
     enum class WorkerMode {
@@ -118,21 +132,24 @@ private:
     Q_SIGNAL void outputDrained();
     Q_SIGNAL void writeRequested(const QByteArray &data);
     Q_SIGNAL void resizeRequested(int cols, int rows);
-    Q_SIGNAL void listRequested(const QString &path, bool resolveSymlinks);
-    Q_SIGNAL void resolveRequested(const QString &path);
+    Q_SIGNAL void listRequested(const QString &path, bool resolveSymlinks,
+                                SftpRequestId requestId);
+    Q_SIGNAL void resolveRequested(const QString &path, SftpRequestId requestId);
     Q_SIGNAL void uploadRequested(const QString &localPath, const QString &remotePath,
                                   bool allowOverwrite, quint64 transferId,
                                   const QString &tempRemotePath, bool resume,
-                                  bool keepTempOnFailure);
+                                  bool keepTempOnFailure, SftpRequestId requestId);
     Q_SIGNAL void downloadRequested(const QString &remotePath, const QString &localPath,
                                     bool allowOverwrite, quint64 transferId,
                                     const QString &tempLocalPath, bool resume,
-                                    bool keepTempOnFailure);
-    Q_SIGNAL void mkdirRequested(const QString &path);
-    Q_SIGNAL void unlinkRequested(const QString &path);
-    Q_SIGNAL void rmdirRequested(const QString &path);
-    Q_SIGNAL void renameRequested(const QString &sourcePath, const QString &destinationPath);
-    Q_SIGNAL void chmodRequested(const QString &path, quint32 mode);
+                                    bool keepTempOnFailure, SftpRequestId requestId);
+    Q_SIGNAL void mkdirRequested(const QString &path, SftpRequestId requestId);
+    Q_SIGNAL void unlinkRequested(const QString &path, SftpRequestId requestId);
+    Q_SIGNAL void rmdirRequested(const QString &path, SftpRequestId requestId);
+    Q_SIGNAL void renameRequested(const QString &sourcePath, const QString &destinationPath,
+                                  SftpRequestId requestId);
+    Q_SIGNAL void chmodRequested(const QString &path, quint32 mode,
+                                 SftpRequestId requestId);
 
     PromptHandler promptHandler_;
     std::shared_ptr<BuiltinSshSession> session_;

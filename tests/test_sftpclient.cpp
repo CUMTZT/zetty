@@ -114,13 +114,16 @@ public:
     void updateLaunchSpec(const SftpLaunchSpec &) override {}
     void cancelTransfers() override {}
 
-    void listDirectory(const QString &path, bool resolveSymlinks = true) override
+    SftpRequestId listDirectory(const QString &path,
+                                bool resolveSymlinks = true) override
     {
         Q_UNUSED(resolveSymlinks);
-        QTimer::singleShot(0, this, [this, path]() {
+        const SftpRequestId requestId = nextRequestId();
+        QTimer::singleShot(0, this, [this, path, requestId]() {
             const QDir directory(path);
             if (!directory.exists()) {
-                emit directoryListed(path, {}, QStringLiteral("源目录不存在"));
+                emit directoryListed(path, {}, QStringLiteral("源目录不存在"),
+                                     requestId);
                 return;
             }
             QVector<SftpEntry> entries;
@@ -135,140 +138,169 @@ public:
                 entry.isRegularFile = info.isFile() && !info.isSymLink();
                 entries.append(entry);
             }
-            emit directoryListed(path, entries, QString());
+            emit directoryListed(path, entries, QString(), requestId);
         });
+        return requestId;
     }
 
-    void resolveSymlink(const QString &path) override
+    SftpRequestId resolveSymlink(const QString &path) override
     {
-        QTimer::singleShot(0, this, [this, path]() {
+        const SftpRequestId requestId = nextRequestId();
+        QTimer::singleShot(0, this, [this, path, requestId]() {
             const QFileInfo info(path);
-            if (!info.exists())
-                emit symlinkResolved(path, false, QStringLiteral("符号链接目标不存在"));
-            else
-                emit symlinkResolved(path, info.isDir(), QString());
+            if (!info.exists()) {
+                emit symlinkResolved(path, false,
+                                     QStringLiteral("符号链接目标不存在"), requestId);
+            } else {
+                emit symlinkResolved(path, info.isDir(), QString(), requestId);
+            }
         });
+        return requestId;
     }
 
-    void downloadFile(const QString &remotePath, const QString &localPath,
-                      qint64, bool allowOverwrite) override
+    SftpRequestId downloadFile(const QString &remotePath, const QString &localPath,
+                               qint64, bool allowOverwrite) override
     {
-        QTimer::singleShot(0, this, [this, remotePath, localPath, allowOverwrite]() {
+        const SftpRequestId requestId = nextRequestId();
+        QTimer::singleShot(0, this,
+                           [this, remotePath, localPath, allowOverwrite, requestId]() {
             if (!QFileInfo::exists(remotePath)) {
                 emit transferFinished(false, localPath, remotePath,
-                                      QStringLiteral("源文件不存在"));
+                                      QStringLiteral("源文件不存在"), requestId);
                 return;
             }
             if (!allowOverwrite && QFileInfo::exists(localPath)) {
                 emit transferFinished(false, localPath, remotePath,
-                                      QStringLiteral("本地文件已存在"));
+                                      QStringLiteral("本地文件已存在"), requestId);
                 return;
             }
             QFile::remove(localPath);
             if (!QFile::copy(remotePath, localPath)) {
                 emit transferFinished(false, localPath, remotePath,
-                                      QStringLiteral("模拟下载失败"));
+                                      QStringLiteral("模拟下载失败"), requestId);
                 return;
             }
             const qint64 size = QFileInfo(localPath).size();
-            emit transferProgress(localPath, remotePath, size, size);
-            emit transferFinished(true, localPath, remotePath, QString());
+            emit transferProgress(localPath, remotePath, size, size, requestId);
+            emit transferFinished(true, localPath, remotePath, QString(), requestId);
         });
+        return requestId;
     }
 
-    void uploadFile(const QString &localPath, const QString &remotePath,
-                    bool allowOverwrite) override
+    SftpRequestId uploadFile(const QString &localPath, const QString &remotePath,
+                             bool allowOverwrite) override
     {
-        QTimer::singleShot(0, this, [this, localPath, remotePath, allowOverwrite]() {
+        const SftpRequestId requestId = nextRequestId();
+        QTimer::singleShot(0, this,
+                           [this, localPath, remotePath, allowOverwrite, requestId]() {
             if (remotePath == failUploadPath) {
                 emit transferFinished(false, localPath, remotePath,
-                                      QStringLiteral("模拟上传失败"));
+                                      QStringLiteral("模拟上传失败"), requestId);
                 return;
             }
             if (!allowOverwrite && QFileInfo::exists(remotePath)) {
                 emit transferFinished(false, localPath, remotePath,
-                                      QStringLiteral("远端文件已存在"));
+                                      QStringLiteral("远端文件已存在"), requestId);
                 return;
             }
             if (!QFileInfo(remotePath).dir().exists()) {
                 emit transferFinished(false, localPath, remotePath,
-                                      QStringLiteral("目标目录不存在"));
+                                      QStringLiteral("目标目录不存在"), requestId);
                 return;
             }
             QFile::remove(remotePath);
             if (!QFile::copy(localPath, remotePath)) {
                 emit transferFinished(false, localPath, remotePath,
-                                      QStringLiteral("模拟写入失败"));
+                                      QStringLiteral("模拟写入失败"), requestId);
                 return;
             }
             const qint64 size = QFileInfo(localPath).size();
-            emit transferProgress(localPath, remotePath, size, size);
-            emit transferFinished(true, localPath, remotePath, QString());
+            emit transferProgress(localPath, remotePath, size, size, requestId);
+            emit transferFinished(true, localPath, remotePath, QString(), requestId);
         });
+        return requestId;
     }
 
-    void createDirectory(const QString &path) override
+    SftpRequestId createDirectory(const QString &path) override
     {
-        QTimer::singleShot(0, this, [this, path]() {
+        const SftpRequestId requestId = nextRequestId();
+        QTimer::singleShot(0, this, [this, path, requestId]() {
             if (path == failDirectoryPath) {
                 emit operationFinished(QStringLiteral("mkdir"), false, path,
-                                       QStringLiteral("模拟创建目录失败"));
+                                       QStringLiteral("模拟创建目录失败"), requestId);
                 return;
             }
             const bool ok = QDir().mkpath(path);
             emit operationFinished(QStringLiteral("mkdir"), ok, path,
-                                   ok ? QString() : QStringLiteral("模拟创建目录失败"));
+                                   ok ? QString() : QStringLiteral("模拟创建目录失败"),
+                                   requestId);
         });
+        return requestId;
     }
 
-    void removeFile(const QString &path) override
+    SftpRequestId removeFile(const QString &path) override
     {
-        QTimer::singleShot(0, this, [this, path]() {
+        const SftpRequestId requestId = nextRequestId();
+        QTimer::singleShot(0, this, [this, path, requestId]() {
             if (failRemovals) {
                 emit operationFinished(QStringLiteral("unlink"), false, path,
-                                       QStringLiteral("模拟删除文件失败"));
+                                       QStringLiteral("模拟删除文件失败"), requestId);
                 return;
             }
             const bool ok = QFile::remove(path);
             emit operationFinished(QStringLiteral("unlink"), ok, path,
-                                   ok ? QString() : QStringLiteral("模拟删除文件失败"));
+                                   ok ? QString() : QStringLiteral("模拟删除文件失败"),
+                                   requestId);
         });
+        return requestId;
     }
 
-    void removeDirectory(const QString &path) override
+    SftpRequestId removeDirectory(const QString &path) override
     {
-        QTimer::singleShot(0, this, [this, path]() {
+        const SftpRequestId requestId = nextRequestId();
+        QTimer::singleShot(0, this, [this, path, requestId]() {
             if (failRemovals) {
                 emit operationFinished(QStringLiteral("rmdir"), false, path,
-                                       QStringLiteral("模拟删除目录失败"));
+                                       QStringLiteral("模拟删除目录失败"), requestId);
                 return;
             }
             const bool ok = QDir().rmdir(path);
             emit operationFinished(QStringLiteral("rmdir"), ok, path,
-                                   ok ? QString() : QStringLiteral("模拟删除目录失败"));
+                                   ok ? QString() : QStringLiteral("模拟删除目录失败"),
+                                   requestId);
         });
+        return requestId;
     }
 
-    void renamePath(const QString &, const QString &) override {}
-
-    void chmodPath(const QString &path, quint32 mode) override
+    SftpRequestId renamePath(const QString &, const QString &) override
     {
-        QTimer::singleShot(0, this, [this, path, mode]() {
+        return nextRequestId();
+    }
+
+    SftpRequestId chmodPath(const QString &path, quint32 mode) override
+    {
+        const SftpRequestId requestId = nextRequestId();
+        QTimer::singleShot(0, this, [this, path, mode, requestId]() {
             const bool ok = QFile::setPermissions(
                 path, static_cast<QFileDevice::Permissions>(mode & 07777));
             emit operationFinished(QStringLiteral("chmod"), ok, path,
-                                   ok ? QString() : QStringLiteral("模拟修改权限失败"));
+                                   ok ? QString() : QStringLiteral("模拟修改权限失败"),
+                                   requestId);
         });
+        return requestId;
     }
 };
 
 class CancelableCopySftpClient : public FakeSftpClient {
 public:
-    void uploadFile(const QString &localPath, const QString &remotePath,
-                    bool allowOverwrite) override
+    SftpRequestId uploadFile(const QString &localPath, const QString &remotePath,
+                             bool allowOverwrite) override
     {
-        pendingUploads_.append(Upload{localPath, remotePath, allowOverwrite});
+        const SftpRequestId requestId = nextRequestId();
+        pendingUploads_.append(Upload{localPath, remotePath, allowOverwrite,
+                                      requestId});
         startNextUpload();
+        return requestId;
     }
 
     void cancelTransfers() override
@@ -277,7 +309,7 @@ public:
         while (!pendingUploads_.isEmpty()) {
             const Upload upload = pendingUploads_.takeFirst();
             emit transferFinished(false, upload.localPath, upload.remotePath,
-                                  QStringLiteral("传输已取消"));
+                                  QStringLiteral("传输已取消"), upload.requestId);
         }
     }
 
@@ -286,6 +318,7 @@ private:
         QString localPath;
         QString remotePath;
         bool allowOverwrite = false;
+        SftpRequestId requestId = kInvalidSftpRequestId;
     };
 
     void startNextUpload()
@@ -300,18 +333,21 @@ private:
             const Upload upload = pendingUploads_.takeFirst();
             if (!upload.allowOverwrite && QFileInfo::exists(upload.remotePath)) {
                 emit transferFinished(false, upload.localPath, upload.remotePath,
-                                      QStringLiteral("远端文件已存在"));
+                                      QStringLiteral("远端文件已存在"),
+                                      upload.requestId);
                 startNextUpload();
                 return;
             }
             QFile::remove(upload.remotePath);
             if (!QFile::copy(upload.localPath, upload.remotePath)) {
                 emit transferFinished(false, upload.localPath, upload.remotePath,
-                                      QStringLiteral("模拟写入失败"));
+                                      QStringLiteral("模拟写入失败"),
+                                      upload.requestId);
                 startNextUpload();
                 return;
             }
-            emit transferFinished(true, upload.localPath, upload.remotePath, QString());
+            emit transferFinished(true, upload.localPath, upload.remotePath,
+                                  QString(), upload.requestId);
             startNextUpload();
         });
     }
@@ -382,8 +418,11 @@ esac
     QString error;
     QVERIFY2(client->start(&error), qPrintable(error));
     QTRY_COMPARE(ready.count(), 1);
-    client->listDirectory(QStringLiteral("/my files"));
+    const SftpRequestId listId = client->listDirectory(QStringLiteral("/my files"));
+    QVERIFY(listId != kInvalidSftpRequestId);
     QTRY_COMPARE(listed.count(), 1);
+    QCOMPARE(listed.first().at(3).toULongLong(),
+             static_cast<qulonglong>(listId));
     const auto entries = listed.first().at(1).value<SftpEntryList>();
     QCOMPARE(entries.size(), 5);
     QCOMPARE(entries.at(0).name, QStringLiteral("my report.txt"));
@@ -398,11 +437,15 @@ esac
     QVERIFY(entries.at(4).isDirectory);
 
     QSignalSpy resolved(client.get(), &SftpClient::symlinkResolved);
-    client->resolveSymlink(QStringLiteral("/my files/link"));
+    const SftpRequestId resolveId =
+        client->resolveSymlink(QStringLiteral("/my files/link"));
+    QVERIFY(resolveId != kInvalidSftpRequestId);
     QTRY_COMPARE(resolved.count(), 1);
     QCOMPARE(resolved.at(0).at(0).toString(), QStringLiteral("/my files/link"));
     QVERIFY(resolved.at(0).at(1).toBool());
     QVERIFY(resolved.at(0).at(2).toString().isEmpty());
+    QCOMPARE(resolved.at(0).at(3).toULongLong(),
+             static_cast<qulonglong>(resolveId));
 }
 
 void TestSftpClient::systemReconnectsAfterTransientListFailure()
@@ -742,11 +785,15 @@ esac
     QVERIFY2(client->start(&error), qPrintable(error));
     QTRY_COMPARE(ready.count(), 1);
 
-    client->chmodPath(QStringLiteral("/my files/target.txt"), 0644);
+    const SftpRequestId chmodId =
+        client->chmodPath(QStringLiteral("/my files/target.txt"), 0644);
+    QVERIFY(chmodId != kInvalidSftpRequestId);
     QTRY_COMPARE(operations.count(), 1);
     QCOMPARE(operations.at(0).at(0).toString(), QStringLiteral("chmod"));
     QVERIFY(operations.at(0).at(1).toBool());
     QCOMPARE(operations.at(0).at(2).toString(), QStringLiteral("/my files/target.txt"));
+    QCOMPARE(operations.at(0).at(4).toULongLong(),
+             static_cast<qulonglong>(chmodId));
 
     const QString logPath = dir.filePath(QStringLiteral("chmod.log"));
     QTRY_VERIFY_WITH_TIMEOUT(QFileInfo::exists(logPath), 5000);

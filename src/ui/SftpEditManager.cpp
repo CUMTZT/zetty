@@ -121,6 +121,7 @@ void SftpEditManager::shutdown()
     shuttingDown_ = true;
     phase_ = Phase::Idle;
     current_ = nullptr;
+    activeRequestId_ = kInvalidSftpRequestId;
     openQueue_.clear();
     if (client_) {
         SftpClient *client = client_;
@@ -191,17 +192,19 @@ void SftpEditManager::ensureClientStarted()
             });
     connect(client, &SftpClient::directoryListed, this,
             [this, client](const QString &path, const SftpEntryList &entries,
-                           const QString &error) {
+                           const QString &error, SftpRequestId requestId) {
                 if (client_ != client)
                     return;
-                handleDirectoryListed(path, entries, error);
+                handleDirectoryListed(path, entries, error, requestId);
             });
     connect(client, &SftpClient::transferFinished, this,
-            [this, client](bool success, const QString &localPath, const QString &remotePath,
-                           const QString &error) {
+            [this, client](bool success, const QString &localPath,
+                           const QString &remotePath, const QString &error,
+                           SftpRequestId requestId) {
                 if (client_ != client)
                     return;
-                handleTransferFinished(success, localPath, remotePath, error);
+                handleTransferFinished(success, localPath, remotePath, error,
+                                       requestId);
             });
 
     QString error;
@@ -229,6 +232,7 @@ void SftpEditManager::handleClientClosed(const QString &message)
     SftpClient *client = client_;
     client_ = nullptr;
     clientReady_ = false;
+    activeRequestId_ = kInvalidSftpRequestId;
     if (client) {
         QObject::disconnect(client, nullptr, this, nullptr);
         client->stop();
@@ -311,8 +315,8 @@ void SftpEditManager::startDownload(EditSession *session)
         session->baselineSize, static_cast<quint64>(std::numeric_limits<qint64>::max()));
     QPointer<SftpEditManager> self(this);
     QPointer<EditSession> sessionGuard(session);
-    client_->downloadFile(session->remotePath, session->localPath,
-                          static_cast<qint64>(clamped), false);
+    activeRequestId_ = client_->downloadFile(session->remotePath, session->localPath,
+                                             static_cast<qint64>(clamped), false);
     if (!self || self->shuttingDown_ || !sessionGuard || self->current_ != session
         || self->phase_ != Phase::Downloading) {
         return;
@@ -324,12 +328,11 @@ void SftpEditManager::startConflictCheck(EditSession *session)
 {
     phase_ = Phase::CheckingConflict;
     current_ = session;
-    expectedListPath_ = remoteParentPath(session->remotePath);
     const QString fileName = session->fileName;
-    const QString listPath = expectedListPath_;
+    const QString listPath = remoteParentPath(session->remotePath);
     QPointer<SftpEditManager> self(this);
     QPointer<EditSession> sessionGuard(session);
-    client_->listDirectory(listPath, false);
+    activeRequestId_ = client_->listDirectory(listPath, false);
     if (!self || self->shuttingDown_ || !sessionGuard || self->current_ != session
         || self->phase_ != Phase::CheckingConflict) {
         return;
@@ -373,7 +376,7 @@ void SftpEditManager::startUpload(EditSession *session, bool allowOverwrite)
     const QString remotePath = session->remotePath;
     QPointer<SftpEditManager> self(this);
     QPointer<EditSession> sessionGuard(session);
-    client_->uploadFile(snapshotPath, remotePath, allowOverwrite);
+    activeRequestId_ = client_->uploadFile(snapshotPath, remotePath, allowOverwrite);
     if (!self || self->shuttingDown_ || !sessionGuard || self->current_ != session
         || self->phase_ != Phase::Uploading) {
         return;
@@ -383,10 +386,14 @@ void SftpEditManager::startUpload(EditSession *session, bool allowOverwrite)
 
 void SftpEditManager::handleTransferFinished(bool success, const QString &localPath,
                                              const QString &remotePath,
-                                             const QString &error)
+                                             const QString &error,
+                                             SftpRequestId requestId)
 {
-    if (!current_)
+    if (!current_ || requestId == kInvalidSftpRequestId
+        || requestId != activeRequestId_) {
         return;
+    }
+    activeRequestId_ = kInvalidSftpRequestId;
     QPointer<SftpEditManager> self(this);
 
     if (phase_ == Phase::Downloading) {
@@ -461,11 +468,10 @@ void SftpEditManager::handleTransferFinished(bool success, const QString &localP
         }
         session->uploadDir.reset();
         phase_ = Phase::RefreshingBaseline;
-        expectedListPath_ = remoteParentPath(session->remotePath);
         const QString fileName = session->fileName;
-        const QString listPath = expectedListPath_;
+        const QString listPath = remoteParentPath(session->remotePath);
         QPointer<EditSession> sessionGuard(session);
-        client_->listDirectory(listPath, false);
+        activeRequestId_ = client_->listDirectory(listPath, false);
         if (!self || self->shuttingDown_ || !sessionGuard || self->current_ != session
             || self->phase_ != Phase::RefreshingBaseline) {
             return;
@@ -477,10 +483,15 @@ void SftpEditManager::handleTransferFinished(bool success, const QString &localP
 
 void SftpEditManager::handleDirectoryListed(const QString &path,
                                             const SftpEntryList &entries,
-                                            const QString &error)
+                                            const QString &error,
+                                            SftpRequestId requestId)
 {
-    if (!current_ || path != expectedListPath_)
+    Q_UNUSED(path);
+    if (!current_ || requestId == kInvalidSftpRequestId
+        || requestId != activeRequestId_) {
         return;
+    }
+    activeRequestId_ = kInvalidSftpRequestId;
 
     EditSession *session = current_;
     if (phase_ == Phase::CheckingConflict) {
@@ -608,6 +619,7 @@ void SftpEditManager::finishUpload(EditSession *session, bool success,
     }
     current_ = nullptr;
     phase_ = Phase::Idle;
+    activeRequestId_ = kInvalidSftpRequestId;
     QPointer<SftpEditManager> self(this);
     if (!status.isEmpty()) {
         emit self->statusChanged(status);

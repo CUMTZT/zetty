@@ -6,6 +6,7 @@
 
 #include <QObject>
 #include <QString>
+#include <atomic>
 #include <functional>
 
 namespace zerminal {
@@ -42,6 +43,8 @@ public:
     explicit SftpClient(QObject *parent = nullptr)
         : QObject(parent)
     {
+        qRegisterMetaType<SftpRequestId>("SftpRequestId");
+        qRegisterMetaType<SftpRequestId>("zerminal::SftpRequestId");
     }
     ~SftpClient() override = default;
 
@@ -60,39 +63,51 @@ public:
     /// mark directory links as navigable.  The SFTP browser and scan callers
     /// disable it to avoid one remote query per symlink; the browser resolves
     /// individual links on activation via resolveSymlink().
-    virtual void listDirectory(const QString &path, bool resolveSymlinks = true) = 0;
+    /// Every asynchronous method returns a unique request id; completion
+    /// signals carry the same id as their last argument.  Implementations
+    /// must deliver completion/progress signals asynchronously and never emit
+    /// them synchronously before the request method returns, so callers can
+    /// record the returned id before matching signals arrive.
+    virtual SftpRequestId listDirectory(const QString &path, bool resolveSymlinks = true) = 0;
     /// Resolves one symlink target type on demand (used by lazy UI activation)
     /// without probing every symlink in its parent directory.
-    virtual void resolveSymlink(const QString &path) = 0;
-    virtual void uploadFile(const QString &localPath, const QString &remotePath,
-                            bool allowOverwrite = false) = 0;
-    virtual void downloadFile(const QString &remotePath, const QString &localPath,
-                              qint64 totalSize = -1, bool allowOverwrite = false) = 0;
-    virtual void createDirectory(const QString &path) = 0;
-    virtual void removeFile(const QString &path) = 0;
-    virtual void removeDirectory(const QString &path) = 0;
-    virtual void renamePath(const QString &sourcePath,
-                            const QString &destinationPath) = 0;
-    virtual void chmodPath(const QString &path, quint32 mode) = 0;
+    virtual SftpRequestId resolveSymlink(const QString &path) = 0;
+    virtual SftpRequestId uploadFile(const QString &localPath, const QString &remotePath,
+                                     bool allowOverwrite = false) = 0;
+    virtual SftpRequestId downloadFile(const QString &remotePath, const QString &localPath,
+                                       qint64 totalSize = -1,
+                                       bool allowOverwrite = false) = 0;
+    virtual SftpRequestId createDirectory(const QString &path) = 0;
+    virtual SftpRequestId removeFile(const QString &path) = 0;
+    virtual SftpRequestId removeDirectory(const QString &path) = 0;
+    virtual SftpRequestId renamePath(const QString &sourcePath,
+                                     const QString &destinationPath) = 0;
+    virtual SftpRequestId chmodPath(const QString &path, quint32 mode) = 0;
 
     static SftpClient *create(const SftpLaunchSpec &spec, SftpPromptHandler promptHandler,
                               QObject *parent = nullptr);
 
+protected:
+    SftpRequestId nextRequestId();
+
 signals:
     void ready(const QString &homePath);
     void directoryListed(const QString &path, const SftpEntryList &entries,
-                         const QString &error);
-    void symlinkResolved(const QString &path, bool isDirectory, const QString &error);
+                         const QString &error, SftpRequestId requestId);
+    void symlinkResolved(const QString &path, bool isDirectory, const QString &error,
+                         SftpRequestId requestId);
     void transferProgress(const QString &localPath, const QString &remotePath,
-                          qint64 done, qint64 total);
+                          qint64 done, qint64 total, SftpRequestId requestId);
     void transferFinished(bool success, const QString &localPath,
-                          const QString &remotePath, const QString &error);
+                          const QString &remotePath, const QString &error,
+                          SftpRequestId requestId);
     /// Emitted before automatically retrying a failed upload/download.  The
     /// staging files are kept so the retry resumes from the current offset.
     void transferRetrying(const QString &localPath, const QString &remotePath,
-                          int attempt, int maxAttempts, const QString &error);
+                          int attempt, int maxAttempts, const QString &error,
+                          SftpRequestId requestId);
     void operationFinished(const QString &action, bool success, const QString &path,
-                           const QString &error);
+                           const QString &error, SftpRequestId requestId);
     /// The live SFTP connection was lost; automatic reconnection is pending.
     void connectionLost(const QString &message);
     /// An automatic reconnect attempt has been scheduled.
@@ -101,6 +116,9 @@ signals:
     /// A reconnect attempt succeeded; queued work resumes automatically.
     void connectionRecovered(const QString &homePath);
     void connectionClosed(const QString &message);
+
+private:
+    std::atomic<SftpRequestId> nextRequestId_{0};
 };
 
 /// Builds an SFTP launch spec from the immutable SSH snapshot of a terminal

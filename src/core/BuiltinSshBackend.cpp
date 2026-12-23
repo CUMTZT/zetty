@@ -835,6 +835,8 @@ BuiltinSshBackend::BuiltinSshBackend(QObject *parent)
     qRegisterMetaType<SshPromptResponse>("zerminal::SshPromptResponse");
     qRegisterMetaType<SftpEntryList>("SftpEntryList");
     qRegisterMetaType<SftpEntryList>("zerminal::SftpEntryList");
+    qRegisterMetaType<SftpRequestId>("SftpRequestId");
+    qRegisterMetaType<SftpRequestId>("zerminal::SftpRequestId");
     qRegisterMetaType<SshConnectionDiagnostic>("zerminal::SshConnectionDiagnostic");
     ensureLibssh2();
 }
@@ -1008,39 +1010,41 @@ bool BuiltinSshBackend::acceptsRequests() const
     return session_ && !session_->cancelled.load();
 }
 
-void BuiltinSshBackend::listSftpDirectory(const QString &path, bool resolveSymlinks)
+void BuiltinSshBackend::listSftpDirectory(const QString &path, bool resolveSymlinks,
+                                          SftpRequestId requestId)
 {
     if (acceptsRequests())
-        emit listRequested(path, resolveSymlinks);
+        emit listRequested(path, resolveSymlinks, requestId);
 }
 
-void BuiltinSshBackend::resolveSftpPath(const QString &path)
+void BuiltinSshBackend::resolveSftpPath(const QString &path, SftpRequestId requestId)
 {
     if (acceptsRequests())
-        emit resolveRequested(path);
+        emit resolveRequested(path, requestId);
 }
 
 void BuiltinSshBackend::uploadSftpFile(const QString &localPath, const QString &remotePath,
                                        bool allowOverwrite,
                                        const QString &tempRemotePath, bool resume,
-                                       bool keepTempOnFailure)
+                                       bool keepTempOnFailure, SftpRequestId requestId)
 {
     if (acceptsRequests()) {
         emit uploadRequested(localPath, remotePath, allowOverwrite,
                              ++nextSftpTransferId_, tempRemotePath, resume,
-                             keepTempOnFailure);
+                             keepTempOnFailure, requestId);
     }
 }
 
 void BuiltinSshBackend::downloadSftpFile(const QString &remotePath, const QString &localPath,
                                          bool allowOverwrite,
                                          const QString &tempLocalPath, bool resume,
-                                         bool keepTempOnFailure)
+                                         bool keepTempOnFailure,
+                                         SftpRequestId requestId)
 {
     if (acceptsRequests()) {
         emit downloadRequested(remotePath, localPath, allowOverwrite,
                                ++nextSftpTransferId_, tempLocalPath, resume,
-                               keepTempOnFailure);
+                               keepTempOnFailure, requestId);
     }
 }
 
@@ -1050,35 +1054,39 @@ void BuiltinSshBackend::cancelSftpTransfers()
         session_->sftpTransferCancelUpTo.store(nextSftpTransferId_);
 }
 
-void BuiltinSshBackend::createSftpDirectory(const QString &path)
+void BuiltinSshBackend::createSftpDirectory(const QString &path,
+                                            SftpRequestId requestId)
 {
     if (acceptsRequests())
-        emit mkdirRequested(path);
+        emit mkdirRequested(path, requestId);
 }
 
-void BuiltinSshBackend::removeSftpFile(const QString &path)
+void BuiltinSshBackend::removeSftpFile(const QString &path, SftpRequestId requestId)
 {
     if (acceptsRequests())
-        emit unlinkRequested(path);
+        emit unlinkRequested(path, requestId);
 }
 
-void BuiltinSshBackend::removeSftpDirectory(const QString &path)
+void BuiltinSshBackend::removeSftpDirectory(const QString &path,
+                                            SftpRequestId requestId)
 {
     if (acceptsRequests())
-        emit rmdirRequested(path);
+        emit rmdirRequested(path, requestId);
 }
 
 void BuiltinSshBackend::renameSftpPath(const QString &sourcePath,
-                                       const QString &destinationPath)
+                                       const QString &destinationPath,
+                                       SftpRequestId requestId)
 {
     if (acceptsRequests())
-        emit renameRequested(sourcePath, destinationPath);
+        emit renameRequested(sourcePath, destinationPath, requestId);
 }
 
-void BuiltinSshBackend::chmodSftpPath(const QString &path, quint32 mode)
+void BuiltinSshBackend::chmodSftpPath(const QString &path, quint32 mode,
+                                      SftpRequestId requestId)
 {
     if (acceptsRequests())
-        emit chmodRequested(path, mode);
+        emit chmodRequested(path, mode, requestId);
 }
 
 void BuiltinSshBackend::write(const QByteArray &data)

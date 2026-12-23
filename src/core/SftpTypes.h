@@ -8,6 +8,11 @@
 
 namespace zerminal {
 
+/// Unique identifier for one asynchronous SFTP request.  Zero is reserved for
+/// unsolicited or internal requests and never returned by SftpClient methods.
+using SftpRequestId = quint64;
+inline constexpr SftpRequestId kInvalidSftpRequestId = 0;
+
 /// One directory entry returned by the built-in SFTP session.
 struct SftpEntry {
     QString name;

@@ -49,9 +49,10 @@ private:
     void ensureClientStarted();
     void handleClientClosed(const QString &message);
     void handleDirectoryListed(const QString &path, const SftpEntryList &entries,
-                               const QString &error);
+                               const QString &error, SftpRequestId requestId);
     void handleTransferFinished(bool success, const QString &localPath,
-                                const QString &remotePath, const QString &error);
+                                const QString &remotePath, const QString &error,
+                                SftpRequestId requestId);
     void processNext();
     void startDownload(EditSession *session);
     void startConflictCheck(EditSession *session);
@@ -74,7 +75,7 @@ private:
     bool shuttingDown_ = false;
     Phase phase_ = Phase::Idle;
     EditSession *current_ = nullptr;
-    QString expectedListPath_;
+    SftpRequestId activeRequestId_ = kInvalidSftpRequestId;
     QList<EditSession *> sessions_;
     QList<EditSession *> openQueue_;
 };

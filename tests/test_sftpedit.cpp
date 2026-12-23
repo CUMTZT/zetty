@@ -56,13 +56,16 @@ public:
     void updateLaunchSpec(const SftpLaunchSpec &) override {}
     void cancelTransfers() override {}
 
-    void listDirectory(const QString &path, bool resolveSymlinks = true) override
+    SftpRequestId listDirectory(const QString &path,
+                                bool resolveSymlinks = true) override
     {
         Q_UNUSED(resolveSymlinks);
-        QTimer::singleShot(0, this, [this, path]() {
+        const SftpRequestId requestId = nextRequestId();
+        QTimer::singleShot(0, this, [this, path, requestId]() {
             const QDir directory(path);
             if (!directory.exists()) {
-                emit directoryListed(path, {}, QStringLiteral("目录不存在"));
+                emit directoryListed(path, {}, QStringLiteral("目录不存在"),
+                                     requestId);
                 return;
             }
             QVector<SftpEntry> entries;
@@ -78,72 +81,85 @@ public:
                 entry.isRegularFile = info.isFile() && !info.isSymLink();
                 entries.append(entry);
             }
-            emit directoryListed(path, entries, QString());
+            emit directoryListed(path, entries, QString(), requestId);
         });
+        return requestId;
     }
 
-    void resolveSymlink(const QString &path) override
+    SftpRequestId resolveSymlink(const QString &path) override
     {
-        QTimer::singleShot(0, this, [this, path]() {
-            emit symlinkResolved(path, false, QStringLiteral("不解析符号链接"));
+        const SftpRequestId requestId = nextRequestId();
+        QTimer::singleShot(0, this, [this, path, requestId]() {
+            emit symlinkResolved(path, false,
+                                 QStringLiteral("不解析符号链接"), requestId);
         });
+        return requestId;
     }
 
-    void downloadFile(const QString &remotePath, const QString &localPath,
-                      qint64, bool allowOverwrite) override
+    SftpRequestId downloadFile(const QString &remotePath, const QString &localPath,
+                               qint64, bool allowOverwrite) override
     {
-        QTimer::singleShot(0, this, [this, remotePath, localPath, allowOverwrite]() {
+        const SftpRequestId requestId = nextRequestId();
+        QTimer::singleShot(0, this,
+                           [this, remotePath, localPath, allowOverwrite, requestId]() {
             if (!QFileInfo::exists(remotePath)) {
                 emit transferFinished(false, localPath, remotePath,
-                                      QStringLiteral("源文件不存在"));
+                                      QStringLiteral("源文件不存在"), requestId);
                 return;
             }
             if (!allowOverwrite && QFileInfo::exists(localPath)) {
                 emit transferFinished(false, localPath, remotePath,
-                                      QStringLiteral("本地文件已存在"));
+                                      QStringLiteral("本地文件已存在"), requestId);
                 return;
             }
             QFile::remove(localPath);
             if (!QFile::copy(remotePath, localPath)) {
                 emit transferFinished(false, localPath, remotePath,
-                                      QStringLiteral("模拟下载失败"));
+                                      QStringLiteral("模拟下载失败"), requestId);
                 return;
             }
-            emit transferFinished(true, localPath, remotePath, QString());
+            emit transferFinished(true, localPath, remotePath, QString(), requestId);
         });
+        return requestId;
     }
 
-    void uploadFile(const QString &localPath, const QString &remotePath,
-                    bool allowOverwrite) override
+    SftpRequestId uploadFile(const QString &localPath, const QString &remotePath,
+                             bool allowOverwrite) override
     {
-        QTimer::singleShot(0, this, [this, localPath, remotePath, allowOverwrite]() {
+        const SftpRequestId requestId = nextRequestId();
+        QTimer::singleShot(0, this,
+                           [this, localPath, remotePath, allowOverwrite, requestId]() {
             ++uploadCount;
             lastUploadedRemote = remotePath;
             if (!allowOverwrite && QFileInfo::exists(remotePath)) {
                 emit transferFinished(false, localPath, remotePath,
-                                      QStringLiteral("远端文件已存在"));
+                                      QStringLiteral("远端文件已存在"), requestId);
                 return;
             }
             if (!QFileInfo(remotePath).dir().exists()) {
                 emit transferFinished(false, localPath, remotePath,
-                                      QStringLiteral("目标目录不存在"));
+                                      QStringLiteral("目标目录不存在"), requestId);
                 return;
             }
             QFile::remove(remotePath);
             if (!QFile::copy(localPath, remotePath)) {
                 emit transferFinished(false, localPath, remotePath,
-                                      QStringLiteral("模拟写入失败"));
+                                      QStringLiteral("模拟写入失败"), requestId);
                 return;
             }
-            emit transferFinished(true, localPath, remotePath, QString());
+            emit transferFinished(true, localPath, remotePath, QString(), requestId);
         });
+        return requestId;
     }
 
-    void createDirectory(const QString &) override {}
-    void removeFile(const QString &) override {}
-    void removeDirectory(const QString &) override {}
-    void renamePath(const QString &, const QString &) override {}
-    void chmodPath(const QString &, quint32) override {}
+    SftpRequestId createDirectory(const QString &) override { return nextRequestId(); }
+    SftpRequestId removeFile(const QString &) override { return nextRequestId(); }
+    SftpRequestId removeDirectory(const QString &) override { return nextRequestId(); }
+    SftpRequestId renamePath(const QString &, const QString &) override
+    {
+        return nextRequestId();
+    }
+    SftpRequestId chmodPath(const QString &, quint32) override { return nextRequestId(); }
 };
 
 class TestSftpEdit : public QObject {

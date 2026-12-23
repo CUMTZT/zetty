@@ -262,6 +262,11 @@ SftpEntryList parseListing(const QByteArray &output)
 
 using namespace sftpInternal;
 
+SftpRequestId SftpClient::nextRequestId()
+{
+    return nextRequestId_.fetch_add(1, std::memory_order_relaxed) + 1;
+}
+
 SftpClient *SftpClient::create(const SftpLaunchSpec &spec, SftpPromptHandler promptHandler,
                                QObject *parent)
 {

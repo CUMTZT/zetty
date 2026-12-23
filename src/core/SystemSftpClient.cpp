@@ -419,9 +419,10 @@ public:
                 canceledQueuedIds.insert(job.transferId);
                 const QString localPath = job.localPath;
                 const QString remotePath = job.remotePath;
-                QTimer::singleShot(0, this, [this, localPath, remotePath]() {
+                const SftpRequestId requestId = job.requestId;
+                QTimer::singleShot(0, this, [this, localPath, remotePath, requestId]() {
                     emit transferFinished(false, localPath, remotePath,
-                                          QStringLiteral("传输已取消"));
+                                          QStringLiteral("传输已取消"), requestId);
                 });
             }
         }
@@ -549,25 +550,30 @@ public:
         });
     }
 
-    void listDirectory(const QString &path, bool resolveSymlinks) override
+    SftpRequestId listDirectory(const QString &path, bool resolveSymlinks) override
     {
         Job job;
         job.type = JobType::List;
         job.path = path;
         job.resolveSymlinks = resolveSymlinks;
+        job.requestId = nextRequestId();
         enqueue(job);
+        return job.requestId;
     }
-    void resolveSymlink(const QString &path) override
+    SftpRequestId resolveSymlink(const QString &path) override
     {
         Job job;
         job.type = JobType::ResolveSymlink;
         job.path = path;
+        job.requestId = nextRequestId();
         enqueue(job);
+        return job.requestId;
     }
-    void uploadFile(const QString &localPath, const QString &remotePath,
-                    bool allowOverwrite) override
+    SftpRequestId uploadFile(const QString &localPath, const QString &remotePath,
+                             bool allowOverwrite) override
     {
         Job job;
+        job.requestId = nextRequestId();
         job.transferId = ++nextTransferId_;
         job.localPath = localPath;
         job.remotePath = remotePath;
@@ -577,11 +583,13 @@ public:
         job.stagedLocalPath = transferTempPath(
             QDir(QDir::tempPath()).filePath(QStringLiteral("zerminal-upload")));
         enqueue(job);
+        return job.requestId;
     }
-    void downloadFile(const QString &remotePath, const QString &localPath, qint64 totalSize,
-                      bool allowOverwrite) override
+    SftpRequestId downloadFile(const QString &remotePath, const QString &localPath,
+                               qint64 totalSize, bool allowOverwrite) override
     {
         Job job;
+        job.requestId = nextRequestId();
         job.transferId = ++nextTransferId_;
         job.type = JobType::Download;
         job.localPath = localPath;
@@ -590,30 +598,55 @@ public:
         job.totalSize = totalSize;
         job.tempLocalPath = transferTempPath(localPath);
         enqueue(job);
+        return job.requestId;
     }
-    void createDirectory(const QString &path) override
+    SftpRequestId createDirectory(const QString &path) override
     {
-        enqueue(Job{JobType::Mkdir, path, QString(), QString()});
+        Job job;
+        job.type = JobType::Mkdir;
+        job.path = path;
+        job.requestId = nextRequestId();
+        enqueue(job);
+        return job.requestId;
     }
-    void removeFile(const QString &path) override
+    SftpRequestId removeFile(const QString &path) override
     {
-        enqueue(Job{JobType::Unlink, path, QString(), QString()});
+        Job job;
+        job.type = JobType::Unlink;
+        job.path = path;
+        job.requestId = nextRequestId();
+        enqueue(job);
+        return job.requestId;
     }
-    void removeDirectory(const QString &path) override
+    SftpRequestId removeDirectory(const QString &path) override
     {
-        enqueue(Job{JobType::Rmdir, path, QString(), QString()});
+        Job job;
+        job.type = JobType::Rmdir;
+        job.path = path;
+        job.requestId = nextRequestId();
+        enqueue(job);
+        return job.requestId;
     }
-    void renamePath(const QString &sourcePath, const QString &destinationPath) override
+    SftpRequestId renamePath(const QString &sourcePath,
+                             const QString &destinationPath) override
     {
-        enqueue(Job{JobType::RenameCheck, sourcePath, QString(), destinationPath});
+        Job job;
+        job.type = JobType::RenameCheck;
+        job.path = sourcePath;
+        job.remotePath = destinationPath;
+        job.requestId = nextRequestId();
+        enqueue(job);
+        return job.requestId;
     }
-    void chmodPath(const QString &path, quint32 mode) override
+    SftpRequestId chmodPath(const QString &path, quint32 mode) override
     {
         Job job;
         job.type = JobType::Chmod;
         job.path = path;
         job.targetMode = octalPermissions(mode);
+        job.requestId = nextRequestId();
         enqueue(job);
+        return job.requestId;
     }
 
 private:
@@ -655,6 +688,7 @@ private:
         QStringList symlinkPaths;
         QVector<int> symlinkEntryIndexes;
         int symlinkIndex = 0;
+        SftpRequestId requestId = kInvalidSftpRequestId;
         quint64 transferId = 0;
         int transferRetry = 0;
         bool reconnectProbe = false;
@@ -683,36 +717,40 @@ private:
             break;
         case JobType::List:
         case JobType::ResolveSymlinks:
-            emit directoryListed(job.path, SftpEntryList(), message);
+            emit directoryListed(job.path, SftpEntryList(), message, job.requestId);
             break;
         case JobType::ResolveSymlink:
-            emit symlinkResolved(job.path, false, message);
+            emit symlinkResolved(job.path, false, message, job.requestId);
             break;
         case JobType::UploadStage:
         case JobType::UploadPut:
         case JobType::UploadCheck:
         case JobType::UploadRename:
         case JobType::Download:
-            emit transferFinished(false, job.localPath, job.remotePath, message);
+            emit transferFinished(false, job.localPath, job.remotePath, message,
+                                  job.requestId);
             break;
         case JobType::Mkdir:
-            emit operationFinished(QStringLiteral("mkdir"), false, job.path, message);
-            break;
         case JobType::MkdirCheck:
-            emit operationFinished(QStringLiteral("mkdir"), false, job.path, message);
+            emit operationFinished(QStringLiteral("mkdir"), false, job.path, message,
+                                   job.requestId);
             break;
         case JobType::Unlink:
-            emit operationFinished(QStringLiteral("unlink"), false, job.path, message);
+            emit operationFinished(QStringLiteral("unlink"), false, job.path, message,
+                                   job.requestId);
             break;
         case JobType::Rmdir:
-            emit operationFinished(QStringLiteral("rmdir"), false, job.path, message);
+            emit operationFinished(QStringLiteral("rmdir"), false, job.path, message,
+                                   job.requestId);
             break;
         case JobType::Chmod:
-            emit operationFinished(QStringLiteral("chmod"), false, job.path, message);
+            emit operationFinished(QStringLiteral("chmod"), false, job.path, message,
+                                   job.requestId);
             break;
         case JobType::RenameCheck:
         case JobType::Rename:
-            emit operationFinished(QStringLiteral("rename"), false, job.path, message);
+            emit operationFinished(QStringLiteral("rename"), false, job.path, message,
+                                   job.requestId);
             break;
         case JobType::CleanupTemp:
             break;
@@ -821,7 +859,7 @@ private:
                     transferDone_ = qBound<qint64>(0, transferDone_, transferTotal_);
             }
             emit transferProgress(currentJob_.localPath, currentJob_.remotePath,
-                                  transferDone_, transferTotal_);
+                                  transferDone_, transferTotal_, currentJob_.requestId);
         }
         if (stopping_)
             return;
@@ -924,7 +962,8 @@ private:
         if (currentJob_.type == JobType::UploadPut || currentJob_.type == JobType::Download) {
             if (ok)
                 emit transferProgress(currentJob_.localPath, currentJob_.remotePath,
-                                      transferTotal_, transferTotal_);
+                                      transferTotal_, transferTotal_,
+                                      currentJob_.requestId);
             stopTransferMonitor();
         }
         if (stopping_)
@@ -965,7 +1004,8 @@ private:
             if (done > transferDone_) {
                 transferDone_ = done;
                 emit transferProgress(transferJob_.localPath, transferJob_.remotePath,
-                                      transferDone_, transferTotal_);
+                                      transferDone_, transferTotal_,
+                                      transferJob_.requestId);
             }
             return;
         }
@@ -985,7 +1025,8 @@ private:
                             transferDone_ = done;
                             emit transferProgress(transferJob_.localPath,
                                                   transferJob_.remotePath,
-                                                  transferDone_, transferTotal_);
+                                                  transferDone_, transferTotal_,
+                                                  transferJob_.requestId);
                         }
                     }
                     return;
@@ -1041,7 +1082,8 @@ private:
                             transferDone_ = done;
                             emit transferProgress(transferJob_.localPath,
                                                   transferJob_.remotePath,
-                                                  transferDone_, transferTotal_);
+                                                  transferDone_, transferTotal_,
+                                                  transferJob_.requestId);
                         }
                         break;
                     }
@@ -1076,12 +1118,13 @@ private:
     void deliverListedEntries(const Job &job, SftpEntryList entries)
     {
         if (!job.resolveSymlinks) {
-            emit directoryListed(job.path, entries, QString());
+            emit directoryListed(job.path, entries, QString(), job.requestId);
             return;
         }
         Job resolve;
         resolve.type = JobType::ResolveSymlinks;
         resolve.path = job.path;
+        resolve.requestId = job.requestId;
         resolve.listEntries = std::move(entries);
         for (int i = 0; i < resolve.listEntries.size(); ++i) {
             const SftpEntry &entry = resolve.listEntries.at(i);
@@ -1091,7 +1134,8 @@ private:
             resolve.symlinkEntryIndexes.append(i);
         }
         if (resolve.symlinkPaths.isEmpty()) {
-            emit directoryListed(job.path, resolve.listEntries, QString());
+            emit directoryListed(job.path, resolve.listEntries, QString(),
+                                 job.requestId);
             return;
         }
         queue_.enqueue(resolve);
@@ -1249,6 +1293,7 @@ private:
             Job cleanup;
             cleanup.type = JobType::CleanupTemp;
             cleanup.path = currentJob_.tempRemotePath;
+            cleanup.requestId = currentJob_.requestId;
             queue_.enqueue(cleanup);
         };
         switch (currentJob_.type) {
@@ -1289,7 +1334,8 @@ private:
         }
         case JobType::List: {
             if (!success) {
-                emit directoryListed(currentJob_.path, SftpEntryList(), error);
+                emit directoryListed(currentJob_.path, SftpEntryList(), error,
+                                     currentJob_.requestId);
                 break;
             }
             const Job listJob = currentJob_;
@@ -1308,13 +1354,15 @@ private:
                             parsed = watcher->result();
                         } catch (const std::exception &) {
                             emit directoryListed(listJob.path, SftpEntryList(),
-                                                 QStringLiteral("解析目录列表失败"));
+                                                 QStringLiteral("解析目录列表失败"),
+                                                 listJob.requestId);
                             jobActive_ = false;
                             runNext();
                             return;
                         } catch (...) {
                             emit directoryListed(listJob.path, SftpEntryList(),
-                                                 QStringLiteral("解析目录列表失败"));
+                                                 QStringLiteral("解析目录列表失败"),
+                                                 listJob.requestId);
                             jobActive_ = false;
                             runNext();
                             return;
@@ -1345,21 +1393,26 @@ private:
                 queue_.enqueue(nextJob);
                 break;
             }
-            emit directoryListed(currentJob_.path, currentJob_.listEntries, QString());
+            emit directoryListed(currentJob_.path, currentJob_.listEntries, QString(),
+                                 currentJob_.requestId);
             break;
         }
         case JobType::ResolveSymlink:
-            if (!success)
-                emit symlinkResolved(currentJob_.path, false, error);
-            else
+            if (!success) {
+                emit symlinkResolved(currentJob_.path, false, error,
+                                     currentJob_.requestId);
+            } else {
                 emit symlinkResolved(currentJob_.path,
-                                     listingFollowsToDirectory(out), QString());
+                                     listingFollowsToDirectory(out), QString(),
+                                     currentJob_.requestId);
+            }
             break;
         case JobType::UploadStage: {
             if (!success) {
                 localUploadStages_.remove(currentJob_.stagedLocalPath);
                 emit transferFinished(false, currentJob_.localPath,
-                                      currentJob_.remotePath, error);
+                                      currentJob_.remotePath, error,
+                                      currentJob_.requestId);
                 break;
             }
             Job upload = currentJob_;
@@ -1374,13 +1427,15 @@ private:
                     currentJob_.resumeTransfer = true;
                     emit transferRetrying(currentJob_.localPath, currentJob_.remotePath,
                                           currentJob_.transferRetry,
-                                          kSftpTransferMaxRetries, error);
+                                          kSftpTransferMaxRetries, error,
+                                          currentJob_.requestId);
                     queue_.enqueue(currentJob_);
                     break;
                 }
                 queueCleanupTemp();
                 emit transferFinished(false, currentJob_.localPath,
-                                      currentJob_.remotePath, error);
+                                      currentJob_.remotePath, error,
+                                      currentJob_.requestId);
                 break;
             }
             Job check = currentJob_;
@@ -1393,7 +1448,8 @@ private:
             if (!success) {
                 queueCleanupTemp();
                 emit transferFinished(false, currentJob_.localPath,
-                                      currentJob_.remotePath, error);
+                                      currentJob_.remotePath, error,
+                                      currentJob_.requestId);
                 break;
             }
             const SftpEntryList entries = parseListing(out);
@@ -1412,7 +1468,8 @@ private:
                 emit transferFinished(
                     false, currentJob_.localPath, currentJob_.remotePath,
                     QStringLiteral("远端目标是目录，无法用文件覆盖：%1")
-                        .arg(currentJob_.remotePath));
+                        .arg(currentJob_.remotePath),
+                    currentJob_.requestId);
                 break;
             }
             if (targetFound && !targetEntry.isRegularFile) {
@@ -1420,7 +1477,8 @@ private:
                 emit transferFinished(
                     false, currentJob_.localPath, currentJob_.remotePath,
                     QStringLiteral("远端目标不是普通文件，拒绝覆盖：%1")
-                        .arg(currentJob_.remotePath));
+                        .arg(currentJob_.remotePath),
+                    currentJob_.requestId);
                 break;
             }
             if (targetFound && !currentJob_.allowOverwrite) {
@@ -1428,7 +1486,8 @@ private:
                 emit transferFinished(
                     false, currentJob_.localPath, currentJob_.remotePath,
                     QStringLiteral("远端文件已存在，未确认覆盖：%1")
-                        .arg(currentJob_.remotePath));
+                        .arg(currentJob_.remotePath),
+                    currentJob_.requestId);
                 break;
             }
             Job commit = currentJob_;
@@ -1451,13 +1510,16 @@ private:
                 cleanup.path = currentJob_.tempRemotePath;
                 cleanup.localPath = currentJob_.localPath;
                 cleanup.remotePath = currentJob_.remotePath;
+                cleanup.requestId = currentJob_.requestId;
                 cleanup.reportTransferAfterCleanup = true;
                 queue_.prepend(cleanup);
                 break;
             }
             if (!success || !currentJob_.allowOverwrite)
                 queueCleanupTemp();
-            emit transferFinished(success, currentJob_.localPath, currentJob_.remotePath, error);
+            emit transferFinished(success, currentJob_.localPath,
+                                  currentJob_.remotePath, error,
+                                  currentJob_.requestId);
             break;
         case JobType::Download:
             if (!success && retryTransfer) {
@@ -1465,17 +1527,20 @@ private:
                 currentJob_.resumeTransfer = true;
                 emit transferRetrying(currentJob_.localPath, currentJob_.remotePath,
                                       currentJob_.transferRetry,
-                                      kSftpTransferMaxRetries, error);
+                                      kSftpTransferMaxRetries, error,
+                                      currentJob_.requestId);
                 queue_.enqueue(currentJob_);
                 break;
             }
-            emit transferFinished(success, currentJob_.localPath, currentJob_.remotePath,
-                                  error);
+            emit transferFinished(success, currentJob_.localPath,
+                                  currentJob_.remotePath, error,
+                                  currentJob_.requestId);
             break;
         case JobType::MkdirCheck: {
             if (!success) {
                 emit operationFinished(QStringLiteral("mkdir"), false,
-                                       currentJob_.path, error);
+                                       currentJob_.path, error,
+                                       currentJob_.requestId);
                 break;
             }
             const QString targetName = remoteBaseName(currentJob_.path);
@@ -1491,36 +1556,44 @@ private:
             if (targetFound) {
                 if (targetEntry.isDirectory)
                     emit operationFinished(QStringLiteral("mkdir"), true,
-                                           currentJob_.path, QString());
+                                           currentJob_.path, QString(),
+                                           currentJob_.requestId);
                 else
                     emit operationFinished(
                         QStringLiteral("mkdir"), false, currentJob_.path,
                         QStringLiteral("远端路径已存在且不是目录：%1")
-                            .arg(currentJob_.path));
+                            .arg(currentJob_.path),
+                        currentJob_.requestId);
                 break;
             }
             Job mkdir;
             mkdir.type = JobType::Mkdir;
             mkdir.path = currentJob_.path;
+            mkdir.requestId = currentJob_.requestId;
             queue_.enqueue(mkdir);
             break;
         }
         case JobType::Mkdir:
-            emit operationFinished(QStringLiteral("mkdir"), success, currentJob_.path, error);
+            emit operationFinished(QStringLiteral("mkdir"), success, currentJob_.path,
+                                   error, currentJob_.requestId);
             break;
         case JobType::Unlink:
-            emit operationFinished(QStringLiteral("unlink"), success, currentJob_.path, error);
+            emit operationFinished(QStringLiteral("unlink"), success, currentJob_.path,
+                                   error, currentJob_.requestId);
             break;
         case JobType::Rmdir:
-            emit operationFinished(QStringLiteral("rmdir"), success, currentJob_.path, error);
+            emit operationFinished(QStringLiteral("rmdir"), success, currentJob_.path,
+                                   error, currentJob_.requestId);
             break;
         case JobType::Chmod:
-            emit operationFinished(QStringLiteral("chmod"), success, currentJob_.path, error);
+            emit operationFinished(QStringLiteral("chmod"), success, currentJob_.path,
+                                   error, currentJob_.requestId);
             break;
         case JobType::RenameCheck: {
             if (!success) {
-                emit operationFinished(QStringLiteral("rename"), false, currentJob_.path,
-                                       error);
+                emit operationFinished(QStringLiteral("rename"), false,
+                                       currentJob_.path, error,
+                                       currentJob_.requestId);
                 break;
             }
             const QString targetName = remoteBaseName(currentJob_.remotePath);
@@ -1534,7 +1607,9 @@ private:
             if (targetExists) {
                 emit operationFinished(
                     QStringLiteral("rename"), false, currentJob_.path,
-                    QStringLiteral("目标名称已存在，未覆盖：%1").arg(currentJob_.remotePath));
+                    QStringLiteral("目标名称已存在，未覆盖：%1")
+                        .arg(currentJob_.remotePath),
+                    currentJob_.requestId);
                 break;
             }
             Job rename = currentJob_;
@@ -1543,13 +1618,15 @@ private:
             break;
         }
         case JobType::Rename:
-            emit operationFinished(QStringLiteral("rename"), success, currentJob_.path,
-                                   error);
+            emit operationFinished(QStringLiteral("rename"), success,
+                                   currentJob_.path, error,
+                                   currentJob_.requestId);
             break;
         case JobType::CleanupTemp:
             if (currentJob_.reportTransferAfterCleanup) {
                 emit transferFinished(true, currentJob_.localPath,
-                                      currentJob_.remotePath, QString());
+                                      currentJob_.remotePath, QString(),
+                                      currentJob_.requestId);
             }
             break;
         }

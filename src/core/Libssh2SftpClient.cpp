@@ -64,31 +64,37 @@ public:
         connect(backend_, &BuiltinSshBackend::sftpReady, this,
                 [this](const QString &home) { handleSftpReady(home); });
         connect(backend_, &BuiltinSshBackend::sftpDirectoryListed, this,
-                [this](const QString &path, const SftpEntryList &entries, const QString &error) {
-                    handleListFinished(path, entries, error);
+                [this](const QString &path, const SftpEntryList &entries,
+                       const QString &error, SftpRequestId requestId) {
+                    handleListFinished(path, entries, error, requestId);
                 });
         connect(backend_, &BuiltinSshBackend::sftpPathResolved, this,
-                [this](const QString &path, bool isDirectory, const QString &error) {
-                    emit symlinkResolved(path, isDirectory, error);
+                [this](const QString &path, bool isDirectory, const QString &error,
+                       SftpRequestId requestId) {
+                    emit symlinkResolved(path, isDirectory, error, requestId);
                 });
         connect(backend_, &BuiltinSshBackend::sftpTransferProgress, this,
-                [this](const QString &local, const QString &remote, qint64 done, qint64 total) {
-                    emit transferProgress(local, remote, done, total);
+                [this](const QString &local, const QString &remote, qint64 done,
+                       qint64 total, SftpRequestId requestId) {
+                    emit transferProgress(local, remote, done, total, requestId);
                 });
         connect(backend_, &BuiltinSshBackend::sftpTransferFinished, this,
                 [this](bool success, const QString &local, const QString &remote,
-                       const QString &error) {
-                    handleTransferFinished(success, local, remote, error);
+                       const QString &error, SftpRequestId requestId) {
+                    handleTransferFinished(success, local, remote, error, requestId);
                 });
         connect(backend_, &BuiltinSshBackend::sftpTransferRetrying, this,
                 [this](const QString &local, const QString &remote, int attempt,
-                       int maxAttempts, const QString &error) {
-                    emit transferRetrying(local, remote, attempt, maxAttempts, error);
+                       int maxAttempts, const QString &error,
+                       SftpRequestId requestId) {
+                    emit transferRetrying(local, remote, attempt, maxAttempts, error,
+                                          requestId);
                 });
         connect(backend_, &BuiltinSshBackend::sftpOperationFinished, this,
                 [this](const QString &action, bool success, const QString &path,
-                       const QString &error) {
+                       const QString &error, SftpRequestId requestId) {
                     if (action == QLatin1String("unlink")
+                        && requestId == kInvalidSftpRequestId
                         && staleRemoteTemps_.contains(path)) {
                         if (success || !isTransientSftpConnectionError(error))
                             staleRemoteTemps_.removeAll(path);
@@ -103,26 +109,30 @@ public:
                         return;
                     }
                     if (action == QLatin1String("mkdir")) {
-                        if (!mkdirActive_ || currentMkdir_ != path)
+                        if (!mkdirActive_ || !currentMkdir_
+                            || currentMkdir_->path != path
+                            || currentMkdir_->requestId != requestId) {
                             return;
+                        }
                         if (!success && isTransientSftpConnectionError(error)
                             && spec_.autoReconnect && !stopping_) {
-                            const QString retryPath = currentMkdir_;
-                            currentMkdir_.clear();
+                            const PendingMkdir retry = *currentMkdir_;
+                            currentMkdir_.reset();
                             mkdirActive_ = false;
-                            mkdirQueue_.prepend(retryPath);
+                            mkdirQueue_.prepend(retry);
                             saveCurrentListForReconnect();
                             saveCurrentTransferForReconnect();
                             beginReconnect(error);
                             return;
                         }
-                        currentMkdir_.clear();
+                        currentMkdir_.reset();
                         mkdirActive_ = false;
-                        emit operationFinished(action, success, path, error);
+                        emit operationFinished(action, success, path, error,
+                                               requestId);
                         startNextMkdir();
                         return;
                     }
-                    emit operationFinished(action, success, path, error);
+                    emit operationFinished(action, success, path, error, requestId);
                     if (!success && isTransientSftpConnectionError(error)
                         && spec_.autoReconnect && !stopping_ && !reconnectActive_) {
                         saveCurrentListForReconnect();
@@ -159,7 +169,7 @@ public:
         currentList_.reset();
         listActive_ = false;
         mkdirQueue_.clear();
-        currentMkdir_.clear();
+        currentMkdir_.reset();
         mkdirActive_ = false;
         return backend_->startSftp(plan_, error);
     }
@@ -175,7 +185,7 @@ public:
         currentList_.reset();
         listActive_ = false;
         mkdirQueue_.clear();
-        currentMkdir_.clear();
+        currentMkdir_.reset();
         mkdirActive_ = false;
         everReady_ = false;
         connected_ = false;
@@ -224,7 +234,7 @@ public:
         while (!transferQueue_.isEmpty()) {
             const PendingTransfer pending = transferQueue_.dequeue();
             emit transferFinished(false, pending.localPath, pending.remotePath,
-                                  QStringLiteral("传输已取消"));
+                                  QStringLiteral("传输已取消"), pending.requestId);
         }
         if (currentTransfer_) {
             if (backend_->isRunning()) {
@@ -233,21 +243,29 @@ public:
                 const PendingTransfer pending = *currentTransfer_;
                 currentTransfer_.reset();
                 emit transferFinished(false, pending.localPath, pending.remotePath,
-                                      QStringLiteral("传输已取消"));
+                                      QStringLiteral("传输已取消"), pending.requestId);
             }
         }
     }
 
-    void listDirectory(const QString &path, bool resolveSymlinks) override
+    SftpRequestId listDirectory(const QString &path, bool resolveSymlinks) override
     {
-        listQueue_.enqueue(PendingList{path, resolveSymlinks});
+        const SftpRequestId requestId = nextRequestId();
+        listQueue_.enqueue(PendingList{path, resolveSymlinks, requestId});
         startNextList();
+        return requestId;
     }
-    void resolveSymlink(const QString &path) override { backend_->resolveSftpPath(path); }
-    void uploadFile(const QString &localPath, const QString &remotePath,
-                    bool allowOverwrite) override
+    SftpRequestId resolveSymlink(const QString &path) override
+    {
+        const SftpRequestId requestId = nextRequestId();
+        backend_->resolveSftpPath(path, requestId);
+        return requestId;
+    }
+    SftpRequestId uploadFile(const QString &localPath, const QString &remotePath,
+                             bool allowOverwrite) override
     {
         PendingTransfer pending;
+        pending.requestId = nextRequestId();
         pending.upload = true;
         pending.localPath = localPath;
         pending.remotePath = remotePath;
@@ -255,11 +273,13 @@ public:
         pending.tempPath = transferTempPath(remotePath);
         transferQueue_.enqueue(pending);
         startNextTransfer();
+        return pending.requestId;
     }
-    void downloadFile(const QString &remotePath, const QString &localPath, qint64 totalSize,
-                      bool allowOverwrite) override
+    SftpRequestId downloadFile(const QString &remotePath, const QString &localPath,
+                               qint64 totalSize, bool allowOverwrite) override
     {
         PendingTransfer pending;
+        pending.requestId = nextRequestId();
         pending.totalSize = totalSize;
         pending.localPath = localPath;
         pending.remotePath = remotePath;
@@ -267,25 +287,44 @@ public:
         pending.tempPath = transferTempPath(localPath);
         transferQueue_.enqueue(pending);
         startNextTransfer();
+        return pending.requestId;
     }
-    void createDirectory(const QString &path) override
+    SftpRequestId createDirectory(const QString &path) override
     {
-        mkdirQueue_.enqueue(path);
+        const SftpRequestId requestId = nextRequestId();
+        mkdirQueue_.enqueue(PendingMkdir{path, requestId});
         startNextMkdir();
+        return requestId;
     }
-    void removeFile(const QString &path) override { backend_->removeSftpFile(path); }
-    void removeDirectory(const QString &path) override { backend_->removeSftpDirectory(path); }
-    void renamePath(const QString &sourcePath, const QString &destinationPath) override
+    SftpRequestId removeFile(const QString &path) override
     {
-        backend_->renameSftpPath(sourcePath, destinationPath);
+        const SftpRequestId requestId = nextRequestId();
+        backend_->removeSftpFile(path, requestId);
+        return requestId;
     }
-    void chmodPath(const QString &path, quint32 mode) override
+    SftpRequestId removeDirectory(const QString &path) override
     {
-        backend_->chmodSftpPath(path, mode);
+        const SftpRequestId requestId = nextRequestId();
+        backend_->removeSftpDirectory(path, requestId);
+        return requestId;
+    }
+    SftpRequestId renamePath(const QString &sourcePath,
+                             const QString &destinationPath) override
+    {
+        const SftpRequestId requestId = nextRequestId();
+        backend_->renameSftpPath(sourcePath, destinationPath, requestId);
+        return requestId;
+    }
+    SftpRequestId chmodPath(const QString &path, quint32 mode) override
+    {
+        const SftpRequestId requestId = nextRequestId();
+        backend_->chmodSftpPath(path, mode, requestId);
+        return requestId;
     }
 
 private:
     struct PendingTransfer {
+        SftpRequestId requestId = kInvalidSftpRequestId;
         bool upload = false;
         QString localPath;
         QString remotePath;
@@ -298,6 +337,12 @@ private:
     struct PendingList {
         QString path;
         bool resolveSymlinks = true;
+        SftpRequestId requestId = kInvalidSftpRequestId;
+    };
+
+    struct PendingMkdir {
+        QString path;
+        SftpRequestId requestId = kInvalidSftpRequestId;
     };
 
     void resetReconnectState()
@@ -345,7 +390,8 @@ private:
         }
         currentList_ = listQueue_.dequeue();
         listActive_ = true;
-        backend_->listSftpDirectory(currentList_->path, currentList_->resolveSymlinks);
+        backend_->listSftpDirectory(currentList_->path, currentList_->resolveSymlinks,
+                                    currentList_->requestId);
     }
 
     void startNextMkdir()
@@ -354,13 +400,13 @@ private:
             return;
         currentMkdir_ = mkdirQueue_.dequeue();
         mkdirActive_ = true;
-        backend_->createSftpDirectory(currentMkdir_);
+        backend_->createSftpDirectory(currentMkdir_->path, currentMkdir_->requestId);
     }
 
     void handleListFinished(const QString &path, const SftpEntryList &entries,
-                            const QString &error)
+                            const QString &error, SftpRequestId requestId)
     {
-        if (!currentList_ || currentList_->path != path)
+        if (!currentList_ || currentList_->requestId != requestId)
             return;
         const PendingList request = *currentList_;
         currentList_.reset();
@@ -373,7 +419,7 @@ private:
             beginReconnect(error);
             return;
         }
-        emit directoryListed(path, entries, error);
+        emit directoryListed(path, entries, error, request.requestId);
         startNextList();
     }
 
@@ -386,25 +432,25 @@ private:
         if (pending.upload) {
             backend_->uploadSftpFile(pending.localPath, pending.remotePath,
                                      pending.allowOverwrite, pending.tempPath,
-                                     pending.resume, true);
+                                     pending.resume, true, pending.requestId);
         } else {
             backend_->downloadSftpFile(pending.remotePath, pending.localPath,
                                        pending.allowOverwrite, pending.tempPath,
-                                       pending.resume, true);
+                                       pending.resume, true, pending.requestId);
         }
     }
 
     void handleTransferFinished(bool success, const QString &localPath,
-                                const QString &remotePath, const QString &error)
+                                const QString &remotePath, const QString &error,
+                                SftpRequestId requestId)
     {
-        if (!currentTransfer_ || currentTransfer_->localPath != localPath
-            || currentTransfer_->remotePath != remotePath) {
+        if (!currentTransfer_ || currentTransfer_->requestId != requestId)
             return;
-        }
         PendingTransfer finished = *currentTransfer_;
         currentTransfer_.reset();
         if (success) {
-            emit transferFinished(true, localPath, remotePath, QString());
+            emit transferFinished(true, localPath, remotePath, QString(),
+                                  finished.requestId);
             startNextTransfer();
             return;
         }
@@ -417,7 +463,8 @@ private:
             beginReconnect(error);
             return;
         }
-        emit transferFinished(false, localPath, remotePath, error);
+        emit transferFinished(false, localPath, remotePath, error,
+                              finished.requestId);
         startNextTransfer();
     }
 
@@ -432,10 +479,10 @@ private:
 
     void saveCurrentMkdirForReconnect()
     {
-        if (!mkdirActive_ || currentMkdir_.isEmpty())
+        if (!mkdirActive_ || !currentMkdir_)
             return;
-        mkdirQueue_.prepend(currentMkdir_);
-        currentMkdir_.clear();
+        mkdirQueue_.prepend(*currentMkdir_);
+        currentMkdir_.reset();
         mkdirActive_ = false;
     }
 
@@ -459,7 +506,7 @@ private:
             return;
         const QStringList paths = staleRemoteTemps_;
         for (const QString &path : paths)
-            backend_->removeSftpFile(path);
+            backend_->removeSftpFile(path, kInvalidSftpRequestId);
     }
 
     void saveCurrentTransferForReconnect()
@@ -603,7 +650,7 @@ private:
         currentList_.reset();
         listActive_ = false;
         mkdirQueue_.clear();
-        currentMkdir_.clear();
+        currentMkdir_.reset();
         mkdirActive_ = false;
         emit connectionClosed(message);
     }
@@ -616,8 +663,8 @@ private:
     QQueue<PendingList> listQueue_;
     std::optional<PendingList> currentList_;
     bool listActive_ = false;
-    QQueue<QString> mkdirQueue_;
-    QString currentMkdir_;
+    QQueue<PendingMkdir> mkdirQueue_;
+    std::optional<PendingMkdir> currentMkdir_;
     bool mkdirActive_ = false;
     QStringList staleRemoteTemps_;
     bool connected_ = false;

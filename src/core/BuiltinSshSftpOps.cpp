@@ -22,13 +22,14 @@ namespace zerminal {
 
 using namespace builtin_ssh;
 
-void BuiltinSshWorker::listSftpDirectory(const QString &path, bool resolveSymlinks)
+void BuiltinSshWorker::listSftpDirectory(const QString &path, bool resolveSymlinks,
+                                         SftpRequestId requestId)
 {
     if (finished_ || session_->cancelled.load())
         return;
     if (!sftp_) {
         emit sftpDirectoryListed(path, SftpEntryList(),
-                                 QStringLiteral("SFTP 会话尚未连接"));
+                                 QStringLiteral("SFTP 会话尚未连接"), requestId);
         return;
     }
     const QByteArray encodedPath = path.toUtf8();
@@ -38,7 +39,7 @@ void BuiltinSshWorker::listSftpDirectory(const QString &path, bool resolveSymlin
     if (!handle) {
         emit sftpDirectoryListed(path, SftpEntryList(),
                                  sftpError(finalSession_, sftp_,
-                                           QStringLiteral("无法读取目录 %1").arg(path)));
+                                           QStringLiteral("无法读取目录 %1").arg(path)), requestId);
         return;
     }
 
@@ -101,15 +102,15 @@ void BuiltinSshWorker::listSftpDirectory(const QString &path, bool resolveSymlin
         }
     }
     if (!session_->cancelled.load())
-        emit sftpDirectoryListed(path, entries, error);
+        emit sftpDirectoryListed(path, entries, error, requestId);
 }
 
-void BuiltinSshWorker::resolveSftpPath(const QString &path)
+void BuiltinSshWorker::resolveSftpPath(const QString &path, SftpRequestId requestId)
 {
     if (finished_ || session_->cancelled.load())
         return;
     if (!sftp_) {
-        emit sftpPathResolved(path, false, QStringLiteral("SFTP 会话尚未连接"));
+        emit sftpPathResolved(path, false, QStringLiteral("SFTP 会话尚未连接"), requestId);
         return;
     }
     const QByteArray encoded = path.toUtf8();
@@ -121,26 +122,26 @@ void BuiltinSshWorker::resolveSftpPath(const QString &path)
         emit sftpPathResolved(
             path, false,
             sftpError(finalSession_, sftp_,
-                      QStringLiteral("无法解析符号链接 %1").arg(path)));
+                      QStringLiteral("无法解析符号链接 %1").arg(path)), requestId);
         return;
     }
     if (!(attrs.flags & LIBSSH2_SFTP_ATTR_PERMISSIONS)) {
         emit sftpPathResolved(path, false,
-                              QStringLiteral("无法确认符号链接目标类型：%1").arg(path));
+                              QStringLiteral("无法确认符号链接目标类型：%1").arg(path), requestId);
         return;
     }
-    emit sftpPathResolved(path, S_ISDIR(attrs.permissions), QString());
+    emit sftpPathResolved(path, S_ISDIR(attrs.permissions), QString(), requestId);
 }
 
 void BuiltinSshWorker::uploadSftpFile(const QString &localPath, const QString &remotePath,
                                       bool allowOverwrite, quint64 transferId,
                                       const QString &tempRemotePath, bool resume,
-                                      bool keepTempOnFailure)
+                                      bool keepTempOnFailure, SftpRequestId requestId)
 {
     if (finished_ || session_->cancelled.load())
         return;
-    auto fail = [this, &localPath, &remotePath](const QString &message) {
-        emit sftpTransferFinished(false, localPath, remotePath, message);
+    auto fail = [this, &localPath, &remotePath, requestId](const QString &message) {
+        emit sftpTransferFinished(false, localPath, remotePath, message, requestId);
     };
     if (sftpTransferCanceled(transferId)) {
         fail(QStringLiteral("传输已取消"));
@@ -296,7 +297,7 @@ void BuiltinSshWorker::uploadSftpFile(const QString &localPath, const QString &r
         }
 
         qint64 done = offset;
-        emit sftpTransferProgress(localPath, remotePath, done, total);
+        emit sftpTransferProgress(localPath, remotePath, done, total, requestId);
         if (attemptSuccess) {
             QElapsedTimer throttle;
             throttle.start();
@@ -346,7 +347,7 @@ void BuiltinSshWorker::uploadSftpFile(const QString &localPath, const QString &r
                 if (!attemptSuccess)
                     break;
                 if (throttle.elapsed() >= 100) {
-                    emit sftpTransferProgress(localPath, remotePath, done, total);
+                    emit sftpTransferProgress(localPath, remotePath, done, total, requestId);
                     throttle.restart();
                 }
             }
@@ -374,7 +375,7 @@ void BuiltinSshWorker::uploadSftpFile(const QString &localPath, const QString &r
         }
         if (retryable && attempt < kSftpTransferMaxRetries && !transferCanceled()) {
             emit sftpTransferRetrying(localPath, remotePath, attempt + 1,
-                                      kSftpTransferMaxRetries, error);
+                                      kSftpTransferMaxRetries, error, requestId);
             continue;
         }
         break;
@@ -387,7 +388,7 @@ void BuiltinSshWorker::uploadSftpFile(const QString &localPath, const QString &r
     if (!success) {
         if (!keepTempOnFailure || !isTransientSftpConnectionError(error))
             cleanupTemp();
-        emit sftpTransferFinished(false, localPath, remotePath, error);
+        emit sftpTransferFinished(false, localPath, remotePath, error, requestId);
         return;
     }
     if (success) {
@@ -447,22 +448,22 @@ void BuiltinSshWorker::uploadSftpFile(const QString &localPath, const QString &r
     if (!success) {
         if (!keepTempOnFailure || !isTransientSftpConnectionError(error))
             cleanupTemp();
-        emit sftpTransferFinished(false, localPath, remotePath, error);
+        emit sftpTransferFinished(false, localPath, remotePath, error, requestId);
         return;
     }
-    emit sftpTransferProgress(localPath, remotePath, total, total);
-    emit sftpTransferFinished(true, localPath, remotePath, QString());
+    emit sftpTransferProgress(localPath, remotePath, total, total, requestId);
+    emit sftpTransferFinished(true, localPath, remotePath, QString(), requestId);
 }
 
 void BuiltinSshWorker::downloadSftpFile(const QString &remotePath, const QString &localPath,
                                         bool allowOverwrite, quint64 transferId,
                                         const QString &tempLocalPath, bool resume,
-                                        bool keepTempOnFailure)
+                                        bool keepTempOnFailure, SftpRequestId requestId)
 {
     if (finished_ || session_->cancelled.load())
         return;
-    auto fail = [this, &remotePath, &localPath](const QString &message) {
-        emit sftpTransferFinished(false, localPath, remotePath, message);
+    auto fail = [this, &remotePath, &localPath, requestId](const QString &message) {
+        emit sftpTransferFinished(false, localPath, remotePath, message, requestId);
     };
     if (sftpTransferCanceled(transferId)) {
         fail(QStringLiteral("传输已取消"));
@@ -557,7 +558,7 @@ void BuiltinSshWorker::downloadSftpFile(const QString &remotePath, const QString
         }
 
         qint64 done = offset;
-        emit sftpTransferProgress(localPath, remotePath, done, total);
+        emit sftpTransferProgress(localPath, remotePath, done, total, requestId);
         if (attemptSuccess) {
             QElapsedTimer throttle;
             throttle.start();
@@ -575,7 +576,7 @@ void BuiltinSshWorker::downloadSftpFile(const QString &remotePath, const QString
                     }
                     done += read;
                     if (throttle.elapsed() >= 100) {
-                        emit sftpTransferProgress(localPath, remotePath, done, total);
+                        emit sftpTransferProgress(localPath, remotePath, done, total, requestId);
                         throttle.restart();
                     }
                     continue;
@@ -619,37 +620,37 @@ void BuiltinSshWorker::downloadSftpFile(const QString &remotePath, const QString
                 error = QStringLiteral("无法保存下载文件 %1：%2")
                             .arg(localPath, replaceError);
             } else {
-                emit sftpTransferProgress(localPath, remotePath, total, total);
-                emit sftpTransferFinished(true, localPath, remotePath, QString());
+                emit sftpTransferProgress(localPath, remotePath, total, total, requestId);
+                emit sftpTransferFinished(true, localPath, remotePath, QString(), requestId);
                 return;
             }
         }
         if (retryable && attempt < kSftpTransferMaxRetries && !transferCanceled()) {
             emit sftpTransferRetrying(localPath, remotePath, attempt + 1,
-                                      kSftpTransferMaxRetries, error);
+                                      kSftpTransferMaxRetries, error, requestId);
             continue;
         }
         break;
     }
     if (!keepTempOnFailure || !isTransientSftpConnectionError(error))
         QFile::remove(tempLocal);
-    emit sftpTransferFinished(false, localPath, remotePath, error);
+    emit sftpTransferFinished(false, localPath, remotePath, error, requestId);
 }
 
-void BuiltinSshWorker::createSftpDirectory(const QString &path)
+void BuiltinSshWorker::createSftpDirectory(const QString &path, SftpRequestId requestId)
 {
     if (finished_ || session_->cancelled.load())
         return;
     if (!sftp_) {
         emit sftpOperationFinished(QStringLiteral("mkdir"), false, path,
-                                   QStringLiteral("SFTP 会话尚未连接"));
+                                   QStringLiteral("SFTP 会话尚未连接"), requestId);
         return;
     }
     const QByteArray encodedPath = path.toUtf8();
     const int rc = libssh2_sftp_mkdir_ex(
         sftp_, encodedPath.constData(), static_cast<unsigned int>(encodedPath.size()), 0755);
     if (rc == 0) {
-        emit sftpOperationFinished(QStringLiteral("mkdir"), true, path, QString());
+        emit sftpOperationFinished(QStringLiteral("mkdir"), true, path, QString(), requestId);
         return;
     }
     const QString message = sftpError(
@@ -661,60 +662,61 @@ void BuiltinSshWorker::createSftpDirectory(const QString &path)
                              LIBSSH2_SFTP_STAT, &attrs) == 0
         && (attrs.flags & LIBSSH2_SFTP_ATTR_PERMISSIONS)
         && S_ISDIR(attrs.permissions)) {
-        emit sftpOperationFinished(QStringLiteral("mkdir"), true, path, QString());
+        emit sftpOperationFinished(QStringLiteral("mkdir"), true, path, QString(), requestId);
         return;
     }
-    emit sftpOperationFinished(QStringLiteral("mkdir"), false, path, message);
+    emit sftpOperationFinished(QStringLiteral("mkdir"), false, path, message, requestId);
 }
 
-void BuiltinSshWorker::removeSftpFile(const QString &path)
+void BuiltinSshWorker::removeSftpFile(const QString &path, SftpRequestId requestId)
 {
     if (finished_ || session_->cancelled.load())
         return;
     if (!sftp_) {
         emit sftpOperationFinished(QStringLiteral("unlink"), false, path,
-                                   QStringLiteral("SFTP 会话尚未连接"));
+                                   QStringLiteral("SFTP 会话尚未连接"), requestId);
         return;
     }
     const QByteArray encodedPath = path.toUtf8();
     const int rc = libssh2_sftp_unlink_ex(
         sftp_, encodedPath.constData(), static_cast<unsigned int>(encodedPath.size()));
     if (rc == 0)
-        emit sftpOperationFinished(QStringLiteral("unlink"), true, path, QString());
+        emit sftpOperationFinished(QStringLiteral("unlink"), true, path, QString(), requestId);
     else
         emit sftpOperationFinished(QStringLiteral("unlink"), false, path,
                                    sftpError(finalSession_, sftp_,
-                                             QStringLiteral("无法删除文件 %1").arg(path)));
+                                             QStringLiteral("无法删除文件 %1").arg(path)), requestId);
 }
 
-void BuiltinSshWorker::removeSftpDirectory(const QString &path)
+void BuiltinSshWorker::removeSftpDirectory(const QString &path, SftpRequestId requestId)
 {
     if (finished_ || session_->cancelled.load())
         return;
     if (!sftp_) {
         emit sftpOperationFinished(QStringLiteral("rmdir"), false, path,
-                                   QStringLiteral("SFTP 会话尚未连接"));
+                                   QStringLiteral("SFTP 会话尚未连接"), requestId);
         return;
     }
     const QByteArray encodedPath = path.toUtf8();
     const int rc = libssh2_sftp_rmdir_ex(
         sftp_, encodedPath.constData(), static_cast<unsigned int>(encodedPath.size()));
     if (rc == 0)
-        emit sftpOperationFinished(QStringLiteral("rmdir"), true, path, QString());
+        emit sftpOperationFinished(QStringLiteral("rmdir"), true, path, QString(), requestId);
     else
         emit sftpOperationFinished(QStringLiteral("rmdir"), false, path,
                                    sftpError(finalSession_, sftp_,
-                                             QStringLiteral("无法删除目录 %1").arg(path)));
+                                             QStringLiteral("无法删除目录 %1").arg(path)), requestId);
 }
 
 void BuiltinSshWorker::renameSftpPath(const QString &sourcePath,
-                                      const QString &destinationPath)
+                                      const QString &destinationPath,
+                                      SftpRequestId requestId)
 {
     if (finished_ || session_->cancelled.load())
         return;
     if (!sftp_) {
         emit sftpOperationFinished(QStringLiteral("rename"), false, sourcePath,
-                                   QStringLiteral("SFTP 会话尚未连接"));
+                                   QStringLiteral("SFTP 会话尚未连接"), requestId);
         return;
     }
     const QByteArray encodedDestination = destinationPath.toUtf8();
@@ -726,14 +728,14 @@ void BuiltinSshWorker::renameSftpPath(const QString &sourcePath,
     if (statResult == 0) {
         emit sftpOperationFinished(
             QStringLiteral("rename"), false, sourcePath,
-            QStringLiteral("目标名称已存在，未覆盖：%1").arg(destinationPath));
+            QStringLiteral("目标名称已存在，未覆盖：%1").arg(destinationPath), requestId);
         return;
     }
     if (libssh2_sftp_last_error(sftp_) != LIBSSH2_FX_NO_SUCH_FILE) {
         emit sftpOperationFinished(
             QStringLiteral("rename"), false, sourcePath,
             sftpError(finalSession_, sftp_,
-                      QStringLiteral("无法检查目标路径 %1").arg(destinationPath)));
+                      QStringLiteral("无法检查目标路径 %1").arg(destinationPath)), requestId);
         return;
     }
     const QByteArray encodedSource = sourcePath.toUtf8();
@@ -742,21 +744,22 @@ void BuiltinSshWorker::renameSftpPath(const QString &sourcePath,
         static_cast<unsigned int>(encodedSource.size()), encodedDestination.constData(),
         static_cast<unsigned int>(encodedDestination.size()), 0);
     if (renameResult == 0)
-        emit sftpOperationFinished(QStringLiteral("rename"), true, sourcePath, QString());
+        emit sftpOperationFinished(QStringLiteral("rename"), true, sourcePath, QString(), requestId);
     else
         emit sftpOperationFinished(
             QStringLiteral("rename"), false, sourcePath,
             sftpError(finalSession_, sftp_,
-                      QStringLiteral("无法重命名 %1").arg(sourcePath)));
+                      QStringLiteral("无法重命名 %1").arg(sourcePath)), requestId);
 }
 
-void BuiltinSshWorker::chmodSftpPath(const QString &path, quint32 mode)
+void BuiltinSshWorker::chmodSftpPath(const QString &path, quint32 mode,
+                                     SftpRequestId requestId)
 {
     if (finished_ || session_->cancelled.load())
         return;
     if (!sftp_) {
         emit sftpOperationFinished(QStringLiteral("chmod"), false, path,
-                                   QStringLiteral("SFTP 会话尚未连接"));
+                                   QStringLiteral("SFTP 会话尚未连接"), requestId);
         return;
     }
     const QByteArray encodedPath = path.toUtf8();
@@ -768,12 +771,12 @@ void BuiltinSshWorker::chmodSftpPath(const QString &path, quint32 mode)
         sftp_, encodedPath.constData(), static_cast<unsigned int>(encodedPath.size()),
         LIBSSH2_SFTP_SETSTAT, &attributes);
     if (rc == 0)
-        emit sftpOperationFinished(QStringLiteral("chmod"), true, path, QString());
+        emit sftpOperationFinished(QStringLiteral("chmod"), true, path, QString(), requestId);
     else
         emit sftpOperationFinished(
             QStringLiteral("chmod"), false, path,
             sftpError(finalSession_, sftp_,
-                      QStringLiteral("无法修改权限 %1").arg(path)));
+                      QStringLiteral("无法修改权限 %1").arg(path)), requestId);
 }
 
 

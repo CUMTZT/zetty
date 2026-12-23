@@ -1706,10 +1706,13 @@ void TestBuiltinSshIntegration::sftpReconnectsAfterDisconnect()
     QTRY_COMPARE_WITH_TIMEOUT(ready.count(), 1, 30000);
 
     QVERIFY(restartTargetSshd(QStringLiteral("target-reconnect-list")));
-    client->listDirectory(QStringLiteral("/"), false);
+    const SftpRequestId listId = client->listDirectory(QStringLiteral("/"), false);
+    QVERIFY(listId != kInvalidSftpRequestId);
     QTRY_COMPARE_WITH_TIMEOUT(listed.count(), 1, 30000);
     QVERIFY2(listed.at(0).at(2).toString().isEmpty(),
              qPrintable(listed.at(0).at(2).toString()));
+    QCOMPARE(listed.at(0).at(3).toULongLong(),
+             static_cast<qulonglong>(listId));
     QCOMPARE(lost.count(), 1);
     QCOMPARE(recovered.count(), 1);
     QVERIFY(scheduled.count() >= 1);
@@ -1746,12 +1749,15 @@ void TestBuiltinSshIntegration::sftpMkdirRecoversAfterDisconnect()
     QVERIFY(targetDir.isValid());
     const QString target = targetDir.filePath(QStringLiteral("created"));
     QVERIFY(restartTargetSshd(QStringLiteral("target-reconnect-mkdir")));
-    client->createDirectory(target);
+    const SftpRequestId mkdirId = client->createDirectory(target);
+    QVERIFY(mkdirId != kInvalidSftpRequestId);
     QTRY_COMPARE_WITH_TIMEOUT(operations.count(), 1, 60000);
     QCOMPARE(operations.at(0).at(0).toString(), QStringLiteral("mkdir"));
     QVERIFY2(operations.at(0).at(1).toBool(),
              qPrintable(operations.at(0).at(3).toString()));
     QCOMPARE(operations.at(0).at(2).toString(), target);
+    QCOMPARE(operations.at(0).at(4).toULongLong(),
+             static_cast<qulonglong>(mkdirId));
     QCOMPARE(lost.count(), 1);
     QCOMPARE(recovered.count(), 1);
     QVERIFY(scheduled.count() >= 1);
