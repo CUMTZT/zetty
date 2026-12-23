@@ -233,7 +233,6 @@ void SftpPanel::startCopyJob(const QVector<SftpCopyJob::Source> &sources, int sk
     progressBar_->show();
     setBusy(true);
     setStatus(QStringLiteral("正在复制…"));
-    transferCancelRequested_ = false;
     cancelButton_->setEnabled(true);
     cancelButton_->show();
     job->start();
@@ -896,17 +895,27 @@ void SftpPanel::commitInlineRename(QTreeWidgetItem *item, int column)
             startNewFileUpload(targetPath, newName);
             return;
         }
+        SftpFileOperationWork *fileOperation = operation_.beginWork(
+            SftpFileOperationWork{QStringLiteral("mkdir"), targetPath,
+                                  kInvalidSftpRequestId});
+        if (!fileOperation)
+            return;
         setBusy(true);
         progressBar_->hide();
-        activeOperationRequestId_ = client_->createDirectory(targetPath);
+        fileOperation->requestId = client_->createDirectory(targetPath);
         return;
     }
     const QString targetPath = joinRemotePath(parentRemotePath(sourcePath), newName);
     if (targetPath == sourcePath)
         return;
+    SftpFileOperationWork *fileOperation = operation_.beginWork(
+        SftpFileOperationWork{QStringLiteral("rename"), sourcePath,
+                              kInvalidSftpRequestId});
+    if (!fileOperation)
+        return;
     setBusy(true);
     progressBar_->hide();
-    activeOperationRequestId_ = client_->renamePath(sourcePath, targetPath);
+    fileOperation->requestId = client_->renamePath(sourcePath, targetPath);
 }
 
 void SftpPanel::removeNewEntryPlaceholder()
@@ -1051,13 +1060,12 @@ void SftpPanel::startNewFileUpload(const QString &remotePath, const QString &fil
                           QFileDevice::ReadOwner | QFileDevice::WriteOwner
                               | QFileDevice::ReadGroup | QFileDevice::ReadOther);
 
-    transfersAreUploads_ = true;
-    transferSuccessStatus_ = QStringLiteral("文件已创建");
     TransferTask task;
     task.upload = true;
     task.localPath = localPath;
     task.remotePath = remotePath;
-    submitTransferBatch({task}, QStringLiteral("正在创建文件…"), true);
+    submitTransferBatch({task}, QStringLiteral("正在创建文件…"), true,
+                        QStringLiteral("文件已创建"));
 }
 
 void SftpPanel::beginPathEdit(bool moving, const QString &sourcePath,

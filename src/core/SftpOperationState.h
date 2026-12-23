@@ -1,5 +1,7 @@
 #pragma once
 
+#include "core/LocalUploadPlanner.h"
+#include "core/SftpDirectoryDownloadScan.h"
 #include "core/SftpSearchEngine.h"
 #include "core/SftpTypes.h"
 
@@ -52,6 +54,7 @@ struct SftpDirectoryDownloadWork {
     QString localRoot;
     int skipped = 0;
     SftpRequestId requestId = kInvalidSftpRequestId;
+    SftpDirectoryDownloadScan scan;
 };
 
 struct SftpDirectoryUploadWork {
@@ -60,6 +63,8 @@ struct SftpDirectoryUploadWork {
     bool scanning = false;
     int skipped = 0;
     SftpRequestId requestId = kInvalidSftpRequestId;
+    LocalUploadPlanner planner;
+    bool hasDirectories = false;
 };
 
 struct SftpDeleteWork {
@@ -119,12 +124,18 @@ struct SftpMovingWork {
     SftpRequestId requestId = kInvalidSftpRequestId;
 };
 
+struct SftpFileOperationWork {
+    QString action;
+    QString path;
+    SftpRequestId requestId = kInvalidSftpRequestId;
+};
+
 using SftpActiveWork =
     std::variant<SftpIdleWork, SftpNavigatingWork, SftpSearchingWork,
                  SftpCopyWork, SftpDirectoryDownloadWork,
                  SftpDirectoryUploadWork, SftpDeleteWork,
                  SftpPermissionWork, SftpTransferWork, SftpResolvingLinkWork,
-                 SftpMovingWork>;
+                 SftpMovingWork, SftpFileOperationWork>;
 
 /// Pure state holder for SftpPanel's connection, display refresh and mutually
 /// exclusive work modes.  Replacing independent booleans with a std::variant

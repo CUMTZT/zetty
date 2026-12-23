@@ -239,7 +239,8 @@ private:
     void finishPermissionBatch();
     void cancelActiveTransfers();
     void submitTransferBatch(const QVector<TransferTask> &tasks, const QString &status,
-                             bool clearFailed);
+                             bool clearFailed,
+                             const QString &successStatus = QString());
     void startNextTransferTask();
     void finishTransferBatch(bool canceled);
     void appendFinishedTransfer(const TransferTask &task);
@@ -342,23 +343,12 @@ private:
     QString homePath_;
     QStringList initialListingFallbacks_;
     QList<PendingUpload> pendingUploads_;
-    SftpDirectoryDownloadScan directoryDownloadScan_;
-    SftpRequestId directoryDownloadRequestId_ = kInvalidSftpRequestId;
-    bool directoryDownloadBatch_ = false;
-    int directoryDownloadBatchSkipped_ = 0;
-    LocalUploadPlanner uploadPlanner_;
-    SftpRequestId uploadMkdirRequestId_ = kInvalidSftpRequestId;
     QFutureWatcher<UploadScanResult> *uploadScanWatcher_ = nullptr;
     std::shared_ptr<std::atomic<bool>> uploadScanCancel_;
     quint64 uploadScanGeneration_ = 0;
-    bool uploadScanActive_ = false;
-    bool uploadDirectoryBatch_ = false;
-    int uploadDirectoryBatchSkipped_ = 0;
     SftpDeleteScan deleteScan_;
     QList<EntrySelection> deleteRequestedEntries_;
     SftpTransferQueue transferQueue_;
-    bool transferPaused_ = false;
-    int transferRemovedCount_ = 0;
     QPointer<SftpTransferQueueDialog> transferQueueDialog_;
     bool everReady_ = false;
     bool busy_ = false;
@@ -366,14 +356,6 @@ private:
     bool shutdownRequested_ = false;
     std::unique_ptr<QTemporaryDir> newFileTempDir_;
     int newFileCounter_ = 0;
-    int transferRemaining_ = 0;
-    int transferSucceeded_ = 0;
-    int transferTotal_ = 0;
-    QString transferError_;
-    QString transferSuccessStatus_;
-    SftpRequestId activeTransferRequestId_ = kInvalidSftpRequestId;
-    bool transfersAreUploads_ = false;
-    bool transferCancelRequested_ = false;
     QString filterText_;
     bool editingPath_ = false;
     QString moveSourcePath_;
@@ -389,7 +371,6 @@ private:
     int pendingScrollValue_ = 0;
 
     SftpSearchEngine searchEngine_;
-    SftpRequestId activeOperationRequestId_ = kInvalidSftpRequestId;
     SftpOperationCoordinator operation_;
 };
 

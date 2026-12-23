@@ -61,6 +61,8 @@ void SftpPanel::cancelActiveTransfers()
 {
     if (!cancelButton_ || !cancelButton_->isEnabled())
         return;
+    SftpTransferWork *transferWork = operation_.workAs<SftpTransferWork>();
+    const int transferRemaining = transferWork ? transferWork->remaining : 0;
     if (SftpCopyWork *copyWork = operation_.workAs<SftpCopyWork>()) {
         cancelButton_->setEnabled(false);
         setStatus(QStringLiteral("正在取消复制…"));
@@ -68,13 +70,17 @@ void SftpPanel::cancelActiveTransfers()
             copyWork->job->cancel();
         return;
     }
-    if (directoryDownloadScan_.isActive() && transferRemaining_ == 0) {
+    if (SftpDirectoryDownloadWork *downloadWork =
+            operation_.workAs<SftpDirectoryDownloadWork>();
+        downloadWork && downloadWork->scan.isActive() && transferRemaining == 0) {
         cancelButton_->setEnabled(false);
-        directoryDownloadScan_.requestCancel();
+        downloadWork->scan.requestCancel();
         setStatus(QStringLiteral("正在取消目录下载…"));
         return;
     }
-    if (uploadScanActive_) {
+    if (SftpDirectoryUploadWork *uploadWork =
+            operation_.workAs<SftpDirectoryUploadWork>();
+        uploadWork && uploadWork->scanning) {
         cancelUploadScan();
         if (cancelButton_) {
             cancelButton_->setEnabled(false);
@@ -86,47 +92,98 @@ void SftpPanel::cancelActiveTransfers()
         setStatus(QStringLiteral("目录上传已取消"));
         return;
     }
-    if (uploadPlanner_.isActive() && transferRemaining_ == 0) {
+    if (SftpDirectoryUploadWork *uploadWork =
+            operation_.workAs<SftpDirectoryUploadWork>();
+        uploadWork && uploadWork->planner.isActive() && transferRemaining == 0) {
         cancelButton_->setEnabled(false);
-        uploadPlanner_.requestCancel();
+        uploadWork->planner.requestCancel();
         setStatus(QStringLiteral("正在取消目录上传…"));
         return;
     }
-    if (transferRemaining_ > 0) {
+    if (transferWork && transferWork->remaining > 0) {
         cancelButton_->setEnabled(false);
-        transferCancelRequested_ = true;
-        transferPaused_ = false;
+        transferWork->cancelRequested = true;
+        transferWork->paused = false;
         const int canceledPending = transferQueue_.cancelAllPending();
-        transferRemaining_ -= canceledPending;
+        transferWork->remaining -= canceledPending;
         setStatus(QStringLiteral("正在取消传输…"));
         updateTransferControls();
         emit transferQueueChanged();
         if (transferQueue_.hasCurrent())
             client_->cancelTransfers();
-        else if (transferRemaining_ == 0)
+        else if (transferWork->remaining == 0)
             finishTransferBatch(true);
         return;
     }
 }
 
 void SftpPanel::submitTransferBatch(const QVector<TransferTask> &tasks,
-                                    const QString &status, bool clearFailed)
+                                    const QString &status, bool clearFailed,
+                                    const QString &successStatus)
 {
     if (!client_ || tasks.isEmpty())
         return;
-    if (transferQueue_.hasCurrent() || transferRemaining_ > 0) {
+    const SftpTransferWork *existingTransfer =
+        operation_.workAs<SftpTransferWork>();
+    if (transferQueue_.hasCurrent()
+        || (existingTransfer && existingTransfer->remaining > 0)) {
         setStatus(QStringLiteral("仍有传输任务进行中，无法覆盖当前队列"), true);
         return;
     }
+    SftpTransferWork::BatchKind batchKind = SftpTransferWork::BatchKind::Generic;
+    int skipped = 0;
+    SftpDirectoryDownloadWork *downloadWork =
+        operation_.workAs<SftpDirectoryDownloadWork>();
+    SftpDirectoryUploadWork *uploadWork =
+        operation_.workAs<SftpDirectoryUploadWork>();
+    if (downloadWork || uploadWork) {
+        if (!operation_.isConnected()) {
+            if (downloadWork)
+                downloadWork->scan.clear();
+            else if (uploadWork)
+                uploadWork->planner.clear();
+            operation_.finishWork();
+            progressBar_->hide();
+            if (cancelButton_)
+                cancelButton_->hide();
+            setBusy(false);
+            return;
+        }
+        if (downloadWork) {
+            batchKind = SftpTransferWork::BatchKind::DirectoryDownload;
+            skipped = downloadWork->skipped;
+        } else {
+            if (uploadWork->hasDirectories)
+                batchKind = SftpTransferWork::BatchKind::DirectoryUpload;
+            skipped = uploadWork->skipped;
+        }
+        operation_.finishWork();
+    } else if (operation_.hasActiveWork()) {
+        setStatus(QStringLiteral("仍有任务进行中，无法开始新的传输"), true);
+        return;
+    }
+    SftpTransferWork *transferWork = operation_.beginWork(SftpTransferWork{});
+    if (!transferWork) {
+        progressBar_->hide();
+        if (cancelButton_)
+            cancelButton_->hide();
+        if (!operation_.hasActiveWork())
+            setBusy(false);
+        return;
+    }
     transferQueue_.submitBatch(tasks, clearFailed);
-    transfersAreUploads_ = transferQueue_.pending().first().upload;
-    transferRemaining_ = transferQueue_.pendingCount();
-    transferTotal_ = transferQueue_.pendingCount();
-    transferSucceeded_ = 0;
-    transferError_.clear();
-    transferCancelRequested_ = false;
-    transferPaused_ = false;
-    transferRemovedCount_ = 0;
+    transferWork->batchKind = batchKind;
+    transferWork->skipped = skipped;
+    transferWork->uploads = transferQueue_.pending().first().upload;
+    transferWork->remaining = transferQueue_.pendingCount();
+    transferWork->total = transferQueue_.pendingCount();
+    transferWork->succeeded = 0;
+    transferWork->error.clear();
+    transferWork->cancelRequested = false;
+    transferWork->paused = false;
+    transferWork->removedCount = 0;
+    transferWork->requestId = kInvalidSftpRequestId;
+    transferWork->successStatus = successStatus;
     cancelButton_->setEnabled(true);
     cancelButton_->show();
     setBusy(true);
@@ -140,8 +197,10 @@ void SftpPanel::submitTransferBatch(const QVector<TransferTask> &tasks,
 
 void SftpPanel::startNextTransferTask()
 {
-    if (!client_ || transferQueue_.hasCurrent() || transferQueue_.pending().isEmpty()
-        || transferCancelRequested_ || transferPaused_
+    SftpTransferWork *transferWork = operation_.workAs<SftpTransferWork>();
+    if (!client_ || !transferWork || transferQueue_.hasCurrent()
+        || transferQueue_.pending().isEmpty()
+        || transferWork->cancelRequested || transferWork->paused
         || !operation_.isConnected() || closedByUser_ || shutdownRequested_) {
         return;
     }
@@ -149,7 +208,7 @@ void SftpPanel::startNextTransferTask()
     if (!next)
         return;
     const TransferTask &task = *next;
-    transfersAreUploads_ = task.upload;
+    transferWork->uploads = task.upload;
     const QString source = task.upload ? task.localPath : task.remotePath;
     const QString name = QFileInfo(source).fileName();
     setStatus(name.isEmpty()
@@ -159,10 +218,10 @@ void SftpPanel::startNextTransferTask()
                         .arg(task.upload ? QStringLiteral("上传") : QStringLiteral("下载"),
                              name));
     if (task.upload) {
-        activeTransferRequestId_ =
+        transferWork->requestId =
             client_->uploadFile(task.localPath, task.remotePath, task.allowOverwrite);
     } else {
-        activeTransferRequestId_ =
+        transferWork->requestId =
             client_->downloadFile(task.remotePath, task.localPath, task.totalSize,
                                   task.allowOverwrite);
     }
@@ -172,26 +231,25 @@ void SftpPanel::startNextTransferTask()
 
 void SftpPanel::finishTransferBatch(bool canceled)
 {
+    SftpTransferWork *transferWork = operation_.workAs<SftpTransferWork>();
+    if (!transferWork)
+        return;
     progressBar_->hide();
     if (cancelButton_)
         cancelButton_->hide();
-    const QString errorText = transferError_;
-    const bool directoryDownload = directoryDownloadBatch_;
-    const int skippedEntries = directoryDownloadBatchSkipped_;
-    directoryDownloadBatch_ = false;
-    directoryDownloadBatchSkipped_ = 0;
-    const bool directoryUpload = uploadDirectoryBatch_;
-    const int skippedUploads = uploadDirectoryBatchSkipped_;
-    uploadDirectoryBatch_ = false;
-    uploadDirectoryBatchSkipped_ = 0;
-    const bool customSuccessStatus = !transferSuccessStatus_.isEmpty();
-    const QString customSuccessText = transferSuccessStatus_;
-    transferSuccessStatus_.clear();
-    activeTransferRequestId_ = kInvalidSftpRequestId;
-    transferCancelRequested_ = false;
-    transferPaused_ = false;
-    transferRemaining_ = 0;
-    transferTotal_ = 0;
+    const QString errorText = transferWork->error;
+    const bool directoryDownload =
+        transferWork->batchKind == SftpTransferWork::BatchKind::DirectoryDownload;
+    const int skippedEntries = transferWork->skipped;
+    const bool directoryUpload =
+        transferWork->batchKind == SftpTransferWork::BatchKind::DirectoryUpload;
+    const int skippedUploads = transferWork->skipped;
+    const bool uploads = transferWork->uploads;
+    const int succeeded = transferWork->succeeded;
+    const int removedCount = transferWork->removedCount;
+    const bool customSuccessStatus = !transferWork->successStatus.isEmpty();
+    const QString customSuccessText = transferWork->successStatus;
+    operation_.finishWork();
     transferQueue_.resetCurrent();
     setBusy(false);
     QString completionStatus;
@@ -202,16 +260,16 @@ void SftpPanel::finishTransferBatch(bool canceled)
             completionStatus = QStringLiteral("目录下载已取消");
         else
             completionStatus =
-                transfersAreUploads_ ? QStringLiteral("上传已取消")
-                                     : QStringLiteral("下载已取消");
-        if (transferSucceeded_ > 0) {
+                uploads ? QStringLiteral("上传已取消")
+                        : QStringLiteral("下载已取消");
+        if (succeeded > 0) {
             completionStatus += QStringLiteral("（已完成 %1 个文件）")
-                                    .arg(transferSucceeded_);
+                                    .arg(succeeded);
         }
     } else {
         completionStatus =
-            transfersAreUploads_ ? QStringLiteral("上传完成")
-                                 : QStringLiteral("下载完成");
+            uploads ? QStringLiteral("上传完成")
+                    : QStringLiteral("下载完成");
         if (directoryUpload) {
             completionStatus = QStringLiteral("目录上传完成");
             if (skippedUploads > 0) {
@@ -234,24 +292,22 @@ void SftpPanel::finishTransferBatch(bool canceled)
                 completionStatus = QStringLiteral("目录下载失败");
             else
                 completionStatus =
-                    transfersAreUploads_ ? QStringLiteral("上传失败")
-                                         : QStringLiteral("下载失败");
-            if (transferSucceeded_ > 0) {
+                    uploads ? QStringLiteral("上传失败")
+                            : QStringLiteral("下载失败");
+            if (succeeded > 0) {
                 completionStatus +=
                     QStringLiteral("（已完成 %1 个文件）")
-                        .arg(transferSucceeded_);
+                        .arg(succeeded);
             }
         } else if (customSuccessStatus) {
             completionStatus = customSuccessText;
         }
     }
-    if (!canceled && transferRemovedCount_ > 0) {
+    if (!canceled && removedCount > 0) {
         completionStatus += QStringLiteral("（已移除 %1 个等待项）")
-                                .arg(transferRemovedCount_);
+                                .arg(removedCount);
     }
-    transferRemovedCount_ = 0;
-    const bool refresh =
-        (transfersAreUploads_ && transferSucceeded_ > 0) || directoryUpload;
+    const bool refresh = (uploads && succeeded > 0) || directoryUpload;
     QPointer<SftpPanel> guard(this);
     if (!canceled && !errorText.isEmpty()) {
         showError(QStringLiteral("传输失败"), errorText);
@@ -311,11 +367,6 @@ void SftpPanel::retryFailedTransfers(const QVector<TransferTask> &tasks)
         return;
     const QVector<TransferTask> selected = tasks;
     transferQueue_.removeFailedMatching(selected);
-    transferSuccessStatus_.clear();
-    directoryDownloadBatch_ = false;
-    directoryDownloadBatchSkipped_ = 0;
-    uploadDirectoryBatch_ = false;
-    uploadDirectoryBatchSkipped_ = 0;
     const QString status = selected.size() == 1
         ? QStringLiteral("正在重试失败项…")
         : QStringLiteral("正在重试 %1 个失败项…").arg(selected.size());
@@ -360,15 +411,20 @@ void SftpPanel::showFailedTransfersMenu()
 
 void SftpPanel::updateTransferControls()
 {
+    const SftpTransferWork *transferWork =
+        operation_.workAs<SftpTransferWork>();
     const bool hasActiveBatch =
-        transferRemaining_ > 0 && !operation_.is<SftpCopyWork>();
+        transferWork && transferWork->remaining > 0
+        && !operation_.is<SftpCopyWork>();
     if (pauseButton_) {
         pauseButton_->setVisible(hasActiveBatch && !operation_.isClosed() && !closedByUser_
                                  && !shutdownRequested_);
-        pauseButton_->setText(transferPaused_ ? QStringLiteral("继续")
-                                              : QStringLiteral("暂停"));
-        pauseButton_->setEnabled(hasActiveBatch && !transferCancelRequested_);
-        pauseButton_->setToolTip(transferPaused_
+        pauseButton_->setText(transferWork && transferWork->paused
+                                  ? QStringLiteral("继续")
+                                  : QStringLiteral("暂停"));
+        pauseButton_->setEnabled(hasActiveBatch
+                                 && !(transferWork && transferWork->cancelRequested));
+        pauseButton_->setToolTip(transferWork && transferWork->paused
                                      ? QStringLiteral("继续传输队列")
                                      : QStringLiteral("当前文件完成后暂停队列"));
     }
@@ -388,13 +444,14 @@ void SftpPanel::updateTransferControls()
 
 void SftpPanel::setTransferPaused(bool paused)
 {
-    if (transferRemaining_ == 0)
+    SftpTransferWork *transferWork = operation_.workAs<SftpTransferWork>();
+    if (!transferWork || transferWork->remaining == 0)
         return;
-    if (transferPaused_ == paused) {
+    if (transferWork->paused == paused) {
         updateTransferControls();
         return;
     }
-    transferPaused_ = paused;
+    transferWork->paused = paused;
     updateTransferControls();
     emit transferQueueChanged();
     if (paused) {
@@ -402,8 +459,8 @@ void SftpPanel::setTransferPaused(bool paused)
             setStatus(QStringLiteral("当前文件完成后暂停队列…"));
         } else {
             setStatus(QStringLiteral("传输已暂停 · 剩余 %1 / %2")
-                          .arg(transferRemaining_)
-                          .arg(transferTotal_));
+                          .arg(transferWork->remaining)
+                          .arg(transferWork->total));
         }
     } else if (transferQueue_.hasCurrent()) {
         setStatus(QStringLiteral("继续传输队列…"));
@@ -416,26 +473,33 @@ void SftpPanel::setTransferPaused(bool paused)
 
 void SftpPanel::movePendingTransfer(quint64 id, int delta)
 {
-    if (transferCancelRequested_ || !transferQueue_.movePending(id, delta))
+    const SftpTransferWork *transferWork =
+        operation_.workAs<SftpTransferWork>();
+    if (!transferWork || transferWork->cancelRequested
+        || !transferQueue_.movePending(id, delta)) {
         return;
+    }
     updateTransferControls();
     emit transferQueueChanged();
 }
 
 void SftpPanel::removePendingTransfer(quint64 id)
 {
-    if (transferCancelRequested_ || !transferQueue_.removePending(id))
+    SftpTransferWork *transferWork = operation_.workAs<SftpTransferWork>();
+    if (!transferWork || transferWork->cancelRequested
+        || !transferQueue_.removePending(id)) {
         return;
-    --transferRemaining_;
-    ++transferRemovedCount_;
-    if (transferRemaining_ == 0) {
+    }
+    --transferWork->remaining;
+    ++transferWork->removedCount;
+    if (transferWork->remaining == 0) {
         finishTransferBatch(true);
         return;
     }
-    if (transferPaused_) {
+    if (transferWork->paused) {
         setStatus(QStringLiteral("传输已暂停 · 剩余 %1 / %2")
-                      .arg(transferRemaining_)
-                      .arg(transferTotal_));
+                      .arg(transferWork->remaining)
+                      .arg(transferWork->total));
     } else if (!transferQueue_.hasCurrent()) {
         startNextTransferTask();
     }
@@ -447,8 +511,10 @@ void SftpPanel::updateTransferQueueSelectionControls()
 {
     if (!transferQueueDialog_)
         return;
-    const bool canModify =
-        !transferCancelRequested_ && !closedByUser_ && !shutdownRequested_;
+    const SftpTransferWork *transferWork =
+        operation_.workAs<SftpTransferWork>();
+    const bool canModify = !(transferWork && transferWork->cancelRequested)
+        && !closedByUser_ && !shutdownRequested_;
     transferQueueDialog_->updateSelectionControls(transferQueue_, canModify);
 }
 
@@ -456,13 +522,16 @@ void SftpPanel::refreshTransferQueueDialog()
 {
     if (!transferQueueDialog_ || !transferQueueDialog_->isVisible())
         return;
-    const bool canModify =
-        !transferCancelRequested_ && !closedByUser_ && !shutdownRequested_;
+    const SftpTransferWork *transferWork =
+        operation_.workAs<SftpTransferWork>();
+    const bool canModify = !(transferWork && transferWork->cancelRequested)
+        && !closedByUser_ && !shutdownRequested_;
     const bool canRetryFailed = !transferQueue_.failed().isEmpty()
         && operation_.isConnected() && !busy_
         && !closedByUser_ && !shutdownRequested_;
-    transferQueueDialog_->refresh(transferQueue_, canModify, transferPaused_,
-                                  transferRemaining_, canRetryFailed);
+    transferQueueDialog_->refresh(
+        transferQueue_, canModify, transferWork && transferWork->paused,
+        transferWork ? transferWork->remaining : 0, canRetryFailed);
 }
 
 void SftpPanel::showTransferQueueDialog()
@@ -482,8 +551,11 @@ void SftpPanel::showTransferQueueDialog()
             if (!transferQueue_.failed().isEmpty())
                 retryFailedTransfers(transferQueue_.failed());
         });
-        connect(dialog, &SftpTransferQueueDialog::pauseToggleRequested, this,
-                [this]() { setTransferPaused(!transferPaused_); });
+        connect(dialog, &SftpTransferQueueDialog::pauseToggleRequested, this, [this]() {
+            const SftpTransferWork *transferWork =
+                operation_.workAs<SftpTransferWork>();
+            setTransferPaused(!(transferWork && transferWork->paused));
+        });
         connect(this, &SftpPanel::transferQueueChanged, dialog,
                 [this]() { refreshTransferQueueDialog(); });
         updateTransferControls();
@@ -578,8 +650,6 @@ void SftpPanel::uploadLocalDirectoryTo(const QString &localDirectory,
         return;
     }
 
-    uploadDirectoryBatch_ = false;
-    uploadDirectoryBatchSkipped_ = 0;
     beginUploadScan({localInfo.absoluteFilePath()}, {}, remoteBase, {},
                     QStringLiteral("正在上传目录…"));
 }
@@ -589,13 +659,22 @@ void SftpPanel::beginUploadScan(const QStringList &directories, const QStringLis
                                 const QSet<QString> &overwriteNames,
                                 const QString &uploadStatus)
 {
-    if (uploadScanActive_)
+    if (operation_.is<SftpDirectoryUploadWork>())
         return;
-    uploadDirectoryBatch_ = false;
-    uploadDirectoryBatchSkipped_ = 0;
-    transferCancelRequested_ = false;
-    transferTotal_ = 0;
-    uploadScanActive_ = true;
+    SftpDirectoryUploadWork *uploadWork =
+        operation_.beginWork(SftpDirectoryUploadWork{});
+    if (!uploadWork) {
+        if (!operation_.hasActiveWork())
+            setBusy(false);
+        return;
+    }
+    uploadWork->localDirectory =
+        directories.isEmpty() ? QString() : directories.first();
+    uploadWork->remoteDirectory = targetDirectory;
+    uploadWork->scanning = true;
+    uploadWork->skipped = 0;
+    uploadWork->hasDirectories = false;
+    uploadWork->requestId = kInvalidSftpRequestId;
     const quint64 generation = ++uploadScanGeneration_;
     auto cancel = std::make_shared<std::atomic<bool>>(false);
     uploadScanCancel_ = cancel;
@@ -615,16 +694,22 @@ void SftpPanel::beginUploadScan(const QStringList &directories, const QStringLis
     connect(watcher, &QFutureWatcherBase::finished, this,
             [this, watcher, generation, targetDirectory, uploadStatus]() {
         QPointer<SftpPanel> self(this);
-        if (!self || generation != self->uploadScanGeneration_ || !self->uploadScanActive_)
+        SftpDirectoryUploadWork *activeUpload =
+            self ? self->operation_.workAs<SftpDirectoryUploadWork>() : nullptr;
+        if (!self || generation != self->uploadScanGeneration_ || !activeUpload
+            || !activeUpload->scanning) {
             return;
+        }
         if (self->uploadScanWatcher_ == watcher)
             self->uploadScanWatcher_ = nullptr;
-        self->uploadScanActive_ = false;
+        activeUpload->scanning = false;
         self->uploadScanCancel_.reset();
         UploadScanResult result = watcher->result();
         const bool closing = self->closedByUser_ || self->shutdownRequested_;
         const bool contextValid = self->operation_.isConnected() && !closing;
         if (result.canceled || !contextValid) {
+            if (self->operation_.is<SftpDirectoryUploadWork>())
+                self->operation_.finishWork();
             if (self->cancelButton_)
                 self->cancelButton_->hide();
             if (self->progressBar_)
@@ -637,6 +722,8 @@ void SftpPanel::beginUploadScan(const QStringList &directories, const QStringLis
             return;
         }
         if (!result.ok) {
+            if (self->operation_.is<SftpDirectoryUploadWork>())
+                self->operation_.finishWork();
             if (self->cancelButton_)
                 self->cancelButton_->hide();
             if (self->progressBar_)
@@ -652,6 +739,8 @@ void SftpPanel::beginUploadScan(const QStringList &directories, const QStringLis
             return;
         }
         if (self->currentPath_ != targetDirectory) {
+            if (self->operation_.is<SftpDirectoryUploadWork>())
+                self->operation_.finishWork();
             if (self->cancelButton_)
                 self->cancelButton_->hide();
             if (self->progressBar_)
@@ -659,9 +748,10 @@ void SftpPanel::beginUploadScan(const QStringList &directories, const QStringLis
             self->setBusy(false);
             return;
         }
-        self->uploadPlanner_.start(std::move(result.plan));
-        self->transferCancelRequested_ = false;
-        self->transferTotal_ = 0;
+        activeUpload->planner.start(std::move(result.plan));
+        activeUpload->hasDirectories = activeUpload->planner.hasDirectories();
+        activeUpload->skipped = activeUpload->planner.skippedCount();
+        activeUpload->remoteDirectory = targetDirectory;
         if (self->cancelButton_) {
             self->cancelButton_->setEnabled(true);
             self->cancelButton_->show();
@@ -724,7 +814,13 @@ void SftpPanel::cancelUploadScan()
     if (uploadScanCancel_)
         uploadScanCancel_->store(true, std::memory_order_relaxed);
     uploadScanCancel_.reset();
-    uploadScanActive_ = false;
+    if (SftpDirectoryUploadWork *uploadWork =
+            operation_.workAs<SftpDirectoryUploadWork>();
+        uploadWork && uploadWork->scanning) {
+        uploadWork->scanning = false;
+        uploadWork->planner.clear();
+        operation_.finishWork();
+    }
     if (uploadScanWatcher_) {
         uploadScanWatcher_->disconnect(this);
         uploadScanWatcher_->deleteLater();
@@ -734,12 +830,14 @@ void SftpPanel::cancelUploadScan()
 
 void SftpPanel::startUploadDirectoryNext()
 {
-    if (!uploadPlanner_.isActive())
+    SftpDirectoryUploadWork *uploadWork =
+        operation_.workAs<SftpDirectoryUploadWork>();
+    if (!uploadWork || !uploadWork->planner.isActive())
         return;
-    if (!uploadPlanner_.hasPendingDirectories()) {
-        if (uploadPlanner_.files().isEmpty()) {
-            const bool hasDirectories = uploadPlanner_.hasDirectories();
-            const int skipped = uploadPlanner_.skippedCount();
+    if (!uploadWork->planner.hasPendingDirectories()) {
+        if (uploadWork->planner.files().isEmpty()) {
+            const bool hasDirectories = uploadWork->planner.hasDirectories();
+            const int skipped = uploadWork->planner.skippedCount();
             clearUploadDirectoryState();
             progressBar_->hide();
             cancelButton_->hide();
@@ -757,23 +855,27 @@ void SftpPanel::startUploadDirectoryNext()
         startUploadDirectoryFiles();
         return;
     }
-    const QString remoteDirectory = uploadPlanner_.takeNextDirectory();
+    const QString remoteDirectory = uploadWork->planner.takeNextDirectory();
     setStatus(QStringLiteral("正在创建目录 %1")
                   .arg(QFileInfo(remoteDirectory).fileName()));
-    uploadMkdirRequestId_ = client_->createDirectory(remoteDirectory);
+    uploadWork->requestId = client_->createDirectory(remoteDirectory);
 }
 
 void SftpPanel::startUploadDirectoryFiles()
 {
-    if (!uploadPlanner_.isActive())
+    SftpDirectoryUploadWork *uploadWork =
+        operation_.workAs<SftpDirectoryUploadWork>();
+    if (!uploadWork || !uploadWork->planner.isActive())
         return;
-    const bool hasDirectories = uploadPlanner_.hasDirectories();
-    const QVector<LocalUploadPlanner::FileItem> files = uploadPlanner_.files();
-    const int skipped = uploadPlanner_.skippedCount();
-    uploadPlanner_.clear();
-    uploadDirectoryBatch_ = hasDirectories;
-    uploadDirectoryBatchSkipped_ = skipped;
-    transfersAreUploads_ = true;
+    const bool hasDirectories = uploadWork->planner.hasDirectories();
+    const QVector<LocalUploadPlanner::FileItem> files =
+        uploadWork->planner.files();
+    const int skipped = uploadWork->planner.skippedCount();
+    uploadWork->planner.clear();
+    uploadWork->hasDirectories = hasDirectories;
+    uploadWork->skipped = skipped;
+    uploadWork->scanning = false;
+    uploadWork->requestId = kInvalidSftpRequestId;
     QVector<TransferTask> tasks;
     tasks.reserve(files.size());
     for (const LocalUploadPlanner::FileItem &file : files) {
@@ -792,8 +894,12 @@ void SftpPanel::startUploadDirectoryFiles()
 
 void SftpPanel::clearUploadDirectoryState()
 {
-    uploadPlanner_.clear();
-    uploadMkdirRequestId_ = kInvalidSftpRequestId;
+    if (SftpDirectoryUploadWork *uploadWork =
+            operation_.workAs<SftpDirectoryUploadWork>()) {
+        uploadWork->planner.clear();
+        uploadWork->scanning = false;
+        operation_.finishWork();
+    }
 }
 
 void SftpPanel::startLocalFileUploads(const QStringList &files)
@@ -808,13 +914,9 @@ void SftpPanel::startLocalFileUploads(const QStringList &files)
     const auto resetBusy = qScopeGuard([guard, &keepBusy]() {
         if (keepBusy || !guard || !guard->operation_.isConnected())
             return;
-        if (guard->uploadPlanner_.isActive() || guard->uploadScanActive_
-            || guard->directoryDownloadScan_.isActive()
-            || guard->operation_.is<SftpDeleteWork>()
-            || guard->operation_.is<SftpPermissionWork>()
-            || guard->operation_.is<SftpCopyWork>()
-            || guard->operation_.is<SftpMovingWork>() || guard->searchEngine_.isActive()
-            || guard->searchEngine_.isRunning() || guard->transferRemaining_ > 0
+        if (guard->operation_.hasActiveWork()
+            || guard->searchEngine_.isActive()
+            || guard->searchEngine_.isRunning()
             || guard->transferQueue_.hasCurrent()) {
             return;
         }
@@ -873,14 +975,9 @@ void SftpPanel::startLocalFileUploads(const QStringList &files)
     if (!guard || !guard->operation_.isConnected()
         || guard->closedByUser_ || guard->shutdownRequested_
         || guard->searchEngine_.isActive()
-        || guard->searchEngine_.isRunning() || guard->uploadPlanner_.isActive()
-        || guard->uploadScanActive_
-        || guard->directoryDownloadScan_.isActive()
-        || guard->operation_.is<SftpDeleteWork>()
-        || guard->operation_.is<SftpPermissionWork>()
-        || guard->operation_.is<SftpCopyWork>() || guard->operation_.is<SftpMovingWork>()
-        || guard->currentPath_ != directory || guard->transferQueue_.hasCurrent()
-        || guard->transferRemaining_ > 0) {
+        || guard->searchEngine_.isRunning()
+        || guard->operation_.hasActiveWork()
+        || guard->currentPath_ != directory || guard->transferQueue_.hasCurrent()) {
         return;
     }
     QSet<QString> overwriteNames;
@@ -893,7 +990,6 @@ void SftpPanel::startLocalFileUploads(const QStringList &files)
                       .arg(LocalUploadPlanner::kMaxFiles));
         return;
     }
-    transfersAreUploads_ = true;
     QVector<TransferTask> tasks;
     tasks.reserve(files.size());
     for (const QString &file : files) {
@@ -927,13 +1023,9 @@ void SftpPanel::startLocalUploads(const QStringList &files,
     const auto resetBusy = qScopeGuard([guard, &keepBusy]() {
         if (keepBusy || !guard || !guard->operation_.isConnected())
             return;
-        if (guard->uploadPlanner_.isActive() || guard->uploadScanActive_
-            || guard->directoryDownloadScan_.isActive()
-            || guard->operation_.is<SftpDeleteWork>()
-            || guard->operation_.is<SftpPermissionWork>()
-            || guard->operation_.is<SftpCopyWork>()
-            || guard->operation_.is<SftpMovingWork>() || guard->searchEngine_.isActive()
-            || guard->searchEngine_.isRunning() || guard->transferRemaining_ > 0
+        if (guard->operation_.hasActiveWork()
+            || guard->searchEngine_.isActive()
+            || guard->searchEngine_.isRunning()
             || guard->transferQueue_.hasCurrent()) {
             return;
         }
@@ -1018,14 +1110,10 @@ void SftpPanel::startLocalUploads(const QStringList &files,
     if (!guard || !guard->operation_.isConnected()
         || guard->closedByUser_ || guard->shutdownRequested_
         || guard->searchEngine_.isActive()
-        || guard->searchEngine_.isRunning() || guard->uploadPlanner_.isActive()
-        || guard->uploadScanActive_
-        || guard->directoryDownloadScan_.isActive()
-        || guard->operation_.is<SftpDeleteWork>()
-        || guard->operation_.is<SftpPermissionWork>()
-        || guard->operation_.is<SftpCopyWork>() || guard->operation_.is<SftpMovingWork>()
+        || guard->searchEngine_.isRunning()
+        || guard->operation_.hasActiveWork()
         || guard->currentPath_ != targetDirectory
-        || guard->transferQueue_.hasCurrent() || guard->transferRemaining_ > 0) {
+        || guard->transferQueue_.hasCurrent()) {
         return;
     }
 
@@ -1033,8 +1121,6 @@ void SftpPanel::startLocalUploads(const QStringList &files,
     for (const QString &name : conflicts)
         overwriteNames.insert(name);
 
-    uploadDirectoryBatch_ = false;
-    uploadDirectoryBatchSkipped_ = 0;
     keepBusy = true;
     beginUploadScan(directories, files, targetDirectory, overwriteNames,
                     QStringLiteral("正在上传…"));
@@ -1268,7 +1354,6 @@ void SftpPanel::downloadItems(QList<EntrySelection> entries)
             batchOverwriteNames.insert(name);
     }
 
-    transfersAreUploads_ = false;
     QVector<TransferTask> tasks;
     tasks.reserve(entries.size());
     for (const EntrySelection &entry : entries) {
@@ -1333,9 +1418,11 @@ void SftpPanel::downloadDirectoryTo(const QString &remotePath, const QString &lo
                   QStringLiteral("本地目标目录不存在：\n%1").arg(targetInfo.dir().path()));
         return;
     }
-    directoryDownloadScan_.start(remotePath, target);
-    transferCancelRequested_ = false;
-    transferTotal_ = 0;
+    SftpDirectoryDownloadWork *downloadWork = operation_.beginWork(
+        SftpDirectoryDownloadWork{normalizedRemotePath(remotePath), target});
+    if (!downloadWork)
+        return;
+    downloadWork->scan.start(remotePath, target);
     cancelButton_->setEnabled(true);
     cancelButton_->show();
     progressBar_->setRange(0, 0);
@@ -1347,26 +1434,30 @@ void SftpPanel::downloadDirectoryTo(const QString &remotePath, const QString &lo
 
 void SftpPanel::requestNextDirectoryDownload()
 {
-    if (!directoryDownloadScan_.isActive())
+    SftpDirectoryDownloadWork *downloadWork =
+        operation_.workAs<SftpDirectoryDownloadWork>();
+    if (!downloadWork || !downloadWork->scan.isActive())
         return;
-    if (!directoryDownloadScan_.hasPendingDirectories()) {
+    if (!downloadWork->scan.hasPendingDirectories()) {
         finishDirectoryDownloadScan();
         return;
     }
     const SftpDirectoryDownloadScan::DirectoryItem directory =
-        directoryDownloadScan_.takeNextDirectory();
+        downloadWork->scan.takeNextDirectory();
     setStatus(QStringLiteral("正在扫描目录… 已发现 %1 个文件")
-                  .arg(directoryDownloadScan_.files().size()));
-    directoryDownloadRequestId_ =
+                  .arg(downloadWork->scan.files().size()));
+    downloadWork->requestId =
         client_->listDirectory(directory.remotePath, false);
 }
 
 void SftpPanel::handleDirectoryDownloadListing(
     const QString &path, const QVector<SftpEntry> &entries, const QString &error)
 {
-    if (!directoryDownloadScan_.isActive())
+    SftpDirectoryDownloadWork *downloadWork =
+        operation_.workAs<SftpDirectoryDownloadWork>();
+    if (!downloadWork || !downloadWork->scan.isActive())
         return;
-    if (directoryDownloadScan_.isCancelRequested()) {
+    if (downloadWork->scan.isCancelRequested()) {
         clearDirectoryDownloadScan();
         progressBar_->hide();
         cancelButton_->hide();
@@ -1378,7 +1469,7 @@ void SftpPanel::handleDirectoryDownloadListing(
         abortDirectoryDownload(error);
         return;
     }
-    if (directoryDownloadScan_.processListing(path, entries)
+    if (downloadWork->scan.processListing(path, entries)
         == SftpDirectoryDownloadScan::ListingStatus::LimitExceeded) {
         abortDirectoryDownload(
             QStringLiteral("目录条目数量超过上限（%1）")
@@ -1390,9 +1481,11 @@ void SftpPanel::handleDirectoryDownloadListing(
 
 void SftpPanel::finishDirectoryDownloadScan()
 {
-    if (!directoryDownloadScan_.isActive())
+    SftpDirectoryDownloadWork *downloadWork =
+        operation_.workAs<SftpDirectoryDownloadWork>();
+    if (!downloadWork || !downloadWork->scan.isActive())
         return;
-    for (const QString &directory : directoryDownloadScan_.localDirectories()) {
+    for (const QString &directory : downloadWork->scan.localDirectories()) {
         if (!QDir().mkpath(directory)) {
             abortDirectoryDownload(
                 QStringLiteral("无法创建本地目录：%1").arg(directory));
@@ -1400,10 +1493,13 @@ void SftpPanel::finishDirectoryDownloadScan()
         }
     }
     const QVector<SftpDirectoryDownloadScan::FileItem> files =
-        directoryDownloadScan_.files();
-    const int skipped = directoryDownloadScan_.skippedCount();
-    clearDirectoryDownloadScan();
+        downloadWork->scan.files();
+    const int skipped = downloadWork->scan.skippedCount();
+    downloadWork->scan.clear();
+    downloadWork->requestId = kInvalidSftpRequestId;
+    downloadWork->skipped = skipped;
     if (files.isEmpty()) {
+        operation_.finishWork();
         progressBar_->hide();
         cancelButton_->hide();
         QString status = QStringLiteral("目录下载完成");
@@ -1414,9 +1510,6 @@ void SftpPanel::finishDirectoryDownloadScan()
         setBusy(false);
         return;
     }
-    directoryDownloadBatch_ = true;
-    directoryDownloadBatchSkipped_ = skipped;
-    transfersAreUploads_ = false;
     QVector<TransferTask> tasks;
     tasks.reserve(files.size());
     for (const SftpDirectoryDownloadScan::FileItem &file : files) {
@@ -1432,7 +1525,9 @@ void SftpPanel::finishDirectoryDownloadScan()
 
 void SftpPanel::abortDirectoryDownload(const QString &error)
 {
-    if (!directoryDownloadScan_.isActive())
+    SftpDirectoryDownloadWork *downloadWork =
+        operation_.workAs<SftpDirectoryDownloadWork>();
+    if (!downloadWork || !downloadWork->scan.isActive())
         return;
     clearDirectoryDownloadScan();
     progressBar_->hide();
@@ -1444,8 +1539,12 @@ void SftpPanel::abortDirectoryDownload(const QString &error)
 
 void SftpPanel::clearDirectoryDownloadScan()
 {
-    directoryDownloadScan_.clear();
-    directoryDownloadRequestId_ = kInvalidSftpRequestId;
+    if (SftpDirectoryDownloadWork *downloadWork =
+            operation_.workAs<SftpDirectoryDownloadWork>()) {
+        downloadWork->scan.clear();
+        downloadWork->requestId = kInvalidSftpRequestId;
+        operation_.finishWork();
+    }
 }
 
 } // namespace zerminal

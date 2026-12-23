@@ -738,6 +738,16 @@ void TestArchitecture::sftpOperationCoordinatorStateTransitions()
     QCOMPARE(coordinator.workAs<SftpMovingWork>()->destinationPath,
              QStringLiteral("/remote/target"));
 
+    coordinator.finishWork();
+    QVERIFY(coordinator.beginWork(SftpFileOperationWork{
+                QStringLiteral("mkdir"), QStringLiteral("/remote/new"), 9})
+            != nullptr);
+    QVERIFY(coordinator.is<SftpFileOperationWork>());
+    QCOMPARE(coordinator.workAs<SftpFileOperationWork>()->action,
+             QStringLiteral("mkdir"));
+    QCOMPARE(coordinator.workAs<SftpFileOperationWork>()->requestId,
+             SftpRequestId(9));
+
     // Closing the connection invalidates active work and display refresh.
     QVERIFY(coordinator.beginDisplayRefresh(false, false));
     coordinator.setConnectionState(SftpConnectionState::Closed);
