@@ -9,6 +9,7 @@
 #include <arpa/inet.h>
 #include <cerrno>
 #include <cstring>
+#include <netdb.h>
 #include <poll.h>
 #include <sys/socket.h>
 #include <unistd.h>
@@ -16,6 +17,41 @@
 namespace zerminal {
 
 using namespace builtin_ssh;
+
+namespace {
+
+bool resolveTunnelTarget(const QString &host, int port,
+                         std::vector<TunnelAddress> *addresses)
+{
+    if (!addresses)
+        return false;
+    addresses->clear();
+    const QByteArray hostBytes = host.toUtf8();
+    const QByteArray portBytes = QByteArray::number(port);
+    struct addrinfo hints;
+    std::memset(&hints, 0, sizeof(hints));
+    hints.ai_family = AF_UNSPEC;
+    hints.ai_socktype = SOCK_STREAM;
+    hints.ai_protocol = IPPROTO_TCP;
+    struct addrinfo *rawResults = nullptr;
+    if (::getaddrinfo(hostBytes.constData(), portBytes.constData(), &hints, &rawResults) != 0)
+        return false;
+    for (struct addrinfo *ai = rawResults; ai; ai = ai->ai_next) {
+        if (!ai->ai_addr || ai->ai_addrlen > sizeof(sockaddr_storage))
+            continue;
+        TunnelAddress entry;
+        entry.family = ai->ai_family;
+        entry.socktype = ai->ai_socktype;
+        entry.protocol = ai->ai_protocol;
+        entry.length = static_cast<socklen_t>(ai->ai_addrlen);
+        std::memcpy(&entry.address, ai->ai_addr, ai->ai_addrlen);
+        addresses->push_back(entry);
+    }
+    ::freeaddrinfo(rawResults);
+    return !addresses->empty();
+}
+
+} // namespace
 
 void BuiltinSshWorker::startTunnel(BuiltinSshPlan plan, SshTunnel tunnel)
 {
@@ -130,6 +166,7 @@ bool BuiltinSshWorker::setupTunnelForwarding(QString *error)
             }
             return false;
         }
+        resolveTunnelTarget(tunnel_.targetHost, tunnel_.targetPort, &tunnelTargetAddresses_);
         return true;
     }
     if (tunnel_.type != QLatin1String("local") && tunnel_.type != QLatin1String("dynamic")) {
@@ -204,21 +241,29 @@ bool BuiltinSshWorker::runTunnelLoop(QString *error)
             fds.push_back(pfd);
         }
         for (const TunnelClient &client : tunnelClients_) {
+            if (client.fd < 0)
+                continue;
             short events = 0;
-            const bool handshake = client.socksStage == Socks5Stage::Greeting
-                || client.socksStage == Socks5Stage::Auth
-                || client.socksStage == Socks5Stage::Request;
-            if (!client.localReadClosed) {
-                if (handshake && client.handshake.size() < kMaxSocksHandshake) {
-                    events |= POLLIN;
-                } else if (client.channel
-                           && client.toRemote.size() < static_cast<int>(kMaxTunnelBuffer)) {
-                    events |= POLLIN;
+            if (client.channelOpenPending) {
+                events = 0;
+            } else if (client.localConnectPending) {
+                events = POLLOUT;
+            } else {
+                const bool handshake = client.socksStage == Socks5Stage::Greeting
+                    || client.socksStage == Socks5Stage::Auth
+                    || client.socksStage == Socks5Stage::Request;
+                if (!client.localReadClosed) {
+                    if (handshake && client.handshake.size() < kMaxSocksHandshake) {
+                        events |= POLLIN;
+                    } else if (client.channel
+                               && client.toRemote.size() < static_cast<int>(kMaxTunnelBuffer)) {
+                        events |= POLLIN;
+                    }
                 }
+                if (!client.toClient.isEmpty())
+                    events |= POLLOUT;
             }
-            if (!client.toClient.isEmpty())
-                events |= POLLOUT;
-            if (events == 0 || client.fd < 0)
+            if (events == 0)
                 continue;
             struct pollfd pfd;
             pfd.fd = client.fd;
@@ -264,28 +309,155 @@ bool BuiltinSshWorker::runTunnelLoop(QString *error)
     return true;
 }
 
-bool BuiltinSshWorker::openTunnelChannel(TunnelClient &client, const QString &host, int port,
-                                         QString *error)
+BuiltinSshWorker::TunnelOpenState BuiltinSshWorker::pumpTunnelChannelOpen(
+    TunnelClient &client)
 {
     if (!finalSession_ || session_->cancelled.load()) {
-        if (error)
-            *error = QStringLiteral("连接已取消");
-        return false;
+        return TunnelOpenState::Failed;
     }
-    const QByteArray targetHost = host.toUtf8();
-    libssh2_session_set_blocking(finalSession_, 1);
     LIBSSH2_CHANNEL *channel = libssh2_channel_direct_tcpip_ex(
-        finalSession_, targetHost.constData(), port, "127.0.0.1", 0);
-    libssh2_session_set_blocking(finalSession_, 0);
-    if (!channel) {
-        if (error) {
-            *error = sessionError(
-                finalSession_, QStringLiteral("无法转发到 %1:%2").arg(host).arg(port));
-        }
+        finalSession_, client.channelHost.constData(), client.channelPort,
+        "127.0.0.1", 0);
+    if (channel) {
+        client.channel = channel;
+        client.channelOpenPending = false;
+        client.channelHost.clear();
+        return TunnelOpenState::Opened;
+    }
+    const int err = libssh2_session_last_errno(finalSession_);
+    if (err == LIBSSH2_ERROR_EAGAIN)
+        return TunnelOpenState::Pending;
+    client.channelOpenPending = false;
+    client.channelHost.clear();
+    return TunnelOpenState::Failed;
+}
+
+void BuiltinSshWorker::beginTunnelChannelOpen(TunnelClient &client,
+                                              const QByteArray &host, int port,
+                                              bool replyToSocks)
+{
+    client.channelHost = host;
+    client.channelPort = port;
+    client.channelReplyToSocks = replyToSocks;
+    client.channelOpenPending = true;
+    const TunnelOpenState state = pumpTunnelChannelOpen(client);
+    if (state == TunnelOpenState::Opened)
+        finishTunnelChannelOpen(client);
+    else if (state == TunnelOpenState::Failed)
+        failTunnelChannelOpen(client);
+}
+
+void BuiltinSshWorker::finishTunnelChannelOpen(TunnelClient &client)
+{
+    if (!client.channelReplyToSocks)
+        return;
+    client.channelReplyToSocks = false;
+    client.toClient.append(socks5Reply(0x00));
+    client.socksStage = Socks5Stage::Connected;
+    client.toRemote.append(client.handshake);
+    client.handshake.clear();
+}
+
+void BuiltinSshWorker::failTunnelChannelOpen(TunnelClient &client)
+{
+    client.channelOpenPending = false;
+    client.channelHost.clear();
+    if (client.channelReplyToSocks) {
+        client.channelReplyToSocks = false;
+        client.toClient.append(socks5Reply(0x01));
+        client.socksFailed = true;
+        client.socksStage = Socks5Stage::Failed;
+        client.localReadClosed = true;
+    } else {
+        client.fatal = true;
+    }
+}
+
+bool BuiltinSshWorker::startTunnelLocalConnect(TunnelClient &client)
+{
+    if (tunnelTargetAddresses_.empty()) {
+        client.fatal = true;
         return false;
     }
-    client.channel = channel;
-    return true;
+    client.nextTunnelAddress = 0;
+    client.connectTimer.start();
+    client.localConnectPending = true;
+    pumpTunnelLocalConnect(client);
+    return !client.fatal;
+}
+
+void BuiltinSshWorker::pumpTunnelLocalConnect(TunnelClient &client)
+{
+    if (!client.localConnectPending)
+        return;
+    const qint64 timeoutMs = qMax(1000, plan_.connectTimeout * 1000);
+    if (client.fd >= 0) {
+        struct pollfd pfd;
+        pfd.fd = client.fd;
+        pfd.events = POLLOUT;
+        pfd.revents = 0;
+        const int pr = ::poll(&pfd, 1, 0);
+        if (pr > 0) {
+            int soError = 0;
+            socklen_t soLength = sizeof(soError);
+            const bool connected =
+                ::getsockopt(client.fd, SOL_SOCKET, SO_ERROR, &soError, &soLength) == 0
+                && soError == 0;
+            if (connected) {
+                client.localConnectPending = false;
+                return;
+            }
+            session_->closeSocket(client.fd);
+            client.fd = -1;
+        } else if (pr < 0 && errno != EINTR) {
+            session_->closeSocket(client.fd);
+            client.fd = -1;
+        } else if (client.connectTimer.elapsed() >= timeoutMs) {
+            session_->closeSocket(client.fd);
+            client.fd = -1;
+        } else {
+            return;
+        }
+    }
+
+    while (client.nextTunnelAddress < static_cast<int>(tunnelTargetAddresses_.size())) {
+        if (client.connectTimer.elapsed() >= timeoutMs)
+            break;
+        const TunnelAddress &address =
+            tunnelTargetAddresses_[static_cast<size_t>(client.nextTunnelAddress++)];
+        const int fd = createSocket(address.family, address.socktype, address.protocol);
+        if (fd < 0)
+            continue;
+        if (!setNonBlocking(fd, true)) {
+            ::close(fd);
+            continue;
+        }
+        const int rc = ::connect(
+            fd, reinterpret_cast<const struct sockaddr *>(&address.address),
+            address.length);
+        if (rc == 0) {
+            if (!session_->watchSocket(fd)) {
+                ::close(fd);
+                client.fatal = true;
+                return;
+            }
+            client.fd = fd;
+            client.localConnectPending = false;
+            return;
+        }
+        if (errno == EINPROGRESS || errno == EWOULDBLOCK) {
+            if (!session_->watchSocket(fd)) {
+                ::close(fd);
+                client.fatal = true;
+                return;
+            }
+            client.fd = fd;
+            return;
+        }
+        ::close(fd);
+    }
+    client.localConnectPending = false;
+    client.fatal = true;
 }
 
 void BuiltinSshWorker::processTunnelSocks(TunnelClient &client)
@@ -310,17 +482,8 @@ void BuiltinSshWorker::processTunnelSocks(TunnelClient &client)
             client.localReadClosed = true;
             return;
         }
-        if (!openTunnelChannel(client, result.target.host, result.target.port, nullptr)) {
-            client.toClient.append(socks5Reply(0x01));
-            client.socksFailed = true;
-            client.socksStage = Socks5Stage::Failed;
-            client.localReadClosed = true;
-            return;
-        }
-        client.toClient.append(socks5Reply(0x00));
-        client.socksStage = Socks5Stage::Connected;
-        client.toRemote.append(client.handshake);
-        client.handshake.clear();
+        beginTunnelChannelOpen(client, result.target.host.toUtf8(),
+                               result.target.port, true);
         return;
     }
 }
@@ -384,9 +547,9 @@ void BuiltinSshWorker::pumpTunnel()
             if (dynamic) {
                 client.socksStage = Socks5Stage::Greeting;
             } else {
-                QString openError;
-                if (!openTunnelChannel(client, tunnel_.targetHost, tunnel_.targetPort,
-                                       &openError)) {
+                beginTunnelChannelOpen(client, tunnel_.targetHost.toUtf8(),
+                                       tunnel_.targetPort, false);
+                if (client.fatal) {
                     releaseTunnelClient(client);
                     continue;
                 }
@@ -408,34 +571,41 @@ void BuiltinSshWorker::pumpTunnel()
                 releaseTunnelClient(temp);
                 continue;
             }
-            QString connectError;
-            UniqueFd fd(connectTcp(tunnel_.targetHost, tunnel_.targetPort,
-                                   plan_.connectTimeout * 1000, session_->cancelled,
-                                   &connectError));
-            if (!fd.isValid()) {
-                TunnelClient temp;
-                temp.channel = channel;
-                releaseTunnelClient(temp);
-                continue;
-            }
-            setNonBlocking(fd.get(), true);
-            if (!session_->watchSocket(fd.get())) {
-                TunnelClient temp;
-                temp.channel = channel;
-                releaseTunnelClient(temp);
-                continue;
-            }
             TunnelClient client;
-            client.fd = fd.release();
             client.channel = channel;
             client.socksStage = Socks5Stage::None;
+            if (!startTunnelLocalConnect(client)) {
+                releaseTunnelClient(client);
+                continue;
+            }
             tunnelClients_.push_back(std::move(client));
         }
     }
 
     for (TunnelClient &client : tunnelClients_) {
-        if (client.fatal || client.fd < 0)
+        if (client.fatal)
             continue;
+        if (client.channelOpenPending) {
+            const TunnelOpenState state = pumpTunnelChannelOpen(client);
+            if (state == TunnelOpenState::Pending)
+                continue;
+            if (state == TunnelOpenState::Opened)
+                finishTunnelChannelOpen(client);
+            else {
+                failTunnelChannelOpen(client);
+                if (client.fatal)
+                    continue;
+            }
+        }
+        if (client.fd < 0)
+            continue;
+        if (client.localConnectPending) {
+            pumpTunnelLocalConnect(client);
+            if (client.localConnectPending || client.fatal)
+                continue;
+            if (client.fd < 0)
+                continue;
+        }
 
         if (client.socksStage == Socks5Stage::Greeting
             || client.socksStage == Socks5Stage::Auth
@@ -463,7 +633,8 @@ void BuiltinSshWorker::pumpTunnel()
                 }
             }
             processTunnelSocks(client);
-            if (client.channel == nullptr && !client.socksFailed
+            if (!client.channelOpenPending && client.channel == nullptr
+                && !client.socksFailed
                 && (client.localReadClosed
                     || client.handshake.size() >= kMaxSocksHandshake)) {
                 client.socksFailed = true;
@@ -609,6 +780,7 @@ void BuiltinSshWorker::cleanupTunnel()
         session_->closeSocket(tunnelListenFd_);
         tunnelListenFd_ = -1;
     }
+    tunnelTargetAddresses_.clear();
     cleanseString(&socksPassword_);
     cleanseString(&socksUsername_);
     socksAuthEnabled_ = false;

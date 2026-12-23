@@ -107,6 +107,14 @@ private:
     int offset_ = 0;
 };
 
+struct TunnelAddress {
+    int family = AF_UNSPEC;
+    int socktype = SOCK_STREAM;
+    int protocol = 0;
+    sockaddr_storage address {};
+    socklen_t length = 0;
+};
+
 void ensureLibssh2();
 QString sessionError(LIBSSH2_SESSION *session, const QString &fallback);
 QString sftpError(LIBSSH2_SESSION *session, LIBSSH2_SFTP *sftp,
@@ -224,11 +232,23 @@ private:
         builtin_ssh::IoBuffer toRemote;
         builtin_ssh::IoBuffer toClient;
         Socks5Stage socksStage = Socks5Stage::None;
+        QByteArray channelHost;
+        int channelPort = 0;
+        int nextTunnelAddress = 0;
+        QElapsedTimer connectTimer;
+        bool channelOpenPending = false;
+        bool channelReplyToSocks = false;
+        bool localConnectPending = false;
         bool localReadClosed = false;
         bool remoteReadClosed = false;
         bool remoteWriteClosed = false;
         bool fatal = false;
         bool socksFailed = false;
+    };
+    enum class TunnelOpenState {
+        Pending,
+        Opened,
+        Failed,
     };
 
     enum class AuthStatus {
@@ -279,8 +299,13 @@ private:
     bool setupTunnelForwarding(QString *error);
     bool runTunnelLoop(QString *error);
     void pumpTunnel();
-    bool openTunnelChannel(TunnelClient &client, const QString &host, int port,
-                           QString *error);
+    TunnelOpenState pumpTunnelChannelOpen(TunnelClient &client);
+    void beginTunnelChannelOpen(TunnelClient &client, const QByteArray &host, int port,
+                                bool replyToSocks);
+    void finishTunnelChannelOpen(TunnelClient &client);
+    void failTunnelChannelOpen(TunnelClient &client);
+    bool startTunnelLocalConnect(TunnelClient &client);
+    void pumpTunnelLocalConnect(TunnelClient &client);
     void processTunnelSocks(TunnelClient &client);
     void releaseTunnelClient(TunnelClient &client);
     void dropFinishedTunnelClients();
@@ -291,6 +316,7 @@ private:
     std::vector<std::unique_ptr<builtin_ssh::Relay>> relays_;
     LIBSSH2_CHANNEL *channel_ = nullptr;
     LIBSSH2_SFTP *sftp_ = nullptr;
+    std::vector<builtin_ssh::TunnelAddress> tunnelTargetAddresses_;
     LIBSSH2_SESSION *finalSession_ = nullptr;
     int finalFd_ = -1;
     int cols_ = 80;

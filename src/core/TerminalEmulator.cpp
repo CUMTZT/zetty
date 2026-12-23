@@ -281,11 +281,11 @@ void TerminalEmulator::resize(int cols, int rows)
     cols_ = cols;
     rows_ = rows;
 
-    auto fitLines = [this](QVector<Row> &lines) {
-        if (lines.size() > rows_)
+    auto fitLines = [this](RowList &lines) {
+        if (static_cast<int>(lines.size()) > rows_)
             lines.resize(rows_);
-        while (lines.size() < rows_)
-            lines.append(makeBlankRow());
+        while (static_cast<int>(lines.size()) < rows_)
+            lines.push_back(makeBlankRow());
         for (Row &row : lines) {
             resizeRow(row, cols_);
             sanitizeRow(row);
@@ -352,19 +352,27 @@ Cell TerminalEmulator::makeContinuation() const
 Row TerminalEmulator::makeBlankRow() const
 {
     Row row;
-    row.cells = QVector<Cell>(cols_, Cell());
-    for (int i = 0; i < cols_; ++i)
-        row.cells[i] = blankCell();
+    row.cells = QVector<Cell>(cols_);
     row.wrapped = false;
     return row;
 }
 
-void TerminalEmulator::ensureLineSize(QVector<Row> &lines)
+void TerminalEmulator::resetRow(Row &row) const
 {
-    if (lines.size() > rows_)
+    row.wrapped = false;
+    if (row.cells.size() != cols_)
+        row.cells.resize(cols_);
+    const Cell blank = blankCell();
+    for (Cell &cell : row.cells)
+        cell = blank;
+}
+
+void TerminalEmulator::ensureLineSize(RowList &lines)
+{
+    if (static_cast<int>(lines.size()) > rows_)
         lines.resize(rows_);
-    while (lines.size() < rows_)
-        lines.append(makeBlankRow());
+    while (static_cast<int>(lines.size()) < rows_)
+        lines.push_back(makeBlankRow());
     for (Row &row : lines) {
         if (row.cells.size() != cols_)
             resizeRow(row, cols_);
@@ -424,15 +432,18 @@ void TerminalEmulator::clearWideAt(Row &row, int col)
     }
 }
 
-void TerminalEmulator::pushHistory(const Row &row)
+Row TerminalEmulator::pushHistory(Row row)
 {
     if (scrollbackLimit_ <= 0)
-        return;
-    history_.push_back(row);
+        return row;
+    history_.push_back(std::move(row));
+    Row recycled;
     while (static_cast<int>(history_.size()) > scrollbackLimit_) {
+        recycled = std::move(history_.front());
         history_.pop_front();
         ++historyTrimmed_;
     }
+    return recycled;
 }
 
 void TerminalEmulator::scrollUp(int count)
@@ -441,14 +452,33 @@ void TerminalEmulator::scrollUp(int count)
         return;
     const int regionHeight = scrollBottom_ - scrollTop_ + 1;
     count = qMin(count, regionHeight);
-    QVector<Row> &lines = activeLines();
-    const bool recordHistory = !altActive_ && scrollTop_ == 0 && scrollBottom_ == rows_ - 1;
+    RowList &lines = activeLines();
+    const bool fullScreen = scrollTop_ == 0 && scrollBottom_ == rows_ - 1;
+    const bool storeHistory = !altActive_ && fullScreen && scrollbackLimit_ > 0;
+    if (fullScreen) {
+        for (int i = 0; i < count; ++i) {
+            Row removed = std::move(lines.front());
+            lines.pop_front();
+            Row replacement;
+            if (storeHistory) {
+                replacement = pushHistory(std::move(removed));
+                if (replacement.cells.isEmpty())
+                    replacement = makeBlankRow();
+                else
+                    resetRow(replacement);
+            } else {
+                resetRow(removed);
+                replacement = std::move(removed);
+            }
+            lines.push_back(std::move(replacement));
+        }
+        return;
+    }
     for (int i = 0; i < count; ++i) {
-        const Row removed = lines.at(scrollTop_);
-        lines.removeAt(scrollTop_);
-        lines.insert(scrollBottom_, makeBlankRow());
-        if (recordHistory)
-            pushHistory(removed);
+        Row removed = std::move(lines[scrollTop_]);
+        lines.erase(lines.begin() + scrollTop_);
+        resetRow(removed);
+        lines.insert(lines.begin() + scrollBottom_, std::move(removed));
     }
 }
 
@@ -458,10 +488,22 @@ void TerminalEmulator::scrollDown(int count)
         return;
     const int regionHeight = scrollBottom_ - scrollTop_ + 1;
     count = qMin(count, regionHeight);
-    QVector<Row> &lines = activeLines();
+    RowList &lines = activeLines();
+    const bool fullScreen = scrollTop_ == 0 && scrollBottom_ == rows_ - 1;
+    if (fullScreen) {
+        for (int i = 0; i < count; ++i) {
+            Row removed = std::move(lines.back());
+            lines.pop_back();
+            resetRow(removed);
+            lines.push_front(std::move(removed));
+        }
+        return;
+    }
     for (int i = 0; i < count; ++i) {
-        lines.removeAt(scrollBottom_);
-        lines.insert(scrollTop_, makeBlankRow());
+        Row removed = std::move(lines[scrollBottom_]);
+        lines.erase(lines.begin() + scrollBottom_);
+        resetRow(removed);
+        lines.insert(lines.begin() + scrollTop_, std::move(removed));
     }
 }
 
@@ -512,8 +554,8 @@ void TerminalEmulator::horizontalTab()
 
 void TerminalEmulator::wrapLine()
 {
-    QVector<Row> &lines = activeLines();
-    if (cy_ >= 0 && cy_ < lines.size())
+    RowList &lines = activeLines();
+    if (cy_ >= 0 && cy_ < static_cast<int>(lines.size()))
         lines[cy_].wrapped = true;
     lineFeed();
     cx_ = 0;
@@ -532,9 +574,12 @@ void TerminalEmulator::printAscii(ushort ch)
         else
             wrapPending_ = false;
     }
-    QVector<Row> &lines = activeLines();
-    ensureLineSize(lines);
+    RowList &lines = activeLines();
+    if (static_cast<int>(lines.size()) != rows_)
+        ensureLineSize(lines);
     Row &row = lines[cy_];
+    if (row.cells.size() != cols_)
+        resizeRow(row, cols_);
     if (insertMode_) {
         for (int i = cols_ - 1; i > cx_; --i)
             row.cells[i] = row.cells[i - 1];
@@ -607,9 +652,12 @@ int TerminalEmulator::writeGlyph(const QString &glyph, int width, bool insert)
         }
     }
 
-    QVector<Row> &lines = activeLines();
-    ensureLineSize(lines);
+    RowList &lines = activeLines();
+    if (static_cast<int>(lines.size()) != rows_)
+        ensureLineSize(lines);
     Row &row = lines[cy_];
+    if (row.cells.size() != cols_)
+        resizeRow(row, cols_);
 
     if (insert) {
         const int shift = width;
@@ -660,7 +708,7 @@ void TerminalEmulator::appendCombining(const QString &glyph)
         }
     }
     auto &lines = activeLines();
-    if (y < 0 || y >= lines.size())
+    if (y < 0 || y >= static_cast<int>(lines.size()))
         return;
     Row &row = lines[y];
     if (x >= row.cells.size())
@@ -1195,7 +1243,7 @@ void TerminalEmulator::dispatchEscape(uint cp)
     if (!escIntermediate_.isEmpty()) {
         if (escIntermediate_ == QLatin1String("#") && cp == '8') {
             // DECALN: fill the screen with 'E'.
-            QVector<Row> &lines = activeLines();
+            RowList &lines = activeLines();
             ensureLineSize(lines);
             for (Row &row : lines) {
                 row.wrapped = false;
@@ -1495,11 +1543,14 @@ void TerminalEmulator::setCursorY(int y)
 
 void TerminalEmulator::eraseCells(int rowIndex, int from, int toInclusive)
 {
-    QVector<Row> &lines = activeLines();
-    if (rowIndex < 0 || rowIndex >= lines.size())
+    RowList &lines = activeLines();
+    if (rowIndex < 0 || rowIndex >= static_cast<int>(lines.size()))
         return;
-    ensureLineSize(lines);
+    if (static_cast<int>(lines.size()) != rows_)
+        ensureLineSize(lines);
     Row &row = lines[rowIndex];
+    if (row.cells.size() != cols_)
+        resizeRow(row, cols_);
     from = qMax(0, from);
     toInclusive = qMin(cols_ - 1, toInclusive);
     if (from > toInclusive)
@@ -1557,10 +1608,12 @@ void TerminalEmulator::insertLines(int count)
     if (cy_ < scrollTop_ || cy_ > scrollBottom_)
         return;
     count = qBound(0, count, scrollBottom_ - cy_ + 1);
-    QVector<Row> &lines = activeLines();
+    RowList &lines = activeLines();
     for (int i = 0; i < count; ++i) {
-        lines.removeAt(scrollBottom_);
-        lines.insert(cy_, makeBlankRow());
+        Row removed = std::move(lines[scrollBottom_]);
+        lines.erase(lines.begin() + scrollBottom_);
+        resetRow(removed);
+        lines.insert(lines.begin() + cy_, std::move(removed));
     }
 }
 
@@ -1569,10 +1622,12 @@ void TerminalEmulator::deleteLines(int count)
     if (cy_ < scrollTop_ || cy_ > scrollBottom_)
         return;
     count = qBound(0, count, scrollBottom_ - cy_ + 1);
-    QVector<Row> &lines = activeLines();
+    RowList &lines = activeLines();
     for (int i = 0; i < count; ++i) {
-        lines.removeAt(cy_);
-        lines.insert(scrollBottom_, makeBlankRow());
+        Row removed = std::move(lines[cy_]);
+        lines.erase(lines.begin() + cy_);
+        resetRow(removed);
+        lines.insert(lines.begin() + scrollBottom_, std::move(removed));
     }
 }
 
@@ -1580,9 +1635,12 @@ void TerminalEmulator::insertChars(int count)
 {
     if (count <= 0)
         return;
-    QVector<Row> &lines = activeLines();
-    ensureLineSize(lines);
+    RowList &lines = activeLines();
+    if (static_cast<int>(lines.size()) != rows_)
+        ensureLineSize(lines);
     Row &row = lines[cy_];
+    if (row.cells.size() != cols_)
+        resizeRow(row, cols_);
     count = qMin(count, cols_ - cx_);
     if (count <= 0)
         return;
@@ -1597,9 +1655,12 @@ void TerminalEmulator::deleteChars(int count)
 {
     if (count <= 0)
         return;
-    QVector<Row> &lines = activeLines();
-    ensureLineSize(lines);
+    RowList &lines = activeLines();
+    if (static_cast<int>(lines.size()) != rows_)
+        ensureLineSize(lines);
     Row &row = lines[cy_];
+    if (row.cells.size() != cols_)
+        resizeRow(row, cols_);
     count = qMin(count, cols_ - cx_);
     for (int i = cx_; i < cols_ - count; ++i)
         row.cells[i] = row.cells[i + count];

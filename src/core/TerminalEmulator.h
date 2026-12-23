@@ -194,8 +194,9 @@ private:
         int activeCharset = 0;
     };
 
-    QVector<Row> &activeLines() { return altActive_ ? altLines_ : primaryLines_; }
-    const QVector<Row> &activeLines() const { return altActive_ ? altLines_ : primaryLines_; }
+    using RowList = std::deque<Row>;
+    RowList &activeLines() { return altActive_ ? altLines_ : primaryLines_; }
+    const RowList &activeLines() const { return altActive_ ? altLines_ : primaryLines_; }
 
     void processText(const QString &text);
     void handleCodePoint(uint cp, const QString &raw);
@@ -233,8 +234,9 @@ private:
     Cell makeBlank() const;
     Cell makeContinuation() const;
     Row makeBlankRow() const;
-    void ensureLineSize(QVector<Row> &lines);
-    void pushHistory(const Row &row);
+    void resetRow(Row &row) const;
+    void ensureLineSize(RowList &lines);
+    Row pushHistory(Row row);
 
     void scrollUp(int count);
     void scrollDown(int count);
@@ -277,8 +279,8 @@ private:
     int csiInt(int index, int fallback) const;
     int csiInt1(int index) const;
 
-    QVector<Row> primaryLines_;
-    QVector<Row> altLines_;
+    RowList primaryLines_;
+    RowList altLines_;
     std::deque<Row> history_;
     int historyTrimmed_ = 0;
     int contentReset_ = 0;

@@ -338,7 +338,19 @@ bool PtyProcess::start(const LaunchSpec &spec, int cols, int rows, QString *erro
     writeNotifier_->setEnabled(false);
     connect(writeNotifier_, &QSocketNotifier::activated, this, &PtyProcess::onWriteReady);
     childExited_ = false;
-    childTimer_->start(100);
+    bool watchingExit = false;
+#if defined(Q_OS_LINUX) && defined(SYS_pidfd_open)
+    const int pidfd = static_cast<int>(::syscall(SYS_pidfd_open, child, 0));
+    if (pidfd >= 0) {
+        ::fcntl(pidfd, F_SETFD, FD_CLOEXEC);
+        childPidfd_ = pidfd;
+        childNotifier_ = new QSocketNotifier(pidfd, QSocketNotifier::Read, this);
+        connect(childNotifier_, &QSocketNotifier::activated, this, &PtyProcess::checkChild);
+        watchingExit = true;
+    }
+#endif
+    if (!watchingExit)
+        childTimer_->start(100);
     return true;
 }
 
@@ -475,9 +487,25 @@ void PtyProcess::checkChild()
         childExited_ = true;
         pid_ = -1;
         exitStatus_ = result > 0 ? status : 0;
+        closeChildWatch();
     }
     // Deliver trailing output before finished(), in the same bounded chunks.
     drainAvailable();
+}
+
+void PtyProcess::closeChildWatch()
+{
+    if (childNotifier_) {
+        childNotifier_->setEnabled(false);
+        childNotifier_->deleteLater();
+        childNotifier_ = nullptr;
+    }
+    if (childPidfd_ >= 0) {
+        ::close(childPidfd_);
+        childPidfd_ = -1;
+    }
+    if (childTimer_)
+        childTimer_->stop();
 }
 
 void PtyProcess::closeMaster()
@@ -502,7 +530,7 @@ void PtyProcess::finalize(int waitStatus)
 {
     if (!running_)
         return;
-    childTimer_->stop();
+    closeChildWatch();
     closeMaster();
     running_ = false;
     pid_ = -1;
@@ -516,7 +544,7 @@ void PtyProcess::finalize(int waitStatus)
 
 void PtyProcess::stop()
 {
-    childTimer_->stop();
+    closeChildWatch();
     const pid_t child = static_cast<pid_t>(pid_);
     running_ = false;
     pid_ = -1;

@@ -63,6 +63,7 @@ private:
     void flushWrites();
     void drainAvailable();
     void closeMaster();
+    void closeChildWatch();
     void finalize(int waitStatus);
 
     int masterFd_ = -1;
@@ -72,6 +73,8 @@ private:
     int exitStatus_ = 0;
     QSocketNotifier *readNotifier_ = nullptr;
     QSocketNotifier *writeNotifier_ = nullptr;
+    QSocketNotifier *childNotifier_ = nullptr;
+    int childPidfd_ = -1;
     QTimer *childTimer_ = nullptr;
     QByteArray writeBuffer_;
     int writeBufferOffset_ = 0;

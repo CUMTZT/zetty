@@ -10,6 +10,7 @@
 #include <QDir>
 #include <atomic>
 #include <QFileInfo>
+#include <QFileSystemWatcher>
 #include <QPointer>
 #include <QProcess>
 #include <QTemporaryFile>
@@ -297,12 +298,7 @@ void SshConnectionTester::cleanup()
 
 void SshConnectionTester::cleanupProbe()
 {
-    if (authPollTimer_) {
-        authPollTimer_->disconnect(this);
-        authPollTimer_->stop();
-        authPollTimer_->deleteLater();
-        authPollTimer_ = nullptr;
-    }
+    stopAuthWatch();
     if (timer_) {
         timer_->disconnect(this);
         timer_->stop();
@@ -325,6 +321,64 @@ void SshConnectionTester::cleanupProbe()
     openSshStdout_.clear();
     openSshStderr_.clear();
     configFile_.reset();
+}
+
+void SshConnectionTester::startAuthWatch()
+{
+    stopAuthWatch();
+    if (!openSshProbeAuthOnly_ || openSshAuthControlPath_.isEmpty())
+        return;
+    authWatcher_ = new QFileSystemWatcher(this);
+    connect(authWatcher_, &QFileSystemWatcher::fileChanged, this,
+            &SshConnectionTester::checkOpenSshAuthReady);
+    connect(authWatcher_, &QFileSystemWatcher::directoryChanged, this,
+            &SshConnectionTester::checkOpenSshAuthReady);
+    const QFileInfo info(openSshAuthControlPath_);
+    const QString directory = info.absolutePath();
+    if (!directory.isEmpty() && QDir(directory).exists())
+        authWatcher_->addPath(directory);
+    if (info.exists())
+        authWatcher_->addPath(openSshAuthControlPath_);
+    if (authWatcher_->files().isEmpty() && authWatcher_->directories().isEmpty()) {
+        authPollTimer_ = new QTimer(this);
+        authPollTimer_->setInterval(250);
+        connect(authPollTimer_, &QTimer::timeout, this,
+                &SshConnectionTester::checkOpenSshAuthReady);
+        authPollTimer_->start();
+    }
+    checkOpenSshAuthReady();
+}
+
+void SshConnectionTester::stopAuthWatch()
+{
+    if (authWatcher_) {
+        authWatcher_->disconnect(this);
+        const QStringList files = authWatcher_->files();
+        if (!files.isEmpty())
+            authWatcher_->removePaths(files);
+        const QStringList directories = authWatcher_->directories();
+        if (!directories.isEmpty())
+            authWatcher_->removePaths(directories);
+        authWatcher_->deleteLater();
+        authWatcher_ = nullptr;
+    }
+    if (authPollTimer_) {
+        authPollTimer_->disconnect(this);
+        authPollTimer_->stop();
+        authPollTimer_->deleteLater();
+        authPollTimer_ = nullptr;
+    }
+}
+
+void SshConnectionTester::checkOpenSshAuthReady()
+{
+    if (!running_ || !openSshProbeAuthOnly_ || openSshAuthControlPath_.isEmpty()) {
+        stopAuthWatch();
+        return;
+    }
+    if (!QFileInfo::exists(openSshAuthControlPath_))
+        return;
+    completeOpenSshProbeSuccess();
 }
 
 void SshConnectionTester::finish(bool success, bool needsInteraction, const QString &message)
@@ -816,23 +870,10 @@ void SshConnectionTester::startOpenSshProbe()
         failOpenSshProbe(SshConnectionStage::LocalConfig, false,
                          process_->errorString());
     });
-    if (openSshProbeAuthOnly_) {
-        authPollTimer_ = new QTimer(this);
-        authPollTimer_->setInterval(60);
-        connect(authPollTimer_, &QTimer::timeout, this, [this]() {
-            if (!running_ || !openSshProbeAuthOnly_
-                || openSshAuthControlPath_.isEmpty()
-                || !QFileInfo::exists(openSshAuthControlPath_)) {
-                return;
-            }
-            completeOpenSshProbeSuccess();
-        });
-    }
-
     timer_->start(timeoutMs);
-    if (authPollTimer_)
-        authPollTimer_->start();
     process_->start(openSshProgram_, command);
+    if (openSshProbeAuthOnly_)
+        startAuthWatch();
 }
 
 void SshConnectionTester::finishOpenSshProbe(int exitCode, QProcess::ExitStatus status)

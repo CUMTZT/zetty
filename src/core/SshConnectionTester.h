@@ -10,6 +10,7 @@
 
 #include <memory>
 
+class QFileSystemWatcher;
 class QTimer;
 
 namespace zerminal {
@@ -47,6 +48,9 @@ private:
     void initializeDiagnostics(const SshProfile &profile, const AppConfigData &config,
                                bool jumpOnly);
     void cleanupProbe();
+    void startAuthWatch();
+    void stopAuthWatch();
+    void checkOpenSshAuthReady();
     void startOpenSshProbe();
     void finishOpenSshProbe(int exitCode, QProcess::ExitStatus status);
     void completeOpenSshProbeSuccess();
@@ -75,6 +79,7 @@ private:
     bool openSshProbeAuthOnly_ = false;
     QString openSshAuthControlPath_;
     QTimer *authPollTimer_ = nullptr;
+    QFileSystemWatcher *authWatcher_ = nullptr;
     QByteArray openSshStdout_;
     QByteArray openSshStderr_;
 };
