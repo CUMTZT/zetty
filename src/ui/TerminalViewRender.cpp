@@ -42,6 +42,32 @@ namespace zerminal {
 
 using namespace terminal_view;
 
+namespace {
+
+bool sameBackgroundColor(const Cell &first, const Cell &next)
+{
+    if (first.attrs.reverse != next.attrs.reverse)
+        return false;
+    if (!first.attrs.reverse)
+        return first.bg == next.bg;
+    return first.bg == next.bg && first.fg == next.fg
+        && first.attrs.bold == next.attrs.bold
+        && first.attrs.dim == next.attrs.dim;
+}
+
+bool sameForegroundColor(const Cell &first, const Cell &next)
+{
+    if (first.attrs.reverse != next.attrs.reverse)
+        return false;
+    if (first.attrs.reverse)
+        return first.bg == next.bg;
+    if (first.fg != next.fg || first.attrs.bold != next.attrs.bold)
+        return false;
+    return !first.attrs.dim || first.bg == next.bg;
+}
+
+} // namespace
+
 QColor TerminalView::indexedColor(int index) const
 {
     const Theme &t = theme();
@@ -178,10 +204,11 @@ void TerminalView::paintEvent(QPaintEvent *event)
         painter.setRenderHint(QPainter::Antialiasing, false);
         int col = 0;
         while (col < cols_) {
-            const QColor background = effectiveBackground(line->cells.at(col));
+            const Cell &firstCell = line->cells.at(col);
+            const QColor background = effectiveBackground(firstCell);
             const int start = col;
             while (col + 1 < cols_
-                   && effectiveBackground(line->cells.at(col + 1)) == background) {
+                   && sameBackgroundColor(firstCell, line->cells.at(col + 1))) {
                 ++col;
             }
             if (background != t.terminalBg) {
@@ -291,7 +318,7 @@ void TerminalView::paintEvent(QPaintEvent *event)
                     || next.attrs.dim != attrs.dim) {
                     break;
                 }
-                if (effectiveForeground(next) != fg)
+                if (!sameForegroundColor(cell, next))
                     break;
                 run.append(next.glyph);
                 ++col;

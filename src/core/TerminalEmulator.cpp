@@ -3,6 +3,7 @@
 #include <QUrl>
 
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <cstring>
 
@@ -74,6 +75,50 @@ QString decSpecialGlyph(uint cp)
     if (cp < 0x60 || cp > 0x7e)
         return QString();
     return QString(QChar(static_cast<ushort>(table[cp - 0x60])));
+}
+
+const std::array<QString, 256> &latin1Glyphs()
+{
+    static const std::array<QString, 256> glyphs = [] {
+        std::array<QString, 256> table;
+        for (int i = 0x20; i < 0x7f; ++i)
+            table[static_cast<size_t>(i)] = QString(QChar(i));
+        for (int i = 0xa0; i < 0x100; ++i)
+            table[static_cast<size_t>(i)] = QString(QChar(i));
+        return table;
+    }();
+    return glyphs;
+}
+
+QString internGlyph(const QString &glyph)
+{
+    if (glyph.isEmpty())
+        return QString();
+    uint cp = 0;
+    if (glyph.size() == 1) {
+        const ushort unit = glyph.at(0).unicode();
+        if ((unit >= 0x20 && unit < 0x7f) || (unit >= 0xa0 && unit < 0x100))
+            return latin1Glyphs()[unit];
+        cp = unit;
+    } else if (glyph.size() == 2 && glyph.at(0).isHighSurrogate()
+               && glyph.at(1).isLowSurrogate()) {
+        cp = QChar::surrogateToUcs4(glyph.at(0), glyph.at(1));
+    } else {
+        return glyph;
+    }
+
+    struct Entry {
+        uint codepoint = 0xffffffffu;
+        QString glyph;
+    };
+    constexpr int kCacheSize = 512;
+    thread_local std::array<Entry, kCacheSize> cache;
+    Entry &entry = cache[static_cast<size_t>(cp % kCacheSize)];
+    if (entry.codepoint != cp) {
+        entry.codepoint = cp;
+        entry.glyph = glyph;
+    }
+    return entry.glyph;
 }
 
 } // namespace
@@ -588,7 +633,9 @@ void TerminalEmulator::printAscii(ushort ch)
     }
     clearWideAt(row, cx_);
     Cell cell;
-    cell.glyph = QString(QChar(ch));
+    cell.glyph = (ch >= 0x20 && ch < 0x100)
+        ? latin1Glyphs()[ch]
+        : QString(QChar(ch));
     cell.fg = fg_;
     cell.bg = bg_;
     cell.attrs = attrs_;
@@ -629,6 +676,7 @@ void TerminalEmulator::printGlyph(const QString &glyph, uint cp)
             width = 1;
         }
     }
+    drawGlyph = internGlyph(drawGlyph);
     lastGlyph_ = drawGlyph;
     lastWidth_ = writeGlyph(drawGlyph, width, insertMode_);
 }
