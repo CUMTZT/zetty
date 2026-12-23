@@ -57,7 +57,7 @@ void BuiltinSshWorker::startTunnel(BuiltinSshPlan plan, SshTunnel tunnel)
     }
     if (socksAuthEnabled_) {
         SshPromptRequest request;
-        request.type = SshPromptRequest::SocksPassword;
+        request.type = SshPromptRequest::Type::SocksPassword;
         request.vaultKey = CredentialVaultKey::tunnel(
             tunnel_.id, CredentialVaultKey::Kind::SocksPassword);
         request.hopTitle = tunnel_.name.trimmed().isEmpty()

@@ -690,10 +690,10 @@ SecretPromptDialog::SecretPromptDialog(const SshPromptRequest &request, QWidget 
     : ZDialog(QStringLiteral("SSH 身份验证"), parent)
     , request_(request)
 {
-    const bool password = request.type == SshPromptRequest::Password;
-    const bool passphrase = request.type == SshPromptRequest::Passphrase;
-    const bool interactive = request.type == SshPromptRequest::KeyboardInteractive;
-    const bool socks = request.type == SshPromptRequest::SocksPassword;
+    const bool password = request.type == SshPromptRequest::Type::Password;
+    const bool passphrase = request.type == SshPromptRequest::Type::Passphrase;
+    const bool interactive = request.type == SshPromptRequest::Type::KeyboardInteractive;
+    const bool socks = request.type == SshPromptRequest::Type::SocksPassword;
 
     if (password)
         setDialogTitle(QStringLiteral("输入 SSH 密码"));
@@ -833,12 +833,12 @@ void SecretPromptDialog::submit()
 {
     QString secret = secret_->text();
     StringCleanser secretCleanser(&secret);
-    if (secret.isEmpty() && request_.type != SshPromptRequest::KeyboardInteractive) {
+    if (secret.isEmpty() && request_.type != SshPromptRequest::Type::KeyboardInteractive) {
         setError(QStringLiteral("请输入所需凭据。"));
         secret_->setFocus();
         return;
     }
-    if (request_.type == SshPromptRequest::SocksPassword
+    if (request_.type == SshPromptRequest::Type::SocksPassword
         && secret.toUtf8().size() > 255) {
         setError(QStringLiteral("SOCKS5 密码不能超过 255 字节。"));
         secret_->setFocus();

@@ -345,7 +345,7 @@ SshPromptResponse MainWindow::runSshPromptDialog(const SshPromptRequest &request
             || (isCancelled && isCancelled());
     };
 
-    if (request.type == SshPromptRequest::HostKeyUnknown) {
+    if (request.type == SshPromptRequest::Type::HostKeyUnknown) {
         HostKeyPromptDialog dialog(request);
         dialog.setCenterAnchor(this);
         activePromptDialog_ = &dialog;
@@ -362,9 +362,9 @@ SshPromptResponse MainWindow::runSshPromptDialog(const SshPromptRequest &request
         return SshPromptResponse();
     }
 
-    const bool passwordLike = request.type == SshPromptRequest::Password
-        || request.type == SshPromptRequest::Passphrase
-        || request.type == SshPromptRequest::SocksPassword;
+    const bool passwordLike = request.type == SshPromptRequest::Type::Password
+        || request.type == SshPromptRequest::Type::Passphrase
+        || request.type == SshPromptRequest::Type::SocksPassword;
     if (!request.vaultKey.isEmpty()) {
         if (cancelled())
             return SshPromptResponse();

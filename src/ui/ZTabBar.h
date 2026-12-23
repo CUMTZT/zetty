@@ -12,12 +12,12 @@ class QVariantAnimation;
 namespace zerminal {
 
 struct TabInfo {
-    enum Kind {
+    enum class Kind {
         Local = 0,
         Ssh = 1,
         SshWithJumps = 2,
     };
-    enum Status {
+    enum class Status {
         Starting = 0,
         Running = 1,
         Exited = 2,
@@ -25,8 +25,8 @@ struct TabInfo {
     };
 
     QString title;
-    Kind kind = Local;
-    Status status = Running;
+    Kind kind = Kind::Local;
+    Status status = Status::Running;
     bool attention = false;
 };
 

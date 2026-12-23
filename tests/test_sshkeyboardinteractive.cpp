@@ -58,7 +58,7 @@ void TestSshKeyboardInteractive::collectsEveryPromptResponse()
                           QStringLiteral("alice")}));
     QCOMPARE(seen.size(), 3);
     for (int i = 0; i < seen.size(); ++i) {
-        QCOMPARE(seen.at(i).type, SshPromptRequest::KeyboardInteractive);
+        QCOMPARE(seen.at(i).type, SshPromptRequest::Type::KeyboardInteractive);
         QCOMPARE(seen.at(i).hopTitle, QStringLiteral("目标主机 · 生产"));
         QCOMPARE(seen.at(i).host, QStringLiteral("prod.example.com"));
         QCOMPARE(seen.at(i).port, 2222);

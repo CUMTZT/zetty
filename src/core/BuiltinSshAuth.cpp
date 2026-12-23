@@ -82,7 +82,7 @@ bool BuiltinSshWorker::verifyHostKey(int index, LIBSSH2_SESSION *session, QStrin
     }
 
     SshPromptRequest request;
-    request.type = SshPromptRequest::HostKeyUnknown;
+    request.type = SshPromptRequest::Type::HostKeyUnknown;
     request.hopTitle = hopLabel;
     request.host = hop.host;
     request.port = hop.port;
@@ -165,7 +165,7 @@ BuiltinSshWorker::AuthResult BuiltinSshWorker::tryPublicKey(int index, LIBSSH2_S
     StringCleanser passphraseCleanser(&passphrase);
     if (keyFileLooksEncrypted(privatePath)) {
         SshPromptRequest request;
-        request.type = SshPromptRequest::Passphrase;
+        request.type = SshPromptRequest::Type::Passphrase;
         request.vaultKey = hopVaultKey(index, CredentialVaultKey::Kind::Passphrase);
         request.hopTitle = hopTitle(index);
         request.host = hop.host;
@@ -199,7 +199,7 @@ BuiltinSshWorker::AuthResult BuiltinSshWorker::tryPassword(int index, LIBSSH2_SE
 {
     const BuiltinSshHop &hop = hopAt(index);
     SshPromptRequest request;
-    request.type = SshPromptRequest::Password;
+    request.type = SshPromptRequest::Type::Password;
     request.vaultKey = hopVaultKey(index, CredentialVaultKey::Kind::Password);
     request.hopTitle = hopTitle(index);
     request.host = hop.host;
@@ -347,7 +347,7 @@ void BuiltinSshWorker::handleKeyboardInteractive(
     }
 
     SshPromptRequest base;
-    base.type = SshPromptRequest::KeyboardInteractive;
+    base.type = SshPromptRequest::Type::KeyboardInteractive;
     base.hopTitle = hopTitle(nodeIndex);
     base.host = hop.host;
     base.port = hop.port;

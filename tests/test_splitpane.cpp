@@ -999,7 +999,7 @@ done
     SshPromptResponse promptResponse;
     QTimer::singleShot(0, &window, [&]() {
         SshPromptRequest prompt;
-        prompt.type = SshPromptRequest::Password;
+        prompt.type = SshPromptRequest::Type::Password;
         prompt.host = QStringLiteral("127.0.0.1");
         prompt.user = QStringLiteral("user");
         promptResponse = window.handleSshPrompt(prompt);

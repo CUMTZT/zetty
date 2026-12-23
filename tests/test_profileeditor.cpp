@@ -1106,7 +1106,7 @@ void TestProfileEditor::builtinAuthMethodsIncludeKeyboardInteractive()
 void TestProfileEditor::keyboardInteractivePromptAllowsEmptyResponse()
 {
     SshPromptRequest request;
-    request.type = SshPromptRequest::KeyboardInteractive;
+    request.type = SshPromptRequest::Type::KeyboardInteractive;
     request.hopTitle = QStringLiteral("目标主机 · 生产");
     request.host = QStringLiteral("prod.example.com");
     request.port = 2222;
@@ -1221,7 +1221,7 @@ OUT
 void TestProfileEditor::socksPasswordPromptValidatesLength()
 {
     SshPromptRequest request;
-    request.type = SshPromptRequest::SocksPassword;
+    request.type = SshPromptRequest::Type::SocksPassword;
     request.vaultKey = QStringLiteral("tunnel:tunnel-1:socks-password");
     request.hopTitle = QStringLiteral("SOCKS5 动态隧道 · 浏览器");
     request.host = QStringLiteral("127.0.0.1");

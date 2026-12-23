@@ -727,7 +727,7 @@ void TestBuiltinSshIntegration::directConnection()
     backend.setPromptHandler([&prompts](const SshPromptRequest &request) {
         prompts.append(request);
         SshPromptResponse response;
-        if (request.type == SshPromptRequest::HostKeyUnknown) {
+        if (request.type == SshPromptRequest::Type::HostKeyUnknown) {
             response.accepted = true;
             response.remember = true;
         }
@@ -750,7 +750,7 @@ void TestBuiltinSshIntegration::directConnection()
     QCOMPARE(finishedSpy.at(0).at(1).toBool(), true);
     int hostKeyPrompts = 0;
     for (const SshPromptRequest &request : prompts) {
-        if (request.type == SshPromptRequest::HostKeyUnknown)
+        if (request.type == SshPromptRequest::Type::HostKeyUnknown)
             ++hostKeyPrompts;
     }
     QCOMPARE(hostKeyPrompts, 1);
@@ -795,7 +795,7 @@ void TestBuiltinSshIntegration::inputBufferFeedback()
     BuiltinSshBackend backend;
     backend.setPromptHandler([](const SshPromptRequest &request) {
         SshPromptResponse response;
-        if (request.type == SshPromptRequest::HostKeyUnknown) {
+        if (request.type == SshPromptRequest::Type::HostKeyUnknown) {
             response.accepted = true;
             response.remember = true;
         }
@@ -873,7 +873,7 @@ void TestBuiltinSshIntegration::twoJumpHosts()
     backend.setPromptHandler([&prompts](const SshPromptRequest &request) {
         prompts.append(request);
         SshPromptResponse response;
-        if (request.type == SshPromptRequest::HostKeyUnknown) {
+        if (request.type == SshPromptRequest::Type::HostKeyUnknown) {
             response.accepted = true;
             response.remember = true;
         }
@@ -893,7 +893,7 @@ void TestBuiltinSshIntegration::twoJumpHosts()
     QCOMPARE(finishedSpy.at(0).at(0).toInt(), 0);
     int hostKeyPrompts = 0;
     for (const SshPromptRequest &request : prompts) {
-        if (request.type == SshPromptRequest::HostKeyUnknown)
+        if (request.type == SshPromptRequest::Type::HostKeyUnknown)
             ++hostKeyPrompts;
     }
     QCOMPARE(hostKeyPrompts, 3);
@@ -1134,10 +1134,10 @@ void TestBuiltinSshIntegration::builtinTunnelManagerForwardsToTarget()
     manager.setPromptHandler([&prompts](const SshPromptRequest &request) {
         prompts.append(request);
         SshPromptResponse response;
-        if (request.type == SshPromptRequest::HostKeyUnknown) {
+        if (request.type == SshPromptRequest::Type::HostKeyUnknown) {
             response.accepted = true;
             response.remember = true;
-        } else if (request.type == SshPromptRequest::SocksPassword) {
+        } else if (request.type == SshPromptRequest::Type::SocksPassword) {
             response.accepted = true;
             response.secret = QStringLiteral("socks-password");
         }
@@ -1259,7 +1259,7 @@ void TestBuiltinSshIntegration::builtinTunnelManagerForwardsToTarget()
         manager.state(authenticated.id) == SshTunnelManager::State::Running, 15000);
     bool sawSocksPrompt = false;
     for (const SshPromptRequest &request : prompts) {
-        if (request.type == SshPromptRequest::SocksPassword) {
+        if (request.type == SshPromptRequest::Type::SocksPassword) {
             sawSocksPrompt = true;
             QCOMPARE(request.vaultKey,
                      QStringLiteral("tunnel:builtin-dynamic-auth:socks-password"));
@@ -1303,7 +1303,7 @@ void TestBuiltinSshIntegration::builtinTunnelManagerForwardsToTarget()
             manager.state(prompted.id) == SshTunnelManager::State::Running, 15000);
         bool sawHostKeyPrompt = false;
         for (const SshPromptRequest &request : prompts) {
-            if (request.type == SshPromptRequest::HostKeyUnknown) {
+            if (request.type == SshPromptRequest::Type::HostKeyUnknown) {
                 sawHostKeyPrompt = true;
                 break;
             }
@@ -1325,7 +1325,7 @@ void TestBuiltinSshIntegration::sftpOperations()
     BuiltinSshBackend backend;
     backend.setPromptHandler([](const SshPromptRequest &request) {
         SshPromptResponse response;
-        if (request.type == SshPromptRequest::HostKeyUnknown) {
+        if (request.type == SshPromptRequest::Type::HostKeyUnknown) {
             response.accepted = true;
             response.remember = true;
         }
@@ -1632,7 +1632,7 @@ void TestBuiltinSshIntegration::sftpRetriesFailedTransfers()
     BuiltinSshBackend backend;
     backend.setPromptHandler([](const SshPromptRequest &request) {
         SshPromptResponse response;
-        if (request.type == SshPromptRequest::HostKeyUnknown)
+        if (request.type == SshPromptRequest::Type::HostKeyUnknown)
             response.accepted = true;
         return response;
     });

@@ -17,7 +17,7 @@ namespace zerminal {
 /// A request from the built-in SSH worker. The UI can use the encrypted vault
 /// or show a dialog. Cancellation wakes the worker without waiting for the UI.
 struct SshPromptRequest {
-    enum Type {
+    enum class Type {
         Password = 0,
         Passphrase = 1,
         HostKeyUnknown = 2,
@@ -25,7 +25,7 @@ struct SshPromptRequest {
         SocksPassword = 4,
     };
 
-    Type type = Password;
+    Type type = Type::Password;
     QString vaultKey;       // e.g. "profile:<id>:password" or "jump:<id>:passphrase"
     QString hopTitle;       // e.g. "跳板机 1 · 堡垒机"
     QString host;

@@ -460,13 +460,13 @@ protected:
         painter.fillRect(0, height() - 1, width(), 1, t.border);
         const qreal dotX = dragHandle_->isVisible() ? dragHandle_->geometry().right() + 12 : 19;
         QColor dotColor = t.textMuted;
-        if (status_ == TabInfo::Running)
+        if (status_ == TabInfo::Status::Running)
             dotColor = t.success;
-        else if (status_ == TabInfo::Starting)
+        else if (status_ == TabInfo::Status::Starting)
             dotColor = t.warning;
-        else if (status_ == TabInfo::Unknown)
+        else if (status_ == TabInfo::Status::Unknown)
             dotColor = t.textMuted;
-        else if (status_ == TabInfo::Exited)
+        else if (status_ == TabInfo::Status::Exited)
             dotColor = t.danger;
         painter.setPen(Qt::NoPen);
         painter.setBrush(dotColor);
@@ -514,7 +514,7 @@ private:
     QMap<QString, ShortcutState> shortcuts_;
     QString badge_;
     QString label_;
-    TabInfo::Status status_ = TabInfo::Running;
+    TabInfo::Status status_ = TabInfo::Status::Running;
     bool active_ = false;
     bool framed_ = false;
     bool maximized_ = false;
@@ -1312,21 +1312,21 @@ QString Pane::lastExitMessage() const
 TabInfo::Kind Pane::tabKind() const
 {
     if (request_.isLocal)
-        return TabInfo::Local;
-    return jumpNames_.isEmpty() ? TabInfo::Ssh : TabInfo::SshWithJumps;
+        return TabInfo::Kind::Local;
+    return jumpNames_.isEmpty() ? TabInfo::Kind::Ssh : TabInfo::Kind::SshWithJumps;
 }
 
 TabInfo::Status Pane::tabStatus() const
 {
     switch (view_->state()) {
     case TerminalView::State::Starting:
-        return TabInfo::Starting;
+        return TabInfo::Status::Starting;
     case TerminalView::State::Unknown:
-        return TabInfo::Unknown;
+        return TabInfo::Status::Unknown;
     case TerminalView::State::Running:
-        return TabInfo::Running;
+        return TabInfo::Status::Running;
     default:
-        return TabInfo::Exited;
+        return TabInfo::Status::Exited;
     }
 }
 

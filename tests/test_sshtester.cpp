@@ -516,7 +516,7 @@ void TestSshTester::unreferencedKeyboardInteractiveJumpUsesBuiltin()
 void TestSshTester::promptHandlerSupportsAsyncCallbacks()
 {
     SshPromptRequest request;
-    request.type = SshPromptRequest::Password;
+    request.type = SshPromptRequest::Type::Password;
     request.host = QStringLiteral("host.example");
     request.user = QStringLiteral("user");
 

@@ -31,7 +31,7 @@ SshKeyboardInteractiveResult collectKeyboardInteractiveResponses(
     for (int i = 0; i < promptCount; ++i) {
         const SshKeyboardInteractivePrompt &prompt = round.prompts.at(i);
         SshPromptRequest request = baseRequest;
-        request.type = SshPromptRequest::KeyboardInteractive;
+        request.type = SshPromptRequest::Type::KeyboardInteractive;
         request.promptText = prompt.text;
         request.echo = prompt.echo;
         request.instruction = round.instruction;
