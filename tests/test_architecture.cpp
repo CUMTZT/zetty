@@ -585,25 +585,48 @@ void TestArchitecture::sftpOperationCoordinatorStateTransitions()
     QVERIFY(!coordinator.isBusy());
     QVERIFY(!coordinator.canStartOperation());
     QVERIFY(coordinator.workAs<SftpNavigatingWork>() == nullptr);
+    QVERIFY(coordinator.beginWork(SftpNavigatingWork{QStringLiteral("/nope")})
+            == nullptr);
 
     coordinator.setConnectionState(SftpConnectionState::Connecting);
     QVERIFY(coordinator.isConnecting());
     QVERIFY(coordinator.isBusy());
     QVERIFY(!coordinator.canStartOperation());
+    QVERIFY(coordinator.beginWork(SftpNavigatingWork{QStringLiteral("/nope")})
+            == nullptr);
 
     coordinator.setConnectionState(SftpConnectionState::Ready);
     QVERIFY(coordinator.isConnected());
     QVERIFY(!coordinator.isBusy());
     QVERIFY(coordinator.canStartOperation());
 
-    SftpNavigatingWork &navigating = coordinator.beginWork(
+    // Display refresh can acquire/release busy independently from active work.
+    QVERIFY(coordinator.beginDisplayRefresh(false, false));
+    QVERIFY(coordinator.displayRefreshActive());
+    QVERIFY(coordinator.displayRefreshOwnsBusy());
+    QVERIFY(coordinator.displayRefreshReleasesBusy());
+    QVERIFY(coordinator.finishDisplayRefresh());
+    QVERIFY(!coordinator.displayRefreshActive());
+    QVERIFY(!coordinator.displayRefreshOwnsBusy());
+    QVERIFY(!coordinator.beginDisplayRefresh(true, true));
+    QVERIFY(!coordinator.displayRefreshOwnsBusy());
+    QVERIFY(coordinator.displayRefreshReleasesBusy());
+    QVERIFY(coordinator.finishDisplayRefresh());
+    QVERIFY(!coordinator.beginDisplayRefresh(false, true));
+    QVERIFY(!coordinator.displayRefreshReleasesBusy());
+    coordinator.clearDisplayRefresh();
+
+    SftpNavigatingWork *navigating = coordinator.beginWork(
         SftpNavigatingWork{QStringLiteral("/srv/data"), 41});
+    QVERIFY(navigating != nullptr);
     QVERIFY(coordinator.is<SftpNavigatingWork>());
     QVERIFY(coordinator.hasActiveWork());
     QVERIFY(coordinator.isBusy());
     QVERIFY(!coordinator.canStartOperation());
-    QCOMPARE(navigating.requestedPath, QStringLiteral("/srv/data"));
-    QCOMPARE(navigating.requestId, SftpRequestId(41));
+    QCOMPARE(navigating->requestedPath, QStringLiteral("/srv/data"));
+    QCOMPARE(navigating->requestId, SftpRequestId(41));
+    QVERIFY(coordinator.beginWork(SftpSearchingWork{QStringLiteral("*.log")})
+            == nullptr);
     const SftpOperationCoordinator &constCoordinator = coordinator;
     const SftpNavigatingWork *navigatingConst =
         constCoordinator.workAs<SftpNavigatingWork>();
@@ -611,40 +634,80 @@ void TestArchitecture::sftpOperationCoordinatorStateTransitions()
     QCOMPARE(navigatingConst->requestedPath, QStringLiteral("/srv/data"));
     QVERIFY(constCoordinator.workAs<SftpSearchingWork>() == nullptr);
 
-    coordinator.beginWork(SftpSearchingWork{QStringLiteral("*.log"),
-                                            SftpSearchMode::Glob, true});
+    coordinator.finishWork();
+    SftpSearchingWork *searching = coordinator.beginWork(
+        SftpSearchingWork{QStringLiteral("*.log"), SftpSearchMode::Glob, true, 42});
+    QVERIFY(searching != nullptr);
     QVERIFY(coordinator.is<SftpSearchingWork>());
-    QCOMPARE(coordinator.workAs<SftpSearchingWork>()->pattern,
-             QStringLiteral("*.log"));
-    QCOMPARE(coordinator.workAs<SftpSearchingWork>()->mode,
-             SftpSearchMode::Glob);
+    QCOMPARE(searching->pattern, QStringLiteral("*.log"));
+    QCOMPARE(searching->mode, SftpSearchMode::Glob);
+    QCOMPARE(searching->requestId, SftpRequestId(42));
 
-    coordinator.beginWork(SftpCopyWork{3});
+    coordinator.finishWork();
+    SftpCopyWork *copy = coordinator.beginWork(SftpCopyWork{3});
+    QVERIFY(copy != nullptr);
     QVERIFY(coordinator.is<SftpCopyWork>());
-    QCOMPARE(coordinator.workAs<SftpCopyWork>()->sourceCount, 3);
+    QCOMPARE(copy->sourceCount, 3);
 
-    coordinator.beginWork(SftpDirectoryDownloadWork{
-        QStringLiteral("/remote/dir"), QStringLiteral("/tmp/dir"), 2});
+    coordinator.finishWork();
+    SftpDirectoryDownloadWork *download = coordinator.beginWork(
+        SftpDirectoryDownloadWork{QStringLiteral("/remote/dir"),
+                                  QStringLiteral("/tmp/dir"), 2, 43});
+    QVERIFY(download != nullptr);
     QVERIFY(coordinator.is<SftpDirectoryDownloadWork>());
-    QCOMPARE(coordinator.workAs<SftpDirectoryDownloadWork>()->skipped, 2);
+    QCOMPARE(download->skipped, 2);
+    QCOMPARE(download->requestId, SftpRequestId(43));
 
-    coordinator.beginWork(SftpDirectoryUploadWork{
-        QStringLiteral("/tmp/upload"), QStringLiteral("/remote/upload"), true, 1});
+    coordinator.finishWork();
+    SftpDirectoryUploadWork *upload = coordinator.beginWork(
+        SftpDirectoryUploadWork{QStringLiteral("/tmp/upload"),
+                                QStringLiteral("/remote/upload"), true, 1, 44});
+    QVERIFY(upload != nullptr);
     QVERIFY(coordinator.is<SftpDirectoryUploadWork>());
-    QVERIFY(coordinator.workAs<SftpDirectoryUploadWork>()->scanning);
+    QVERIFY(upload->scanning);
+    QCOMPARE(upload->requestId, SftpRequestId(44));
 
-    coordinator.beginWork(SftpDeleteWork{5, 3, false});
+    coordinator.finishWork();
+    SftpDeleteWork *deleting = coordinator.beginWork(SftpDeleteWork{5, 3, false});
+    QVERIFY(deleting != nullptr);
     QVERIFY(coordinator.is<SftpDeleteWork>());
-    QCOMPARE(coordinator.workAs<SftpDeleteWork>()->remaining, 3);
+    QCOMPARE(deleting->remaining, 3);
+    deleting->phase = SftpDeleteWork::Phase::Batch;
+    deleting->scanRequestId = 45;
+    deleting->requestIds.insert(46);
+    QCOMPARE(coordinator.workAs<SftpDeleteWork>()->phase,
+             SftpDeleteWork::Phase::Batch);
+    QCOMPARE(coordinator.workAs<SftpDeleteWork>()->scanRequestId, SftpRequestId(45));
+    QVERIFY(coordinator.workAs<SftpDeleteWork>()->requestIds.contains(46));
 
-    coordinator.beginWork(SftpPermissionWork{4, 2, true});
+    coordinator.finishWork();
+    SftpPermissionWork *permission =
+        coordinator.beginWork(SftpPermissionWork{4, 2, true});
+    QVERIFY(permission != nullptr);
     QVERIFY(coordinator.is<SftpPermissionWork>());
-    QVERIFY(coordinator.workAs<SftpPermissionWork>()->setupComplete);
+    QVERIFY(permission->setupComplete);
+    permission->requestIds.insert(47);
+    permission->skippedSymlinks = 2;
+    QVERIFY(coordinator.workAs<SftpPermissionWork>()->requestIds.contains(47));
+    QCOMPARE(coordinator.workAs<SftpPermissionWork>()->skippedSymlinks, 2);
 
-    coordinator.beginWork(SftpTransferWork{4, 2, true, false, 99});
+    coordinator.finishWork();
+    SftpTransferWork *transfer =
+        coordinator.beginWork(SftpTransferWork{4, 2, true, false, 99});
+    QVERIFY(transfer != nullptr);
     QVERIFY(coordinator.is<SftpTransferWork>());
-    QCOMPARE(coordinator.workAs<SftpTransferWork>()->requestId,
-             SftpRequestId(99));
+    QCOMPARE(transfer->requestId, SftpRequestId(99));
+    transfer->batchKind = SftpTransferWork::BatchKind::DirectoryUpload;
+    transfer->skipped = 3;
+    transfer->succeeded = 1;
+    transfer->removedCount = 1;
+    transfer->paused = true;
+    transfer->error = QStringLiteral("boom");
+    transfer->successStatus = QStringLiteral("done");
+    QVERIFY(coordinator.is<SftpTransferWork>());
+    QCOMPARE(coordinator.workAs<SftpTransferWork>()->batchKind,
+             SftpTransferWork::BatchKind::DirectoryUpload);
+    QCOMPARE(coordinator.workAs<SftpTransferWork>()->skipped, 3);
 
     coordinator.setConnectionState(SftpConnectionState::Reconnecting);
     QVERIFY(coordinator.isReconnecting());
@@ -660,19 +723,31 @@ void TestArchitecture::sftpOperationCoordinatorStateTransitions()
     QVERIFY(!coordinator.isBusy());
     QVERIFY(coordinator.canStartOperation());
 
-    coordinator.beginWork(SftpResolvingLinkWork{QStringLiteral("/remote/link"), 7});
+    QVERIFY(coordinator.beginWork(
+                SftpResolvingLinkWork{QStringLiteral("/remote/link"), 7})
+            != nullptr);
     QVERIFY(coordinator.is<SftpResolvingLinkWork>());
     QCOMPARE(coordinator.workAs<SftpResolvingLinkWork>()->remotePath,
              QStringLiteral("/remote/link"));
 
-    coordinator.beginWork(SftpMovingWork{
-        QStringLiteral("/remote/source"), QStringLiteral("/remote/target"), 8});
+    coordinator.finishWork();
+    QVERIFY(coordinator.beginWork(SftpMovingWork{QStringLiteral("/remote/source"),
+                                                 QStringLiteral("/remote/target"), 8})
+            != nullptr);
     QVERIFY(coordinator.is<SftpMovingWork>());
     QCOMPARE(coordinator.workAs<SftpMovingWork>()->destinationPath,
              QStringLiteral("/remote/target"));
 
+    // Closing the connection invalidates active work and display refresh.
+    QVERIFY(coordinator.beginDisplayRefresh(false, false));
     coordinator.setConnectionState(SftpConnectionState::Closed);
     QVERIFY(coordinator.isClosed());
+    QVERIFY(coordinator.isIdle());
+    QVERIFY(!coordinator.hasActiveWork());
+    QVERIFY(!coordinator.displayRefreshActive());
+    QVERIFY(coordinator.beginWork(SftpMovingWork{
+                QStringLiteral("/remote/source"), QStringLiteral("/remote/target")})
+            == nullptr);
     coordinator.reset();
     QCOMPARE(coordinator.connectionState(), SftpConnectionState::Disconnected);
     QVERIFY(coordinator.isIdle());

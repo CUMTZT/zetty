@@ -144,10 +144,14 @@ void SftpPanel::pasteClipboard()
 
 void SftpPanel::startCopyJob(const QVector<SftpCopyJob::Source> &sources, int skipped)
 {
-    if (!client_ || sources.isEmpty() || copyJob_ || !canOperate())
+    if (!client_ || sources.isEmpty() || operation_.hasActiveWork() || !canOperate())
         return;
     auto *job = new SftpCopyJob(client_, sources, skipped, this);
-    copyJob_ = job;
+    if (!operation_.beginWork(
+            SftpCopyWork{static_cast<int>(sources.size()), job})) {
+        job->deleteLater();
+        return;
+    }
     connect(job, &SftpCopyJob::statusChanged, this,
             [this](const QString &status) { setStatus(status); });
     connect(job, &SftpCopyJob::progress, this,
@@ -172,8 +176,9 @@ void SftpPanel::startCopyJob(const QVector<SftpCopyJob::Source> &sources, int sk
             });
     connect(job, &SftpCopyJob::finished, this,
             [this, job, sources](bool success, const QString &message, int skippedCount) {
-                if (copyJob_ == job) {
-                    copyJob_ = nullptr;
+                if (SftpCopyWork *copyWork = operation_.workAs<SftpCopyWork>();
+                    copyWork && copyWork->job == job) {
+                    operation_.finishWork();
                     job->deleteLater();
                 }
                 progressBar_->hide();
@@ -211,8 +216,9 @@ void SftpPanel::startCopyJob(const QVector<SftpCopyJob::Source> &sources, int sk
     connect(job, &SftpCopyJob::canceled, this,
             [this, job](const QString &message, int skippedCount) {
                 Q_UNUSED(skippedCount);
-                if (copyJob_ == job) {
-                    copyJob_ = nullptr;
+                if (SftpCopyWork *copyWork = operation_.workAs<SftpCopyWork>();
+                    copyWork && copyWork->job == job) {
+                    operation_.finishWork();
                     job->deleteLater();
                 }
                 progressBar_->hide();
@@ -260,6 +266,10 @@ void SftpPanel::deleteItems(QList<EntrySelection> entries)
 void SftpPanel::startDeleteScan(const QList<EntrySelection> &entries)
 {
     clearDeleteScanState();
+    SftpDeleteWork *deleteWork = operation_.beginWork(SftpDeleteWork{});
+    if (!deleteWork)
+        return;
+    deleteWork->phase = SftpDeleteWork::Phase::Scanning;
     deleteRequestedEntries_ = entries;
     QVector<SftpDeleteScan::Seed> seeds;
     seeds.reserve(entries.size());
@@ -284,8 +294,11 @@ void SftpPanel::requestNextDeleteScanDirectory()
         finishDeleteScan();
         return;
     }
+    SftpDeleteWork *deleteWork = operation_.workAs<SftpDeleteWork>();
+    if (!deleteWork)
+        return;
     setStatus(QStringLiteral("正在检查目录…"));
-    deleteScanRequestId_ = client_->listDirectory(nextDir, false);
+    deleteWork->scanRequestId = client_->listDirectory(nextDir, false);
 }
 
 void SftpPanel::handleDeleteDirectoryListing(
@@ -328,10 +341,10 @@ void SftpPanel::finishDeleteScan()
     const bool confirmed = confirmDeleteEntries(entries, nonEmptyDirectories);
     if (!guard)
         return;
-    if (!confirmed || !guard->ready_ || guard->closedByUser_ || guard->shutdownRequested_) {
+    if (!confirmed || !guard->operation_.isConnected() || guard->closedByUser_ || guard->shutdownRequested_) {
         if (guard->progressBar_)
             guard->progressBar_->hide();
-        if (guard->ready_ && !guard->closedByUser_ && !guard->shutdownRequested_) {
+        if (guard->operation_.isConnected() && !guard->closedByUser_ && !guard->shutdownRequested_) {
             guard->setBusy(false);
             guard->setStatus(QStringLiteral("已取消"));
         }
@@ -344,7 +357,10 @@ void SftpPanel::finishDeleteScan()
 void SftpPanel::clearDeleteScanState()
 {
     deleteScan_.clear();
-    deleteScanRequestId_ = kInvalidSftpRequestId;
+    if (SftpDeleteWork *deleteWork = operation_.workAs<SftpDeleteWork>();
+        deleteWork && deleteWork->phase == SftpDeleteWork::Phase::Scanning) {
+        operation_.finishWork();
+    }
     deleteRequestedEntries_.clear();
 }
 
@@ -386,6 +402,14 @@ bool SftpPanel::confirmDeleteEntries(const QList<EntrySelection> &entries,
 void SftpPanel::beginDeletePlan(const QStringList &files, QStringList directories,
                                 int selectedCount, bool showProgress)
 {
+    QPointer<SftpPanel> guard(this);
+    SftpDeleteWork *deleteWork = operation_.beginWork(SftpDeleteWork{});
+    if (!deleteWork) {
+        if (progressBar_)
+            progressBar_->hide();
+        setBusy(false);
+        return;
+    }
     setBusy(true);
     if (showProgress) {
         progressBar_->setRange(0, 0);
@@ -394,12 +418,12 @@ void SftpPanel::beginDeletePlan(const QStringList &files, QStringList directorie
     } else {
         progressBar_->hide();
     }
-    deleteBatchActive_ = true;
-    deleteSetupComplete_ = false;
-    deleteRemaining_ = files.size() + directories.size();
-    deleteTotalCount_ = selectedCount;
-    deleteErrors_.clear();
-    deleteRequestIds_.clear();
+    deleteWork->phase = SftpDeleteWork::Phase::Batch;
+    deleteWork->setupComplete = false;
+    deleteWork->remaining = files.size() + directories.size();
+    deleteWork->totalCount = selectedCount;
+    deleteWork->errors.clear();
+    deleteWork->requestIds.clear();
     std::sort(directories.begin(), directories.end(),
               [](const QString &a, const QString &b) {
                   const int depthA = a.count(QLatin1Char('/'));
@@ -409,36 +433,53 @@ void SftpPanel::beginDeletePlan(const QStringList &files, QStringList directorie
                   return a > b;
               });
     for (const QString &file : files) {
-        const SftpRequestId requestId = client_->removeFile(file);
-        if (closedByUser_ || shutdownRequested_)
+        if (!guard || !guard->client_)
+            return;
+        const SftpRequestId requestId = guard->client_->removeFile(file);
+        if (!guard || guard->closedByUser_ || guard->shutdownRequested_
+            || guard->operation_.isClosed()) {
+            return;
+        }
+        SftpDeleteWork *activeDelete =
+            guard->operation_.workAs<SftpDeleteWork>();
+        if (!activeDelete)
             return;
         if (requestId != kInvalidSftpRequestId)
-            deleteRequestIds_.insert(requestId);
+            activeDelete->requestIds.insert(requestId);
     }
     for (const QString &directory : directories) {
-        const SftpRequestId requestId = client_->removeDirectory(directory);
-        if (closedByUser_ || shutdownRequested_)
+        if (!guard || !guard->client_)
+            return;
+        const SftpRequestId requestId = guard->client_->removeDirectory(directory);
+        if (!guard || guard->closedByUser_ || guard->shutdownRequested_
+            || guard->operation_.isClosed()) {
+            return;
+        }
+        SftpDeleteWork *activeDelete =
+            guard->operation_.workAs<SftpDeleteWork>();
+        if (!activeDelete)
             return;
         if (requestId != kInvalidSftpRequestId)
-            deleteRequestIds_.insert(requestId);
+            activeDelete->requestIds.insert(requestId);
     }
-    deleteSetupComplete_ = true;
-    if (deleteRemaining_ == 0)
+    if (!guard)
+        return;
+    SftpDeleteWork *activeDelete = operation_.workAs<SftpDeleteWork>();
+    if (!activeDelete)
+        return;
+    activeDelete->setupComplete = true;
+    if (activeDelete->remaining == 0)
         finishDeleteBatch();
 }
 
 void SftpPanel::finishDeleteBatch()
 {
-    if (!deleteBatchActive_)
+    SftpDeleteWork *deleteWork = operation_.workAs<SftpDeleteWork>();
+    if (!deleteWork || deleteWork->phase != SftpDeleteWork::Phase::Batch)
         return;
-    const int total = deleteTotalCount_;
-    const QStringList errors = deleteErrors_;
-    deleteBatchActive_ = false;
-    deleteSetupComplete_ = false;
-    deleteRemaining_ = 0;
-    deleteTotalCount_ = 0;
-    deleteErrors_.clear();
-    deleteRequestIds_.clear();
+    const int total = deleteWork->totalCount;
+    const QStringList errors = deleteWork->errors;
+    operation_.finishWork();
     progressBar_->hide();
     setBusy(false);
     if (!errors.isEmpty()) {
@@ -588,14 +629,16 @@ void SftpPanel::changePermissions(const QList<EntrySelection> &entries)
     if (dialog.exec() != QDialog::Accepted || !acceptedMode || !guard || !canOperate())
         return;
 
-    permissionBatchActive_ = true;
-    permissionSetupComplete_ = false;
-    permissionRemaining_ = targets.size();
-    permissionTotalCount_ = targets.size();
-    permissionSkippedSymlinks_ = skippedSymlinks;
-    permissionFailedCount_ = 0;
-    permissionErrors_.clear();
-    permissionRequestIds_.clear();
+    SftpPermissionWork *permission = operation_.beginWork(SftpPermissionWork{});
+    if (!permission)
+        return;
+    permission->remaining = targets.size();
+    permission->totalCount = targets.size();
+    permission->skippedSymlinks = skippedSymlinks;
+    permission->failedCount = 0;
+    permission->errors.clear();
+    permission->requestIds.clear();
+    permission->setupComplete = false;
     setBusy(true);
     progressBar_->hide();
     setStatus(targets.size() > 1
@@ -607,34 +650,35 @@ void SftpPanel::changePermissions(const QList<EntrySelection> &entries)
         const SftpRequestId requestId =
             guard->client_->chmodPath(target.remotePath, selectedMode);
         if (!guard || guard->closedByUser_ || guard->shutdownRequested_
-            || guard->connectionClosed_) {
+            || guard->operation_.isClosed()) {
             return;
         }
+        SftpPermissionWork *activePermission =
+            guard->operation_.workAs<SftpPermissionWork>();
+        if (!activePermission)
+            return;
         if (requestId != kInvalidSftpRequestId)
-            guard->permissionRequestIds_.insert(requestId);
+            activePermission->requestIds.insert(requestId);
     }
-    permissionSetupComplete_ = true;
-    if (permissionRemaining_ == 0)
-        finishPermissionBatch();
+    if (SftpPermissionWork *activePermission =
+            operation_.workAs<SftpPermissionWork>()) {
+        activePermission->setupComplete = true;
+        if (activePermission->remaining == 0)
+            finishPermissionBatch();
+    }
 }
 
 void SftpPanel::finishPermissionBatch()
 {
-    if (!permissionBatchActive_)
+    SftpPermissionWork *permission = operation_.workAs<SftpPermissionWork>();
+    if (!permission)
         return;
-    const int total = permissionTotalCount_;
-    const int skipped = permissionSkippedSymlinks_;
-    const int failedCount = permissionFailedCount_;
-    const QStringList errors = permissionErrors_;
+    const int total = permission->totalCount;
+    const int skipped = permission->skippedSymlinks;
+    const int failedCount = permission->failedCount;
+    const QStringList errors = permission->errors;
     const int succeeded = qMax(0, total - failedCount);
-    permissionBatchActive_ = false;
-    permissionSetupComplete_ = false;
-    permissionRemaining_ = 0;
-    permissionTotalCount_ = 0;
-    permissionSkippedSymlinks_ = 0;
-    permissionFailedCount_ = 0;
-    permissionErrors_.clear();
-    permissionRequestIds_.clear();
+    operation_.finishWork();
 
     const bool failed = failedCount > 0;
     QString status;
@@ -1102,10 +1146,12 @@ void SftpPanel::commitPathEdit()
         }
         finishPathEdit();
         progressBar_->hide();
-        moveInProgress_ = true;
-        moveDestinationPath_ = targetPath;
+        SftpMovingWork *movingWork = operation_.beginWork(
+            SftpMovingWork{sourcePath, targetPath, kInvalidSftpRequestId});
+        if (!movingWork)
+            return;
         setBusy(true);
-        activeOperationRequestId_ = client_->renamePath(sourcePath, targetPath);
+        movingWork->requestId = client_->renamePath(sourcePath, targetPath);
         return;
     }
 

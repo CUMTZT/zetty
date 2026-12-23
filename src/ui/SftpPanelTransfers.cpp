@@ -61,10 +61,11 @@ void SftpPanel::cancelActiveTransfers()
 {
     if (!cancelButton_ || !cancelButton_->isEnabled())
         return;
-    if (copyJob_) {
+    if (SftpCopyWork *copyWork = operation_.workAs<SftpCopyWork>()) {
         cancelButton_->setEnabled(false);
         setStatus(QStringLiteral("正在取消复制…"));
-        copyJob_->cancel();
+        if (copyWork->job)
+            copyWork->job->cancel();
         return;
     }
     if (directoryDownloadScan_.isActive() && transferRemaining_ == 0) {
@@ -140,8 +141,8 @@ void SftpPanel::submitTransferBatch(const QVector<TransferTask> &tasks,
 void SftpPanel::startNextTransferTask()
 {
     if (!client_ || transferQueue_.hasCurrent() || transferQueue_.pending().isEmpty()
-        || transferCancelRequested_ || transferPaused_ || !ready_ || reconnecting_
-        || connectionClosed_ || closedByUser_ || shutdownRequested_) {
+        || transferCancelRequested_ || transferPaused_
+        || !operation_.isConnected() || closedByUser_ || shutdownRequested_) {
         return;
     }
     const std::optional<TransferTask> next = transferQueue_.takeNextPending();
@@ -279,7 +280,7 @@ void SftpPanel::updateRetryFailedButton()
     if (!retryFailedButton_)
         return;
     const int count = transferQueue_.failedCount();
-    if (count <= 0 || !ready_ || busy_ || reconnecting_ || connectionClosed_
+    if (count <= 0 || !operation_.isConnected() || busy_
         || closedByUser_ || shutdownRequested_) {
         retryFailedButton_->hide();
         return;
@@ -305,7 +306,7 @@ void SftpPanel::updateRetryFailedButton()
 
 void SftpPanel::retryFailedTransfers(const QVector<TransferTask> &tasks)
 {
-    if (tasks.isEmpty() || !client_ || !ready_ || busy_ || reconnecting_
+    if (tasks.isEmpty() || !client_ || !operation_.isConnected() || busy_
         || closedByUser_ || shutdownRequested_)
         return;
     const QVector<TransferTask> selected = tasks;
@@ -324,7 +325,7 @@ void SftpPanel::retryFailedTransfers(const QVector<TransferTask> &tasks)
 
 void SftpPanel::showFailedTransfersMenu()
 {
-    if (transferQueue_.failed().isEmpty() || !ready_ || busy_ || reconnecting_
+    if (transferQueue_.failed().isEmpty() || !operation_.isConnected() || busy_
         || closedByUser_ || shutdownRequested_)
         return;
     auto *menu = new QMenu(this);
@@ -359,9 +360,10 @@ void SftpPanel::showFailedTransfersMenu()
 
 void SftpPanel::updateTransferControls()
 {
-    const bool hasActiveBatch = transferRemaining_ > 0 && !copyJob_;
+    const bool hasActiveBatch =
+        transferRemaining_ > 0 && !operation_.is<SftpCopyWork>();
     if (pauseButton_) {
-        pauseButton_->setVisible(hasActiveBatch && !connectionClosed_ && !closedByUser_
+        pauseButton_->setVisible(hasActiveBatch && !operation_.isClosed() && !closedByUser_
                                  && !shutdownRequested_);
         pauseButton_->setText(transferPaused_ ? QStringLiteral("继续")
                                               : QStringLiteral("暂停"));
@@ -373,7 +375,7 @@ void SftpPanel::updateTransferControls()
     if (queueButton_) {
         const bool hasQueue = hasActiveBatch || transferQueue_.hasHistory()
             || (transferQueueDialog_ && transferQueueDialog_->isVisible());
-        queueButton_->setVisible(hasQueue && !connectionClosed_ && !closedByUser_
+        queueButton_->setVisible(hasQueue && !operation_.isClosed() && !closedByUser_
                                  && !shutdownRequested_);
         const int pending = transferQueue_.activeOrPendingCount();
         queueButton_->setText(pending > 0
@@ -405,7 +407,7 @@ void SftpPanel::setTransferPaused(bool paused)
         }
     } else if (transferQueue_.hasCurrent()) {
         setStatus(QStringLiteral("继续传输队列…"));
-    } else if (ready_ && !reconnecting_ && !connectionClosed_) {
+    } else if (operation_.isConnected()) {
         startNextTransferTask();
     } else {
         setStatus(QStringLiteral("等待连接恢复后继续传输…"));
@@ -456,8 +458,9 @@ void SftpPanel::refreshTransferQueueDialog()
         return;
     const bool canModify =
         !transferCancelRequested_ && !closedByUser_ && !shutdownRequested_;
-    const bool canRetryFailed = !transferQueue_.failed().isEmpty() && ready_ && !busy_
-        && !reconnecting_ && !connectionClosed_ && !closedByUser_ && !shutdownRequested_;
+    const bool canRetryFailed = !transferQueue_.failed().isEmpty()
+        && operation_.isConnected() && !busy_
+        && !closedByUser_ && !shutdownRequested_;
     transferQueueDialog_->refresh(transferQueue_, canModify, transferPaused_,
                                   transferRemaining_, canRetryFailed);
 }
@@ -620,8 +623,7 @@ void SftpPanel::beginUploadScan(const QStringList &directories, const QStringLis
         self->uploadScanCancel_.reset();
         UploadScanResult result = watcher->result();
         const bool closing = self->closedByUser_ || self->shutdownRequested_;
-        const bool disconnected = self->connectionClosed_ || self->reconnecting_;
-        const bool contextValid = self->ready_ && !closing && !disconnected;
+        const bool contextValid = self->operation_.isConnected() && !closing;
         if (result.canceled || !contextValid) {
             if (self->cancelButton_)
                 self->cancelButton_->hide();
@@ -804,14 +806,14 @@ void SftpPanel::startLocalFileUploads(const QStringList &files)
     setStatus(QStringLiteral("准备上传…"));
     bool keepBusy = false;
     const auto resetBusy = qScopeGuard([guard, &keepBusy]() {
-        if (keepBusy || !guard || !guard->ready_)
+        if (keepBusy || !guard || !guard->operation_.isConnected())
             return;
-        if (guard->connectionClosed_ || guard->reconnecting_
-            || guard->uploadPlanner_.isActive() || guard->uploadScanActive_
+        if (guard->uploadPlanner_.isActive() || guard->uploadScanActive_
             || guard->directoryDownloadScan_.isActive()
-            || guard->deleteScan_.isActive() || guard->deleteBatchActive_
-            || guard->permissionBatchActive_ || guard->copyJob_
-            || guard->moveInProgress_ || guard->searchEngine_.isActive()
+            || guard->operation_.is<SftpDeleteWork>()
+            || guard->operation_.is<SftpPermissionWork>()
+            || guard->operation_.is<SftpCopyWork>()
+            || guard->operation_.is<SftpMovingWork>() || guard->searchEngine_.isActive()
             || guard->searchEngine_.isRunning() || guard->transferRemaining_ > 0
             || guard->transferQueue_.hasCurrent()) {
             return;
@@ -868,13 +870,15 @@ void SftpPanel::startLocalFileUploads(const QStringList &files)
             QStringLiteral("覆盖"))) {
         return;
     }
-    if (!guard || !guard->ready_ || guard->closedByUser_ || guard->shutdownRequested_
-        || guard->connectionClosed_ || guard->reconnecting_ || guard->searchEngine_.isActive()
+    if (!guard || !guard->operation_.isConnected()
+        || guard->closedByUser_ || guard->shutdownRequested_
+        || guard->searchEngine_.isActive()
         || guard->searchEngine_.isRunning() || guard->uploadPlanner_.isActive()
         || guard->uploadScanActive_
-        || guard->directoryDownloadScan_.isActive() || guard->deleteScan_.isActive()
-        || guard->deleteBatchActive_ || guard->permissionBatchActive_
-        || guard->copyJob_ || guard->moveInProgress_
+        || guard->directoryDownloadScan_.isActive()
+        || guard->operation_.is<SftpDeleteWork>()
+        || guard->operation_.is<SftpPermissionWork>()
+        || guard->operation_.is<SftpCopyWork>() || guard->operation_.is<SftpMovingWork>()
         || guard->currentPath_ != directory || guard->transferQueue_.hasCurrent()
         || guard->transferRemaining_ > 0) {
         return;
@@ -921,14 +925,14 @@ void SftpPanel::startLocalUploads(const QStringList &files,
     setStatus(QStringLiteral("准备上传…"));
     bool keepBusy = false;
     const auto resetBusy = qScopeGuard([guard, &keepBusy]() {
-        if (keepBusy || !guard || !guard->ready_)
+        if (keepBusy || !guard || !guard->operation_.isConnected())
             return;
-        if (guard->connectionClosed_ || guard->reconnecting_
-            || guard->uploadPlanner_.isActive() || guard->uploadScanActive_
+        if (guard->uploadPlanner_.isActive() || guard->uploadScanActive_
             || guard->directoryDownloadScan_.isActive()
-            || guard->deleteScan_.isActive() || guard->deleteBatchActive_
-            || guard->permissionBatchActive_ || guard->copyJob_
-            || guard->moveInProgress_ || guard->searchEngine_.isActive()
+            || guard->operation_.is<SftpDeleteWork>()
+            || guard->operation_.is<SftpPermissionWork>()
+            || guard->operation_.is<SftpCopyWork>()
+            || guard->operation_.is<SftpMovingWork>() || guard->searchEngine_.isActive()
             || guard->searchEngine_.isRunning() || guard->transferRemaining_ > 0
             || guard->transferQueue_.hasCurrent()) {
             return;
@@ -1011,13 +1015,15 @@ void SftpPanel::startLocalUploads(const QStringList &files,
             QStringLiteral("覆盖"))) {
         return;
     }
-    if (!guard || !guard->ready_ || guard->closedByUser_ || guard->shutdownRequested_
-        || guard->connectionClosed_ || guard->reconnecting_ || guard->searchEngine_.isActive()
+    if (!guard || !guard->operation_.isConnected()
+        || guard->closedByUser_ || guard->shutdownRequested_
+        || guard->searchEngine_.isActive()
         || guard->searchEngine_.isRunning() || guard->uploadPlanner_.isActive()
         || guard->uploadScanActive_
-        || guard->directoryDownloadScan_.isActive() || guard->deleteScan_.isActive()
-        || guard->deleteBatchActive_ || guard->permissionBatchActive_
-        || guard->copyJob_ || guard->moveInProgress_
+        || guard->directoryDownloadScan_.isActive()
+        || guard->operation_.is<SftpDeleteWork>()
+        || guard->operation_.is<SftpPermissionWork>()
+        || guard->operation_.is<SftpCopyWork>() || guard->operation_.is<SftpMovingWork>()
         || guard->currentPath_ != targetDirectory
         || guard->transferQueue_.hasCurrent() || guard->transferRemaining_ > 0) {
         return;
@@ -1053,7 +1059,7 @@ void SftpPanel::uploadLocalFilesToDirectory(const QStringList &paths, const QStr
     }
     if (files.isEmpty() && directories.isEmpty())
         return;
-    if (connectionClosed_) {
+    if (operation_.isClosed()) {
         const int items = files.size() + directories.size();
         setStatus(QStringLiteral("SFTP 连接已断开"), true);
         showError(QStringLiteral("上传失败"),
@@ -1118,8 +1124,8 @@ void SftpPanel::maybeStartPendingUpload()
         || searchEngine_.isRunning()) {
         return;
     }
-    if (!ready_) {
-        if (!connectionClosed_) {
+    if (!operation_.isConnected()) {
+        if (!operation_.isClosed()) {
             setStatus(QStringLiteral("等待 SFTP 连接后上传 %1 项…")
                           .arg(pendingUploadItemCount()));
         }

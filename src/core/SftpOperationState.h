@@ -3,12 +3,16 @@
 #include "core/SftpSearchEngine.h"
 #include "core/SftpTypes.h"
 
+#include <QSet>
 #include <QString>
+#include <QStringList>
 
 #include <utility>
 #include <variant>
 
 namespace zerminal {
+
+class SftpCopyJob;
 
 enum class SftpConnectionState {
     Disconnected,
@@ -16,6 +20,12 @@ enum class SftpConnectionState {
     Ready,
     Reconnecting,
     Closed,
+};
+
+struct SftpDisplayRefreshState {
+    bool active = false;
+    bool ownsBusy = false;
+    bool releasesBusy = false;
 };
 
 struct SftpIdleWork {};
@@ -29,16 +39,19 @@ struct SftpSearchingWork {
     QString pattern;
     SftpSearchMode mode = SftpSearchMode::Substring;
     bool recursive = true;
+    SftpRequestId requestId = kInvalidSftpRequestId;
 };
 
 struct SftpCopyWork {
     int sourceCount = 0;
+    SftpCopyJob *job = nullptr;
 };
 
 struct SftpDirectoryDownloadWork {
     QString remoteRoot;
     QString localRoot;
     int skipped = 0;
+    SftpRequestId requestId = kInvalidSftpRequestId;
 };
 
 struct SftpDirectoryUploadWork {
@@ -46,26 +59,53 @@ struct SftpDirectoryUploadWork {
     QString remoteDirectory;
     bool scanning = false;
     int skipped = 0;
+    SftpRequestId requestId = kInvalidSftpRequestId;
 };
 
 struct SftpDeleteWork {
+    enum class Phase {
+        Scanning,
+        Batch,
+    };
+
     int totalCount = 0;
     int remaining = 0;
     bool setupComplete = false;
+    Phase phase = Phase::Scanning;
+    SftpRequestId scanRequestId = kInvalidSftpRequestId;
+    QSet<SftpRequestId> requestIds;
+    QStringList errors;
 };
 
 struct SftpPermissionWork {
     int totalCount = 0;
     int remaining = 0;
     bool setupComplete = false;
+    QSet<SftpRequestId> requestIds;
+    QStringList errors;
+    int skippedSymlinks = 0;
+    int failedCount = 0;
 };
 
 struct SftpTransferWork {
+    enum class BatchKind {
+        Generic,
+        DirectoryDownload,
+        DirectoryUpload,
+    };
+
     int total = 0;
     int remaining = 0;
     bool uploads = false;
     bool cancelRequested = false;
     SftpRequestId requestId = kInvalidSftpRequestId;
+    BatchKind batchKind = BatchKind::Generic;
+    int skipped = 0;
+    int succeeded = 0;
+    int removedCount = 0;
+    bool paused = false;
+    QString error;
+    QString successStatus;
 };
 
 struct SftpResolvingLinkWork {
@@ -86,10 +126,10 @@ using SftpActiveWork =
                  SftpPermissionWork, SftpTransferWork, SftpResolvingLinkWork,
                  SftpMovingWork>;
 
-/// Pure state holder for SftpPanel's connection and mutually exclusive work
-/// modes.  Replacing independent booleans with a std::variant makes invalid
-/// combinations unrepresentable while keeping the panel's state logic
-/// testable without QtWidgets.
+/// Pure state holder for SftpPanel's connection, display refresh and mutually
+/// exclusive work modes.  Replacing independent booleans with a std::variant
+/// makes invalid combinations unrepresentable while keeping the panel's state
+/// logic testable without QtWidgets.
 class SftpOperationCoordinator {
 public:
     SftpConnectionState connectionState() const noexcept
@@ -123,6 +163,34 @@ public:
         return isConnected() && isIdle();
     }
 
+    const SftpDisplayRefreshState &displayRefresh() const noexcept
+    {
+        return displayRefresh_;
+    }
+    bool displayRefreshActive() const noexcept
+    {
+        return displayRefresh_.active;
+    }
+    bool displayRefreshOwnsBusy() const noexcept
+    {
+        return displayRefresh_.ownsBusy;
+    }
+    bool displayRefreshReleasesBusy() const noexcept
+    {
+        return displayRefresh_.releasesBusy;
+    }
+    /// Starts a display refresh generation.  Returns true when the caller must
+    /// acquire busy for a refresh started while idle.
+    bool beginDisplayRefresh(bool holdBusy, bool currentlyBusy) noexcept;
+    void setDisplayRefreshActive(bool active) noexcept
+    {
+        displayRefresh_.active = active;
+    }
+    /// Completes the active display refresh and returns whether busy must be
+    /// released.  Ownership flags are cleared for the next generation.
+    bool finishDisplayRefresh() noexcept;
+    void clearDisplayRefresh() noexcept { displayRefresh_ = SftpDisplayRefreshState{}; }
+
     const SftpActiveWork &work() const noexcept { return work_; }
     bool isIdle() const noexcept
     {
@@ -150,15 +218,20 @@ public:
         return std::get_if<T>(&work_);
     }
 
+    /// Begins a new mutually exclusive work mode.  Returns nullptr when the
+    /// connection is not ready or another work mode is already active.
     template <typename T>
-    T &beginWork(T work)
+    T *beginWork(T work)
     {
+        if (!canStartOperation())
+            return nullptr;
         work_.emplace<T>(std::move(work));
-        return std::get<T>(work_);
+        return std::get_if<T>(&work_);
     }
 
 private:
     SftpConnectionState connectionState_ = SftpConnectionState::Disconnected;
+    SftpDisplayRefreshState displayRefresh_;
     SftpActiveWork work_ = SftpIdleWork{};
 };
 

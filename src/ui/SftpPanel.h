@@ -5,6 +5,7 @@
 #include "core/SftpCopyJob.h"
 #include "core/SftpDeleteScan.h"
 #include "core/SftpDirectoryDownloadScan.h"
+#include "core/SftpOperationState.h"
 #include "core/SftpSearchEngine.h"
 #include "core/SftpTransferQueue.h"
 
@@ -266,7 +267,7 @@ private:
     void finishPathEdit();
     void commitPathEdit();
     EntrySelection entrySelection(const QTreeWidgetItem &item) const;
-    bool canOperate() const { return ready_ && !busy_ && !closedByUser_; }
+    bool canOperate() const { return operation_.isConnected() && !busy_ && !closedByUser_; }
     bool canOpenTerminal() const
     {
         return canOperate() && isValidSessionRemoteDirectory(currentPath_);
@@ -323,18 +324,11 @@ private:
     QString initialDirectory_;
     QString currentPath_;
     QStringList bookmarks_;
-    QString resolvingSymlinkPath_;
-    SftpRequestId resolvingSymlinkRequestId_ = kInvalidSftpRequestId;
     QVector<SftpEntry> displayEntries_;
     QString displayPath_;
     bool displayShowsSearch_ = false;
     int renderedEntryCount_ = 0;
     quint64 displayGeneration_ = 0;
-    // A display refresh owns busy unless it was started by a listing request
-    // that already held busy; in both cases it releases busy when it applies.
-    bool displayRefreshActive_ = false;
-    bool displayRefreshOwnsBusy_ = false;
-    bool displayRefreshReleasesBusy_ = false;
     bool filterRefreshPending_ = false;
     QTimer *filterRefreshTimer_ = nullptr;
     std::shared_ptr<const QVector<SftpEntry>> currentEntries_;
@@ -345,8 +339,6 @@ private:
     QStringList navigationHistory_;
     int navigationIndex_ = -1;
     int pendingHistoryIndex_ = -1;
-    QString requestedPath_;
-    SftpRequestId navigationRequestId_ = kInvalidSftpRequestId;
     QString homePath_;
     QStringList initialListingFallbacks_;
     QList<PendingUpload> pendingUploads_;
@@ -362,31 +354,13 @@ private:
     bool uploadScanActive_ = false;
     bool uploadDirectoryBatch_ = false;
     int uploadDirectoryBatchSkipped_ = 0;
-    bool deleteBatchActive_ = false;
-    bool deleteSetupComplete_ = false;
-    int deleteRemaining_ = 0;
-    int deleteTotalCount_ = 0;
-    QStringList deleteErrors_;
-    QSet<SftpRequestId> deleteRequestIds_;
-    bool permissionBatchActive_ = false;
-    bool permissionSetupComplete_ = false;
-    int permissionRemaining_ = 0;
-    int permissionTotalCount_ = 0;
-    int permissionSkippedSymlinks_ = 0;
-    int permissionFailedCount_ = 0;
-    QStringList permissionErrors_;
-    QSet<SftpRequestId> permissionRequestIds_;
     SftpDeleteScan deleteScan_;
-    SftpRequestId deleteScanRequestId_ = kInvalidSftpRequestId;
     QList<EntrySelection> deleteRequestedEntries_;
     SftpTransferQueue transferQueue_;
     bool transferPaused_ = false;
     int transferRemovedCount_ = 0;
     QPointer<SftpTransferQueueDialog> transferQueueDialog_;
-    bool ready_ = false;
     bool everReady_ = false;
-    bool connectionClosed_ = false;
-    bool reconnecting_ = false;
     bool busy_ = false;
     bool closedByUser_ = false;
     bool shutdownRequested_ = false;
@@ -404,11 +378,8 @@ private:
     bool editingPath_ = false;
     QString moveSourcePath_;
     QString moveSourceName_;
-    QString moveDestinationPath_;
     bool moveSourceIsDirectory_ = false;
-    bool moveInProgress_ = false;
     QList<EntrySelection> clipboardEntries_;
-    SftpCopyJob *copyJob_ = nullptr;
     SftpEditManager *editManager_ = nullptr;
     QString pendingNavigationStatus_;
     bool pendingViewRestore_ = false;
@@ -418,8 +389,8 @@ private:
     int pendingScrollValue_ = 0;
 
     SftpSearchEngine searchEngine_;
-    SftpRequestId searchRequestId_ = kInvalidSftpRequestId;
     SftpRequestId activeOperationRequestId_ = kInvalidSftpRequestId;
+    SftpOperationCoordinator operation_;
 };
 
 } // namespace zerminal

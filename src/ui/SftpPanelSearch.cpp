@@ -243,10 +243,12 @@ void SftpPanel::startSearch(const QString &pattern, SearchMode mode, bool recurs
         filterButton_->setChecked(false);
     cancelDisplayRefresh();
 
+    SftpSearchingWork *searchWork =
+        operation_.beginWork(SftpSearchingWork{pattern, mode, recursive});
+    if (!searchWork)
+        return;
     searchEngine_.start(currentPath_, pattern, mode, recursive);
     displayShowsSearch_ = false;
-    requestedPath_.clear();
-    navigationRequestId_ = kInvalidSftpRequestId;
 
     searchSummaryBar_->show();
     searchReturnButton_->setText(QStringLiteral("停止搜索"));
@@ -269,7 +271,10 @@ void SftpPanel::requestNextSearchDirectory()
     }
     QString path;
     if (searchEngine_.takeNextDirectory(&path) == SftpSearchEngine::NextStep::List) {
-        searchRequestId_ = client_->listDirectory(path, false);
+        SftpSearchingWork *searchWork = operation_.workAs<SftpSearchingWork>();
+        if (!searchWork)
+            return;
+        searchWork->requestId = client_->listDirectory(path, false);
         return;
     }
     finishSearch();
@@ -312,6 +317,8 @@ void SftpPanel::finishSearch()
 {
     cancelDisplayRefresh();
     searchEngine_.finish();
+    if (operation_.is<SftpSearchingWork>())
+        operation_.finishWork();
 
     std::sort(searchEngine_.mutableHits().begin(), searchEngine_.mutableHits().end(),
               [this](const SearchHit &a, const SearchHit &b) {
@@ -348,7 +355,8 @@ void SftpPanel::finishSearch()
 void SftpPanel::resetSearchState()
 {
     searchEngine_.reset();
-    searchRequestId_ = kInvalidSftpRequestId;
+    if (operation_.is<SftpSearchingWork>())
+        operation_.finishWork();
     displayShowsSearch_ = false;
     if (searchSummaryBar_)
         searchSummaryBar_->hide();
