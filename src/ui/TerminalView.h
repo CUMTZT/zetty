@@ -253,15 +253,11 @@ private:
     void scheduleInitialInput();
     void flushInitialInput();
     void handleKeyPress(QKeyEvent *event);
-    QByteArray encodeKey(QKeyEvent *event) const;
-    int xtermModifierParam(Qt::KeyboardModifiers modifiers) const;
     bool looksLikeAppMouse(Qt::KeyboardModifiers modifiers) const;
     void updateHoveredLink(const QPointF &pos);
     void clearHoveredLink();
     void updateAppMouse(const QPointF &pos, Qt::MouseButtons buttons, Qt::MouseButton button,
                         bool press, bool release, Qt::KeyboardModifiers modifiers);
-    QByteArray encodeMouse(int button, int col, int row, bool press, bool motion,
-                           Qt::KeyboardModifiers modifiers) const;
     bool handleClipboardShortcut(QKeyEvent *event);
 
     TerminalEmulator *emulator_ = nullptr;

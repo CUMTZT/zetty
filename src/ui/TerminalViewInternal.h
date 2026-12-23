@@ -48,36 +48,6 @@ inline bool isWordCharacter(QChar ch)
     return extra.contains(ch);
 }
 
-inline bool terminalControlDown(Qt::KeyboardModifiers modifiers)
-{
-#ifdef Q_OS_MACOS
-    // Qt maps the physical Control key to MetaModifier and the Command key
-    // to ControlModifier on macOS.  Terminal input follows the physical key.
-    return modifiers.testFlag(Qt::MetaModifier);
-#else
-    return modifiers.testFlag(Qt::ControlModifier);
-#endif
-}
-
-inline bool terminalAltDown(Qt::KeyboardModifiers modifiers)
-{
-#ifdef Q_OS_MACOS
-    return modifiers.testFlag(Qt::AltModifier);
-#else
-    return modifiers.testFlag(Qt::AltModifier) || modifiers.testFlag(Qt::MetaModifier);
-#endif
-}
-
-inline bool terminalCommandDown(Qt::KeyboardModifiers modifiers)
-{
-#ifdef Q_OS_MACOS
-    return modifiers.testFlag(Qt::ControlModifier);
-#else
-    Q_UNUSED(modifiers);
-    return false;
-#endif
-}
-
 inline int cellWordClass(const Cell &cell)
 {
     if (cell.width == 0)

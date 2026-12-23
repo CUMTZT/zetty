@@ -1,7 +1,9 @@
 #include "core/TerminalEmulator.h"
+#include "core/TerminalInputEncoder.h"
 #include "core/TerminalLink.h"
 #include "core/TerminalSearch.h"
 
+#include <QKeyEvent>
 #include <QSignalSpy>
 #include <atomic>
 #include <QtTest>
@@ -78,6 +80,7 @@ private slots:
     void urlDetection();
     void synchronizedOutputMode();
     void searchSnapshotAndCancellation();
+    void inputEncoderKeyAndMouse();
 };
 
 void TestTerminalEmulator::basicTextAndNewline()
@@ -817,6 +820,70 @@ void TestTerminalEmulator::urlDetection()
     plain.resize(60, 3);
     plain.feed("example.com mailto:user@example.com");
     QVERIFY(terminalUrlAt(plain, 0, 2).isEmpty());
+}
+
+void TestTerminalEmulator::inputEncoderKeyAndMouse()
+{
+    auto encode = [](int key, Qt::KeyboardModifiers modifiers,
+                     const QString &text, bool appCursor = false) {
+        const QKeyEvent event(QEvent::KeyPress, key, modifiers, text);
+        return TerminalInputEncoder::encodeKey(&event, appCursor);
+    };
+
+    QCOMPARE(encode(Qt::Key_Up, Qt::NoModifier, QString()),
+             QByteArrayLiteral("\x1b[A"));
+    QCOMPARE(encode(Qt::Key_Up, Qt::NoModifier, QString(), true),
+             QByteArrayLiteral("\x1bOA"));
+    QCOMPARE(TerminalInputEncoder::encodeKey(nullptr, false), QByteArray());
+    QCOMPARE(encode(Qt::Key_Tab, Qt::ShiftModifier, QString()),
+             QByteArrayLiteral("\x1b[Z"));
+    QCOMPARE(encode(Qt::Key_F5, Qt::NoModifier, QString()),
+             QByteArrayLiteral("\x1b[15~"));
+    QCOMPARE(encode(Qt::Key_Return, Qt::NoModifier, QString()),
+             QByteArrayLiteral("\r"));
+    QCOMPARE(encode(Qt::Key_Return, Qt::AltModifier, QString()),
+             QByteArrayLiteral("\x1b\r"));
+
+#ifdef Q_OS_MACOS
+    const Qt::KeyboardModifiers ctrl = Qt::MetaModifier;
+#else
+    const Qt::KeyboardModifiers ctrl = Qt::ControlModifier;
+#endif
+    QCOMPARE(encode(Qt::Key_C, ctrl, QStringLiteral("c")),
+             QByteArrayLiteral("\x03"));
+    QCOMPARE(encode(Qt::Key_C, ctrl | Qt::AltModifier, QStringLiteral("c")),
+             QByteArrayLiteral("\x1b\x03"));
+    QCOMPARE(encode(Qt::Key_X, Qt::AltModifier, QStringLiteral("x")),
+             QByteArrayLiteral("\x1bx"));
+    QCOMPARE(encode(Qt::Key_X, Qt::NoModifier, QStringLiteral("x")),
+             QByteArrayLiteral("x"));
+    // On macOS ControlModifier is the Command modifier; command shortcuts are
+    // left for the widget/shortcut layer.
+#ifdef Q_OS_MACOS
+    QVERIFY(encode(Qt::Key_C, Qt::ControlModifier, QStringLiteral("c")).isEmpty());
+#endif
+
+    QCOMPARE(TerminalInputEncoder::encodeMouse(0, 5, 3, true, false, Qt::NoModifier,
+                                               true, 80, 24),
+             QByteArrayLiteral("\x1b[<0;6;4M"));
+    QCOMPARE(TerminalInputEncoder::encodeMouse(0, 5, 3, false, false, Qt::NoModifier,
+                                               true, 80, 24),
+             QByteArrayLiteral("\x1b[<0;6;4m"));
+    QCOMPARE(TerminalInputEncoder::encodeMouse(0, 0, 0, true, false, Qt::ShiftModifier,
+                                               true, 10, 10),
+             QByteArrayLiteral("\x1b[<4;1;1M"));
+    QCOMPARE(TerminalInputEncoder::encodeMouse(0, 5, 3, true, false, Qt::NoModifier,
+                                               false, 80, 24),
+             QByteArrayLiteral("\x1b[M\x20\x26\x24"));
+    QCOMPARE(TerminalInputEncoder::encodeMouse(0, 5, 3, false, false, Qt::NoModifier,
+                                               false, 80, 24),
+             QByteArrayLiteral("\x1b[M\x23\x26\x24"));
+    QVERIFY(TerminalInputEncoder::encodeMouse(0, 0, 0, true, false, Qt::NoModifier,
+                                              true, 0, 24).isEmpty());
+    QVERIFY(TerminalInputEncoder::encodeMouse(0, 0, 0, true, false, Qt::NoModifier,
+                                              true, 80, 0).isEmpty());
+    QVERIFY(TerminalInputEncoder::encodeMouse(0, 250, 0, true, false, Qt::NoModifier,
+                                              false, 300, 300).isEmpty());
 }
 
 QTEST_GUILESS_MAIN(TestTerminalEmulator)

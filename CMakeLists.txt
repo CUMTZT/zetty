@@ -112,6 +112,8 @@ set(ZERMINAL_CORE_SOURCES
     src/core/UnicodeWidth.cpp
     src/core/TerminalEmulator.h
     src/core/TerminalEmulator.cpp
+    src/core/TerminalInputEncoder.h
+    src/core/TerminalInputEncoder.cpp
     src/core/TerminalEmulatorParser.cpp
     src/core/TerminalEmulatorScreen.cpp
     src/core/TerminalGlyphCache.h
