@@ -5,6 +5,7 @@
 #include "app/TunnelCoordinator.h"
 #include "core/KnownHostsStore.h"
 #include "core/LocalUploadPlanner.h"
+#include "core/Logging.h"
 #include "core/PromptDirectoryParser.h"
 #include "core/PtyProcess.h"
 #include "core/BuiltinSshBackend.h"
@@ -62,6 +63,7 @@ private slots:
     void sftpRetryPolicyAndTerminalTransport();
     void dnsResolverNumericAndCancellation();
     void credentialVaultKeyEncodeAndParse();
+    void loggingLevelConfiguration();
 };
 
 void TestArchitecture::resultValueAndVoid()
@@ -718,6 +720,26 @@ void TestArchitecture::credentialVaultKeyEncodeAndParse()
     QVERIFY(!CredentialVaultKey::parse(QStringLiteral("profile::password"), &parts));
     QVERIFY(!CredentialVaultKey::parse(QStringLiteral("profile:p1:unknown"), &parts));
     QVERIFY(!CredentialVaultKey::parse(QStringLiteral("unknown:p1:password"), &parts));
+}
+
+void TestArchitecture::loggingLevelConfiguration()
+{
+    struct ResetLoggingRules {
+        ~ResetLoggingRules() { QLoggingCategory::setFilterRules(QString()); }
+    } reset;
+    QVERIFY(!configureLogLevel(QString()));
+    QVERIFY(!configureLogLevel(QStringLiteral("bogus")));
+    QVERIFY(configureLogLevel(QStringLiteral("debug")));
+    QVERIFY(QLoggingCategory("zerminal.test").isDebugEnabled());
+    QVERIFY(configureLogLevel(QStringLiteral("info")));
+    QVERIFY(!QLoggingCategory("zerminal.test").isDebugEnabled());
+    QVERIFY(QLoggingCategory("zerminal.test").isInfoEnabled());
+    QVERIFY(configureLogLevel(QStringLiteral("warning")));
+    QVERIFY(!QLoggingCategory("zerminal.test").isInfoEnabled());
+    QVERIFY(QLoggingCategory("zerminal.test").isWarningEnabled());
+    QVERIFY(configureLogLevel(QStringLiteral("error")));
+    QVERIFY(!QLoggingCategory("zerminal.test").isWarningEnabled());
+    QVERIFY(QLoggingCategory("zerminal.test").isCriticalEnabled());
 }
 
 QTEST_GUILESS_MAIN(TestArchitecture)

@@ -1,5 +1,6 @@
 #include "core/ConfigStore.h"
 #include "core/BoundedIo.h"
+#include "core/Logging.h"
 
 #include <QDir>
 #include <QFile>
@@ -157,6 +158,7 @@ bool load(const QString &configDir, AppConfigData *out, QString *error, bool *fi
     if (!info.exists() && !info.isSymLink()) {
         if (firstRun)
             *firstRun = true;
+        qCDebug(lcConfig) << "Config file not found, using defaults:" << path;
         return true;
     }
     QByteArray raw;
@@ -165,22 +167,34 @@ bool load(const QString &configDir, AppConfigData *out, QString *error, bool *fi
         if (error) {
             *error = QStringLiteral("无法读取配置文件 %1：%2").arg(path, readError);
         }
+        qCWarning(lcConfig) << "Failed to read config file:" << path << readError;
         return false;
     }
 
     QJsonParseError parseError;
     const QJsonDocument doc = QJsonDocument::fromJson(raw, &parseError);
     if (parseError.error != QJsonParseError::NoError || !doc.isObject()) {
+        const QString detail = parseError.error != QJsonParseError::NoError
+            ? parseError.errorString()
+            : QStringLiteral("根节点不是 JSON 对象");
         if (error) {
             *error = QStringLiteral("配置文件 %1 格式无效：%2")
-                         .arg(path, parseError.error != QJsonParseError::NoError
-                                        ? parseError.errorString()
-                                        : QStringLiteral("根节点不是 JSON 对象"));
+                         .arg(path, detail);
         }
+        qCWarning(lcConfig) << "Invalid config JSON:" << path << detail;
         return false;
     }
 
     *out = fromJson(doc.object(), warnings, omittedWarnings);
+    const int warningCount = warnings ? warnings->size() : 0;
+    const int omittedCount = omittedWarnings ? *omittedWarnings : 0;
+    if (warningCount > 0 || omittedCount > 0) {
+        qCWarning(lcConfig) << "Loaded config with warnings:" << path
+                            << "warnings=" << warningCount
+                            << "omitted=" << omittedCount;
+    } else {
+        qCDebug(lcConfig) << "Loaded config:" << path;
+    }
     return true;
 }
 
@@ -192,6 +206,7 @@ bool save(const QString &configDir, const AppConfigData &data, QString *error)
     if (!QDir().mkpath(configDir)) {
         if (error)
             *error = QStringLiteral("无法创建配置目录 %1").arg(configDir);
+        qCWarning(lcConfig) << "Failed to create config directory:" << configDir;
         return false;
     }
 
@@ -200,11 +215,14 @@ bool save(const QString &configDir, const AppConfigData &data, QString *error)
     if (!file.open(QIODevice::WriteOnly)) {
         if (error)
             *error = QStringLiteral("无法写入配置文件 %1：%2").arg(path, file.errorString());
+        qCWarning(lcConfig) << "Failed to open config file:" << path << file.errorString();
         return false;
     }
     if (!file.setPermissions(QFileDevice::ReadOwner | QFileDevice::WriteOwner)) {
         if (error)
             *error = QStringLiteral("无法设置配置文件权限 %1：%2").arg(path, file.errorString());
+        qCWarning(lcConfig) << "Failed to set config permissions:" << path
+                            << file.errorString();
         file.cancelWriting();
         return false;
     }
@@ -212,14 +230,19 @@ bool save(const QString &configDir, const AppConfigData &data, QString *error)
     if (file.write(payload) != payload.size()) {
         if (error)
             *error = QStringLiteral("写入配置文件失败：%1").arg(file.errorString());
+        qCWarning(lcConfig) << "Failed to write config file:" << path
+                            << file.errorString();
         file.cancelWriting();
         return false;
     }
     if (!file.commit()) {
         if (error)
             *error = QStringLiteral("保存配置文件失败：%1").arg(file.errorString());
+        qCWarning(lcConfig) << "Failed to commit config file:" << path
+                            << file.errorString();
         return false;
     }
+    qCDebug(lcConfig) << "Saved config:" << path;
     return true;
 }
 

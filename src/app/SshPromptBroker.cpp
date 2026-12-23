@@ -82,6 +82,8 @@ void SshPromptBroker::cancelPending()
 {
     QVector<PendingPrompt> pending = std::move(pending_);
     pending_.clear();
+    if (!pending.isEmpty())
+        qCDebug(lcSsh) << "Cancelling pending SSH prompts:" << pending.size();
     for (PendingPrompt &task : pending) {
         if (task.callback)
             task.callback(SshPromptResponse());
@@ -123,6 +125,9 @@ void SshPromptBroker::processNext()
         }
         return;
     }
+    qCDebug(lcSsh) << "Presenting SSH prompt type="
+                   << static_cast<int>(task.request.type)
+                   << "pending=" << pending_.size();
     SshPromptResponse response = presenter_
         ? presenter_(task.request, task.isCancelled)
         : SshPromptResponse();

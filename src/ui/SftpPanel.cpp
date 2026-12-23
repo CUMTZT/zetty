@@ -1,4 +1,5 @@
 #include "core/QtCompat.h"
+#include "core/Logging.h"
 #include "core/SftpCopyJob.h"
 #include "core/SftpPathUtils.h"
 #include "ui/SftpPanel.h"
@@ -1474,6 +1475,7 @@ void SftpPanel::startConnection()
     QString error;
     if (!client_->start(&error)) {
         connectionClosed_ = true;
+        qCWarning(lcSftp) << "SFTP start failed:" << error;
         const int pendingItems = pendingUploadItemCount();
         pendingUploads_.clear();
         setBusy(true);
@@ -2002,6 +2004,8 @@ void SftpPanel::updateLaunchSpec(const SftpLaunchSpec &spec)
     if (!client_->reconnect(&error)) {
         connectionClosed_ = true;
         reconnecting_ = false;
+        qCWarning(lcSftp) << "SFTP reconnect failed after launch-spec update:"
+                          << error;
         setStatus(QStringLiteral("重新连接 SFTP 失败"), true);
         if (!error.isEmpty() && statusLabel_)
             statusLabel_->setToolTip(error);
@@ -2147,6 +2151,7 @@ void SftpPanel::manualReconnect()
     if (!client_->reconnect(&error)) {
         connectionClosed_ = true;
         reconnecting_ = false;
+        qCWarning(lcSftp) << "Manual SFTP reconnect failed:" << error;
         setStatus(QStringLiteral("重新连接 SFTP 失败"), true);
         if (reconnectButton_)
             reconnectButton_->show();
@@ -2595,5 +2600,4 @@ void SftpPanel::keyPressEvent(QKeyEvent *event)
     }
     QWidget::keyPressEvent(event);
 }
-
 } // namespace zerminal

@@ -4,6 +4,7 @@
 #include "Version.h"
 #include "core/ConfigStore.h"
 #include "core/Libssh2RaII.h"
+#include "core/Logging.h"
 #include "core/PosixError.h"
 #include "core/SecureMemory.h"
 #include "core/UnixFd.h"
@@ -1588,6 +1589,8 @@ void BuiltinSshWorker::finish(int exitCode, bool normalExit, const QString &mess
         ioTimer_ = nullptr;
     }
     cleanupChain();
+    qCDebug(lcSsh) << "Builtin SSH worker finished: exitCode=" << exitCode
+                   << "normalExit=" << normalExit << "message=" << message;
     emit finished(exitCode, normalExit, message);
     // Queue the quit: finish() may run from the thread's startup handler
     // before its event loop exists, where a direct quit() would be lost.

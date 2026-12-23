@@ -1,5 +1,6 @@
 #include "Version.h"
 #include "core/ConfigStore.h"
+#include "core/Logging.h"
 #include "core/QtCompat.h"
 #include "ui/MainWindow.h"
 
@@ -142,10 +143,20 @@ int main(int argc, char **argv)
     const QCommandLineOption noRestoreOption(
         QStringList{QStringLiteral("no-restore")},
         QStringLiteral("本次启动不恢复上次的标签页和分屏布局。"));
+    const QCommandLineOption logLevelOption(
+        QStringList{QStringLiteral("log-level")},
+        QStringLiteral("日志级别：debug、info、warning 或 error（默认 info）。"),
+        QStringLiteral("级别"));
     parser.addOption(configDirOption);
     parser.addOption(profileOption);
     parser.addOption(noRestoreOption);
+    parser.addOption(logLevelOption);
     parser.process(app);
+    if (parser.isSet(logLevelOption)
+        && !configureLogLevel(parser.value(logLevelOption))) {
+        qWarning("zerminal: 未知日志级别 %s", qPrintable(parser.value(logLevelOption)));
+        return 2;
+    }
 
     QString configDir;
     if (parser.isSet(configDirOption))

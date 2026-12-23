@@ -4,6 +4,7 @@
 #include "core/BoundedIo.h"
 #include "core/BuiltinSshBackend.h"
 #include "core/LocalStage.h"
+#include "core/Logging.h"
 #include "core/SftpRetryPolicy.h"
 #include "core/SftpTransfer.h"
 #include "core/SshCommandBuilder.h"
@@ -372,10 +373,13 @@ private:
         reconnectAttempt_ = 0;
         reconnectAnnounced_ = false;
         reconnectTimer_->stop();
-        if (recovered)
+        if (recovered) {
+            qCInfo(lcSftp) << "Builtin SFTP connection recovered:" << homePath;
             emit connectionRecovered(homePath);
-        else
+        } else {
+            qCInfo(lcSftp) << "Builtin SFTP ready:" << homePath;
             emit ready(homePath);
+        }
         startNextMkdir();
         startNextList();
         startNextTransfer();
@@ -526,6 +530,7 @@ private:
         if (!reconnectActive_) {
             reconnectActive_ = true;
             lastConnectionError_ = reason;
+            qCWarning(lcSftp) << "Builtin SFTP connection lost:" << reason;
             if (everReady_ && !reconnectAnnounced_) {
                 reconnectAnnounced_ = true;
                 emit connectionLost(reason);
@@ -560,6 +565,8 @@ private:
         const int delay =
             SftpRetryPolicy::backoffDelayMs(spec_.reconnectIntervalMs, reconnectAttempt_);
         reconnectPending_ = true;
+        qCDebug(lcSftp) << "Builtin SFTP reconnect scheduled:" << reconnectAttempt_
+                        << "/" << maxAttempts << "delayMs=" << delay;
         emit reconnectScheduled(reconnectAttempt_, maxAttempts, delay,
                                 lastConnectionError_);
         reconnectTimer_->start(delay);
@@ -652,6 +659,7 @@ private:
         mkdirQueue_.clear();
         currentMkdir_.reset();
         mkdirActive_ = false;
+        qCWarning(lcSftp) << "Builtin SFTP connection closed:" << message;
         emit connectionClosed(message);
     }
 

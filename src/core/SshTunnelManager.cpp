@@ -1,6 +1,7 @@
 #include "core/SshTunnelManager.h"
 
 #include "core/ConfigStore.h"
+#include "core/Logging.h"
 #include "core/ProcessRunner.h"
 #include "core/SessionLauncher.h"
 #include "core/SshCommandBuilder.h"
@@ -221,6 +222,7 @@ bool SshTunnelManager::startTunnelInternal(const SshTunnel &tunnel,
         runtime.error = message;
         runtime.needsInteractiveAuth = false;
         runtime.configFile.reset();
+        qCWarning(lcTunnel) << "Tunnel start failed:" << id << message;
         emit tunnelStateChanged(id);
         if (error)
             *error = message;
@@ -281,6 +283,7 @@ bool SshTunnelManager::startTunnelInternal(const SshTunnel &tunnel,
             return fail(startError.isEmpty() ? QStringLiteral("无法启动内置 SSH 隧道")
                                              : startError);
         }
+        qCInfo(lcTunnel) << "Builtin tunnel started:" << id << runtime.tunnel.type;
         emit tunnelStateChanged(id);
         if (error)
             error->clear();
@@ -375,6 +378,7 @@ bool SshTunnelManager::startTunnelInternal(const SshTunnel &tunnel,
         runtime.process = nullptr;
         return fail(message);
     }
+    qCInfo(lcTunnel) << "OpenSSH tunnel started:" << id << runtime.tunnel.type;
     emit tunnelStateChanged(id);
     QTimer::singleShot(350, this, [this, id, generation]() {
         auto it = runtimes_.find(id);
@@ -427,6 +431,7 @@ void SshTunnelManager::stopTunnelInternal(const QString &tunnelId, bool emitSign
     runtime.error.clear();
     runtime.needsInteractiveAuth = false;
     QByteArray().swap(runtime.output);
+    qCDebug(lcTunnel) << "Tunnel stopped:" << tunnelId;
     if (emitSignal)
         emit tunnelStateChanged(tunnelId);
 }
@@ -494,6 +499,8 @@ void SshTunnelManager::finishTunnel(const QString &tunnelId, QProcess *process, 
     runtime.state = State::Failed;
     runtime.error = friendlyError(runtime, exitCode, status);
     runtime.needsInteractiveAuth = requiresInteractiveTerminal(runtime);
+    qCWarning(lcTunnel) << "OpenSSH tunnel ended:" << tunnelId
+                        << "exitCode=" << exitCode << runtime.error;
     QByteArray().swap(runtime.output);
     emit tunnelStateChanged(tunnelId);
 }
@@ -515,6 +522,7 @@ void SshTunnelManager::finishBuiltinTunnel(const QString &tunnelId,
     runtime.error = message.trimmed().isEmpty()
         ? QStringLiteral("内置 SSH 隧道连接已断开") : limitedText(message);
     runtime.needsInteractiveAuth = false;
+    qCWarning(lcTunnel) << "Builtin tunnel ended:" << tunnelId << runtime.error;
     emit tunnelStateChanged(tunnelId);
 }
 

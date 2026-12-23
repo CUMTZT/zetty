@@ -4,6 +4,7 @@
 #include "core/BoundedIo.h"
 #include "core/BuiltinSshBackend.h"
 #include "core/LocalStage.h"
+#include "core/Logging.h"
 #include "core/ProcessRunner.h"
 #include "core/SftpRetryPolicy.h"
 #include "core/SftpTransfer.h"
@@ -243,6 +244,7 @@ public:
         homePath_.clear();
         queue_.clear();
         queue_.enqueue(Job{JobType::Pwd, QString(), QString(), QString()});
+        qCDebug(lcSftp) << "System SFTP session starting:" << program_;
         runNext();
         return true;
     }
@@ -1186,6 +1188,7 @@ private:
         started_ = false;
         jobActive_ = false;
         everReady_ = false;
+        qCWarning(lcSftp) << "System SFTP connection closed:" << reason;
         emit connectionClosed(reason);
     }
 
@@ -1194,6 +1197,7 @@ private:
         const int maxAttempts = SftpRetryPolicy::maxAttempts(spec_.reconnectMaxAttempts);
         if (everReady_ && !reconnectAnnounced_) {
             reconnectAnnounced_ = true;
+            qCWarning(lcSftp) << "System SFTP connection lost:" << reason;
             emit connectionLost(reason);
         }
         if (!SftpRetryPolicy::shouldScheduleReconnect(
@@ -1205,6 +1209,8 @@ private:
         ++reconnectAttempt_;
         reconnectPending_ = true;
         const int delay = reconnectDelayMs(reconnectAttempt_);
+        qCDebug(lcSftp) << "System SFTP reconnect scheduled:" << reconnectAttempt_
+                        << "/" << maxAttempts << "delayMs=" << delay;
         emit reconnectScheduled(reconnectAttempt_, maxAttempts, delay, reason);
         reconnectTimer_->start(delay);
     }
@@ -1308,6 +1314,7 @@ private:
                         "\n\n提示：OpenSSH SFTP 会复用当前主机的终端连接。请先连接该主机的终端后再打开 SFTP，"
                         "并检查私钥与 known_hosts。");
                 }
+                qCWarning(lcSftp) << "System SFTP session failed:" << message;
                 emit connectionClosed(message);
                 queue_.clear();
                 started_ = false;
@@ -1323,11 +1330,13 @@ private:
             retryPendingRemoteCleanup();
             if (currentJob_.reconnectProbe) {
                 reconnectAnnounced_ = false;
+                qCInfo(lcSftp) << "System SFTP connection recovered:" << homePath;
                 emit connectionRecovered(homePath);
                 jobActive_ = false;
                 return;
             }
             everReady_ = true;
+            qCInfo(lcSftp) << "System SFTP ready:" << homePath;
             emit ready(homePath);
             jobActive_ = false;
             return;
