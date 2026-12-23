@@ -1,6 +1,7 @@
 #include "core/SshCommandBuilder.h"
 
 #include "core/ConfigStore.h"
+#include "core/SshValidation.h"
 
 #include <QCryptographicHash>
 #include <QDir>
@@ -16,37 +17,6 @@
 namespace zerminal {
 
 namespace {
-
-bool hasControlOrSpace(const QString &value)
-{
-    for (const QChar ch : value) {
-        if (ch.isSpace() || ch.unicode() < 0x20 || ch.unicode() == 0x7f)
-            return true;
-    }
-    return false;
-}
-
-bool isValidHost(const QString &host)
-{
-    if (host.isEmpty() || host.startsWith(QLatin1Char('-')) || host.contains(QLatin1Char('@')))
-        return false;
-    return !hasControlOrSpace(host);
-}
-
-bool isValidUser(const QString &user)
-{
-    if (user.isEmpty())
-        return true;
-    if (user.startsWith(QLatin1Char('-')) || user.contains(QLatin1Char('@')))
-        return false;
-    return !hasControlOrSpace(user);
-}
-
-bool isValidPath(const QString &path)
-{
-    return !path.contains(QLatin1Char('\n')) && !path.contains(QLatin1Char('\r'))
-        && !path.contains(QChar(0));
-}
 
 QString quoteConfigValue(const QString &value)
 {
@@ -82,7 +52,7 @@ QString unquoteConfigValue(QString value)
 
 bool includeFileExists(const QString &path)
 {
-    if (path.isEmpty() || !isValidPath(path) || !QFileInfo::exists(path)
+    if (path.isEmpty() || !isValidSshPath(path) || !QFileInfo::exists(path)
         || !QFileInfo(path).isFile()) {
         return false;
     }
@@ -268,15 +238,15 @@ SshBuildResult SshCommandBuilder::build(const SshProfile &profile,
 
     if (profile.host.trimmed().isEmpty())
         return fail(QStringLiteral("SSH 主机地址不能为空"));
-    if (!isValidHost(profile.host))
+    if (!isValidSshHost(profile.host))
         return fail(QStringLiteral("SSH 主机地址无效：不能包含空白或 @，且不能以 - 开头"));
-    if (!isValidUser(profile.user))
+    if (!isValidSshUser(profile.user))
         return fail(QStringLiteral("SSH 用户名无效：不能包含空白或 @，且不能以 - 开头"));
-    if (profile.port < 1 || profile.port > 65535)
+    if (!isValidSshPort(profile.port))
         return fail(QStringLiteral("SSH 端口必须在 1-65535 之间"));
-    if (!isValidPath(profile.identityFile))
+    if (!isValidSshPath(profile.identityFile))
         return fail(QStringLiteral("SSH 私钥路径无效"));
-    if (!isValidPath(options.controlPath) || !isValidPath(options.knownHostsPath))
+    if (!isValidSshPath(options.controlPath) || !isValidSshPath(options.knownHostsPath))
         return fail(QStringLiteral("SSH 连接共享或主机密钥文件路径无效"));
     if (profile.remoteCommand.contains(QLatin1Char('\n'))
         || profile.remoteCommand.contains(QLatin1Char('\r'))
@@ -324,13 +294,13 @@ SshBuildResult SshCommandBuilder::build(const SshProfile &profile,
     for (const JumpHost &jump : jumpHosts) {
         if (jump.host.trimmed().isEmpty())
             return fail(QStringLiteral("跳板机“%1”的主机地址为空").arg(jump.name));
-        if (!isValidHost(jump.host))
+        if (!isValidSshHost(jump.host))
             return fail(QStringLiteral("跳板机“%1”的主机地址无效").arg(jump.name));
-        if (!isValidUser(jump.user))
+        if (!isValidSshUser(jump.user))
             return fail(QStringLiteral("跳板机“%1”的用户名无效").arg(jump.name));
-        if (jump.port < 1 || jump.port > 65535)
+        if (!isValidSshPort(jump.port))
             return fail(QStringLiteral("跳板机“%1”的端口必须在 1-65535 之间").arg(jump.name));
-        if (!isValidPath(jump.identityFile))
+        if (!isValidSshPath(jump.identityFile))
             return fail(QStringLiteral("跳板机“%1”的私钥路径无效").arg(jump.name));
     }
 
@@ -437,15 +407,15 @@ SshBuildResult SshCommandBuilder::buildJumpAliasProbe(const SshProfile &profile,
 
     if (profile.host.trimmed().isEmpty())
         return fail(QStringLiteral("SSH 主机地址不能为空"));
-    if (!isValidHost(profile.host))
+    if (!isValidSshHost(profile.host))
         return fail(QStringLiteral("SSH 主机地址无效：不能包含空白或 @，且不能以 - 开头"));
-    if (!isValidUser(profile.user))
+    if (!isValidSshUser(profile.user))
         return fail(QStringLiteral("SSH 用户名无效：不能包含空白或 @，且不能以 - 开头"));
-    if (profile.port < 1 || profile.port > 65535)
+    if (!isValidSshPort(profile.port))
         return fail(QStringLiteral("SSH 端口必须在 1-65535 之间"));
-    if (!isValidPath(profile.identityFile))
+    if (!isValidSshPath(profile.identityFile))
         return fail(QStringLiteral("SSH 私钥路径无效"));
-    if (!isValidPath(options.controlPath) || !isValidPath(options.knownHostsPath))
+    if (!isValidSshPath(options.controlPath) || !isValidSshPath(options.knownHostsPath))
         return fail(QStringLiteral("SSH 连接共享或主机密钥文件路径无效"));
     if (profile.jumpHostIds.size() != jumpHosts.size())
         return fail(QStringLiteral("跳板机配置不完整，无法生成连接链"));
@@ -455,13 +425,13 @@ SshBuildResult SshCommandBuilder::buildJumpAliasProbe(const SshProfile &profile,
     for (const JumpHost &jump : jumpHosts) {
         if (jump.host.trimmed().isEmpty())
             return fail(QStringLiteral("跳板机“%1”的主机地址为空").arg(jump.name));
-        if (!isValidHost(jump.host))
+        if (!isValidSshHost(jump.host))
             return fail(QStringLiteral("跳板机“%1”的主机地址无效").arg(jump.name));
-        if (!isValidUser(jump.user))
+        if (!isValidSshUser(jump.user))
             return fail(QStringLiteral("跳板机“%1”的用户名无效").arg(jump.name));
-        if (jump.port < 1 || jump.port > 65535)
+        if (!isValidSshPort(jump.port))
             return fail(QStringLiteral("跳板机“%1”的端口必须在 1-65535 之间").arg(jump.name));
-        if (!isValidPath(jump.identityFile))
+        if (!isValidSshPath(jump.identityFile))
             return fail(QStringLiteral("跳板机“%1”的私钥路径无效").arg(jump.name));
     }
 

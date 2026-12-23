@@ -2,6 +2,7 @@
 
 #include "core/ProcessRunner.h"
 #include "core/SessionLauncher.h"
+#include "core/SshValidation.h"
 
 #include <QProcess>
 
@@ -10,15 +11,6 @@ namespace zerminal {
 namespace {
 
 constexpr int kMaxResolverOutputBytes = 256 * 1024;
-
-bool hasControlOrSpace(const QString &value)
-{
-    for (const QChar ch : value) {
-        if (ch.isSpace() || ch.unicode() < 0x20 || ch.unicode() == 0x7f)
-            return true;
-    }
-    return false;
-}
 
 QString processError(const QByteArray &stderrData, int exitCode)
 {
@@ -40,8 +32,7 @@ SshResolvedConfig resolveSshConfigHost(const QString &host, const QString &sshPr
         result.error = QStringLiteral("主机地址为空");
         return result;
     }
-    if (result.host.startsWith(QLatin1Char('-')) || result.host.contains(QLatin1Char('@'))
-        || hasControlOrSpace(result.host)) {
+    if (!isValidSshHost(result.host)) {
         result.error = QStringLiteral("主机地址无效，无法用 ssh -G 解析");
         return result;
     }

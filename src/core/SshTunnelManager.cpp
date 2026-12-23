@@ -5,6 +5,7 @@
 #include "core/ProcessRunner.h"
 #include "core/SessionLauncher.h"
 #include "core/SshCommandBuilder.h"
+#include "core/SshValidation.h"
 #include "core/TempConfigFile.h"
 
 #include <QDir>
@@ -16,29 +17,6 @@
 namespace zerminal {
 
 namespace {
-
-bool hasControlOrSpace(const QString &value)
-{
-    for (const QChar ch : value) {
-        if (ch.isSpace() || ch.unicode() < 0x20 || ch.unicode() == 0x7f)
-            return true;
-    }
-    return false;
-}
-
-bool validBindAddress(const QString &value)
-{
-    if (value.isEmpty())
-        return true;
-    return !value.startsWith(QLatin1Char('-')) && !value.contains(QLatin1Char('@'))
-        && !hasControlOrSpace(value);
-}
-
-bool validTargetHost(const QString &value)
-{
-    return !value.isEmpty() && !value.startsWith(QLatin1Char('-'))
-        && !value.contains(QLatin1Char('@')) && !hasControlOrSpace(value);
-}
 
 QString bracketedHost(const QString &host)
 {
@@ -59,12 +37,12 @@ QString listenSpec(const SshTunnel &tunnel)
 bool forwardOption(const SshTunnel &tunnel, QString *option, QString *argument, QString *error)
 {
     const TunnelType type = tunnel.type;
-    if (!validBindAddress(tunnel.listenAddress.trimmed())) {
+    if (!isValidSshBindAddress(tunnel.listenAddress.trimmed())) {
         if (error)
             *error = QStringLiteral("监听地址无效：不能包含空格或 @，且不能以 - 开头");
         return false;
     }
-    if (tunnel.listenPort < 1 || tunnel.listenPort > 65535) {
+    if (!isValidSshPort(tunnel.listenPort)) {
         if (error)
             *error = QStringLiteral("监听端口必须在 1-65535 之间");
         return false;
@@ -85,12 +63,12 @@ bool forwardOption(const SshTunnel &tunnel, QString *option, QString *argument, 
         }
         return false;
     }
-    if (!validTargetHost(tunnel.targetHost.trimmed())) {
+    if (!isValidSshHost(tunnel.targetHost.trimmed())) {
         if (error)
             *error = QStringLiteral("目标主机无效：不能为空、包含空格或 @，且不能以 - 开头");
         return false;
     }
-    if (tunnel.targetPort < 1 || tunnel.targetPort > 65535) {
+    if (!isValidSshPort(tunnel.targetPort)) {
         if (error)
             *error = QStringLiteral("目标端口必须在 1-65535 之间");
         return false;

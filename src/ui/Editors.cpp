@@ -6,6 +6,7 @@
 #include "core/SshCommandBuilder.h"
 #include "core/SshConfigResolver.h"
 #include "core/SshQuickConnect.h"
+#include "core/SshValidation.h"
 #include "ui/Theme.h"
 #include "ui_JumpHostEditorForm.h"
 #include "ui_ProfileEditorForm.h"
@@ -30,29 +31,6 @@
 namespace zerminal {
 
 namespace {
-
-bool hasSpaceOrControl(const QString &value)
-{
-    for (const QChar ch : value) {
-        if (ch.isSpace() || ch.unicode() < 0x20 || ch.unicode() == 0x7f)
-            return true;
-    }
-    return false;
-}
-
-bool isValidHost(const QString &value)
-{
-    return !value.isEmpty() && !value.startsWith(QLatin1Char('-'))
-        && !value.contains(QLatin1Char('@')) && !hasSpaceOrControl(value);
-}
-
-bool isValidUser(const QString &value)
-{
-    if (value.isEmpty())
-        return true;
-    return !value.startsWith(QLatin1Char('-')) && !value.contains(QLatin1Char('@'))
-        && !hasSpaceOrControl(value);
-}
 
 QLabel *hintLabel(const QString &text, QWidget *parent)
 {
@@ -548,12 +526,12 @@ void ProfileEditorDialog::submit()
         ui_->nameEdit->setFocus();
         return;
     }
-    if (!isValidHost(host)) {
+    if (!isValidSshHost(host)) {
         setError(QStringLiteral("主机地址不能为空，不能包含空格或 @，且不能以 - 开头。"));
         ui_->hostEdit->setFocus();
         return;
     }
-    if (!isValidUser(user)) {
+    if (!isValidSshUser(user)) {
         setError(QStringLiteral("用户名不能包含空格或 @，且不能以 - 开头。"));
         ui_->userEdit->setFocus();
         return;
@@ -668,12 +646,12 @@ void JumpHostEditorDialog::submit()
         ui_->nameEdit->setFocus();
         return;
     }
-    if (!isValidHost(host)) {
+    if (!isValidSshHost(host)) {
         setError(QStringLiteral("主机地址不能为空，不能包含空格或 @，且不能以 - 开头。"));
         ui_->hostEdit->setFocus();
         return;
     }
-    if (!isValidUser(user)) {
+    if (!isValidSshUser(user)) {
         setError(QStringLiteral("用户名不能包含空格或 @，且不能以 - 开头。"));
         ui_->userEdit->setFocus();
         return;

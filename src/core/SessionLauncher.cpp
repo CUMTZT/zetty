@@ -2,6 +2,7 @@
 
 #include "core/ConfigStore.h"
 #include "core/SshCommandBuilder.h"
+#include "core/SshValidation.h"
 #include "core/TempConfigFile.h"
 
 #include <QDir>
@@ -39,15 +40,6 @@ QString resolveExecutable(const QString &program)
     return QStandardPaths::findExecutable(expanded);
 }
 
-bool tokenHasSpaceOrControl(const QString &value)
-{
-    for (const QChar ch : value) {
-        if (ch.isSpace() || ch.unicode() < 0x20 || ch.unicode() == 0x7f)
-            return true;
-    }
-    return false;
-}
-
 QString builtinSshValidationError(const QString &label, const QString &host,
                                   const QString &user, int port,
                                   SshAuthMethod authMethod,
@@ -55,19 +47,15 @@ QString builtinSshValidationError(const QString &label, const QString &host,
 {
     if (host.trimmed().isEmpty())
         return QStringLiteral("%1的主机地址为空").arg(label);
-    if (host.startsWith(QLatin1Char('-')) || host.contains(QLatin1Char('@'))
-        || tokenHasSpaceOrControl(host)) {
+    if (!isValidSshHost(host))
         return QStringLiteral("%1的主机地址无效：不能包含空白或 @，且不能以 - 开头").arg(label);
-    }
     if (user.trimmed().isEmpty())
         return QStringLiteral("%1的用户名为空").arg(label);
-    if (user.startsWith(QLatin1Char('-')) || user.contains(QLatin1Char('@'))
-        || tokenHasSpaceOrControl(user)) {
+    if (!isValidSshUser(user))
         return QStringLiteral("%1的用户名无效：不能包含空白或 @，且不能以 - 开头").arg(label);
-    }
-    if (port < 1 || port > 65535)
+    if (!isValidSshPort(port))
         return QStringLiteral("%1的端口必须在 1-65535 之间").arg(label);
-    if (identityFile.contains(QLatin1Char('\n')) || identityFile.contains(QLatin1Char('\r')))
+    if (!isValidSshPath(identityFile))
         return QStringLiteral("%1的私钥路径无效").arg(label);
     if (authMethod == SshAuthMethod::PublicKey && identityFile.trimmed().isEmpty())
         return QStringLiteral("%1使用公钥认证时必须填写私钥文件").arg(label);

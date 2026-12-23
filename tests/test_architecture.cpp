@@ -26,6 +26,7 @@
 #include "core/Socks5Protocol.h"
 #include "core/SplitTreeModel.h"
 #include "core/SshEndpointKey.h"
+#include "core/SshValidation.h"
 #include "core/TerminalEmulator.h"
 #include "core/TerminalSelection.h"
 #include "core/UnixFd.h"
@@ -52,6 +53,7 @@ private slots:
     void resultValueAndVoid();
     void uniqueFdClosesPipe();
     void sshEndpointKeyMatchesAndDigests();
+    void sshValidationHelpers();
     void splitTreeModelHelpers();
     void sftpPathUtilsAndErrors();
     void sftpTransferQueueLifecycle();
@@ -136,6 +138,49 @@ void TestArchitecture::sshEndpointKeyMatchesAndDigests()
     const SshEndpointKey keyNoJump(a, {});
     QVERIFY(keyA != keyNoJump);
     QVERIFY(keyA.stableDigest() != keyNoJump.stableDigest());
+}
+
+void TestArchitecture::sshValidationHelpers()
+{
+    QVERIFY(!sshTextHasControlOrSpace(QStringLiteral("example.com")));
+    QVERIFY(sshTextHasControlOrSpace(QStringLiteral("bad host")));
+    QVERIFY(sshTextHasControlOrSpace(QStringLiteral("bad\thost")));
+    QVERIFY(sshTextHasControlOrSpace(QStringLiteral("host\n")));
+
+    QVERIFY(isValidSshHost(QStringLiteral("example.com")));
+    QVERIFY(isValidSshHost(QStringLiteral("2001:db8::1")));
+    QVERIFY(!isValidSshHost(QString()));
+    QVERIFY(!isValidSshHost(QStringLiteral("-option")));
+    QVERIFY(!isValidSshHost(QStringLiteral("user@host")));
+    QVERIFY(!isValidSshHost(QStringLiteral("bad host")));
+    QVERIFY(!isValidSshHost(QStringLiteral("bad\thost")));
+
+    QVERIFY(isValidSshUser(QString()));
+    QVERIFY(isValidSshUser(QStringLiteral("root")));
+    QVERIFY(isValidSshUser(QStringLiteral("deploy.user")));
+    QVERIFY(!isValidSshUser(QStringLiteral("-root")));
+    QVERIFY(!isValidSshUser(QStringLiteral("user@host")));
+    QVERIFY(!isValidSshUser(QStringLiteral("bad user")));
+
+    QVERIFY(isValidSshPath(QString()));
+    QVERIFY(isValidSshPath(QStringLiteral("/home/user/.ssh/id_ed25519")));
+    QVERIFY(!isValidSshPath(QStringLiteral("/home/user\nkey")));
+    QVERIFY(!isValidSshPath(QStringLiteral("/home/user\rkey")));
+    QVERIFY(!isValidSshPath(QStringLiteral("/home/user%1key").arg(QChar(0))));
+
+    QVERIFY(isValidSshBindAddress(QString()));
+    QVERIFY(isValidSshBindAddress(QStringLiteral("127.0.0.1")));
+    QVERIFY(isValidSshBindAddress(QStringLiteral("::1")));
+    QVERIFY(!isValidSshBindAddress(QStringLiteral("-bind")));
+    QVERIFY(!isValidSshBindAddress(QStringLiteral("user@host")));
+    QVERIFY(!isValidSshBindAddress(QStringLiteral("bad address")));
+
+    QVERIFY(isValidSshPort(1));
+    QVERIFY(isValidSshPort(22));
+    QVERIFY(isValidSshPort(65535));
+    QVERIFY(!isValidSshPort(0));
+    QVERIFY(!isValidSshPort(-1));
+    QVERIFY(!isValidSshPort(65536));
 }
 
 void TestArchitecture::splitTreeModelHelpers()

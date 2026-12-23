@@ -87,6 +87,8 @@ set(ZERMINAL_CORE_SOURCES
     src/core/SplitTreeModel.cpp
     src/core/SshEndpointKey.h
     src/core/SshEndpointKey.cpp
+    src/core/SshValidation.h
+    src/core/SshValidation.cpp
     src/core/ShortcutModel.h
     src/core/ShortcutModel.cpp
     src/core/SshCommandBuilder.h

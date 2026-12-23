@@ -2,6 +2,7 @@
 
 #include "core/ConfigStore.h"
 #include "core/SshTunnelManager.h"
+#include "core/SshValidation.h"
 #include "ui/IconButton.h"
 #include "ui/IconPainter.h"
 #include "ui/Theme.h"
@@ -22,28 +23,6 @@
 namespace zerminal {
 
 namespace {
-
-bool hasControlOrSpace(const QString &value)
-{
-    for (const QChar ch : value) {
-        if (ch.isSpace() || ch.unicode() < 0x20 || ch.unicode() == 0x7f)
-            return true;
-    }
-    return false;
-}
-
-bool validAddress(const QString &value)
-{
-    return value.isEmpty()
-        || (!value.startsWith(QLatin1Char('-')) && !value.contains(QLatin1Char('@'))
-            && !hasControlOrSpace(value));
-}
-
-bool validTargetHost(const QString &value)
-{
-    return !value.isEmpty() && !value.startsWith(QLatin1Char('-'))
-        && !value.contains(QLatin1Char('@')) && !hasControlOrSpace(value);
-}
 
 QString bracketedHost(const QString &host)
 {
@@ -354,7 +333,7 @@ void TunnelEditorDialog::submit()
     const TunnelType type =
         tunnelTypeFromString(typeCombo_->currentData().toString());
     const QString listenAddress = listenAddressEdit_->text().trimmed();
-    if (!validAddress(listenAddress)) {
+    if (!isValidSshBindAddress(listenAddress)) {
         error_->setText(
             QStringLiteral("监听地址不能包含空格或 @，且不能以 - 开头。"));
         error_->show();
@@ -363,7 +342,7 @@ void TunnelEditorDialog::submit()
     }
     if (type != TunnelType::Dynamic) {
         const QString targetHost = targetHostEdit_->text().trimmed();
-        if (!validTargetHost(targetHost)) {
+        if (!isValidSshHost(targetHost)) {
             error_->setText(
                 QStringLiteral("目标主机不能为空、包含空格或 @，且不能以 - 开头。"));
             error_->show();

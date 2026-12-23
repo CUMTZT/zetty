@@ -1,35 +1,13 @@
 #include "core/SshQuickConnect.h"
 
 #include "core/SshCommandBuilder.h"
+#include "core/SshValidation.h"
 
 #include <QUrl>
 
 namespace zerminal {
 
 namespace {
-
-bool hasSpaceOrControl(const QString &value)
-{
-    for (const QChar ch : value) {
-        if (ch.isSpace() || ch.unicode() < 0x20 || ch.unicode() == 0x7f)
-            return true;
-    }
-    return false;
-}
-
-bool isValidHost(const QString &value)
-{
-    return !value.isEmpty() && !value.startsWith(QLatin1Char('-'))
-        && !value.contains(QLatin1Char('@')) && !hasSpaceOrControl(value);
-}
-
-bool isValidUser(const QString &value)
-{
-    if (value.isEmpty())
-        return true;
-    return !value.startsWith(QLatin1Char('-')) && !value.contains(QLatin1Char('@'))
-        && !hasSpaceOrControl(value);
-}
 
 QString quotedArgument(const QString &value)
 {
@@ -175,7 +153,7 @@ SshQuickConnectResult parseSshQuickConnect(const QString &input)
                     if (option == QLatin1Char('p')) {
                         bool portOk = false;
                         const int parsedPort = value.toInt(&portOk);
-                        if (!portOk || parsedPort < 1 || parsedPort > 65535) {
+                        if (!portOk || !isValidSshPort(parsedPort)) {
                             result.error = QStringLiteral("SSH 端口无效：%1").arg(value);
                             return result;
                         }
@@ -224,15 +202,15 @@ SshQuickConnectResult parseSshQuickConnect(const QString &input)
         }
     }
 
-    if (!isValidHost(host)) {
+    if (!isValidSshHost(host)) {
         result.error = QStringLiteral("SSH 主机地址无效：不能为空、包含空格或 @，且不能以 - 开头");
         return result;
     }
-    if (!isValidUser(user)) {
+    if (!isValidSshUser(user)) {
         result.error = QStringLiteral("SSH 用户名无效：不能包含空格或 @，且不能以 - 开头");
         return result;
     }
-    if (port < 1 || port > 65535) {
+    if (!isValidSshPort(port)) {
         result.error = QStringLiteral("SSH 端口必须在 1-65535 之间");
         return result;
     }
