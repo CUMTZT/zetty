@@ -6,10 +6,12 @@
 #include <QtGlobal>
 
 class QLabel;
-class QListWidget;
+class QListView;
 class QPushButton;
 
 namespace zerminal {
+
+class SftpTransferQueueModel;
 
 /// Non-modal dialog displaying the active, pending, completed and failed SFTP
 /// transfers for one panel without exposing internal widget lookups.
@@ -33,7 +35,8 @@ signals:
 
 private:
     QLabel *summaryLabel_ = nullptr;
-    QListWidget *list_ = nullptr;
+    QListView *list_ = nullptr;
+    SftpTransferQueueModel *model_ = nullptr;
     QPushButton *moveUpButton_ = nullptr;
     QPushButton *moveDownButton_ = nullptr;
     QPushButton *removeButton_ = nullptr;

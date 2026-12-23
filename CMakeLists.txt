@@ -242,6 +242,8 @@ set(ZERMINAL_UI_SOURCES
     src/ui/SftpPanelSearch.cpp
     src/ui/SftpPanelTransfers.cpp
     src/ui/SftpPanelActions.cpp
+    src/ui/SftpTransferQueueModel.h
+    src/ui/SftpTransferQueueModel.cpp
     src/ui/SftpTransferQueueDialog.h
     src/ui/SftpTransferQueueDialog.cpp
     src/ui/TabPage.h

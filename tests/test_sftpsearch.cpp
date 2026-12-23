@@ -12,7 +12,7 @@
 #include <QFileInfo>
 #include <QLabel>
 #include <QLineEdit>
-#include <QListWidget>
+#include <QListView>
 #include <QMenu>
 #include <QPushButton>
 #include <QScrollBar>
@@ -2336,7 +2336,7 @@ void TestSftpSearch::transferQueuePauseReorder()
         QStringLiteral("sftpTransferQueueDialog"));
     QVERIFY(dialog);
     QTRY_VERIFY(dialog->isVisible());
-    auto *list = dialog->findChild<QListWidget *>(
+    auto *list = dialog->findChild<QListView *>(
         QStringLiteral("sftpTransferQueueList"));
     auto *summary = dialog->findChild<QLabel *>(
         QStringLiteral("sftpTransferQueueSummary"));
@@ -2351,19 +2351,23 @@ void TestSftpSearch::transferQueuePauseReorder()
     QVERIFY(moveUp);
     QVERIFY(remove);
     QVERIFY(queuePause);
-    auto findTaskItem = [list](const QString &name) {
-        const QList<QListWidgetItem *> items =
-            list->findItems(name, Qt::MatchContains);
-        return items.isEmpty() ? nullptr : items.first();
+    auto findTaskItem = [list](const QString &name) -> QModelIndex {
+        QAbstractItemModel *model = list->model();
+        for (int row = 0; row < model->rowCount(); ++row) {
+            const QModelIndex index = model->index(row, 0);
+            if (index.data(Qt::DisplayRole).toString().contains(name))
+                return index;
+        }
+        return QModelIndex();
     };
     QTRY_VERIFY_WITH_TIMEOUT(summary->text().contains(QStringLiteral("传输中 1")),
                              5000);
     QTRY_VERIFY(summary->text().contains(QStringLiteral("等待 3")));
-    QVERIFY(findTaskItem(QStringLiteral("one.txt")));
+    QVERIFY(findTaskItem(QStringLiteral("one.txt")).isValid());
     QVERIFY(findTaskItem(QStringLiteral("one.txt"))
-                ->text().contains(QStringLiteral("传输中")));
+                .data(Qt::DisplayRole).toString().contains(QStringLiteral("传输中")));
     QVERIFY(findTaskItem(QStringLiteral("four.txt"))
-                ->text().contains(QStringLiteral("等待中")));
+                .data(Qt::DisplayRole).toString().contains(QStringLiteral("等待中")));
 
     QVERIFY(queuePause->isEnabled());
     queuePause->click();
@@ -2375,29 +2379,29 @@ void TestSftpSearch::transferQueuePauseReorder()
             && summary->text().contains(QStringLiteral("成功 1")),
         15000);
     QVERIFY(findTaskItem(QStringLiteral("one.txt"))
-                ->text().contains(QStringLiteral("成功")));
+                .data(Qt::DisplayRole).toString().contains(QStringLiteral("成功")));
     QVERIFY(!QFileInfo::exists(remoteRoot + QStringLiteral("/two.txt")));
 
     QSignalSpy removedRows(list->model(), &QAbstractItemModel::rowsAboutToBeRemoved);
-    QListWidgetItem *fourItem = findTaskItem(QStringLiteral("four.txt"));
-    QVERIFY(fourItem);
-    list->setCurrentItem(fourItem);
+    const QModelIndex fourItem = findTaskItem(QStringLiteral("four.txt"));
+    QVERIFY(fourItem.isValid());
+    list->setCurrentIndex(fourItem);
     QCoreApplication::processEvents();
     QCOMPARE(removedRows.count(), 0);
-    QCOMPARE(list->currentItem(), fourItem);
+    QCOMPARE(list->currentIndex(), fourItem);
     QTRY_VERIFY(moveUp->isEnabled());
     moveUp->click();
     QTRY_VERIFY(moveUp->isEnabled());
     moveUp->click();
-    list->setCurrentItem(findTaskItem(QStringLiteral("two.txt")));
+    list->setCurrentIndex(findTaskItem(QStringLiteral("two.txt")));
     QTRY_VERIFY(remove->isEnabled());
     remove->click();
     QTRY_VERIFY(summary->text().contains(QStringLiteral("等待 2")));
     QVERIFY(summary->text().contains(QStringLiteral("已取消 1")));
     QVERIFY(findTaskItem(QStringLiteral("two.txt"))
-                ->text().contains(QStringLiteral("已取消")));
-    QVERIFY(list->row(findTaskItem(QStringLiteral("four.txt")))
-            < list->row(findTaskItem(QStringLiteral("three.txt"))));
+                .data(Qt::DisplayRole).toString().contains(QStringLiteral("已取消")));
+    QVERIFY(findTaskItem(QStringLiteral("four.txt")).row()
+            < findTaskItem(QStringLiteral("three.txt")).row());
 
     QTRY_COMPARE(queuePause->text(), QStringLiteral("继续"));
     QVERIFY(queuePause->isEnabled());

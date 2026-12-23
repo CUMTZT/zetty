@@ -1,16 +1,14 @@
 #include "ui/SftpTransferQueueDialog.h"
 
-#include <QFileInfo>
-#include <QHash>
+#include "ui/SftpTransferQueueModel.h"
+
 #include <QHBoxLayout>
+#include <QItemSelectionModel>
 #include <QLabel>
-#include <QListWidget>
+#include <QListView>
 #include <QPushButton>
-#include <QSet>
 #include <QSignalBlocker>
 #include <QVBoxLayout>
-#include <QVariant>
-#include <QVector>
 
 namespace zerminal {
 
@@ -31,9 +29,11 @@ SftpTransferQueueDialog::SftpTransferQueueDialog(QWidget *parent)
     summaryLabel_->setTextFormat(Qt::PlainText);
     layout->addWidget(summaryLabel_);
 
-    list_ = new QListWidget(this);
+    model_ = new SftpTransferQueueModel(this);
+    list_ = new QListView(this);
     list_->setObjectName(QStringLiteral("sftpTransferQueueList"));
     list_->setAlternatingRowColors(true);
+    list_->setModel(model_);
     layout->addWidget(list_, 1);
 
     auto *buttons = new QHBoxLayout;
@@ -63,8 +63,10 @@ SftpTransferQueueDialog::SftpTransferQueueDialog(QWidget *parent)
                               QStringLiteral("sftpQueueCloseButton"));
     layout->addLayout(buttons);
 
-    connect(list_, &QListWidget::itemSelectionChanged, this,
-            &SftpTransferQueueDialog::selectionChanged);
+    connect(list_->selectionModel(), &QItemSelectionModel::selectionChanged, this,
+            [this](const QItemSelection &, const QItemSelection &) {
+                emit selectionChanged();
+            });
     connect(moveUpButton_, &QPushButton::clicked, this, [this]() {
         const quint64 id = selectedTaskId();
         if (id != 0)
@@ -89,12 +91,12 @@ SftpTransferQueueDialog::SftpTransferQueueDialog(QWidget *parent)
 
 quint64 SftpTransferQueueDialog::selectedTaskId() const
 {
-    if (!list_)
+    if (!list_ || !list_->selectionModel() || !model_)
         return 0;
-    const QList<QListWidgetItem *> selected = list_->selectedItems();
+    const QModelIndexList selected = list_->selectionModel()->selectedIndexes();
     if (selected.isEmpty())
         return 0;
-    return selected.first()->data(Qt::UserRole).toULongLong();
+    return model_->taskIdAt(selected.first().row());
 }
 
 void SftpTransferQueueDialog::updateSelectionControls(const SftpTransferQueue &queue,
@@ -111,116 +113,46 @@ void SftpTransferQueueDialog::updateSelectionControls(const SftpTransferQueue &q
 void SftpTransferQueueDialog::refresh(const SftpTransferQueue &queue, bool canModify,
                                       bool paused, int remaining, bool canRetryFailed)
 {
-    if (!isVisible() || !list_)
+    if (!isVisible() || !list_ || !model_)
         return;
+
     const quint64 selectedId = selectedTaskId();
-    const bool hadSelection = !list_->selectedItems().isEmpty();
-    struct Row {
-        quint64 id = 0;
-        QString text;
-        QString toolTip;
-    };
-    QVector<Row> rows;
-    QSet<quint64> shownIds;
+    const bool hadSelection = list_->selectionModel()
+        && !list_->selectionModel()->selectedIndexes().isEmpty();
+
+    QItemSelectionModel *selection = list_->selectionModel();
+    if (selection) {
+        QSignalBlocker blocker(selection);
+        model_->setQueue(queue);
+        if (hadSelection && selectedId != 0) {
+            const int selectedRow = model_->rowForTaskId(selectedId);
+            if (selectedRow >= 0) {
+                selection->setCurrentIndex(
+                    model_->index(selectedRow, 0),
+                    QItemSelectionModel::ClearAndSelect | QItemSelectionModel::Rows);
+            } else {
+                selection->clear();
+            }
+        } else {
+            selection->clear();
+        }
+    } else {
+        model_->setQueue(queue);
+    }
+
     int activeCount = 0;
     int pendingCount = 0;
     int successCount = 0;
     int canceledCount = 0;
-
-    auto collectTask = [&rows, &shownIds](const SftpTransferTask &task) {
-        if (task.id != 0)
-            shownIds.insert(task.id);
-        QString stateText;
-        switch (task.state) {
-        case SftpTransferTask::State::Pending:
-            stateText = QStringLiteral("等待中");
-            break;
-        case SftpTransferTask::State::Active:
-            stateText = QStringLiteral("传输中");
-            break;
-        case SftpTransferTask::State::Succeeded:
-            stateText = QStringLiteral("成功");
-            break;
-        case SftpTransferTask::State::Failed:
-            stateText = QStringLiteral("失败");
-            break;
-        case SftpTransferTask::State::Canceled:
-            stateText = QStringLiteral("已取消");
-            break;
-        }
-        const QString source = task.upload ? task.localPath : task.remotePath;
-        const QString target = task.upload ? task.remotePath : task.localPath;
-        const QString name = QFileInfo(source).fileName();
-        Row row;
-        row.id = task.id;
-        row.text = QStringLiteral("%1  %2  %3")
-                       .arg(stateText,
-                            task.upload ? QStringLiteral("上传") : QStringLiteral("下载"),
-                            name.isEmpty() ? target : name);
-        row.toolTip = task.upload
-            ? QStringLiteral("本地：%1\n远端：%2").arg(task.localPath, task.remotePath)
-            : QStringLiteral("远端：%1\n本地：%2").arg(task.remotePath, task.localPath);
-        if (!task.error.isEmpty())
-            row.toolTip += QStringLiteral("\n错误：%1").arg(task.error);
-        rows.append(row);
-    };
-
-    if (queue.current()) {
+    if (queue.current())
         ++activeCount;
-        collectTask(*queue.current());
-    }
-    for (const SftpTransferTask &task : queue.pending()) {
-        ++pendingCount;
-        collectTask(task);
-    }
+    pendingCount = queue.pendingCount();
     for (const SftpTransferTask &task : queue.finished()) {
         if (task.state == SftpTransferTask::State::Succeeded)
             ++successCount;
         else if (task.state == SftpTransferTask::State::Canceled)
             ++canceledCount;
-        collectTask(task);
     }
-    for (const SftpTransferTask &task : queue.failed()) {
-        if (!shownIds.contains(task.id))
-            collectTask(task);
-    }
-
-    QSignalBlocker blocker(list_);
-    QHash<quint64, QListWidgetItem *> existing;
-    for (int i = 0; i < list_->count(); ++i) {
-        QListWidgetItem *item = list_->item(i);
-        const quint64 id = item->data(Qt::UserRole).toULongLong();
-        if (id != 0 && !existing.contains(id))
-            existing.insert(id, item);
-    }
-    int targetRow = 0;
-    QListWidgetItem *selectedItem = nullptr;
-    for (const Row &row : rows) {
-        QListWidgetItem *item = row.id != 0 ? existing.take(row.id) : nullptr;
-        if (!item) {
-            item = new QListWidgetItem;
-            item->setData(Qt::UserRole, QVariant::fromValue<qulonglong>(row.id));
-        }
-        if (item->text() != row.text)
-            item->setText(row.text);
-        if (item->toolTip() != row.toolTip)
-            item->setToolTip(row.toolTip);
-        if (targetRow >= list_->count() || list_->item(targetRow) != item) {
-            int currentRow = -1;
-            if (item->listWidget() == list_)
-                currentRow = list_->row(item);
-            if (currentRow >= 0)
-                list_->takeItem(currentRow);
-            list_->insertItem(targetRow, item);
-        }
-        if (hadSelection && row.id == selectedId)
-            selectedItem = item;
-        ++targetRow;
-    }
-    while (list_->count() > targetRow)
-        delete list_->takeItem(targetRow);
-    if (selectedItem)
-        list_->setCurrentItem(selectedItem);
 
     QString text = QStringLiteral("传输中 %1 · 等待 %2 · 成功 %3 · 失败 %4")
                        .arg(activeCount)
