@@ -1,6 +1,7 @@
 #include "ui/IconPainter.h"
 
 #include <QCoreApplication>
+#include <QCache>
 #include <QFontDatabase>
 #include <QHash>
 #include <QImage>
@@ -68,13 +69,17 @@ QString tabbyBitmapPath(IconType type)
     }
 }
 
+QCache<QString, QImage> &tintedBitmapCache()
+{
+    static QCache<QString, QImage> cache(128);
+    return cache;
+}
+
 QImage tintedTabbyBitmap(const QString &path, const QColor &color)
 {
-    constexpr int kMaxTintedBitmapCacheEntries = 128;
-    static QHash<QString, QImage> cache;
     const QString key = path + QLatin1Char('|') + QString::number(color.rgba(), 16);
-    const auto found = cache.constFind(key);
-    if (found != cache.constEnd())
+    QCache<QString, QImage> &cache = tintedBitmapCache();
+    if (const QImage *found = cache.object(key))
         return *found;
 
     QImage image(path);
@@ -91,9 +96,7 @@ QImage tintedTabbyBitmap(const QString &path, const QColor &color)
             line[x] = qRgba(red, green, blue, alpha);
         }
     }
-    if (cache.size() >= kMaxTintedBitmapCacheEntries)
-        cache.clear();
-    cache.insert(key, image);
+    cache.insert(key, new QImage(image), 1);
     return image;
 }
 
@@ -481,9 +484,9 @@ void paintIcon(QPainter &painter, const QRectF &rect, IconType type, const QColo
     paintVectorIcon(painter, rect, type, color, strokeWidth);
 }
 
-QHash<quint64, QIcon> &iconCacheStorage()
+QCache<quint64, QIcon> &iconCacheStorage()
 {
-    static QHash<quint64, QIcon> cache;
+    static QCache<quint64, QIcon> cache(256);
     return cache;
 }
 
@@ -496,10 +499,11 @@ bool &iconCachePostRoutineRegistered()
 void clearMakeIconCache()
 {
     iconCacheStorage().clear();
+    tintedBitmapCache().clear();
     iconCachePostRoutineRegistered() = false;
 }
 
-QHash<quint64, QIcon> &makeIconCache()
+QCache<quint64, QIcon> &makeIconCache()
 {
     if (!iconCachePostRoutineRegistered() && QCoreApplication::instance()
         && !QCoreApplication::closingDown()) {
@@ -511,14 +515,12 @@ QHash<quint64, QIcon> &makeIconCache()
 
 QIcon makeIcon(IconType type, const QColor &color, int pixelSize)
 {
-    constexpr int kMaxIconCacheEntries = 256;
-    QHash<quint64, QIcon> &cache = makeIconCache();
+    QCache<quint64, QIcon> &cache = makeIconCache();
     const quint64 key =
         (static_cast<quint64>(color.rgba()) << 32)
         | (static_cast<quint64>(static_cast<unsigned>(type)) << 16)
         | static_cast<quint64>(static_cast<unsigned>(pixelSize) & 0xffffu);
-    const auto found = cache.constFind(key);
-    if (found != cache.constEnd())
+    if (const QIcon *found = cache.object(key))
         return *found;
 
     const int scale = 2;
@@ -530,11 +532,8 @@ QIcon makeIcon(IconType type, const QColor &color, int pixelSize)
     painter.end();
     pixmap.setDevicePixelRatio(scale);
     QIcon icon(pixmap);
-    if (!QCoreApplication::closingDown()) {
-        if (cache.size() >= kMaxIconCacheEntries)
-            cache.clear();
-        cache.insert(key, icon);
-    }
+    if (!QCoreApplication::closingDown())
+        cache.insert(key, new QIcon(icon), 1);
     return icon;
 }
 
