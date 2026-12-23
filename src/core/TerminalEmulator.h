@@ -97,6 +97,14 @@ public:
     explicit TerminalEmulator(QObject *parent = nullptr);
     ~TerminalEmulator() override;
 
+    struct ContentDelta {
+        bool full = false;
+        int firstRow = -1;
+        int lastRow = -1;
+    };
+    /// Returns and clears the active-screen rows dirtied since the last call.
+    ContentDelta takeContentDelta();
+
     void feed(const QByteArray &bytes);
     void resize(int cols, int rows);
 
@@ -271,6 +279,9 @@ private:
     void reply(const QByteArray &bytes);
     void replyCursorPosition(bool decPrivate);
     void resetState(bool clearHistory);
+    void markRowDirty(int row);
+    void markRowsDirty(int firstRow, int lastRow);
+    void markFullDirty();
     void setTitle(const QString &title);
     void setCurrentDirectory(const QString &directory);
 
@@ -284,6 +295,9 @@ private:
     std::deque<Row> history_;
     int historyTrimmed_ = 0;
     int contentReset_ = 0;
+    bool dirtyFull_ = false;
+    int dirtyFirstRow_ = -1;
+    int dirtyLastRow_ = -1;
     bool altActive_ = false;
     int cols_ = 80;
     int rows_ = 24;

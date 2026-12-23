@@ -86,13 +86,17 @@ TerminalView::TerminalView(QWidget *parent)
     connect(frameTimer_, &QTimer::timeout, this, [this]() {
         if (emulator_ && emulator_->synchronizedOutput())
             return;
-        update();
+        flushPendingFrameUpdate();
     });
 
     syncOutputTimer_ = new QTimer(this);
     syncOutputTimer_->setSingleShot(true);
     syncOutputTimer_->setInterval(120);
-    connect(syncOutputTimer_, &QTimer::timeout, this, [this]() { update(); });
+    connect(syncOutputTimer_, &QTimer::timeout, this, [this]() {
+        pendingFullFrame_ = true;
+        pendingFrameRect_ = QRect();
+        flushPendingFrameUpdate();
+    });
 
     sshReadyTimer_ = new QTimer(this);
     sshReadyTimer_->setInterval(250);
@@ -669,7 +673,9 @@ void TerminalView::checkOpenSshConnectionReady()
 
 void TerminalView::onEmulatorContentChanged()
 {
+    const TerminalEmulator::ContentDelta delta = emulator_->takeContentDelta();
     const int history = emulator_->historySize();
+    const int previousHistory = lastHistorySize_;
     const int trimmed =
         qMax(0, emulator_->historyTrimmedCount() - lastHistoryTrimmed_);
     const int contentReset = emulator_->contentResetCount();
@@ -693,10 +699,11 @@ void TerminalView::onEmulatorContentChanged()
         if (trimmed > 0)
             trimSelection(trimmed);
         if (scrollOffset_ > 0) {
-            const int added = qMax(0, history - lastHistorySize_ + trimmed);
+            const int added = qMax(0, history - previousHistory + trimmed);
             scrollOffset_ += added;
         }
     }
+    const bool historyChanged = history != previousHistory;
     lastHistorySize_ = history;
     scrollOffset_ = qBound(0, scrollOffset_, maxScrollOffset());
     clearHoveredLink();
@@ -705,6 +712,39 @@ void TerminalView::onEmulatorContentChanged()
     updateScrollBar();
     if (scrollOffset_ == 0)
         resetCursorBlink(false);
+
+    const bool needFull = delta.full || resetChanged || altChanged
+        || (scrollOffset_ != 0
+            && (delta.firstRow >= 0 || trimmed > 0 || historyChanged));
+    if (needFull) {
+        pendingFullFrame_ = true;
+        pendingFrameRect_ = QRect();
+    } else {
+        if (delta.firstRow >= 0 && rows_ > 0 && cols_ > 0) {
+            const int first = qBound(0, delta.firstRow, rows_ - 1);
+            const int last = qBound(first, delta.lastRow, rows_ - 1);
+            if (last >= first) {
+                const qreal top = kPadTop + first * cellHeight_;
+                const qreal bottom = kPadTop + (last + 1) * cellHeight_;
+                const int y = qFloor(top);
+                const QRect rowsRect(0, y, width(), qMax(1, qCeil(bottom) - y));
+                const QRect clipped = rowsRect.intersected(rect());
+                if (clipped.isValid())
+                    pendingFrameRect_ = pendingFrameRect_.united(clipped);
+            }
+        }
+        QRect cursorDirty = lastCursorPaintRect_;
+        const QRect nextCursor = cursorCellRect();
+        if (nextCursor.isValid())
+            cursorDirty = cursorDirty.isValid() ? cursorDirty.united(nextCursor)
+                                                : nextCursor;
+        if (cursorDirty.isValid()) {
+            cursorDirty = cursorDirty.intersected(rect());
+            if (cursorDirty.isValid())
+                pendingFrameRect_ = pendingFrameRect_.united(cursorDirty);
+        }
+    }
+
     if (emulator_->synchronizedOutput()) {
         if (frameTimer_)
             frameTimer_->stop();
@@ -713,7 +753,8 @@ void TerminalView::onEmulatorContentChanged()
     } else {
         if (syncOutputTimer_)
             syncOutputTimer_->stop();
-        scheduleFrameUpdate();
+        if (pendingFullFrame_ || pendingFrameRect_.isValid())
+            scheduleFrameUpdate();
     }
 }
 
@@ -739,18 +780,36 @@ void TerminalView::onBlinkTimeout()
 
 void TerminalView::scheduleFrameUpdate()
 {
+    if (!pendingFullFrame_ && !pendingFrameRect_.isValid())
+        return;
     if (!frameTimer_) {
-        update();
+        flushPendingFrameUpdate();
         return;
     }
     if (!frameTimer_->isActive())
         frameTimer_->start();
 }
 
+void TerminalView::flushPendingFrameUpdate()
+{
+    if (!pendingFullFrame_ && !pendingFrameRect_.isValid())
+        return;
+    const bool full = pendingFullFrame_;
+    const QRect dirty = pendingFrameRect_;
+    pendingFullFrame_ = false;
+    pendingFrameRect_ = QRect();
+    if (full)
+        update();
+    else
+        update(dirty);
+}
+
 QRect TerminalView::cursorCellRect() const
 {
-    if (!emulator_ || scrollOffset_ != 0 || !imePreedit_.isEmpty())
+    if (!emulator_ || !emulator_->cursorVisible() || scrollOffset_ != 0
+        || !imePreedit_.isEmpty()) {
         return QRect();
+    }
     const int cx = emulator_->cursorX();
     const int cy = emulator_->cursorY();
     if (cx < 0 || cx >= cols_ || cy < 0 || cy >= rows_)

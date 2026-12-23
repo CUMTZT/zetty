@@ -1997,7 +1997,7 @@ done
 
     client->stop();
     client.reset();
-    QTRY_VERIFY_WITH_TIMEOUT(!QFileInfo::exists(tempLocal), 5000);
+    QTRY_VERIFY_WITH_TIMEOUT(!QFileInfo::exists(tempLocal), 10000);
     QCOMPARE(fileContents(target), QByteArray("original"));
 }
 

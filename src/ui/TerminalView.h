@@ -190,6 +190,9 @@ private:
     void updateBlinkState();
     void resetCursorBlink(bool repaint = true);
     void scheduleFrameUpdate();
+    void flushPendingFrameUpdate();
+    const QFont &cellFont(bool cjk, const CellAttributes &attrs) const;
+    const QFontMetricsF &cellFontMetrics(bool cjk, const CellAttributes &attrs) const;
     QRect cursorCellRect() const;
     void scrollToBottom();
     void setScrollOffset(int offset);
@@ -312,6 +315,9 @@ private:
     QTimer *searchRefreshTimer_ = nullptr;
     QTimer *initialInputTimer_ = nullptr;
     bool blinkOn_ = true;
+    QRect pendingFrameRect_;
+    bool pendingFullFrame_ = false;
+    QRect lastCursorPaintRect_;
     bool updatingScrollBar_ = false;
     int scrollOffset_ = 0;
     int lastHistorySize_ = 0;

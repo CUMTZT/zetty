@@ -870,11 +870,11 @@ void SshConnectionTester::startOpenSshProbe()
         failOpenSshProbe(SshConnectionStage::LocalConfig, false,
                          process_->errorString());
     });
-    QProcess *const startedProcess = process_;
+    QPointer<QProcess> startedProcess(process_);
     timer_->start(timeoutMs);
     if (openSshProbeAuthOnly_)
         startAuthWatch();
-    if (!running_ || !process_ || process_ != startedProcess)
+    if (!running_ || !process_ || !startedProcess || process_ != startedProcess)
         return;
     process_->start(openSshProgram_, command);
 }

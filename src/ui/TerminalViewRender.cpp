@@ -137,6 +137,31 @@ void TerminalView::visibleColors(const Cell &cell, QColor *fg, QColor *bg) const
 }
 
 
+const QFont &TerminalView::cellFont(bool cjk, const CellAttributes &attrs) const
+{
+    if (cjk) {
+        return attrs.bold
+            ? (attrs.italic ? cjkBoldItalicFont_ : cjkBoldFont_)
+            : (attrs.italic ? cjkItalicFont_ : cjkFont_);
+    }
+    return attrs.bold
+        ? (attrs.italic ? boldItalicFont_ : boldFont_)
+        : (attrs.italic ? italicFont_ : baseFont_);
+}
+
+const QFontMetricsF &TerminalView::cellFontMetrics(bool cjk,
+                                                   const CellAttributes &attrs) const
+{
+    if (cjk) {
+        return attrs.bold
+            ? (attrs.italic ? cjkBoldItalicFontMetrics_ : cjkBoldFontMetrics_)
+            : (attrs.italic ? cjkItalicFontMetrics_ : cjkFontMetrics_);
+    }
+    return attrs.bold
+        ? (attrs.italic ? boldItalicFontMetrics_ : boldFontMetrics_)
+        : (attrs.italic ? italicFontMetrics_ : baseFontMetrics_);
+}
+
 void TerminalView::paintEvent(QPaintEvent *event)
 {
     const Theme &t = theme();
@@ -146,6 +171,10 @@ void TerminalView::paintEvent(QPaintEvent *event)
     const QRect dirty = event ? event->rect() : rect();
     if (dirty.isEmpty())
         return;
+    if (dirty == rect()) {
+        pendingFullFrame_ = false;
+        pendingFrameRect_ = QRect();
+    }
     const qreal w = width();
     const qreal h = height();
     const qreal radius = qMin<qreal>(kCornerRadius, qMin(w, h) / 2.0);
@@ -270,24 +299,8 @@ void TerminalView::paintEvent(QPaintEvent *event)
             if (cell.width == 2) {
                 const QColor fg = effectiveForeground(cell);
                 const bool cjk = isCjkGlyph(cell.glyph);
-                const QFont &font = cjk
-                    ? (cell.attrs.bold
-                           ? (cell.attrs.italic ? cjkBoldItalicFont_ : cjkBoldFont_)
-                           : (cell.attrs.italic ? cjkItalicFont_ : cjkFont_))
-                    : (cell.attrs.bold
-                           ? (cell.attrs.italic ? boldItalicFont_ : boldFont_)
-                           : (cell.attrs.italic ? italicFont_ : baseFont_));
-                const QFontMetricsF &fm = cjk
-                    ? (cell.attrs.bold
-                           ? (cell.attrs.italic ? cjkBoldItalicFontMetrics_
-                                                : cjkBoldFontMetrics_)
-                           : (cell.attrs.italic ? cjkItalicFontMetrics_
-                                                : cjkFontMetrics_))
-                    : (cell.attrs.bold
-                           ? (cell.attrs.italic ? boldItalicFontMetrics_
-                                                : boldFontMetrics_)
-                           : (cell.attrs.italic ? italicFontMetrics_
-                                                : baseFontMetrics_));
+                const QFont &font = cellFont(cjk, cell.attrs);
+                const QFontMetricsF &fm = cellFontMetrics(cjk, cell.attrs);
                 painter.setFont(font);
                 painter.setPen(fg);
                 const qreal textWidth = fm.horizontalAdvance(cell.glyph);
@@ -337,9 +350,7 @@ void TerminalView::paintEvent(QPaintEvent *event)
                 ++col;
                 continue;
             }
-            const QFont font = attrs.bold
-                ? (attrs.italic ? boldItalicFont_ : boldFont_)
-                : (attrs.italic ? italicFont_ : baseFont_);
+            const QFont &font = cellFont(false, attrs);
             painter.setFont(font);
             painter.setPen(fg);
             const qreal x = kPadLeft + start * cellWidth_;
@@ -398,6 +409,7 @@ void TerminalView::paintEvent(QPaintEvent *event)
             blink = emulator_->applicationCursorBlink();
         const bool focused = hasFocus();
         const bool cursorVisibleNow = !focused || !blink || blinkOn_;
+        lastCursorPaintRect_ = cursorVisibleNow ? cursorCellRect() : QRect();
         if (cursorVisibleNow) {
             const int cx = emulator_->cursorX();
             const int cy = emulator_->cursorY();
@@ -434,14 +446,8 @@ void TerminalView::paintEvent(QPaintEvent *event)
                 if (cell && cell->width != 0 && !cell->attrs.hidden
                     && !cell->glyph.trimmed().isEmpty()) {
                     const bool cjk = cell->width == 2 && isCjkGlyph(cell->glyph);
-                    const QFont font = cjk
-                        ? (cell->attrs.bold
-                               ? (cell->attrs.italic ? cjkBoldItalicFont_ : cjkBoldFont_)
-                               : (cell->attrs.italic ? cjkItalicFont_ : cjkFont_))
-                        : (cell->attrs.bold
-                               ? (cell->attrs.italic ? boldItalicFont_ : boldFont_)
-                               : (cell->attrs.italic ? italicFont_ : baseFont_));
-                    const QFontMetricsF fm(font);
+                    const QFont &font = cellFont(cjk, cell->attrs);
+                    const QFontMetricsF &fm = cellFontMetrics(cjk, cell->attrs);
                     painter.setFont(font);
                     painter.setPen(t.terminalBg);
                     qreal textX = x;
@@ -453,6 +459,8 @@ void TerminalView::paintEvent(QPaintEvent *event)
                 }
             }
         }
+    } else {
+        lastCursorPaintRect_ = QRect();
     }
 
     // 5. In-progress IME composition.
@@ -463,7 +471,7 @@ void TerminalView::paintEvent(QPaintEvent *event)
         painter.setFont(baseFont_);
         painter.setPen(t.accent);
         painter.drawText(QPointF(x, baseline), imePreedit_);
-        const qreal width = QFontMetricsF(baseFont_).horizontalAdvance(imePreedit_);
+        const qreal width = baseFontMetrics_.horizontalAdvance(imePreedit_);
         painter.setPen(QPen(t.accent, 1.2));
         painter.drawLine(QPointF(x, baseline + 2.0), QPointF(x + width, baseline + 2.0));
     }

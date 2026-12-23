@@ -238,6 +238,58 @@ void TerminalEmulator::resetState(bool clearHistory)
     escIntermediate_.clear();
     oscPayload_.clear();
     oscOverflow_ = false;
+    markFullDirty();
+}
+
+TerminalEmulator::ContentDelta TerminalEmulator::takeContentDelta()
+{
+    ContentDelta delta;
+    delta.full = dirtyFull_;
+    delta.firstRow = dirtyFirstRow_;
+    delta.lastRow = dirtyLastRow_;
+    dirtyFull_ = false;
+    dirtyFirstRow_ = -1;
+    dirtyLastRow_ = -1;
+    return delta;
+}
+
+void TerminalEmulator::markRowDirty(int row)
+{
+    if (dirtyFull_ || row < 0 || row >= rows_)
+        return;
+    if (dirtyFirstRow_ < 0) {
+        dirtyFirstRow_ = row;
+        dirtyLastRow_ = row;
+        return;
+    }
+    if (row < dirtyFirstRow_)
+        dirtyFirstRow_ = row;
+    if (row > dirtyLastRow_)
+        dirtyLastRow_ = row;
+}
+
+void TerminalEmulator::markRowsDirty(int firstRow, int lastRow)
+{
+    if (dirtyFull_)
+        return;
+    firstRow = qMax(0, firstRow);
+    lastRow = qMin(rows_ - 1, lastRow);
+    if (firstRow > lastRow)
+        return;
+    if (dirtyFirstRow_ < 0) {
+        dirtyFirstRow_ = firstRow;
+        dirtyLastRow_ = lastRow;
+        return;
+    }
+    dirtyFirstRow_ = qMin(dirtyFirstRow_, firstRow);
+    dirtyLastRow_ = qMax(dirtyLastRow_, lastRow);
+}
+
+void TerminalEmulator::markFullDirty()
+{
+    dirtyFull_ = true;
+    dirtyFirstRow_ = -1;
+    dirtyLastRow_ = -1;
 }
 
 void TerminalEmulator::reset()
@@ -300,16 +352,21 @@ void TerminalEmulator::clearScrollback()
 {
     historyTrimmed_ += static_cast<int>(history_.size());
     history_.clear();
+    markFullDirty();
     emit contentChanged();
 }
 
 void TerminalEmulator::setScrollbackLimit(int lines)
 {
     scrollbackLimit_ = qMax(0, lines);
+    bool trimmed = false;
     while (static_cast<int>(history_.size()) > scrollbackLimit_) {
         history_.pop_front();
         ++historyTrimmed_;
+        trimmed = true;
     }
+    if (trimmed)
+        markFullDirty();
     emit contentChanged();
 }
 
@@ -379,6 +436,7 @@ void TerminalEmulator::resize(int cols, int rows)
             ++historyTrimmed_;
         }
     }
+    markFullDirty();
 }
 
 const Row &TerminalEmulator::screenRow(int index) const
@@ -512,6 +570,10 @@ void TerminalEmulator::scrollUp(int count)
     RowList &lines = activeLines();
     const bool fullScreen = scrollTop_ == 0 && scrollBottom_ == rows_ - 1;
     const bool storeHistory = !altActive_ && fullScreen && scrollbackLimit_ > 0;
+    if (fullScreen)
+        markFullDirty();
+    else
+        markRowsDirty(scrollTop_, scrollBottom_);
     if (fullScreen) {
         for (int i = 0; i < count; ++i) {
             Row removed = std::move(lines.front());
@@ -547,6 +609,10 @@ void TerminalEmulator::scrollDown(int count)
     count = qMin(count, regionHeight);
     RowList &lines = activeLines();
     const bool fullScreen = scrollTop_ == 0 && scrollBottom_ == rows_ - 1;
+    if (fullScreen)
+        markFullDirty();
+    else
+        markRowsDirty(scrollTop_, scrollBottom_);
     if (fullScreen) {
         for (int i = 0; i < count; ++i) {
             Row removed = std::move(lines.back());
@@ -637,6 +703,7 @@ void TerminalEmulator::printAscii(ushort ch)
     Row &row = lines[cy_];
     if (row.cells.size() != cols_)
         resizeRow(row, cols_);
+    markRowDirty(cy_);
     if (insertMode_) {
         for (int i = cols_ - 1; i > cx_; --i)
             row.cells[i] = row.cells[i - 1];
@@ -681,14 +748,17 @@ void TerminalEmulator::printGlyph(const QString &glyph, uint cp)
     }
 
     const int charset = activeCharset_ == 0 ? g0_ : g1_;
+    bool remapped = false;
     if (charset == CharsetDecSpecial && cp >= 0x60 && cp <= 0x7e) {
         const QString mapped = decSpecialGlyph(cp);
         if (!mapped.isEmpty()) {
             drawGlyph = mapped;
             width = 1;
+            remapped = true;
         }
     }
-    drawGlyph = internGlyph(drawGlyph);
+    if (remapped)
+        drawGlyph = internGlyph(drawGlyph);
     lastGlyph_ = drawGlyph;
     lastWidth_ = writeGlyph(drawGlyph, width, insertMode_);
 }
@@ -718,6 +788,7 @@ int TerminalEmulator::writeGlyph(const QString &glyph, int width, bool insert)
     Row &row = lines[cy_];
     if (row.cells.size() != cols_)
         resizeRow(row, cols_);
+    markRowDirty(cy_);
 
     if (insert) {
         const int shift = width;
@@ -775,6 +846,7 @@ void TerminalEmulator::appendCombining(const QString &glyph)
         x = row.cells.size() - 1;
     if (x < 0)
         return;
+    markRowDirty(y);
     if (row.cells[x].width == 0 && x > 0)
         --x;
     Cell &cell = row.cells[x];
@@ -900,7 +972,7 @@ void TerminalEmulator::processText(const QString &text)
         if (unit.isHighSurrogate() && i + 1 < text.size()
             && text.at(i + 1).isLowSurrogate()) {
             const uint combined = QChar::surrogateToUcs4(unit, text.at(i + 1));
-            raw = text.mid(i, 2);
+            raw = internGlyph(text.mid(i, 2));
             ++i;
             handleCodePoint(combined, raw);
         } else {
@@ -1316,6 +1388,7 @@ void TerminalEmulator::dispatchEscape(uint cp)
             // DECALN: fill the screen with 'E'.
             RowList &lines = activeLines();
             ensureLineSize(lines);
+            markFullDirty();
             for (Row &row : lines) {
                 row.wrapped = false;
                 for (Cell &cell : row.cells) {
@@ -1517,6 +1590,7 @@ void TerminalEmulator::enterAlternateScreen()
     cy_ = 0;
     wrapPending_ = false;
     ensureLineSize(altLines_);
+    markFullDirty();
 }
 
 void TerminalEmulator::leaveAlternateScreen()
@@ -1537,6 +1611,7 @@ void TerminalEmulator::leaveAlternateScreen()
     wrapPending_ = altReturnState_.wrapPending;
     scrollTop_ = 0;
     scrollBottom_ = rows_ - 1;
+    markFullDirty();
 }
 
 void TerminalEmulator::setAlternateScreen(bool enable)
@@ -1626,6 +1701,7 @@ void TerminalEmulator::eraseCells(int rowIndex, int from, int toInclusive)
     toInclusive = qMin(cols_ - 1, toInclusive);
     if (from > toInclusive)
         return;
+    markRowDirty(rowIndex);
     for (int i = from; i <= toInclusive; ++i)
         row.cells[i] = makeBlank();
     sanitizeRow(row);
@@ -1651,6 +1727,7 @@ void TerminalEmulator::eraseDisplay(int mode)
     case 3:
         historyTrimmed_ += static_cast<int>(history_.size());
         history_.clear();
+        markFullDirty();
         break;
     default:
         break;
@@ -1679,6 +1756,9 @@ void TerminalEmulator::insertLines(int count)
     if (cy_ < scrollTop_ || cy_ > scrollBottom_)
         return;
     count = qBound(0, count, scrollBottom_ - cy_ + 1);
+    if (count <= 0)
+        return;
+    markRowsDirty(cy_, scrollBottom_);
     RowList &lines = activeLines();
     for (int i = 0; i < count; ++i) {
         Row removed = std::move(lines[scrollBottom_]);
@@ -1693,6 +1773,9 @@ void TerminalEmulator::deleteLines(int count)
     if (cy_ < scrollTop_ || cy_ > scrollBottom_)
         return;
     count = qBound(0, count, scrollBottom_ - cy_ + 1);
+    if (count <= 0)
+        return;
+    markRowsDirty(cy_, scrollBottom_);
     RowList &lines = activeLines();
     for (int i = 0; i < count; ++i) {
         Row removed = std::move(lines[cy_]);
@@ -1715,6 +1798,7 @@ void TerminalEmulator::insertChars(int count)
     count = qMin(count, cols_ - cx_);
     if (count <= 0)
         return;
+    markRowDirty(cy_);
     for (int i = cols_ - 1; i >= cx_ + count; --i)
         row.cells[i] = row.cells[i - count];
     for (int i = cx_; i < cx_ + count; ++i)
@@ -1733,6 +1817,9 @@ void TerminalEmulator::deleteChars(int count)
     if (row.cells.size() != cols_)
         resizeRow(row, cols_);
     count = qMin(count, cols_ - cx_);
+    if (count <= 0)
+        return;
+    markRowDirty(cy_);
     for (int i = cx_; i < cols_ - count; ++i)
         row.cells[i] = row.cells[i + count];
     for (int i = qMax(cx_, cols_ - count); i < cols_; ++i)
@@ -2222,7 +2309,7 @@ void TerminalEmulator::dispatchCsi(uint cp)
                 if (width == 2 || glyph.size() > 1) {
                     writeGlyph(glyph, width, false);
                 } else {
-                    printGlyph(QString(glyph.at(0)), cpValue);
+                    printGlyph(glyph, cpValue);
                 }
             }
         }
