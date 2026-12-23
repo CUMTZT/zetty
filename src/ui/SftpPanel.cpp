@@ -1,6 +1,7 @@
 #include "core/QtCompat.h"
 #include "core/Logging.h"
 #include "core/SftpCopyJob.h"
+#include "core/SftpEntryFormat.h"
 #include "core/SftpPathUtils.h"
 #include "ui/SftpPanel.h"
 #include "ui/SftpPanelInternal.h"
@@ -72,48 +73,17 @@ namespace sftp_panel {
 
 QString formatSize(quint64 size)
 {
-    if (size < 1024)
-        return QString::number(size) + QStringLiteral(" B");
-    const char *units[] = {"KB", "MB", "GB", "TB"};
-    double value = static_cast<double>(size);
-    int unit = -1;
-    while (value >= 1024.0 && unit < 3) {
-        value /= 1024.0;
-        ++unit;
-    }
-    return QString::number(value, 'f', value >= 10.0 ? 0 : 1) + QLatin1Char(' ')
-        + QString::fromLatin1(units[unit]);
+    return sftpFormatSize(size);
 }
 
 QString formatDate(quint32 mtime)
 {
-    if (mtime == 0)
-        return QStringLiteral("--");
-    return QDateTime::fromSecsSinceEpoch(static_cast<qint64>(mtime)).toString(
-        QStringLiteral("yyyy-MM-dd HH:mm"));
+    return sftpFormatDate(mtime);
 }
 
 QString modeString(quint32 mode)
 {
-    QString result = QStringLiteral("----------");
-    if (S_ISDIR(mode))
-        result[0] = QLatin1Char('d');
-    else if (S_ISLNK(mode))
-        result[0] = QLatin1Char('l');
-    const struct {
-        mode_t bit;
-        int index;
-        char value;
-    } flags[] = {
-        {S_IRUSR, 1, 'r'}, {S_IWUSR, 2, 'w'}, {S_IXUSR, 3, 'x'},
-        {S_IRGRP, 4, 'r'}, {S_IWGRP, 5, 'w'}, {S_IXGRP, 6, 'x'},
-        {S_IROTH, 7, 'r'}, {S_IWOTH, 8, 'w'}, {S_IXOTH, 9, 'x'},
-    };
-    for (const auto &flag : flags) {
-        if (mode & flag.bit)
-            result[flag.index] = QLatin1Char(flag.value);
-    }
-    return result;
+    return sftpModeString(mode);
 }
 
 QIcon iconForEntry(bool isDirectory, bool isSymlink)

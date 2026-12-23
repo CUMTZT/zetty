@@ -15,6 +15,8 @@
 #include "core/Result.h"
 #include "core/SftpDeleteScan.h"
 #include "core/SftpDirectoryDownloadScan.h"
+#include "core/SftpEntryFormat.h"
+#include "core/SftpEntryModel.h"
 #include "core/SftpError.h"
 #include "core/SftpPathUtils.h"
 #include "core/SftpRetryPolicy.h"
@@ -36,6 +38,7 @@
 #include <atomic>
 
 #ifdef Q_OS_UNIX
+#include <sys/stat.h>
 #include <unistd.h>
 #endif
 
@@ -53,6 +56,7 @@ private slots:
     void sftpTransferQueueLifecycle();
     void sftpDeleteScanAndSearchEngine();
     void sftpDirectoryDownloadScanAndUploadPlanner();
+    void sftpEntryModelFormattingAndSorting();
     void promptDirectoryParserCases();
     void knownHostsStoreCreatesPrivateFile();
     void socks5ProtocolHandshakeAndAuth();
@@ -365,6 +369,209 @@ void TestArchitecture::sftpDirectoryDownloadScanAndUploadPlanner()
     QVERIFY(planner.isCancelRequested());
     planner.clear();
     QVERIFY(!planner.isActive());
+}
+
+void TestArchitecture::sftpEntryModelFormattingAndSorting()
+{
+    QCOMPARE(sftpFormatSize(0), QStringLiteral("0 B"));
+    QCOMPARE(sftpFormatSize(1023), QStringLiteral("1023 B"));
+    QCOMPARE(sftpFormatSize(1024), QStringLiteral("1.0 KB"));
+    QCOMPARE(sftpFormatSize(10 * 1024), QStringLiteral("10 KB"));
+    QCOMPARE(sftpFormatDate(0), QStringLiteral("--"));
+    QCOMPARE(sftpModeString(0640), QStringLiteral("-rw-r-----"));
+    QCOMPARE(sftpModeString(04755), QStringLiteral("-rwsr-xr-x"));
+    QCOMPARE(sftpModeString(04644), QStringLiteral("-rwSr--r--"));
+    QCOMPARE(sftpModeString(02755), QStringLiteral("-rwxr-sr-x"));
+#ifdef Q_OS_UNIX
+    QCOMPARE(sftpModeString(S_IFDIR | 0755), QStringLiteral("drwxr-xr-x"));
+    QCOMPARE(sftpModeString(S_IFLNK | 0777), QStringLiteral("lrwxrwxrwx"));
+    QCOMPARE(sftpModeString(S_IFDIR | 01777), QStringLiteral("drwxrwxrwt"));
+#endif
+
+    auto makeEntry = [](const QString &name, bool directory, quint64 size,
+                        quint32 mtime, quint32 mode) {
+        SftpEntry entry;
+        entry.name = name;
+        entry.isDirectory = directory;
+        entry.isRegularFile = !directory;
+        entry.size = size;
+        entry.mtime = mtime;
+        entry.permissions = mode;
+        return entry;
+    };
+
+    SftpEntryModel model;
+    model.setRows({
+        SftpEntryRow::parentRow(),
+        SftpEntryRow::entryRow(QStringLiteral("alpha.txt"), QStringLiteral("/root/alpha.txt"),
+                               makeEntry(QStringLiteral("alpha.txt"), false, 100, 200, 0644)),
+        SftpEntryRow::entryRow(QStringLiteral("folder"), QStringLiteral("/root/folder"),
+                               makeEntry(QStringLiteral("folder"), true, 0, 300, 0755)),
+        SftpEntryRow::entryRow(QStringLiteral("beta.txt"), QStringLiteral("/root/beta.txt"),
+                               makeEntry(QStringLiteral("beta.txt"), false, 2048, 100, 0640)),
+        SftpEntryRow::entryRow(QStringLiteral("zeta"), QStringLiteral("/root/zeta"),
+                               makeEntry(QStringLiteral("zeta"), true, 0, 400, 0755)),
+    });
+    QCOMPARE(model.rowCount(), 5);
+    QCOMPARE(model.columnCount(), 4);
+    QCOMPARE(model.index(0, 0).data().toString(), QStringLiteral("上一级"));
+    QVERIFY(model.index(0, 0).data(sftp_entry_model::IsParentRole).toBool());
+    QCOMPARE(model.index(3, 0).data().toString(), QStringLiteral("beta.txt"));
+    QCOMPARE(model.index(3, 1).data().toString(), QStringLiteral("2.0 KB"));
+    QCOMPARE(model.index(3, 3).data().toString(), QStringLiteral("-rw-r-----"));
+    QCOMPARE(model.index(3, 0).data(sftp_entry_model::RemotePathRole).toString(),
+             QStringLiteral("/root/beta.txt"));
+    QCOMPARE(model.indexForRemotePath(QStringLiteral("/root/beta.txt")).row(), 3);
+    QVERIFY(model.flags(model.index(3, 0)) & Qt::ItemIsSelectable);
+
+    int changedCount = 0;
+    int changedTopRow = -1;
+    int changedBottomRow = -1;
+    QVector<int> changedRoles;
+    QObject::connect(
+        &model, &QAbstractItemModel::dataChanged,
+        [&](const QModelIndex &topLeft, const QModelIndex &bottomRight,
+            const QVector<int> &roles) {
+            ++changedCount;
+            changedTopRow = topLeft.row();
+            changedBottomRow = bottomRight.row();
+            changedRoles = roles;
+        });
+    SftpEntry resolved = makeEntry(QStringLiteral("beta.txt"), true, 2048, 100, 0755);
+    QVERIFY(model.updateEntry(QStringLiteral("/root/beta.txt"), resolved));
+    QCOMPARE(changedCount, 1);
+    QCOMPARE(changedTopRow, 3);
+    QCOMPARE(changedBottomRow, 3);
+    QVERIFY(changedRoles.contains(Qt::DisplayRole));
+    QVERIFY(changedRoles.contains(sftp_entry_model::EntryModeRole));
+    QVERIFY(!changedRoles.contains(Qt::ToolTipRole));
+    QVERIFY(!changedRoles.contains(sftp_entry_model::RemotePathRole));
+    QVERIFY(!changedRoles.contains(sftp_entry_model::DisplayNameRole));
+    QVERIFY(model.indexForRemotePath(QStringLiteral("/root/beta.txt"))
+                .data(sftp_entry_model::IsDirectoryRole)
+                .toBool());
+    QVERIFY(!model.updateEntry(QStringLiteral("/root/missing"), resolved));
+
+    model.insertEntryRow(1, SftpEntryRow::entryRow(
+                                QStringLiteral("new.txt"), QStringLiteral("/root/new.txt"),
+                                makeEntry(QStringLiteral("new.txt"), false, 0, 0, 0644)));
+    QCOMPARE(model.rowCount(), 6);
+    QCOMPARE(model.indexForRemotePath(QStringLiteral("/root/new.txt")).row(), 1);
+    QCOMPARE(model.indexForRemotePath(QStringLiteral("/root/beta.txt")).row(), 4);
+    QVERIFY(model.removeEntryRow(1));
+    QVERIFY(!model.removeEntryRow(-1));
+    QCOMPARE(model.rowCount(), 5);
+    QVERIFY(!model.indexForRemotePath(QStringLiteral("/root/new.txt")).isValid());
+    QCOMPARE(model.rowForRemotePath(QStringLiteral("/root/new.txt")), -1);
+    QCOMPARE(model.indexForRemotePath(QStringLiteral("/root/beta.txt")).row(), 3);
+
+    SftpSortFilterProxyModel proxy;
+    proxy.setSourceModel(&model);
+    proxy.setSortPreferences(SftpSortField::Name, true, true);
+    QCOMPARE(proxy.rowCount(), 5);
+    QCOMPARE(proxy.index(0, 0).data().toString(), QStringLiteral("上一级"));
+    QCOMPARE(proxy.index(1, 0).data().toString(), QStringLiteral("beta.txt"));
+    QCOMPARE(proxy.index(2, 0).data().toString(), QStringLiteral("folder"));
+    QCOMPARE(proxy.index(3, 0).data().toString(), QStringLiteral("zeta"));
+    QCOMPARE(proxy.index(4, 0).data().toString(), QStringLiteral("alpha.txt"));
+
+    // Changing only directoriesFirst_ keeps the same sort column/order and
+    // must still trigger a re-sort.
+    proxy.setSortPreferences(SftpSortField::Name, true, false);
+    QCOMPARE(proxy.index(0, 0).data().toString(), QStringLiteral("上一级"));
+    QCOMPARE(proxy.index(1, 0).data().toString(), QStringLiteral("alpha.txt"));
+    QCOMPARE(proxy.index(2, 0).data().toString(), QStringLiteral("beta.txt"));
+    QCOMPARE(proxy.index(3, 0).data().toString(), QStringLiteral("folder"));
+    QCOMPARE(proxy.index(4, 0).data().toString(), QStringLiteral("zeta"));
+    proxy.setSortPreferences(SftpSortField::Name, true, true);
+    QCOMPARE(proxy.index(1, 0).data().toString(), QStringLiteral("beta.txt"));
+
+    proxy.setFilterText(QStringLiteral(" ALPHA "));
+    QCOMPARE(proxy.rowCount(), 1);
+    QCOMPARE(proxy.index(0, 0).data().toString(), QStringLiteral("alpha.txt"));
+    proxy.setFilterText(QString());
+    proxy.setShowParentRow(false);
+    QCOMPARE(proxy.rowCount(), 4);
+
+    proxy.setSortPreferences(SftpSortField::Name, false, true);
+    QCOMPARE(proxy.index(0, 0).data().toString(), QStringLiteral("zeta"));
+    QCOMPARE(proxy.index(1, 0).data().toString(), QStringLiteral("folder"));
+    QCOMPARE(proxy.index(2, 0).data().toString(), QStringLiteral("beta.txt"));
+    QCOMPARE(proxy.index(3, 0).data().toString(), QStringLiteral("alpha.txt"));
+
+    proxy.setSortPreferences(SftpSortField::Name, true, false);
+    QCOMPARE(proxy.index(0, 0).data().toString(), QStringLiteral("alpha.txt"));
+    QCOMPARE(proxy.index(1, 0).data().toString(), QStringLiteral("beta.txt"));
+    QCOMPARE(proxy.index(2, 0).data().toString(), QStringLiteral("folder"));
+    QCOMPARE(proxy.index(3, 0).data().toString(), QStringLiteral("zeta"));
+
+    // beta.txt was resolved to a directory above, so size/modified sorting
+    // places it with the directories.
+    proxy.setSortPreferences(SftpSortField::Size, true, true);
+    QCOMPARE(proxy.index(0, 0).data().toString(), QStringLiteral("folder"));
+    QCOMPARE(proxy.index(1, 0).data().toString(), QStringLiteral("zeta"));
+    QCOMPARE(proxy.index(2, 0).data().toString(), QStringLiteral("beta.txt"));
+    QCOMPARE(proxy.index(3, 0).data().toString(), QStringLiteral("alpha.txt"));
+
+    proxy.sort(SftpEntryModel::SizeColumn, Qt::DescendingOrder);
+    QCOMPARE(proxy.sortOrder(), Qt::DescendingOrder);
+    QCOMPARE(proxy.index(0, 0).data().toString(), QStringLiteral("beta.txt"));
+    QCOMPARE(proxy.index(1, 0).data().toString(), QStringLiteral("zeta"));
+    QCOMPARE(proxy.index(2, 0).data().toString(), QStringLiteral("folder"));
+    QCOMPARE(proxy.index(3, 0).data().toString(), QStringLiteral("alpha.txt"));
+
+    // The permissions column has no sort mode; sorting it is a no-op.
+    proxy.sort(SftpEntryModel::ModeColumn, Qt::AscendingOrder);
+    QCOMPARE(proxy.sortOrder(), Qt::DescendingOrder);
+    QCOMPARE(proxy.index(0, 0).data().toString(), QStringLiteral("beta.txt"));
+
+    model.appendEntryRow(
+        SftpEntryRow::placeholderRow(QStringLiteral("new-dir"), true));
+    proxy.setShowParentRow(true);
+    proxy.setSortPreferences(SftpSortField::Name, true, true);
+    QCOMPARE(proxy.index(0, 0).data().toString(), QStringLiteral("上一级"));
+    QCOMPARE(proxy.index(1, 0).data().toString(), QStringLiteral("new-dir"));
+    QCOMPARE(proxy.index(2, 0).data().toString(), QStringLiteral("beta.txt"));
+    proxy.setSortPreferences(SftpSortField::Name, false, true);
+    QCOMPARE(proxy.index(0, 0).data().toString(), QStringLiteral("上一级"));
+    QCOMPARE(proxy.index(1, 0).data().toString(), QStringLiteral("new-dir"));
+    QCOMPARE(proxy.index(2, 0).data().toString(), QStringLiteral("zeta"));
+    QVERIFY(model.removeEntryRow(model.rowCount() - 1));
+
+    model.clear();
+    QCOMPARE(model.rowCount(), 0);
+    QCOMPARE(model.rowForRemotePath(QStringLiteral("/root/beta.txt")), -1);
+    QVERIFY(!model.indexForRemotePath(QStringLiteral("/root/beta.txt")).isValid());
+
+    SftpEntryModel caseModel;
+    caseModel.setRows({
+        SftpEntryRow::entryRow(QStringLiteral("Alpha"), QStringLiteral("/root/Alpha"),
+                               makeEntry(QStringLiteral("Alpha"), false, 1, 1, 0644)),
+        SftpEntryRow::entryRow(QStringLiteral("alpha"), QStringLiteral("/root/alpha"),
+                               makeEntry(QStringLiteral("alpha"), false, 1, 1, 0644)),
+    });
+    SftpSortFilterProxyModel caseProxy;
+    caseProxy.setSourceModel(&caseModel);
+    caseProxy.setSortPreferences(SftpSortField::Name, true, false);
+    QCOMPARE(caseProxy.rowCount(), 2);
+    QCOMPARE(caseProxy.index(0, 0).data().toString(), QStringLiteral("Alpha"));
+    QCOMPARE(caseProxy.index(1, 0).data().toString(), QStringLiteral("alpha"));
+    caseProxy.setSortPreferences(SftpSortField::Name, false, false);
+    QCOMPARE(caseProxy.index(0, 0).data().toString(), QStringLiteral("alpha"));
+    QCOMPARE(caseProxy.index(1, 0).data().toString(), QStringLiteral("Alpha"));
+
+    SftpEntryModel duplicateModel;
+    duplicateModel.setRows({
+        SftpEntryRow::entryRow(QStringLiteral("first"), QStringLiteral("/root/dup"),
+                               makeEntry(QStringLiteral("first"), false, 1, 1, 0644)),
+        SftpEntryRow::entryRow(QStringLiteral("middle"), QStringLiteral("/root/middle"),
+                               makeEntry(QStringLiteral("middle"), false, 1, 1, 0644)),
+        SftpEntryRow::entryRow(QStringLiteral("second"), QStringLiteral("/root/dup"),
+                               makeEntry(QStringLiteral("second"), false, 1, 1, 0644)),
+    });
+    QCOMPARE(duplicateModel.rowForRemotePath(QStringLiteral("/root/dup")), 0);
+    QVERIFY(duplicateModel.removeEntryRow(0));
+    QCOMPARE(duplicateModel.rowForRemotePath(QStringLiteral("/root/dup")), 1);
 }
 
 void TestArchitecture::promptDirectoryParserCases()
