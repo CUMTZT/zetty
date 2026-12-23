@@ -1,4 +1,5 @@
 #include "core/TerminalEmulator.h"
+#include "core/UnicodeWidth.h"
 
 #include <QUrl>
 
@@ -10,59 +11,6 @@
 namespace zerminal {
 
 namespace {
-
-struct Range {
-    uint first;
-    uint last;
-};
-
-bool inRanges(uint cp, const Range *ranges, size_t count)
-{
-    size_t low = 0;
-    size_t high = count;
-    while (low < high) {
-        const size_t mid = low + (high - low) / 2;
-        if (cp < ranges[mid].first)
-            high = mid;
-        else if (cp > ranges[mid].last)
-            low = mid + 1;
-        else
-            return true;
-    }
-    return false;
-}
-
-const Range kWideRanges[] = {
-    {0x1100, 0x115F}, {0x231A, 0x231B}, {0x2329, 0x232A}, {0x23E9, 0x23EC},
-    {0x23F0, 0x23F0}, {0x23F3, 0x23F3}, {0x25FD, 0x25FE}, {0x2614, 0x2615},
-    {0x2648, 0x2653}, {0x267F, 0x267F}, {0x2693, 0x2693}, {0x26A1, 0x26A1},
-    {0x26AA, 0x26AB}, {0x26BD, 0x26BE}, {0x26C4, 0x26C5}, {0x26CE, 0x26CE},
-    {0x26D4, 0x26D4}, {0x26EA, 0x26EA}, {0x26F2, 0x26F3}, {0x26F5, 0x26F5},
-    {0x26FA, 0x26FA}, {0x26FD, 0x26FD}, {0x2705, 0x2705}, {0x270A, 0x270B},
-    {0x2728, 0x2728}, {0x274C, 0x274C}, {0x274E, 0x274E}, {0x2753, 0x2755},
-    {0x2757, 0x2757}, {0x2795, 0x2797}, {0x27B0, 0x27B0}, {0x27BF, 0x27BF},
-    {0x2B1B, 0x2B1C}, {0x2B50, 0x2B50}, {0x2B55, 0x2B55}, {0x2E80, 0x303E},
-    {0x3041, 0x33FF}, {0x3400, 0x4DBF}, {0x4E00, 0x9FFF}, {0xA000, 0xA4CF},
-    {0xA960, 0xA97F}, {0xAC00, 0xD7A3}, {0xF900, 0xFAFF}, {0xFE10, 0xFE19},
-    {0xFE30, 0xFE6F}, {0xFF00, 0xFF60}, {0xFFE0, 0xFFE6}, {0x16FE0, 0x16FE4},
-    {0x17000, 0x187F7}, {0x18800, 0x18CD5}, {0x1B000, 0x1B2FB},
-    {0x1F004, 0x1F004}, {0x1F0CF, 0x1F0CF}, {0x1F18E, 0x1F18E},
-    {0x1F191, 0x1F19A}, {0x1F200, 0x1F251}, {0x1F300, 0x1F64F},
-    {0x1F680, 0x1F6FF}, {0x1F7E0, 0x1F7EB}, {0x1F900, 0x1F9FF},
-    {0x1FA70, 0x1FAFF}, {0x20000, 0x3FFFD},
-};
-
-const Range kZeroWidthRanges[] = {
-    {0x1160, 0x11FF},   // Hangul Jamo medial vowels and final consonants
-    {0x180B, 0x180E},
-    {0x200B, 0x200F},
-    {0x202A, 0x202E},
-    {0x2060, 0x2064},
-    {0x2066, 0x206F},
-    {0xFE00, 0xFE0F},   // variation selectors
-    {0xFEFF, 0xFEFF},
-    {0xE0000, 0xE0FFF}, // tags, variation selectors supplement
-};
 
 QString decSpecialGlyph(uint cp)
 {
@@ -137,24 +85,7 @@ QString internGlyph(const QString &glyph)
 
 int TerminalEmulator::codepointWidth(uint cp)
 {
-    if (cp == 0)
-        return 0;
-    if (cp < 0x20 || (cp >= 0x7f && cp < 0xa0))
-        return 0;
-    if (cp < 0x7f)
-        return 1;
-    if (inRanges(cp, kZeroWidthRanges, sizeof(kZeroWidthRanges) / sizeof(kZeroWidthRanges[0])))
-        return 0;
-    if (cp > 0x7f) {
-        const QChar::Category category = QChar::category(cp);
-        if (category == QChar::Mark_NonSpacing || category == QChar::Mark_Enclosing
-            || category == QChar::Mark_SpacingCombining) {
-            return 0;
-        }
-    }
-    if (inRanges(cp, kWideRanges, sizeof(kWideRanges) / sizeof(kWideRanges[0])))
-        return 2;
-    return 1;
+    return UnicodeWidth::codepointWidth(cp);
 }
 
 Cell TerminalEmulator::blankCell()

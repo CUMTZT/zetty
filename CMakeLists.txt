@@ -105,6 +105,8 @@ set(ZERMINAL_CORE_SOURCES
     src/core/PtyProcess.h
     src/core/PtyProcess.cpp
     src/core/ITerminalTransport.h
+    src/core/UnicodeWidth.h
+    src/core/UnicodeWidth.cpp
     src/core/TerminalEmulator.h
     src/core/TerminalEmulator.cpp
     src/core/PromptDirectoryParser.h
