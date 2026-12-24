@@ -231,10 +231,6 @@ private:
     QString selectionText() const;
     bool hasNonWhitespaceSelection() const;
 
-    QColor effectiveForeground(const Cell &cell) const;
-    QColor effectiveBackground(const Cell &cell) const;
-    void visibleColors(const Cell &cell, QColor *fg, QColor *bg) const;
-    QColor indexedColor(int index) const;
     bool selectionContains(int globalRow, int col) const;
 
     void writeRaw(const QByteArray &data, bool terminalReply = false);

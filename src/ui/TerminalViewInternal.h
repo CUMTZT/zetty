@@ -22,15 +22,6 @@ constexpr qint64 kMaxQueuedInputBytes = 8 * 1024 * 1024;
 constexpr qint64 kMaxTerminalReplyBytes = 1 * 1024 * 1024;
 constexpr qint64 kInputChunkBytes = 256 * 1024;
 
-inline QColor blendColor(const QColor &a, const QColor &b, qreal amount)
-{
-    QColor result;
-    result.setRedF(a.redF() * (1.0 - amount) + b.redF() * amount);
-    result.setGreenF(a.greenF() * (1.0 - amount) + b.greenF() * amount);
-    result.setBlueF(a.blueF() * (1.0 - amount) + b.blueF() * amount);
-    return result;
-}
-
 inline bool isWordCharacter(QChar ch)
 {
     if (ch.isLetterOrNumber())

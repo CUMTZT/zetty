@@ -2,6 +2,7 @@
 #include "ui/Pane.h"
 #include "ui/TerminalFont.h"
 #include "ui/TerminalFontSet.h"
+#include "ui/TerminalPalette.h"
 #include "ui/TerminalSearchBar.h"
 #include "ui/TerminalView.h"
 
@@ -49,6 +50,7 @@ private slots:
     void hoverAndClickActivatesUrl();
     void cjkFontMetrics();
     void terminalFontSetConfiguration();
+    void terminalPaletteResolution();
 };
 
 static QString screenText(TerminalView &view)
@@ -669,6 +671,61 @@ void TestTerminalTab::terminalFontSetConfiguration()
     QCOMPARE(fonts.baseFont().pixelSize(), 8);
     QVERIFY(fonts.cellWidth() > 1.0);
     QVERIFY(fonts.cellHeight() >= fonts.lineHeight());
+}
+
+void TestTerminalTab::terminalPaletteResolution()
+{
+    Theme theme;
+    theme.terminalBg = QColor(1, 2, 3);
+    theme.terminalFg = QColor(240, 241, 242);
+    for (int i = 0; i < 16; ++i)
+        theme.terminalPalette[static_cast<size_t>(i)] = QColor(i * 10, i * 5, 100 + i);
+
+    QCOMPARE(terminal_palette::indexedColor(0, theme).rgb(),
+             theme.terminalPalette[0].rgb());
+    QCOMPARE(terminal_palette::indexedColor(16, theme).rgb(), QColor(0, 0, 0).rgb());
+    QCOMPARE(terminal_palette::indexedColor(17, theme).rgb(), QColor(0, 0, 95).rgb());
+    QCOMPARE(terminal_palette::indexedColor(232, theme).rgb(), QColor(8, 8, 8).rgb());
+    QCOMPARE(terminal_palette::indexedColor(255, theme).rgb(),
+             QColor(238, 238, 238).rgb());
+    QCOMPARE(terminal_palette::indexedColor(-5, theme).rgb(),
+             theme.terminalPalette[0].rgb());
+    QCOMPARE(terminal_palette::indexedColor(999, theme).rgb(),
+             QColor(238, 238, 238).rgb());
+
+    Cell cell;
+    QCOMPARE(terminal_palette::effectiveForeground(cell, theme).rgb(),
+             theme.terminalFg.rgb());
+    QCOMPARE(terminal_palette::effectiveBackground(cell, theme).rgb(),
+             theme.terminalBg.rgb());
+
+    cell.fg = TermColor::rgb(10, 20, 30);
+    cell.bg = TermColor::indexed(1);
+    QCOMPARE(terminal_palette::effectiveForeground(cell, theme).rgb(),
+             QColor(10, 20, 30).rgb());
+    QCOMPARE(terminal_palette::effectiveBackground(cell, theme).rgb(),
+             theme.terminalPalette[1].rgb());
+
+    cell.fg = TermColor::indexed(1);
+    cell.bg = TermColor::rgb(100, 101, 102);
+    cell.attrs.reverse = true;
+    QCOMPARE(terminal_palette::effectiveForeground(cell, theme).rgb(),
+             QColor(100, 101, 102).rgb());
+    QCOMPARE(terminal_palette::effectiveBackground(cell, theme).rgb(),
+             theme.terminalPalette[1].rgb());
+
+    cell.attrs.reverse = false;
+    cell.attrs.bold = true;
+    QCOMPARE(terminal_palette::effectiveForeground(cell, theme).rgb(),
+             theme.terminalPalette[9].rgb());
+
+    cell.bg = TermColor::defaultColor();
+    cell.fg = TermColor::defaultColor();
+    cell.attrs = CellAttributes{};
+    cell.attrs.dim = true;
+    const QColor dimmed = terminal_palette::effectiveForeground(cell, theme);
+    QVERIFY(dimmed.redF() < theme.terminalFg.redF());
+    QVERIFY(dimmed.redF() > theme.terminalBg.redF());
 }
 
 void TestTerminalTab::contextMenuOpensSftpForRemoteSessions()
