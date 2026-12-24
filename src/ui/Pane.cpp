@@ -255,6 +255,15 @@ public:
         reconnect_->setToolTip(QStringLiteral("重新连接当前会话"));
         reconnect_->setAccessibleName(QStringLiteral("重新连接"));
         layout->addWidget(reconnect_);
+        openFolder_ = new IconButton(IconType::FolderOpen, IconButton::Variant::Normal,
+                                    QSize(28, 28), this);
+        openFolder_->setObjectName(QStringLiteral("paneOpenFolderButton"));
+        openFolder_->setFocusPolicy(Qt::NoFocus);
+        openFolder_->setCursor(Qt::PointingHandCursor);
+        openFolder_->setToolTip(QStringLiteral("在文件管理器中打开当前目录"));
+        openFolder_->setAccessibleName(QStringLiteral("在文件管理器中打开当前目录"));
+        openFolder_->hide();
+        layout->addWidget(openFolder_);
         sftp_ = new QPushButton(this);
         sftp_->setObjectName(QStringLiteral("paneSftpButton"));
         sftp_->setFlat(true);
@@ -304,6 +313,8 @@ public:
                 [this](const QPoint &globalPos) { emit dragFinished(globalPos); });
         connect(reconnect_, &QAbstractButton::clicked, this,
                 [this]() { emit reconnectRequested(); });
+        connect(openFolder_, &QAbstractButton::clicked, this,
+                [this]() { emit openFolderRequested(); });
         connect(sftp_, &QPushButton::clicked, this,
                 [this]() { emit sftpRequested(); });
         connect(splitRight_, &QAbstractButton::clicked, this,
@@ -374,6 +385,17 @@ public:
         update();
     }
 
+    void setOpenFolderAvailable(bool available)
+    {
+        openFolder_->setVisible(available);
+        update();
+    }
+
+    void setOpenFolderEnabled(bool enabled)
+    {
+        openFolder_->setEnabled(enabled);
+    }
+
     void setDragHandleVisible(bool visible)
     {
         dragHandle_->setVisible(visible);
@@ -430,6 +452,7 @@ signals:
     void dragMoved(const QPoint &globalPos);
     void dragFinished(const QPoint &globalPos);
     void reconnectRequested();
+    void openFolderRequested();
     void sftpRequested();
     void splitRightRequested();
     void splitDownRequested();
@@ -505,6 +528,7 @@ protected:
 private:
     PaneDragHandle *dragHandle_ = nullptr;
     IconButton *reconnect_ = nullptr;
+    IconButton *openFolder_ = nullptr;
     QString grid_;
     QPushButton *sftp_ = nullptr;
     IconButton *splitRight_ = nullptr;
@@ -605,6 +629,8 @@ Pane::Pane(const SessionRequest &request, QWidget *parent)
     layout->setContentsMargins(1, 1, 1, 1);
     layout->setSpacing(0);
     statusBar_ = new PaneStatusBar(this);
+    statusBar_->setOpenFolderAvailable(local_);
+    statusBar_->setOpenFolderEnabled(false);
     searchBar_ = new TerminalSearchBar(this);
     searchBar_->hide();
     contentSplitter_ = new QSplitter(Qt::Horizontal, this);
@@ -627,6 +653,13 @@ Pane::Pane(const SessionRequest &request, QWidget *parent)
     connect(statusBar_, &PaneStatusBar::activated, this, &Pane::activatePane);
     connect(statusBar_, &PaneStatusBar::reconnectRequested, this,
             [this]() { emit reconnectRequested(this); });
+    connect(statusBar_, &PaneStatusBar::openFolderRequested, this, [this]() {
+        if (!local_ || !view_ || !view_->isSessionActive())
+            return;
+        const QString directory = view_->localWorkingDirectory();
+        if (!directory.isEmpty())
+            emit openLocalDirectoryRequested(directory);
+    });
     connect(statusBar_, &PaneStatusBar::dragStarted, this,
             [this](const QPoint &globalPos) { emit paneDragStarted(this, globalPos); });
     connect(statusBar_, &PaneStatusBar::dragMoved, this,
@@ -698,6 +731,11 @@ Pane::Pane(const SessionRequest &request, QWidget *parent)
     connect(view_, &TerminalView::reconnectRequested, this,
             [this]() { emit reconnectRequested(this); });
     connect(view_, &TerminalView::localFilesDropped, this, &Pane::uploadLocalFiles);
+    connect(view_, &TerminalView::openLocalDirectoryRequested, this,
+            [this](const QString &directory) {
+                if (local_ && !directory.isEmpty())
+                    emit openLocalDirectoryRequested(directory);
+            });
     connect(view_, &TerminalView::urlActivated, this, [](const QUrl &url) {
         if (url.isValid())
             QDesktopServices::openUrl(url);
@@ -1090,6 +1128,7 @@ void Pane::updateMetadata(const LaunchSpec &spec)
     local_ = spec.isLocal;
     request_ = spec.request;
     statusBar_->setSftpAvailable(!local_);
+    statusBar_->setOpenFolderAvailable(local_);
 }
 
 QString Pane::connectionBadge() const
@@ -1112,6 +1151,8 @@ void Pane::updateStatusBar()
     statusBar_->setStatus(tabStatus());
     statusBar_->setActive(active_);
     statusBar_->setBadge(connectionBadge());
+    statusBar_->setOpenFolderEnabled(
+        local_ && view_->isSessionActive() && !view_->localWorkingDirectory().isEmpty());
     const TerminalView::State terminalState = view_->state();
     QString connectionProgress = view_->autoReconnectStatus();
     if (connectionProgress.isEmpty()

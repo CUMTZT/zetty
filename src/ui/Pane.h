@@ -82,6 +82,7 @@ signals:
     void paneDragFinished(Pane *pane, const QPoint &globalPos);
     void sftpRequested(Pane *pane);
     void openRemoteTerminalRequested(Pane *pane, const QString &remoteDirectory);
+    void openLocalDirectoryRequested(const QString &localDirectory);
     void sftpSettingsChanged(const SftpSettings &settings);
     void titleChanged(Pane *pane);
     void stateChanged(Pane *pane);

@@ -18,7 +18,9 @@
 #include <QApplication>
 #include <QClipboard>
 #include <QContextMenuEvent>
+#include <QDir>
 #include <QDragEnterEvent>
+#include <QFileInfo>
 #include <QDragMoveEvent>
 #include <QDropEvent>
 #include <QFocusEvent>
@@ -125,6 +127,44 @@ bool TerminalView::changeRemoteDirectory(const QString &remoteDirectory)
 QString TerminalView::promptDirectory() const
 {
     return emulator_ ? PromptDirectoryParser::parse(*emulator_) : QString();
+}
+
+QString TerminalView::localWorkingDirectory() const
+{
+    if (!currentSpec_.isLocal)
+        return QString();
+    const auto existingDirectory = [](const QString &raw) -> QString {
+        QString path = raw.trimmed();
+        if (path.isEmpty())
+            return QString();
+        if (path == QLatin1String("~"))
+            path = QDir::homePath();
+        else if (path.startsWith(QLatin1String("~/")))
+            path = QDir::homePath() + path.mid(1);
+        if (!QDir::isAbsolutePath(path))
+            return QString();
+        path = QDir::cleanPath(path);
+        const QFileInfo info(path);
+        return info.exists() && info.isDir() ? path : QString();
+    };
+
+    if (pty_) {
+        const QString processDirectory =
+            existingDirectory(pty_->workingDirectory());
+        if (!processDirectory.isEmpty())
+            return processDirectory;
+    }
+    const QStringList candidates = {
+        currentDirectory(),
+        promptDirectory(),
+        currentSpec_.workingDirectory,
+    };
+    for (const QString &candidate : candidates) {
+        const QString directory = existingDirectory(candidate);
+        if (!directory.isEmpty())
+            return directory;
+    }
+    return QString();
 }
 
 void TerminalView::focusTerminal()
@@ -613,7 +653,13 @@ void TerminalView::contextMenuEvent(QContextMenuEvent *event)
                                          QStringLiteral("向下分割"));
     splitDown->setShortcut(QKeySequence(shortcutTexts(QStringLiteral("split-down"), shortcuts_).value(0)));
     QAction *openSftp = nullptr;
-    if (!currentSpec_.isLocal) {
+    QAction *openLocalFolder = nullptr;
+    if (currentSpec_.isLocal) {
+        openLocalFolder = menu.addAction(makeIcon(IconType::FolderOpen, t.textSecondary, 16),
+                                         QStringLiteral("在文件管理器中打开"));
+        openLocalFolder->setEnabled(isSessionActive()
+                                    && !localWorkingDirectory().isEmpty());
+    } else {
         openSftp = menu.addAction(makeIcon(IconType::FolderOpen, t.textSecondary, 16),
                                   QStringLiteral("在 SFTP 中打开"));
         openSftp->setEnabled(currentSpec_.hasSshSnapshot);
@@ -646,6 +692,8 @@ void TerminalView::contextMenuEvent(QContextMenuEvent *event)
         emit splitRequested(Qt::Vertical);
     else if (openSftp && chosen == openSftp)
         emit sftpRequested();
+    else if (openLocalFolder && chosen == openLocalFolder)
+        emit openLocalDirectoryRequested(localWorkingDirectory());
     else if (chosen == reconnect)
         emit reconnectRequested();
     else if (chosen == close)

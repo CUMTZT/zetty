@@ -554,4 +554,21 @@ bool PtyProcess::hasForegroundJob() const
     return foreground > 0 && static_cast<qint64>(foreground) != pid_;
 }
 
+QString PtyProcess::workingDirectory() const
+{
+#ifdef Q_OS_LINUX
+    if (!running_ || pid_ <= 0)
+        return QString();
+    const QByteArray procPath =
+        QFile::encodeName(QStringLiteral("/proc/%1/cwd").arg(pid_));
+    char buffer[4096];
+    const ssize_t length = ::readlink(procPath.constData(), buffer, sizeof(buffer) - 1);
+    if (length <= 0 || static_cast<size_t>(length) >= sizeof(buffer) - 1)
+        return QString();
+    return QFile::decodeName(QByteArray(buffer, static_cast<int>(length)));
+#else
+    return QString();
+#endif
+}
+
 } // namespace zerminal

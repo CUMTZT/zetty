@@ -47,6 +47,7 @@ private slots:
     void dragHandleUsesMoveCursor();
     void dropZoneUsesTwoFifths();
     void maximizePaneHidesSiblingsAndRestores();
+    void localPaneOpensCurrentDirectory();
     void sftpButtonTogglesPanel();
     void sftpOpenAnimatesSmoothly();
     void openTerminalAtSftpDirectory();
@@ -465,6 +466,43 @@ void TestSplitPane::maximizePaneHidesSiblingsAndRestores()
     QCOMPARE(page.panes().size(), 2);
     QVERIFY(!page.panes().contains(right));
     QCoreApplication::sendPostedEvents(nullptr, QEvent::DeferredDelete);
+}
+
+void TestSplitPane::localPaneOpensCurrentDirectory()
+{
+    QTemporaryDir dir;
+    QVERIFY(dir.isValid());
+
+    Pane pane(SessionRequest::local());
+    pane.resize(600, 300);
+    pane.show();
+    QVERIFY(QTest::qWaitForWindowExposed(&pane));
+
+    LaunchSpec spec;
+    spec.isLocal = true;
+    spec.request = SessionRequest::local();
+    spec.program = QStringLiteral("/bin/sh");
+    spec.args = QStringList{QStringLiteral("-c"), QStringLiteral("sleep 5")};
+    spec.workingDirectory = dir.path();
+    spec.displayName = QStringLiteral("本地终端");
+    QVERIFY(pane.startSession(spec));
+
+    auto *button = pane.findChild<IconButton *>(
+        QStringLiteral("paneOpenFolderButton"));
+    QVERIFY(button);
+    QTRY_VERIFY(button->isVisible() && button->isEnabled());
+    QSignalSpy requests(&pane, &Pane::openLocalDirectoryRequested);
+    button->click();
+    QCOMPARE(requests.count(), 1);
+    QCOMPARE(requests.takeFirst().at(0).toString(),
+             QDir::cleanPath(dir.path()));
+    pane.view()->stopSession();
+
+    Pane remote(SessionRequest::ssh(QStringLiteral("unused")));
+    auto *remoteButton = remote.findChild<IconButton *>(
+        QStringLiteral("paneOpenFolderButton"));
+    QVERIFY(remoteButton);
+    QVERIFY(remoteButton->isHidden());
 }
 
 void TestSplitPane::sftpButtonTogglesPanel()

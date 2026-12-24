@@ -104,6 +104,7 @@ private:
     void openSftpPanelAt(Pane *pane, const QString &remoteDirectory,
                          bool navigateIfOpen = false);
     void openTerminalAtRemoteDirectory(Pane *pane, const QString &remoteDirectory);
+    void openLocalDirectoryInFileManager(const QString &localDirectory);
     void focusPaneDirection(Qt::ArrowType direction);
     void nextTab(int delta);
     void zoomFont(int delta);

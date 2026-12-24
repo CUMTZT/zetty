@@ -36,6 +36,7 @@ private slots:
     void tabReachesShell();
     void rightClickOpensMenuAndPastes();
     void contextMenuOpensSftpForRemoteSessions();
+    void contextMenuOpensLocalDirectoryInFileManager();
     void promptDirectoryFallback();
     void largePasteIsRejected();
     void queuedPasteDrainsAfterBackpressure();
@@ -803,6 +804,72 @@ void TestTerminalTab::contextMenuOpensSftpForRemoteSessions()
     QVERIFY(sawAction);
     QVERIFY(actionEnabled);
     QCOMPARE(paneSftp.count(), 1);
+}
+
+void TestTerminalTab::contextMenuOpensLocalDirectoryInFileManager()
+{
+    QTemporaryDir dir;
+    QVERIFY(dir.isValid());
+    const QString expected = QDir::cleanPath(dir.path());
+
+    LaunchSpec spec;
+    spec.isLocal = true;
+    spec.request = SessionRequest::local();
+    spec.program = QStringLiteral("/bin/sh");
+    spec.args = QStringList{QStringLiteral("-c"), QStringLiteral("sleep 5")};
+    spec.workingDirectory = expected;
+    spec.displayName = QStringLiteral("local directory probe");
+
+    TerminalView view;
+    view.resize(600, 300);
+    view.show();
+    QVERIFY(QTest::qWaitForWindowExposed(&view));
+    QVERIFY(view.startSession(spec));
+    QTRY_COMPARE(view.localWorkingDirectory(), expected);
+
+    QSignalSpy requested(&view, &TerminalView::openLocalDirectoryRequested);
+    bool sawAction = false;
+    bool actionEnabled = false;
+    bool clicked = false;
+    QTimer popupTimer;
+    popupTimer.setInterval(10);
+    int attempts = 0;
+    QObject::connect(&popupTimer, &QTimer::timeout, &view, [&]() {
+        auto *menu = qobject_cast<QMenu *>(QApplication::activePopupWidget());
+        if (!menu) {
+            if (++attempts > 200)
+                popupTimer.stop();
+            return;
+        }
+        popupTimer.stop();
+        for (QAction *action : menu->actions()) {
+            if (action->text() == QStringLiteral("在文件管理器中打开")) {
+                sawAction = true;
+                actionEnabled = action->isEnabled();
+                if (actionEnabled) {
+                    clicked = true;
+                    menu->setActiveAction(action);
+                    QTest::keyClick(menu, Qt::Key_Return);
+                    return;
+                }
+                break;
+            }
+        }
+        menu->close();
+    });
+    popupTimer.start();
+    const QPoint local(80, 80);
+    QContextMenuEvent event(QContextMenuEvent::Mouse, local,
+                            view.mapToGlobal(local));
+    QApplication::sendEvent(&view, &event);
+    popupTimer.stop();
+
+    QVERIFY(sawAction);
+    QVERIFY(actionEnabled);
+    QVERIFY(clicked);
+    QCOMPARE(requested.count(), 1);
+    QCOMPARE(requested.takeFirst().at(0).toString(), expected);
+    view.stopSession();
 }
 
 void TestTerminalTab::promptDirectoryFallback()

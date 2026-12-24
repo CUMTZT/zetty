@@ -26,8 +26,10 @@
 #include <memory>
 #include <QAction>
 #include <QApplication>
+#include <QDesktopServices>
 #include <QDir>
 #include <QFileInfo>
+#include <QUrl>
 #include <QKeySequence>
 #include <QLabel>
 #include <QLineEdit>
@@ -62,6 +64,8 @@ Pane *MainWindow::createBlankPane(const SessionRequest &request)
     connect(pane, &Pane::sftpRequested, this, &MainWindow::openSftpPanel);
     connect(pane, &Pane::openRemoteTerminalRequested, this,
             &MainWindow::openTerminalAtRemoteDirectory);
+    connect(pane, &Pane::openLocalDirectoryRequested, this,
+            &MainWindow::openLocalDirectoryInFileManager);
     connect(pane, &Pane::sftpSettingsChanged, this,
             [this](const SftpSettings &settings) {
                 data_.sftp = settings;
@@ -306,6 +310,23 @@ void MainWindow::openTerminalAtRemoteDirectory(Pane *pane, const QString &remote
     // saved remoteDirectory still lets manual SFTP open land in the same path.
     if (!openNewTab(request, &error))
         showError(QStringLiteral("无法在终端中打开目录"), error);
+}
+
+void MainWindow::openLocalDirectoryInFileManager(const QString &localDirectory)
+{
+    const QString directory = localDirectory.trimmed().isEmpty()
+        ? QString()
+        : QDir::cleanPath(localDirectory);
+    const QFileInfo info(directory);
+    if (directory.isEmpty() || !info.exists() || !info.isDir()) {
+        showError(QStringLiteral("无法打开文件管理器"),
+                  QStringLiteral("当前本地目录不存在或不可用。"));
+        return;
+    }
+    if (!QDesktopServices::openUrl(QUrl::fromLocalFile(directory))) {
+        showError(QStringLiteral("无法打开文件管理器"),
+                  QStringLiteral("系统无法打开目录：%1").arg(directory));
+    }
 }
 
 void MainWindow::focusPaneDirection(Qt::ArrowType direction)

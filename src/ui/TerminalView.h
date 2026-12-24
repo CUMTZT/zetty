@@ -106,6 +106,9 @@ public:
     /// Best-effort working directory parsed from the active shell prompt when
     /// the remote shell has not emitted OSC 7 / OSC 1337.
     QString promptDirectory() const;
+    /// Existing local working directory for a local session, preferring the
+    /// PTY process cwd and falling back to OSC/prompt/launch directory.
+    QString localWorkingDirectory() const;
     QString lastExitMessage() const { return lastExitMessage_; }
     QString connectionStatusText() const { return connectionStatusText_; }
     QString autoReconnectStatus() const { return autoReconnectStatus_; }
@@ -143,6 +146,7 @@ signals:
     void reconnectRequested();
     void bell();
     void urlActivated(const QUrl &url);
+    void openLocalDirectoryRequested(const QString &directory);
     void localFilesDropped(const QStringList &files);
     /// A paste or backend write was refused instead of silently losing input.
     void inputRejected(const QString &message);

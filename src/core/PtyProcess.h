@@ -42,6 +42,9 @@ public:
     /// True when a foreground job (for example vim, top or a suspended shell
     /// command) owns the PTY rather than the shell itself.
     bool hasForegroundJob() const override;
+    /// Best-effort local process working directory.  On Linux this reads
+    /// /proc/<pid>/cwd; platforms without a cheap lookup return an empty path.
+    QString workingDirectory() const;
 
 signals:
     void dataReceived(const QByteArray &data);
