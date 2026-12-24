@@ -299,6 +299,8 @@ set(ZERMINAL_UI_SOURCES
     src/ui/ProfileSelectorDialog.cpp
     src/ui/Editors.h
     src/ui/Editors.cpp
+    src/ui/CredentialPromptService.h
+    src/ui/CredentialPromptService.cpp
     src/ui/TunnelDialogs.h
     src/ui/TunnelDialogs.cpp
     src/ui/ProfileEditorForm.ui

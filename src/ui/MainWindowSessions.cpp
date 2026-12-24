@@ -53,8 +53,8 @@ Pane *MainWindow::createBlankPane(const SessionRequest &request)
                                   SshPromptResponseCallback callback,
                                   SshPromptCancelledCallback isCancelled) {
         if (self) {
-            self->handleSshPromptAsync(prompt, std::move(callback),
-                                       std::move(isCancelled));
+            self->promptService_.handleAsync(prompt, std::move(callback),
+                                             std::move(isCancelled));
         } else if (callback) {
             callback(SshPromptResponse());
         }

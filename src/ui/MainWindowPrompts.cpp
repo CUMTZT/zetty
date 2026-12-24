@@ -3,7 +3,6 @@
 #include "Version.h"
 #include "core/ConfigStore.h"
 #include "core/Logging.h"
-#include "core/SecureMemory.h"
 #include "core/SessionLauncher.h"
 #include "core/SftpClient.h"
 #include "core/ShortcutModel.h"
@@ -33,7 +32,6 @@
 #include <QMenu>
 #include <QPlainTextEdit>
 #include <QPushButton>
-#include <QScopeGuard>
 #include <QStackedWidget>
 #include <QTextEdit>
 #include <QTimer>
@@ -65,8 +63,8 @@ void MainWindow::showSettings(const QString &page)
                                  SshPromptResponseCallback callback,
                                  SshPromptCancelledCallback isCancelled) {
                               if (self) {
-                                  self->handleSshPromptAsync(request, std::move(callback),
-                                                             std::move(isCancelled));
+                                  self->promptService_.handleAsync(
+                                      request, std::move(callback), std::move(isCancelled));
                               } else if (callback) {
                                   callback(SshPromptResponse());
                               }
@@ -316,152 +314,7 @@ void MainWindow::pruneEphemeralProfiles()
 
 SshPromptResponse MainWindow::handleSshPrompt(const SshPromptRequest &request)
 {
-    return promptBroker_.handleSync(request);
-}
-
-void MainWindow::handleSshPromptAsync(const SshPromptRequest &request,
-                                      SshPromptResponseCallback callback,
-                                      SshPromptCancelledCallback isCancelled)
-{
-    promptBroker_.handleAsync(request, std::move(callback), std::move(isCancelled));
-}
-
-SshPromptResponse MainWindow::runSshPromptDialog(const SshPromptRequest &request,
-                                                 SshPromptCancelledCallback isCancelled)
-{
-    if (exitPromptsBlocked_ || closing_ || (isCancelled && isCancelled()))
-        return SshPromptResponse();
-    QPointer<MainWindow> self(this);
-    if (!self)
-        return SshPromptResponse();
-    const auto cancelled = [self, isCancelled]() {
-        return !self || self->exitPromptsBlocked_ || self->closing_
-            || (isCancelled && isCancelled());
-    };
-
-    if (request.type == SshPromptRequest::Type::HostKeyUnknown) {
-        HostKeyPromptDialog dialog(request);
-        dialog.setCenterAnchor(this);
-        activePromptDialog_ = &dialog;
-        const bool accepted = dialog.exec() == QDialog::Accepted;
-        if (self && activePromptDialog_.data() == &dialog)
-            activePromptDialog_.clear();
-        if (cancelled())
-            return SshPromptResponse();
-        if (accepted) {
-            SshPromptResponse response = dialog.response();
-            cleanseString(&response.secret);
-            return response;
-        }
-        return SshPromptResponse();
-    }
-
-    const bool passwordLike = request.type == SshPromptRequest::Type::Password
-        || request.type == SshPromptRequest::Type::Passphrase
-        || request.type == SshPromptRequest::Type::SocksPassword;
-    if (!request.vaultKey.isEmpty()) {
-        if (cancelled())
-            return SshPromptResponse();
-        if (self->vault_.exists() && !self->vault_.isUnlocked()) {
-            VaultPasswordDialog unlock(VaultPasswordDialog::Mode::Unlock, &self->vault_);
-            unlock.setCenterAnchor(this);
-            activePromptDialog_ = &unlock;
-            unlock.exec();
-            if (self && activePromptDialog_.data() == &unlock)
-                activePromptDialog_.clear();
-            if (cancelled())
-                return SshPromptResponse();
-        }
-        if (cancelled())
-            return SshPromptResponse();
-        if (self->vault_.isUnlocked() && self->vault_.contains(request.vaultKey)
-            && passwordLike) {
-            SshPromptResponse response;
-            response.accepted = true;
-            response.secret = self->vault_.secret(request.vaultKey);
-            return response;
-        }
-    }
-
-    if (cancelled())
-        return SshPromptResponse();
-    SecretPromptDialog dialog(request);
-    dialog.setCenterAnchor(this);
-    activePromptDialog_ = &dialog;
-    const bool accepted = dialog.exec() == QDialog::Accepted;
-    if (self && activePromptDialog_.data() == &dialog)
-        activePromptDialog_.clear();
-    if (cancelled())
-        return SshPromptResponse();
-    if (!accepted)
-        return SshPromptResponse();
-    SshPromptResponse response = dialog.takeResponse();
-    if (response.remember && !request.vaultKey.isEmpty()) {
-        if (cancelled()) {
-            cleanseString(&response.secret);
-            return SshPromptResponse();
-        }
-        self->saveVaultSecret(request.vaultKey, response.secret, isCancelled);
-        if (cancelled()) {
-            cleanseString(&response.secret);
-            return SshPromptResponse();
-        }
-    }
-    return response;
-}
-
-bool MainWindow::saveVaultSecret(const QString &key, const QString &secret,
-                                 SshPromptCancelledCallback isCancelled)
-{
-    QPointer<MainWindow> self(this);
-    if (!self || exitPromptsBlocked_ || closing_ || (isCancelled && isCancelled()))
-        return false;
-    const auto cancelled = [self, isCancelled]() {
-        return !self || self->exitPromptsBlocked_ || self->closing_
-            || (isCancelled && isCancelled());
-    };
-    const auto activateDialog = [self](QDialog *dialog) {
-        if (self)
-            self->activePromptDialog_ = dialog;
-        return qScopeGuard([self, dialog]() {
-            if (self && self->activePromptDialog_.data() == dialog)
-                self->activePromptDialog_.clear();
-        });
-    };
-    if (!vault_.exists()) {
-        if (cancelled())
-            return false;
-        VaultPasswordDialog create(VaultPasswordDialog::Mode::Create, &self->vault_);
-        create.setCenterAnchor(this);
-        bool accepted = false;
-        {
-            const auto guard = activateDialog(&create);
-            accepted = create.exec() == QDialog::Accepted;
-        }
-        if (cancelled() || !accepted)
-            return false;
-    }
-    if (cancelled())
-        return false;
-    if (!self->vault_.isUnlocked()) {
-        VaultPasswordDialog unlock(VaultPasswordDialog::Mode::Unlock, &self->vault_);
-        unlock.setCenterAnchor(this);
-        bool accepted = false;
-        {
-            const auto guard = activateDialog(&unlock);
-            accepted = unlock.exec() == QDialog::Accepted;
-        }
-        if (cancelled() || !accepted)
-            return false;
-    }
-    if (cancelled())
-        return false;
-    QString error;
-    const bool ok = self->vault_.setSecret(key, secret, &error);
-    if (!ok && !error.isEmpty() && !cancelled()) {
-        self->showError(QStringLiteral("无法保存到密码保险库"), error);
-    }
-    return ok;
+    return promptService_.handleSync(request);
 }
 
 } // namespace zerminal

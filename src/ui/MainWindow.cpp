@@ -57,20 +57,12 @@ MainWindow::MainWindow(const QString &configDir, const AppConfigData &config,
     , configRepository_(QDir::cleanPath(configDir), config, this)
     , data_(configRepository_.mutableData())
     , vault_(CredentialVault::vaultFilePath(QDir::cleanPath(configDir)))
-    , promptBroker_(this)
+    , promptService_(vault_, this)
     , startupProfile_(startupProfile)
     , restoreAllowed_(restoreAllowed)
     , autoReconnect_(this)
     , tunnelCoordinator_(&configRepository_, nullptr, this)
 {
-    QPointer<MainWindow> selfForPrompt(this);
-    promptBroker_.setPresenter(
-        [selfForPrompt](const SshPromptRequest &request,
-                        SshPromptCancelledCallback isCancelled) {
-            return selfForPrompt
-                ? selfForPrompt->runSshPromptDialog(request, std::move(isCancelled))
-                : SshPromptResponse();
-        });
 #ifdef Q_OS_MACOS
     // Keep the default native titlebar and traffic lights.  The custom tab
     // strip below the titlebar is still a frameless-looking toolbar, but it
@@ -95,8 +87,8 @@ MainWindow::MainWindow(const QString &configDir, const AppConfigData &config,
                          SshPromptResponseCallback callback,
                          SshPromptCancelledCallback isCancelled) {
             if (selfForManager) {
-                selfForManager->handleSshPromptAsync(request, std::move(callback),
-                                                     std::move(isCancelled));
+                selfForManager->promptService_.handleAsync(
+                    request, std::move(callback), std::move(isCancelled));
             } else if (callback) {
                 callback(SshPromptResponse());
             }
@@ -177,9 +169,7 @@ MainWindow::~MainWindow()
 {
     closing_ = true;
     exitPromptsBlocked_ = true;
-    if (activePromptDialog_)
-        activePromptDialog_->close();
-    promptBroker_.setBlocked(true);
+    promptService_.setBlocked(true);
     if (settingsDialog_) {
         QWidget *dialog = settingsDialog_.data();
         settingsDialog_.clear();
@@ -594,9 +584,7 @@ void MainWindow::closeEvent(QCloseEvent *event)
         }
         closing_ = true;
         exitPromptsBlocked_ = true;
-        if (activePromptDialog_)
-            activePromptDialog_->close();
-        promptBroker_.setBlocked(true);
+        promptService_.setBlocked(true);
         if (settingsDialog_)
             settingsDialog_->close();
         if (saveTimer_)
@@ -616,9 +604,7 @@ void MainWindow::closeEvent(QCloseEvent *event)
 void MainWindow::shutdownSftpForExit()
 {
     exitPromptsBlocked_ = true;
-    if (activePromptDialog_)
-        activePromptDialog_->close();
-    promptBroker_.setBlocked(true);
+    promptService_.setBlocked(true);
     pendingBuiltinStarts_.clear();
     pendingSftpOpens_.clear();
     cancelAllAutoReconnects(false);

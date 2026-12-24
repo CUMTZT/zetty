@@ -2,6 +2,7 @@
 #include "core/Models.h"
 #include "core/CredentialVault.h"
 #include "core/SshTunnelManager.h"
+#include "ui/CredentialPromptService.h"
 #include "ui/Editors.h"
 #include "ui/ProfileSelectorDialog.h"
 #include "ui/SettingsDialog.h"
@@ -65,6 +66,7 @@ private slots:
     void tunnelManagerDialogAddsTunnel();
     void settingsExposeRuntimeReconnectOptions();
     void builtinAuthMethodsIncludeKeyboardInteractive();
+    void credentialPromptServiceUsesVaultAndBlocks();
     void keyboardInteractivePromptAllowsEmptyResponse();
     void profileEditorResolvesSshConfigPreview();
     void socksPasswordPromptValidatesLength();
@@ -1106,6 +1108,36 @@ void TestProfileEditor::builtinAuthMethodsIncludeKeyboardInteractive()
     QCOMPARE(jumpDialog.result(), int(QDialog::Accepted));
     QCOMPARE(jumpDialog.jumpHost().authMethod,
              SshAuthMethod::KeyboardInteractive);
+}
+
+void TestProfileEditor::credentialPromptServiceUsesVaultAndBlocks()
+{
+    QTemporaryDir dir;
+    QVERIFY(dir.isValid());
+    CredentialVault vault(CredentialVault::vaultFilePath(dir.path()));
+    QString error;
+    QVERIFY2(vault.create(QStringLiteral("master-pass-123"), &error), qPrintable(error));
+    QVERIFY2(vault.setSecret(QStringLiteral("profile:prod:password"),
+                             QStringLiteral("vault-secret"), &error),
+             qPrintable(error));
+
+    CredentialPromptService service(vault, nullptr);
+    SshPromptRequest request;
+    request.type = SshPromptRequest::Type::Password;
+    request.vaultKey = QStringLiteral("profile:prod:password");
+    request.host = QStringLiteral("prod.example.com");
+    request.user = QStringLiteral("alice");
+
+    SshPromptResponse response = service.handleSync(request);
+    QVERIFY(response.accepted);
+    QCOMPARE(response.secret, QStringLiteral("vault-secret"));
+
+    service.setBlocked(true);
+    QVERIFY(service.isBlocked());
+    response = service.handleSync(request);
+    QVERIFY(!response.accepted);
+    QVERIFY(response.secret.isEmpty());
+    QVERIFY(!service.broker().isProcessing());
 }
 
 void TestProfileEditor::keyboardInteractivePromptAllowsEmptyResponse()

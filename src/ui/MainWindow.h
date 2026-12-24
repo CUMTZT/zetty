@@ -2,11 +2,11 @@
 
 #include "app/AutoReconnectCoordinator.h"
 #include "app/ConfigRepository.h"
-#include "app/SshPromptBroker.h"
 #include "app/TunnelCoordinator.h"
 #include "core/CredentialVault.h"
 #include "core/Models.h"
 #include "core/SshPrompt.h"
+#include "ui/CredentialPromptService.h"
 #include "ui/Pane.h"
 #include "ui/TabPage.h"
 
@@ -21,7 +21,6 @@
 
 class QAction;
 class QCloseEvent;
-class QDialog;
 class QEvent;
 class QShortcut;
 class QMenuBar;
@@ -134,14 +133,6 @@ private:
 
     void createProfile();
 
-    void handleSshPromptAsync(const SshPromptRequest &request,
-                              SshPromptResponseCallback callback,
-                              SshPromptCancelledCallback isCancelled = {});
-    SshPromptResponse runSshPromptDialog(const SshPromptRequest &request,
-                                         SshPromptCancelledCallback isCancelled = {});
-    bool saveVaultSecret(const QString &key, const QString &secret,
-                         SshPromptCancelledCallback isCancelled = {});
-
     void applyInitialGeometry();
     void refreshSavedSession();
     void scheduleSave();
@@ -154,13 +145,12 @@ private:
     ConfigRepository configRepository_;
     AppConfigData &data_;
     CredentialVault vault_;
-    SshPromptBroker promptBroker_;
+    CredentialPromptService promptService_;
     QString startupProfile_;
     bool restoreAllowed_ = true;
     bool closing_ = false;
     bool exitPromptsBlocked_ = false;
     bool sftpExitTimerStarted_ = false;
-    QPointer<QDialog> activePromptDialog_;
     QPointer<QWidget> settingsDialog_;
 
     FramedWindow *frame_ = nullptr;
