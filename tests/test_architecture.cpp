@@ -11,6 +11,7 @@
 #include "core/RemoteTempTracker.h"
 #include "core/SecretBuffer.h"
 #include "core/BuiltinSshBackend.h"
+#include "core/ByteQueue.h"
 #include "core/CredentialVaultKey.h"
 #include "core/DnsResolver.h"
 #include "core/ITerminalTransport.h"
@@ -56,6 +57,7 @@ class TestArchitecture : public QObject {
 
 private slots:
     void resultValueAndVoid();
+    void byteQueueRingWrapAndGrow();
     void uniqueFdClosesPipe();
     void sshEndpointKeyMatchesAndDigests();
     void sshValidationHelpers();
@@ -102,6 +104,79 @@ void TestArchitecture::resultValueAndVoid()
     const auto voidErr = Result<void, QString>::err(QStringLiteral("nope"));
     QVERIFY(voidErr.isErr());
     QCOMPARE(voidErr.error(), QStringLiteral("nope"));
+}
+
+void TestArchitecture::byteQueueRingWrapAndGrow()
+{
+    ByteQueue queue(8);
+    QVERIFY(queue.isEmpty());
+    QCOMPARE(queue.size(), 0);
+    QCOMPARE(queue.capacity(), 8);
+    QCOMPARE(queue.contiguousSize(), 0);
+    QVERIFY(queue.contiguousData() == nullptr);
+    QVERIFY(queue.prefix(4).isEmpty());
+
+    queue.append(QByteArray("abcd"));
+    QCOMPARE(queue.size(), 4);
+    QCOMPARE(queue.consume(2), 2);
+    QCOMPARE(queue.prefix(10), QByteArray("cd"));
+    QCOMPARE(QByteArray(queue.contiguousData(), queue.contiguousSize()),
+             QByteArray("cd"));
+
+    queue.append(QByteArray("efghi"));
+    QCOMPARE(queue.size(), 7);
+    QCOMPARE(queue.contiguousSize(), 6);
+    QCOMPARE(QByteArray(queue.contiguousData(), queue.contiguousSize()),
+             QByteArray("cdefgh"));
+    QCOMPARE(queue.prefix(7), QByteArray("cdefghi"));
+    QCOMPARE(queue.copyRange(3, 4), QByteArray("fghi"));
+    QCOMPARE(queue.copyRange(5, 10), QByteArray("hi"));
+    QVERIFY(queue.copyRange(7, 1).isEmpty());
+    QCOMPARE(queue.consume(6), 6);
+    QCOMPARE(queue.size(), 1);
+    QCOMPARE(queue.contiguousSize(), 1);
+    QCOMPARE(QByteArray(queue.contiguousData(), 1), QByteArray("i"));
+    QCOMPARE(queue.consume(10), 1);
+    QVERIFY(queue.isEmpty());
+    QCOMPARE(queue.consume(1), 0);
+
+    ByteQueue grow(4);
+    const char raw[] = "ab";
+    grow.append(raw, 2);
+    grow.consume(1);
+    grow.append(QByteArray("cdef"));
+    QCOMPARE(grow.capacity(), 8);
+    QCOMPARE(grow.prefix(10), QByteArray("bcdef"));
+    grow.consume(3);
+    grow.append(QByteArray("ghij"));
+    QCOMPARE(grow.prefix(10), QByteArray("efghij"));
+    QCOMPARE(grow.contiguousSize(), 5);
+    QCOMPARE(QByteArray(grow.contiguousData(), grow.contiguousSize()),
+             QByteArray("efghi"));
+
+    ByteQueue alias(4);
+    alias.append(QByteArray("abc"));
+    alias.append(alias.contiguousData() + 1, 2);
+    QCOMPARE(alias.capacity(), 8);
+    QCOMPARE(alias.prefix(10), QByteArray("abcbc"));
+
+    alias.consume(alias.size());
+    QCOMPARE(alias.size(), 0);
+    alias.shrinkIfEmpty();
+    QCOMPARE(alias.capacity(), 8);
+
+    ByteQueue large(128 * 1024);
+    large.append(QByteArray("x"));
+    large.consume(1);
+    large.shrinkIfEmpty();
+    QVERIFY(large.isEmpty());
+    QCOMPARE(large.size(), 0);
+    QCOMPARE(large.capacity(), 0);
+
+    grow.clearAndCleanse();
+    QVERIFY(grow.isEmpty());
+    QCOMPARE(grow.size(), 0);
+    QCOMPARE(grow.capacity(), 0);
 }
 
 void TestArchitecture::uniqueFdClosesPipe()

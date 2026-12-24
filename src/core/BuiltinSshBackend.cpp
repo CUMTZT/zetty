@@ -609,8 +609,8 @@ void Relay::run()
     if (clientFd_ < 0)
         return;
 
-    IoBuffer toClient;
-    IoBuffer toChannel;
+    ByteQueue toClient;
+    ByteQueue toChannel;
     bool clientReadClosed = false;
     bool remoteReadClosed = false;
     bool remoteWriteClosed = false;
@@ -647,8 +647,9 @@ void Relay::run()
 
         // Flush buffered bytes toward the local client.
         while (!toClient.isEmpty()) {
-            const ssize_t n = ::send(clientFd_, toClient.constData(),
-                                     static_cast<size_t>(toClient.size()), kSendFlags);
+            const ssize_t n = ::send(clientFd_, toClient.contiguousData(),
+                                     static_cast<size_t>(toClient.contiguousSize()),
+                                     kSendFlags);
             if (n > 0) {
                 toClient.consume(static_cast<int>(n));
                 continue;
@@ -691,8 +692,9 @@ void Relay::run()
 
         // Write buffered bytes into the remote channel.
         while (!toChannel.isEmpty()) {
-            const ssize_t n = libssh2_channel_write(channel_, toChannel.constData(),
-                                                    static_cast<size_t>(toChannel.size()));
+            const ssize_t n = libssh2_channel_write(
+                channel_, toChannel.contiguousData(),
+                static_cast<size_t>(toChannel.contiguousSize()));
             if (n > 0) {
                 toChannel.consume(static_cast<int>(n));
                 continue;
@@ -1413,7 +1415,7 @@ void BuiltinSshWorker::writeData(const QByteArray &data)
 {
     if (finished_ || data.isEmpty())
         return;
-    const qint64 pending = writeBuffer_.size() - writeBufferOffset_;
+    const qint64 pending = writeBuffer_.size();
     if (pending + data.size() > kMaxInputBufferBytes) {
         emit inputBufferChanged(pending, 0);
         emit writeRejected();
@@ -1521,24 +1523,16 @@ void BuiltinSshWorker::pump()
     }
 
     qint64 wroteBytes = 0;
-    int pendingInput = writeBuffer_.size() - writeBufferOffset_;
-    while (pendingInput > 0) {
+    while (!writeBuffer_.isEmpty()) {
         const ssize_t n = libssh2_channel_write(
-            channel_, writeBuffer_.constData() + writeBufferOffset_,
-            static_cast<size_t>(pendingInput));
+            channel_, writeBuffer_.contiguousData(),
+            static_cast<size_t>(writeBuffer_.contiguousSize()));
         if (n > 0) {
-            writeBufferOffset_ += static_cast<int>(n);
-            pendingInput -= static_cast<int>(n);
+            writeBuffer_.consume(static_cast<int>(n));
             wroteBytes += n;
-            session_->queuedInputBytes.store(pendingInput);
-            if (pendingInput == 0) {
-                writeBuffer_.clear();
-                writeBufferOffset_ = 0;
-            } else if (writeBufferOffset_ >= 64 * 1024
-                       && writeBufferOffset_ * 2 >= writeBuffer_.size()) {
-                writeBuffer_.remove(0, writeBufferOffset_);
-                writeBufferOffset_ = 0;
-            }
+            session_->queuedInputBytes.store(writeBuffer_.size());
+            if (writeBuffer_.isEmpty())
+                writeBuffer_.shrinkIfEmpty();
             continue;
         }
         if (n == LIBSSH2_ERROR_EAGAIN) {
@@ -1549,7 +1543,7 @@ void BuiltinSshWorker::pump()
         return;
     }
     if (wroteBytes > 0)
-        emit inputBufferChanged(writeBuffer_.size() - writeBufferOffset_, 0);
+        emit inputBufferChanged(writeBuffer_.size(), 0);
 
     if (keepAlive_ && keepAliveTimer_.elapsed() >= 15000) {
         int secondsToNext = kKeepAliveIntervalSeconds;
@@ -1662,8 +1656,7 @@ void BuiltinSshWorker::cleanupChain()
     }
     nodes_.clear();
     finalFd_ = -1;
-    cleanseByteArray(&writeBuffer_);
-    writeBufferOffset_ = 0;
+    writeBuffer_.clearAndCleanse();
     if (session_)
         session_->queuedInputBytes.store(0);
 }

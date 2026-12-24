@@ -1,5 +1,6 @@
 #pragma once
 
+#include "core/ByteQueue.h"
 #include "core/Models.h"
 #include "core/SshPrompt.h"
 #include "core/TerminalEmulator.h"
@@ -237,7 +238,7 @@ private:
     void writeRaw(const QByteArray &data, bool terminalReply = false);
     qint64 pendingInputBytes() const
     {
-        return static_cast<qint64>(pendingInput_.size() - pendingInputOffset_);
+        return static_cast<qint64>(pendingInput_.size());
     }
     void consumePendingInput(int bytes);
     void flushPendingInput();
@@ -299,8 +300,7 @@ private:
     bool lastAltScreen_ = false;
     int wheelRemainder_ = 0;
     QElapsedTimer inputRejectCooldown_;
-    QByteArray pendingInput_;
-    int pendingInputOffset_ = 0;
+    ByteQueue pendingInput_;
     QByteArray initialInput_;
     bool backendOutputSeen_ = false;
     bool backendOutputHasNewline_ = false;

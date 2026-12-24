@@ -140,6 +140,8 @@ set(ZERMINAL_CORE_SOURCES
     src/core/SshDiagnostics.h
     src/core/LocalStage.h
     src/core/BoundedIo.h
+    src/core/ByteQueue.h
+    src/core/ByteQueue.cpp
     src/core/ProcessRunner.h
     src/core/ProcessRunner.cpp
     src/core/ProfileResolver.h

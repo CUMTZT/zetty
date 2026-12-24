@@ -1,5 +1,6 @@
 #pragma once
 
+#include "core/ByteQueue.h"
 #include "core/CredentialVaultKey.h"
 #include "core/DnsResolver.h"
 #include "core/Models.h"
@@ -71,43 +72,6 @@ constexpr int kSendFlags = 0; // SO_NOSIGPIPE is set on the socket.
 #else
 constexpr int kSendFlags = MSG_NOSIGNAL;
 #endif
-
-// FIFO byte queue backed by a QByteArray with a read cursor.  Consuming from
-// the front is O(1); the consumed prefix is compacted only occasionally so
-// long-lived relays do not shift the whole buffer for every partial write.
-class IoBuffer {
-public:
-    int size() const { return data_.size() - offset_; }
-    bool isEmpty() const { return size() <= 0; }
-    const char *constData() const { return data_.constData() + offset_; }
-    void append(const char *data, int length)
-    {
-        if (length > 0)
-            data_.append(data, length);
-    }
-    void append(const QByteArray &data) { data_.append(data); }
-    void clear()
-    {
-        data_.clear();
-        offset_ = 0;
-    }
-    void consume(int length)
-    {
-        if (length <= 0)
-            return;
-        offset_ += qMin(length, size());
-        if (offset_ >= data_.size()) {
-            clear();
-        } else if (offset_ >= 64 * 1024 && offset_ * 2 >= data_.size()) {
-            data_.remove(0, offset_);
-            offset_ = 0;
-        }
-    }
-
-private:
-    QByteArray data_;
-    int offset_ = 0;
-};
 
 using TunnelAddress = ResolvedAddress;
 
@@ -233,8 +197,8 @@ private:
         int fd = -1;
         LIBSSH2_CHANNEL *channel = nullptr;
         QByteArray handshake;
-        builtin_ssh::IoBuffer toRemote;
-        builtin_ssh::IoBuffer toClient;
+        ByteQueue toRemote;
+        ByteQueue toClient;
         Socks5Stage socksStage = Socks5Stage::None;
         QByteArray channelHost;
         int channelPort = 0;
@@ -332,8 +296,7 @@ private:
     int pendingCols_ = 80;
     int pendingRows_ = 24;
     bool resizePending_ = false;
-    QByteArray writeBuffer_;
-    int writeBufferOffset_ = 0;
+    ByteQueue writeBuffer_;
     QTimer *ioTimer_ = nullptr;
     QSocketNotifier *readNotifier_ = nullptr;
     QSocketNotifier *writeNotifier_ = nullptr;

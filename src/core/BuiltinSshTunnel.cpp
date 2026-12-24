@@ -818,9 +818,9 @@ void BuiltinSshWorker::pumpTunnel()
             }
 
             while (!client.toClient.isEmpty()) {
-                const ssize_t sent = ::send(client.fd, client.toClient.constData(),
-                                            static_cast<size_t>(client.toClient.size()),
-                                            kSendFlags);
+                const ssize_t sent = ::send(
+                    client.fd, client.toClient.contiguousData(),
+                    static_cast<size_t>(client.toClient.contiguousSize()), kSendFlags);
                 if (sent > 0) {
                     client.toClient.consume(static_cast<int>(sent));
                     continue;
@@ -862,8 +862,8 @@ void BuiltinSshWorker::pumpTunnel()
 
             while (!client.toRemote.isEmpty()) {
                 const ssize_t sent = libssh2_channel_write(
-                    client.channel, client.toRemote.constData(),
-                    static_cast<size_t>(client.toRemote.size()));
+                    client.channel, client.toRemote.contiguousData(),
+                    static_cast<size_t>(client.toRemote.contiguousSize()));
                 if (sent > 0) {
                     client.toRemote.consume(static_cast<int>(sent));
                     continue;
@@ -886,9 +886,9 @@ void BuiltinSshWorker::pumpTunnel()
             }
         } else {
             while (!client.toClient.isEmpty()) {
-                const ssize_t sent = ::send(client.fd, client.toClient.constData(),
-                                            static_cast<size_t>(client.toClient.size()),
-                                            kSendFlags);
+                const ssize_t sent = ::send(
+                    client.fd, client.toClient.contiguousData(),
+                    static_cast<size_t>(client.toClient.contiguousSize()), kSendFlags);
                 if (sent > 0) {
                     client.toClient.consume(static_cast<int>(sent));
                     continue;

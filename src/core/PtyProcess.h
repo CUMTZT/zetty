@@ -1,5 +1,6 @@
 #pragma once
 
+#include "core/ByteQueue.h"
 #include "core/ITerminalTransport.h"
 #include "core/Models.h"
 
@@ -37,10 +38,7 @@ public:
     bool isRunning() const { return running_; }
     qint64 processId() const { return pid_; }
     /// Bytes accepted from the UI but not yet written to the PTY.
-    qint64 pendingWriteBytes() const
-    {
-        return writeBuffer_.size() - writeBufferOffset_;
-    }
+    qint64 pendingWriteBytes() const { return writeBuffer_.size(); }
     /// True when a foreground job (for example vim, top or a suspended shell
     /// command) owns the PTY rather than the shell itself.
     bool hasForegroundJob() const override;
@@ -76,8 +74,7 @@ private:
     QSocketNotifier *childNotifier_ = nullptr;
     int childPidfd_ = -1;
     QTimer *childTimer_ = nullptr;
-    QByteArray writeBuffer_;
-    int writeBufferOffset_ = 0;
+    ByteQueue writeBuffer_;
 };
 
 } // namespace zerminal

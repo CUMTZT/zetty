@@ -149,12 +149,6 @@ void TerminalView::writeRaw(const QByteArray &data, bool terminalReply)
         notifyInputQueueFull();
         return;
     }
-    if (pendingInputOffset_ > 0
-        && (pendingInputOffset_ >= 256 * 1024
-            || pendingInputOffset_ * 2 >= pendingInput_.size())) {
-        pendingInput_.remove(0, pendingInputOffset_);
-        pendingInputOffset_ = 0;
-    }
     pendingInput_.append(data);
     flushPendingInput();
 }
@@ -163,17 +157,9 @@ void TerminalView::consumePendingInput(int bytes)
 {
     if (bytes <= 0)
         return;
-    const int remaining =
-        qMax(0, pendingInput_.size() - pendingInputOffset_);
-    pendingInputOffset_ += qMin(bytes, remaining);
-    if (pendingInputOffset_ >= pendingInput_.size()) {
-        pendingInput_.clear();
-        pendingInputOffset_ = 0;
-    } else if (pendingInputOffset_ >= 256 * 1024
-               && pendingInputOffset_ * 2 >= pendingInput_.size()) {
-        pendingInput_.remove(0, pendingInputOffset_);
-        pendingInputOffset_ = 0;
-    }
+    pendingInput_.consume(bytes);
+    if (pendingInput_.isEmpty())
+        pendingInput_.shrinkIfEmpty();
 }
 
 void TerminalView::flushPendingInput()
@@ -191,8 +177,7 @@ void TerminalView::flushPendingInput()
                 kInputChunkBytes, qMin<qint64>(capacity, pendingInputBytes()));
             if (size <= 0)
                 break;
-            const QByteArray chunk =
-                pendingInput_.mid(pendingInputOffset_, static_cast<int>(size));
+            const QByteArray chunk = pendingInput_.prefix(static_cast<int>(size));
             if (!transport->sendInput(chunk))
                 break;
             consumePendingInput(chunk.size());
@@ -203,8 +188,7 @@ void TerminalView::flushPendingInput()
             const qint64 size = qMin<qint64>(
                 kInputChunkBytes, qMin<qint64>(capacity, pendingInputBytes()));
             if (size > 0) {
-                const QByteArray chunk =
-                    pendingInput_.mid(pendingInputOffset_, static_cast<int>(size));
+                const QByteArray chunk = pendingInput_.prefix(static_cast<int>(size));
                 inFlightInputBytes_ = size;
                 transport->sendInput(chunk);
             }
@@ -216,7 +200,6 @@ void TerminalView::flushPendingInput()
 void TerminalView::clearPendingInput()
 {
     pendingInput_.clear();
-    pendingInputOffset_ = 0;
     inFlightInputBytes_ = 0;
     builtinInputPending_ = 0;
     flushingInput_ = false;
