@@ -5,6 +5,7 @@
 #include "core/BuiltinSshBackend.h"
 #include "core/LocalStage.h"
 #include "core/Logging.h"
+#include "core/RemoteTempTracker.h"
 #include "core/SftpRetryPolicy.h"
 #include "core/SftpTransfer.h"
 #include "core/SshCommandBuilder.h"
@@ -98,7 +99,7 @@ public:
                         && requestId == kInvalidSftpRequestId
                         && staleRemoteTemps_.contains(path)) {
                         if (success || !isTransientSftpConnectionError(error))
-                            staleRemoteTemps_.removeAll(path);
+                            staleRemoteTemps_.remove(path);
                         if (!success && isTransientSftpConnectionError(error)
                             && spec_.autoReconnect && !stopping_
                             && !reconnectActive_) {
@@ -493,10 +494,8 @@ private:
     void rememberStaleRemoteTemps()
     {
         auto add = [this](const PendingTransfer &pending) {
-            if (pending.upload && !pending.tempPath.isEmpty()
-                && !staleRemoteTemps_.contains(pending.tempPath)) {
-                staleRemoteTemps_.append(pending.tempPath);
-            }
+            if (pending.upload && !pending.tempPath.isEmpty())
+                staleRemoteTemps_.add(pending.tempPath);
         };
         if (currentTransfer_)
             add(*currentTransfer_);
@@ -508,7 +507,7 @@ private:
     {
         if (stopping_ || !connected_ || staleRemoteTemps_.isEmpty())
             return;
-        const QStringList paths = staleRemoteTemps_;
+        const QStringList paths = staleRemoteTemps_.paths();
         for (const QString &path : paths)
             backend_->removeSftpFile(path, kInvalidSftpRequestId);
     }
@@ -674,7 +673,7 @@ private:
     QQueue<PendingMkdir> mkdirQueue_;
     std::optional<PendingMkdir> currentMkdir_;
     bool mkdirActive_ = false;
-    QStringList staleRemoteTemps_;
+    RemoteTempTracker staleRemoteTemps_;
     bool connected_ = false;
     bool everReady_ = false;
     QString homePath_;

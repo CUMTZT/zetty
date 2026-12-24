@@ -174,6 +174,8 @@ set(ZERMINAL_CORE_SOURCES
     src/core/SftpSearchEngine.cpp
     src/core/SftpTransferQueue.h
     src/core/SftpTransferQueue.cpp
+    src/core/RemoteTempTracker.h
+    src/core/RemoteTempTracker.cpp
     src/core/LocalUploadPlanner.h
     src/core/LocalUploadPlanner.cpp
     src/core/SftpTransfer.h

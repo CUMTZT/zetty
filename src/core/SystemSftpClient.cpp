@@ -6,6 +6,7 @@
 #include "core/LocalStage.h"
 #include "core/Logging.h"
 #include "core/ProcessRunner.h"
+#include "core/RemoteTempTracker.h"
 #include "core/SftpRetryPolicy.h"
 #include "core/SftpTransfer.h"
 #include "core/SshCommandBuilder.h"
@@ -369,16 +370,12 @@ public:
         localUploadStages_.clear();
 
         if (canCleanRemote && !remoteTemps.isEmpty()) {
-            for (const QString &path : remoteTemps) {
-                if (!pendingRemoteCleanupPaths_.contains(path))
-                    pendingRemoteCleanupPaths_.append(path);
-            }
+            pendingRemoteCleanupPaths_.addAll(remoteTemps);
             QPointer<SystemSftpClient> self(this);
             scheduleRemoteCleanup(remoteTemps, [self, remoteTemps](bool success) {
                 if (!self || !success)
                     return;
-                for (const QString &path : remoteTemps)
-                    self->pendingRemoteCleanupPaths_.removeAll(path);
+                self->pendingRemoteCleanupPaths_.removeAll(remoteTemps);
             });
         }
         configFile_.reset();
@@ -542,13 +539,12 @@ public:
     {
         if (pendingRemoteCleanupPaths_.isEmpty() || program_.isEmpty())
             return;
-        const QStringList paths = pendingRemoteCleanupPaths_;
+        const QStringList paths = pendingRemoteCleanupPaths_.paths();
         QPointer<SystemSftpClient> self(this);
         scheduleRemoteCleanup(paths, [self, paths](bool success) {
             if (!self || !success)
                 return;
-            for (const QString &path : paths)
-                self->pendingRemoteCleanupPaths_.removeAll(path);
+            self->pendingRemoteCleanupPaths_.removeAll(paths);
         });
     }
 
@@ -1672,7 +1668,7 @@ private:
     QFutureWatcher<void> *stageWatcher_ = nullptr;
     QFutureWatcher<SftpEntryList> *listParseWatcher_ = nullptr;
     QSet<QString> localUploadStages_;
-    QStringList pendingRemoteCleanupPaths_;
+    RemoteTempTracker pendingRemoteCleanupPaths_;
     std::shared_ptr<QFile> configFile_;
 };
 

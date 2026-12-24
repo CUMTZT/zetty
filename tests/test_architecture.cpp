@@ -8,6 +8,7 @@
 #include "core/Logging.h"
 #include "core/PromptDirectoryParser.h"
 #include "core/PtyProcess.h"
+#include "core/RemoteTempTracker.h"
 #include "core/BuiltinSshBackend.h"
 #include "core/CredentialVaultKey.h"
 #include "core/DnsResolver.h"
@@ -61,6 +62,7 @@ private slots:
     void sftpTransferQueueLifecycle();
     void sftpDeleteScanAndSearchEngine();
     void sftpDirectoryDownloadScanAndUploadPlanner();
+    void remoteTempTrackerLifecycle();
     void sftpBfsQueueOrdering();
     void sftpEntryModelFormattingAndSorting();
     void sftpOperationCoordinatorStateTransitions();
@@ -420,6 +422,41 @@ void TestArchitecture::sftpDirectoryDownloadScanAndUploadPlanner()
     QVERIFY(planner.isCancelRequested());
     planner.clear();
     QVERIFY(!planner.isActive());
+}
+
+void TestArchitecture::remoteTempTrackerLifecycle()
+{
+    RemoteTempTracker tracker;
+    QVERIFY(tracker.isEmpty());
+    QVERIFY(!tracker.add(QString()));
+    QVERIFY(tracker.add(QStringLiteral("/tmp/a")));
+    QVERIFY(!tracker.add(QStringLiteral("/tmp/a")));
+    QVERIFY(tracker.add(QStringLiteral("/tmp/b")));
+    QCOMPARE(tracker.size(), 2);
+    QVERIFY(tracker.contains(QStringLiteral("/tmp/a")));
+    QCOMPARE(tracker.paths(), (QStringList{QStringLiteral("/tmp/a"), QStringLiteral("/tmp/b")}));
+
+    QVERIFY(tracker.remove(QStringLiteral("/tmp/a")));
+    QVERIFY(!tracker.remove(QStringLiteral("/tmp/a")));
+    QCOMPARE(tracker.addAll({QStringLiteral("/tmp/b"), QStringLiteral("/tmp/c"),
+                             QStringLiteral("/tmp/c")}),
+             1);
+    QCOMPARE(tracker.addAll({QStringLiteral("/tmp/c"), QStringLiteral("/tmp/b")}), 0);
+    QCOMPARE(tracker.paths(), (QStringList{QStringLiteral("/tmp/b"), QStringLiteral("/tmp/c")}));
+    QCOMPARE(tracker.removeAll({QStringLiteral("/tmp/b"), QStringLiteral("/tmp/missing")}), 1);
+    QCOMPARE(tracker.paths(), QStringList{QStringLiteral("/tmp/c")});
+    const QStringList taken = tracker.takeAll();
+    QCOMPARE(taken, QStringList{QStringLiteral("/tmp/c")});
+    QVERIFY(tracker.isEmpty());
+
+    for (int i = 0; i < RemoteTempTracker::kMaxEntries + 2; ++i)
+        QVERIFY(tracker.add(QStringLiteral("/tmp/item-%1").arg(i)));
+    QCOMPARE(tracker.size(), RemoteTempTracker::kMaxEntries);
+    QVERIFY(!tracker.contains(QStringLiteral("/tmp/item-0")));
+    QVERIFY(!tracker.contains(QStringLiteral("/tmp/item-1")));
+    QVERIFY(tracker.contains(QStringLiteral("/tmp/item-2")));
+    tracker.clear();
+    QVERIFY(tracker.isEmpty());
 }
 
 void TestArchitecture::sftpBfsQueueOrdering()
