@@ -13,6 +13,318 @@ namespace zerminal {
 namespace {
 
 constexpr int kMaxTerminalMatches = 10000;
+constexpr int kMaxRegexPatternLength = 512;
+constexpr qint64 kMaxRegexRepeat = 1000;
+
+bool validateRegexPolicy(const QString &pattern, QString *error)
+{
+    const int length = static_cast<int>(pattern.size());
+    const auto reject = [error](const QString &message) {
+        if (error)
+            *error = message;
+        return false;
+    };
+    if (length > kMaxRegexPatternLength) {
+        return reject(QStringLiteral("正则表达式过长（上限 %1 个字符）")
+                          .arg(kMaxRegexPatternLength));
+    }
+
+    struct GroupFrame {
+        bool containsQuantifier = false;
+        bool containsAlternation = false;
+    };
+    struct LastAtom {
+        bool isGroup = false;
+        bool containsQuantifier = false;
+        bool containsAlternation = false;
+    };
+
+    QVector<GroupFrame> stack;
+    LastAtom last;
+    const auto isHighRiskGroup = [](const LastAtom &atom) {
+        return atom.isGroup
+            && (atom.containsQuantifier || atom.containsAlternation);
+    };
+
+    int i = 0;
+    while (i < length) {
+        const QChar ch = pattern.at(i);
+        if (ch == QLatin1Char('\\')) {
+            if (i + 1 >= length)
+                break;
+            const QChar next = pattern.at(i + 1);
+            if (next == QLatin1Char('Q')) {
+                const int quoteStart = i + 2;
+                const int end = pattern.indexOf(QStringLiteral("\\E"), quoteStart);
+                if (end < 0) {
+                    // An unterminated \Q quotes the remainder as a literal.
+                    if (quoteStart < length)
+                        last = LastAtom();
+                    i = length;
+                } else {
+                    // Empty \Q\E is a zero-width marker and leaves the previous
+                    // atom in place for a following quantifier.
+                    if (end > quoteStart)
+                        last = LastAtom();
+                    i = end + 2;
+                }
+                continue;
+            }
+            if (next == QLatin1Char('E')) {
+                // Stray \E is a zero-width marker and must not hide the
+                // previous atom from quantifier policy checks.
+                i += 2;
+                continue;
+            }
+            if (next.isDigit() && next != QLatin1Char('0')) {
+                return reject(
+                    QStringLiteral("正则表达式包含反向引用，已拒绝执行"));
+            }
+            if (next == QLatin1Char('k') || next == QLatin1Char('g')) {
+                return reject(
+                    QStringLiteral("正则表达式包含反向引用或子程序调用，已拒绝执行"));
+            }
+            if ((next == QLatin1Char('p') || next == QLatin1Char('P')
+                 || next == QLatin1Char('N') || next == QLatin1Char('x'))
+                && i + 2 < length
+                && pattern.at(i + 2) == QLatin1Char('{')) {
+                const int end = pattern.indexOf(QLatin1Char('}'), i + 3);
+                i = end < 0 ? length : end + 1;
+            } else {
+                i += 2;
+            }
+            last = LastAtom();
+            continue;
+        }
+        if (ch == QLatin1Char('[')) {
+            int cursor = i + 1;
+            if (cursor < length && pattern.at(cursor) == QLatin1Char('^'))
+                ++cursor;
+            if (cursor < length && pattern.at(cursor) == QLatin1Char(']'))
+                ++cursor;
+            while (cursor < length) {
+                if (pattern.at(cursor) == QLatin1Char('\\')) {
+                    cursor += 2;
+                    continue;
+                }
+                if (pattern.at(cursor) == QLatin1Char(']')) {
+                    ++cursor;
+                    break;
+                }
+                ++cursor;
+            }
+            i = qMin(cursor, length);
+            last = LastAtom();
+            continue;
+        }
+        if (ch == QLatin1Char('(')) {
+            if (i + 1 < length && pattern.at(i + 1) == QLatin1Char('*')) {
+                return reject(
+                    QStringLiteral("正则表达式包含不支持的控制动词，已拒绝执行"));
+            }
+            int cursor = i + 1;
+            if (cursor < length && pattern.at(cursor) == QLatin1Char('?')) {
+                ++cursor;
+                if (cursor >= length)
+                    break;
+                const QChar kind = pattern.at(cursor);
+                if (kind == QLatin1Char(':') || kind == QLatin1Char('=')
+                    || kind == QLatin1Char('!') || kind == QLatin1Char('>')
+                    || kind == QLatin1Char('|')) {
+                    ++cursor;
+                } else if (kind == QLatin1Char('#')) {
+                    // Comments are zero-width; keep the previous atom so a
+                    // following quantifier cannot bypass the group risk test.
+                    const int end = pattern.indexOf(QLatin1Char(')'), cursor + 1);
+                    i = end < 0 ? length : end + 1;
+                    continue;
+                } else if (kind == QLatin1Char('<')) {
+                    if (cursor + 1 < length
+                        && (pattern.at(cursor + 1) == QLatin1Char('=')
+                            || pattern.at(cursor + 1) == QLatin1Char('!'))) {
+                        cursor += 2;
+                    } else {
+                        const int end = pattern.indexOf(QLatin1Char('>'), cursor + 1);
+                        if (end < 0)
+                            break;
+                        cursor = end + 1;
+                    }
+                } else if (kind == QLatin1Char('\'')) {
+                    const int end =
+                        pattern.indexOf(QLatin1Char('\''), cursor + 1);
+                    if (end < 0)
+                        break;
+                    cursor = end + 1;
+                } else if (kind == QLatin1Char('P')) {
+                    if (cursor + 1 >= length)
+                        break;
+                    const QChar nextKind = pattern.at(cursor + 1);
+                    if (nextKind == QLatin1Char('=') || nextKind == QLatin1Char('>')) {
+                        return reject(
+                            QStringLiteral("正则表达式包含反向引用或子程序调用，已拒绝执行"));
+                    }
+                    if (nextKind != QLatin1Char('<')) {
+                        return reject(
+                            QStringLiteral("正则表达式包含不支持的扩展分组结构，已拒绝执行"));
+                    }
+                    const int end = pattern.indexOf(QLatin1Char('>'), cursor + 2);
+                    if (end < 0)
+                        break;
+                    cursor = end + 1;
+                } else {
+                    const auto isAllowedInlineFlag = [](QChar flag) {
+                        switch (flag.unicode()) {
+                        case 'i':
+                        case 'm':
+                        case 's':
+                        case 'U':
+                        case 'u':
+                        case 'J':
+                        case 'n':
+                            return true;
+                        default:
+                            return false;
+                        }
+                    };
+                    int flagCursor = cursor;
+                    bool sawFlag = false;
+                    bool sawDash = false;
+                    while (flagCursor < length) {
+                        const QChar flag = pattern.at(flagCursor);
+                        if (flag == QLatin1Char('-')) {
+                            if (sawDash)
+                                break;
+                            sawDash = true;
+                            ++flagCursor;
+                            continue;
+                        }
+                        if (!flag.isLetter())
+                            break;
+                        if (!isAllowedInlineFlag(flag)) {
+                            return reject(
+                                QStringLiteral("正则表达式包含不支持或高风险的内联标志，已拒绝执行"));
+                        }
+                        sawFlag = true;
+                        ++flagCursor;
+                    }
+                    if (!sawFlag) {
+                        return reject(
+                            QStringLiteral("正则表达式包含不支持的扩展分组结构，已拒绝执行"));
+                    }
+                    if (flagCursor >= length)
+                        break;
+                    if (pattern.at(flagCursor) == QLatin1Char(')')) {
+                        i = flagCursor + 1;
+                        last = LastAtom();
+                        continue;
+                    }
+                    if (pattern.at(flagCursor) != QLatin1Char(':')) {
+                        return reject(
+                            QStringLiteral("正则表达式包含不支持的扩展分组结构，已拒绝执行"));
+                    }
+                    cursor = flagCursor + 1;
+                }
+            }
+            stack.append(GroupFrame());
+            i = cursor;
+            last = LastAtom();
+            continue;
+        }
+        if (ch == QLatin1Char(')')) {
+            if (!stack.isEmpty()) {
+                const GroupFrame child = stack.takeLast();
+                if (!stack.isEmpty()) {
+                    stack.last().containsQuantifier |= child.containsQuantifier;
+                    stack.last().containsAlternation |= child.containsAlternation;
+                }
+                last = LastAtom{true, child.containsQuantifier,
+                                child.containsAlternation};
+            } else {
+                last = LastAtom();
+            }
+            ++i;
+            continue;
+        }
+        if (ch == QLatin1Char('|')) {
+            if (!stack.isEmpty())
+                stack.last().containsAlternation = true;
+            last = LastAtom();
+            ++i;
+            continue;
+        }
+        if (ch == QLatin1Char('*') || ch == QLatin1Char('+')
+            || ch == QLatin1Char('?')) {
+            if (isHighRiskGroup(last)) {
+                return reject(
+                    QStringLiteral("正则表达式包含嵌套量词或重复分支，已拒绝执行"));
+            }
+            if (!stack.isEmpty())
+                stack.last().containsQuantifier = true;
+            last = LastAtom();
+            ++i;
+            if (i < length
+                && (pattern.at(i) == QLatin1Char('?')
+                    || pattern.at(i) == QLatin1Char('+'))) {
+                ++i;
+            }
+            continue;
+        }
+        if (ch == QLatin1Char('{')) {
+            int cursor = i + 1;
+            const auto parseRepeat = [&](int *position) {
+                qint64 value = 0;
+                bool any = false;
+                while (*position < length
+                       && pattern.at(*position).isDigit()) {
+                    any = true;
+                    if (value <= kMaxRegexRepeat) {
+                        value = value * 10
+                            + pattern.at(*position).digitValue();
+                    }
+                    ++(*position);
+                }
+                return any ? qMin(value, kMaxRegexRepeat + 1) : qint64(-1);
+            };
+            const qint64 minimum = parseRepeat(&cursor);
+            bool hasMaximum = false;
+            qint64 maximum = -1;
+            if (minimum >= 0 && cursor < length
+                && pattern.at(cursor) == QLatin1Char(',')) {
+                ++cursor;
+                maximum = parseRepeat(&cursor);
+                hasMaximum = maximum >= 0;
+            }
+            if (minimum >= 0 && cursor < length
+                && pattern.at(cursor) == QLatin1Char('}')) {
+                if (minimum > kMaxRegexRepeat
+                    || (hasMaximum && maximum > kMaxRegexRepeat)) {
+                    return reject(QStringLiteral("正则表达式重复次数超过上限（%1）")
+                                      .arg(kMaxRegexRepeat));
+                }
+                if (isHighRiskGroup(last)) {
+                    return reject(
+                        QStringLiteral("正则表达式包含嵌套量词或重复分支，已拒绝执行"));
+                }
+                if (!stack.isEmpty())
+                    stack.last().containsQuantifier = true;
+                last = LastAtom();
+                i = cursor + 1;
+                if (i < length
+                    && (pattern.at(i) == QLatin1Char('?')
+                        || pattern.at(i) == QLatin1Char('+'))) {
+                    ++i;
+                }
+                continue;
+            }
+            last = LastAtom();
+            ++i;
+            continue;
+        }
+        last = LastAtom();
+        ++i;
+    }
+    return true;
+}
 
 template <typename RowAt>
 QVector<TerminalSearchMatch> searchTerminalRows(
@@ -33,6 +345,8 @@ QVector<TerminalSearchMatch> searchTerminalRows(
 
     QRegularExpression expression;
     if (useRegularExpression) {
+        if (!validateRegexPolicy(needle, error))
+            return matches;
         expression.setPattern(needle);
         QRegularExpression::PatternOptions options =
             caseSensitive ? QRegularExpression::NoPatternOption

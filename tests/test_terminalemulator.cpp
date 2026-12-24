@@ -75,6 +75,7 @@ private slots:
     void searchMasksHiddenText();
     void searchMatchesAcrossSoftWrap();
     void searchRegexMatchesAndReportsErrors();
+    void searchRegexRejectsHighRiskPatterns();
     void repeatCharacter();
     void codepointWidths();
     void urlDetection();
@@ -725,6 +726,89 @@ void TestTerminalEmulator::searchRegexMatchesAndReportsErrors()
     QCOMPARE(cross.first().startColumn, 2);
     QCOMPARE(cross.first().endRow, 1);
     QCOMPARE(cross.first().endColumn, 1);
+}
+
+void TestTerminalEmulator::searchRegexRejectsHighRiskPatterns()
+{
+    TerminalEmulator emu;
+    emu.resize(40, 4);
+    emu.feed(QByteArrayLiteral("aaaaaaaaaaaaaaaaaaaa\r\nabcabc\r\nabc123"));
+
+    const QStringList risky = {
+        QStringLiteral("(a+)+$"),
+        QStringLiteral("(a*)*"),
+        QStringLiteral("((a+))+"),
+        QStringLiteral("(a|aa)+"),
+        QStringLiteral("(a)\\1"),
+        QStringLiteral("(a){1001}"),
+        QStringLiteral("(?R)"),
+        QStringLiteral("(?x)(a+) +"),
+        QStringLiteral("(?x)(a+)#)\n+"),
+        QStringLiteral("(?x)(a+)\n+"),
+        QStringLiteral("(?>(a+)+)"),
+        QStringLiteral("(?|(a+)+)"),
+        QStringLiteral("(a)(?>\\1)"),
+        QStringLiteral("(a)(?|\\1)"),
+        QStringLiteral("(?>a{1001})"),
+        QStringLiteral("(?|a{1001})"),
+        QStringLiteral("(?&r)"),
+        QStringLiteral("(?P>r)"),
+        QStringLiteral("(?+1)"),
+        QStringLiteral("(?-1)"),
+        QStringLiteral("(a)\\g1"),
+        QStringLiteral("(a)\\g-1"),
+        QStringLiteral("(?<n>a)\\k{n}"),
+        QStringLiteral("(*NO_AUTO_POSSESS)"),
+        QStringLiteral("(a+)(?#c)+"),
+        QStringLiteral("(a+)\\Q\\E+"),
+        QStringLiteral("(a+)\\E+"),
+        QString(513, QLatin1Char('a')),
+    };
+    for (const QString &pattern : risky) {
+        QString error;
+        const QVector<TerminalSearchMatch> matches =
+            findTerminalMatches(emu, pattern, false, true, &error);
+        QVERIFY2(matches.isEmpty(), qPrintable(pattern));
+        QVERIFY2(!error.isEmpty(), qPrintable(pattern));
+    }
+
+    QString error;
+    const QVector<TerminalSearchMatch> grouped =
+        findTerminalMatches(emu, QStringLiteral("(abc)+"), false, true, &error);
+    QVERIFY2(error.isEmpty(), qPrintable(error));
+    QCOMPARE(grouped.size(), 2);
+
+    const QVector<TerminalSearchMatch> bounded =
+        findTerminalMatches(emu, QStringLiteral("\\d{2,3}"), false, true, &error);
+    QVERIFY2(error.isEmpty(), qPrintable(error));
+    QCOMPARE(bounded.size(), 1);
+    QCOMPARE(bounded.first().endColumn, 6);
+
+    const QVector<TerminalSearchMatch> literal =
+        findTerminalMatches(emu, QStringLiteral("\\Q(a+)+\\E"), false, true, &error);
+    QVERIFY2(error.isEmpty(), qPrintable(error));
+    QVERIFY(literal.isEmpty());
+
+    const QStringList allowed = {
+        QStringLiteral("(?i:abc)"),
+        QStringLiteral("(?-i:abc)"),
+        QStringLiteral("(?<=a)b"),
+        QStringLiteral("(?<name>abc)"),
+        QStringLiteral("(?>abc)"),
+        QStringLiteral("(?|abc)"),
+        QStringLiteral("(a){20}"),
+    };
+    for (const QString &pattern : allowed) {
+        error.clear();
+        const QVector<TerminalSearchMatch> matches =
+            findTerminalMatches(emu, pattern, false, true, &error);
+        QVERIFY2(error.isEmpty(), qPrintable(pattern + QStringLiteral(": ") + error));
+        QVERIFY2(!matches.isEmpty(), qPrintable(pattern));
+    }
+    error.clear();
+    QVERIFY(findTerminalMatches(emu, QStringLiteral("(a){1000}"), false, true, &error)
+                .isEmpty());
+    QVERIFY2(error.isEmpty(), qPrintable(error));
 }
 
 void TestTerminalEmulator::searchSnapshotAndCancellation()
