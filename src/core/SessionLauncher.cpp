@@ -108,7 +108,8 @@ QString resolveWorkingDirectory(const QString &raw, QString *error)
 
 } // namespace
 
-bool SessionLauncher::buildBuiltinPlan(const SshProfile &profile, const AppConfigData &config,
+bool SessionLauncher::buildBuiltinPlan(const SshProfile &profile,
+                                       const IProfileResolver &resolver,
                                        BuiltinSshPlan *plan, QString *error)
 {
     if (error)
@@ -116,8 +117,9 @@ bool SessionLauncher::buildBuiltinPlan(const SshProfile &profile, const AppConfi
     if (!plan)
         return false;
     *plan = BuiltinSshPlan();
-    plan->connectTimeout = qBound(1, config.ssh.connectTimeout, 120);
-    plan->keepAlive = config.ssh.keepAlive;
+    const SshSettings &sshSettings = resolver.sshSettings();
+    plan->connectTimeout = qBound(1, sshSettings.connectTimeout, 120);
+    plan->keepAlive = sshSettings.keepAlive;
     plan->knownHostsPath = TempConfigFile::knownHostsPath(
         QDir(QDir::homePath()).filePath(QStringLiteral(".ssh/known_hosts")));
 
@@ -140,13 +142,7 @@ bool SessionLauncher::buildBuiltinPlan(const SshProfile &profile, const AppConfi
     }
 
     for (const QString &jumpId : profile.jumpHostIds) {
-        const JumpHost *found = nullptr;
-        for (const JumpHost &jump : config.jumpHosts) {
-            if (jump.id == jumpId) {
-                found = &jump;
-                break;
-            }
-        }
+        const JumpHost *found = resolver.findJumpHost(jumpId);
         if (!found) {
             if (error)
                 *error = QStringLiteral("SSH 主机“%1”引用的跳板机已不存在").arg(profile.name);
@@ -173,12 +169,19 @@ bool SessionLauncher::buildBuiltinPlan(const SshProfile &profile, const AppConfi
     return true;
 }
 
-QString SessionLauncher::resolveShell(const AppConfigData &config, QString *error)
+bool SessionLauncher::buildBuiltinPlan(const SshProfile &profile, const AppConfigData &config,
+                                       BuiltinSshPlan *plan, QString *error)
+{
+    ConfigDataProfileResolver resolver(config);
+    return buildBuiltinPlan(profile, resolver, plan, error);
+}
+
+QString SessionLauncher::resolveShell(const IProfileResolver &resolver, QString *error)
 {
     if (error)
         error->clear();
 
-    const QString configured = config.terminal.shell.trimmed();
+    const QString configured = resolver.terminalSettings().shell.trimmed();
     if (!configured.isEmpty()) {
         const QString path = resolveExecutable(configured);
         if (path.isEmpty()) {
@@ -208,6 +211,12 @@ QString SessionLauncher::resolveShell(const AppConfigData &config, QString *erro
     return QString();
 }
 
+QString SessionLauncher::resolveShell(const AppConfigData &config, QString *error)
+{
+    ConfigDataProfileResolver resolver(config);
+    return resolveShell(resolver, error);
+}
+
 QString SessionLauncher::shellDisplayName(const QString &shellPath)
 {
     return QFileInfo(shellPath).fileName();
@@ -222,20 +231,30 @@ LaunchResult SessionLauncher::create(const SessionRequest &request,
                                      const AppConfigData &config,
                                      const QString &version)
 {
+    ConfigDataProfileResolver resolver(config);
+    return create(request, resolver, version);
+}
+
+LaunchResult SessionLauncher::create(const SessionRequest &request,
+                                     const IProfileResolver &resolver,
+                                     const QString &version)
+{
     LaunchResult result;
     LaunchSpec spec;
     spec.request = request;
     spec.environment = baseEnvironment(version);
     spec.isLocal = request.isLocal;
+    const SshSettings &sshSettings = resolver.sshSettings();
 
     if (request.isLocal) {
         QString error;
-        const QString shell = resolveShell(config, &error);
+        const QString shell = resolveShell(resolver, &error);
         if (shell.isEmpty()) {
             result.error = error;
             return result;
         }
-        const QString workDir = resolveWorkingDirectory(config.terminal.workingDirectory, &error);
+        const QString workDir =
+            resolveWorkingDirectory(resolver.terminalSettings().workingDirectory, &error);
         if (workDir.isEmpty()) {
             result.error = error;
             return result;
@@ -252,13 +271,7 @@ LaunchResult SessionLauncher::create(const SessionRequest &request,
         return result;
     }
 
-    const SshProfile *profile = nullptr;
-    for (const SshProfile &p : config.profiles) {
-        if (p.id == request.profileId) {
-            profile = &p;
-            break;
-        }
-    }
+    const SshProfile *profile = resolver.findProfile(request.profileId);
     if (!profile) {
         result.error = QStringLiteral("找不到对应的 SSH 主机配置（可能已被删除）");
         return result;
@@ -272,13 +285,7 @@ LaunchResult SessionLauncher::create(const SessionRequest &request,
     QVector<JumpHost> jumps;
     QStringList jumpNames;
     for (const QString &jumpId : profile->jumpHostIds) {
-        const JumpHost *found = nullptr;
-        for (const JumpHost &j : config.jumpHosts) {
-            if (j.id == jumpId) {
-                found = &j;
-                break;
-            }
-        }
+        const JumpHost *found = resolver.findJumpHost(jumpId);
         if (!found) {
             result.error = QStringLiteral("SSH 主机“%1”引用的跳板机已不存在").arg(profile->name);
             return result;
@@ -312,12 +319,12 @@ LaunchResult SessionLauncher::create(const SessionRequest &request,
     spec.hasSshSnapshot = true;
     spec.sshProfile = effectiveProfile;
     spec.sshJumpHosts = jumps;
-    spec.sshSettings = config.ssh;
+    spec.sshSettings = sshSettings;
 
     if (effectiveProfile.backend == SshBackend::Builtin) {
         BuiltinSshPlan plan;
-        plan.connectTimeout = qBound(1, config.ssh.connectTimeout, 120);
-        plan.keepAlive = config.ssh.keepAlive;
+        plan.connectTimeout = qBound(1, sshSettings.connectTimeout, 120);
+        plan.keepAlive = sshSettings.keepAlive;
         plan.knownHostsPath = TempConfigFile::knownHostsPath(
             QDir(QDir::homePath()).filePath(QStringLiteral(".ssh/known_hosts")));
         plan.target.id = effectiveProfile.id;
@@ -382,7 +389,7 @@ LaunchResult SessionLauncher::create(const SessionRequest &request,
         options.userConfigPath = userConfig;
 
     SshBuildResult build =
-        SshCommandBuilder::build(effectiveProfile, jumps, config.ssh, ssh, options);
+        SshCommandBuilder::build(effectiveProfile, jumps, sshSettings, ssh, options);
     if (!build.ok) {
         result.error = build.error;
         return result;

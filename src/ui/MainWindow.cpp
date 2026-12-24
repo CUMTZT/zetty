@@ -144,7 +144,7 @@ MainWindow::MainWindow(const QString &configDir, const AppConfigData &config,
             if (!selfForCoords || !pane || !pane->view())
                 return true;
             const LaunchResult launch = SessionLauncher::create(
-                pane->request(), selfForCoords->launchConfig(),
+                pane->request(), selfForCoords->configRepository_,
                 QStringLiteral(ZERMINAL_VERSION_STRING));
             if (!launch.ok || !pane->startSession(launch.spec))
                 return false;

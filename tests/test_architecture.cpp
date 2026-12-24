@@ -21,6 +21,7 @@
 #include "core/SftpEntryModel.h"
 #include "core/SftpError.h"
 #include "core/SftpOperationState.h"
+#include "core/SessionLauncher.h"
 #include "core/SftpPathUtils.h"
 #include "core/SftpRetryPolicy.h"
 #include "core/SftpSearchEngine.h"
@@ -1044,16 +1045,61 @@ void TestArchitecture::configRepositoryDomainSignalsAndEphemeral()
     QTemporaryDir dir;
     QVERIFY(dir.isValid());
     AppConfigData initial;
+    JumpHost savedJump;
+    savedJump.id = QStringLiteral("jump-1");
+    savedJump.name = QStringLiteral("Saved Jump");
+    savedJump.host = QStringLiteral("jump.example");
+    savedJump.user = QStringLiteral("ops");
+    initial.jumpHosts.append(savedJump);
+    SshProfile savedProfile;
+    savedProfile.id = QStringLiteral("saved-1");
+    savedProfile.name = QStringLiteral("Saved");
+    savedProfile.host = QStringLiteral("saved.example");
+    savedProfile.user = QStringLiteral("alice");
+    savedProfile.backend = SshBackend::Builtin;
+    savedProfile.authMethod = SshAuthMethod::Auto;
+    initial.profiles.append(savedProfile);
     ConfigRepository repo(dir.path(), initial);
+
+    QVERIFY(&repo.terminalSettings() == &repo.data().terminal);
+    QVERIFY(&repo.sshSettings() == &repo.data().ssh);
+    QVERIFY(repo.findProfile(QStringLiteral("saved-1")) != nullptr);
+    QCOMPARE(repo.findProfile(QStringLiteral("saved-1"))->host,
+             QStringLiteral("saved.example"));
+    QVERIFY(repo.findJumpHost(QStringLiteral("jump-1")) != nullptr);
+    QCOMPARE(repo.findJumpHost(QStringLiteral("jump-1"))->host,
+             QStringLiteral("jump.example"));
+    QVERIFY(repo.findProfile(QStringLiteral("missing")) == nullptr);
+    QVERIFY(repo.findJumpHost(QStringLiteral("missing")) == nullptr);
 
     SshProfile quick;
     quick.id = QStringLiteral("ephem-1");
+    quick.name = QStringLiteral("Quick");
     quick.host = QStringLiteral("quick.example");
+    quick.user = QStringLiteral("alice");
+    quick.backend = SshBackend::Builtin;
+    quick.authMethod = SshAuthMethod::Auto;
     repo.registerEphemeralProfile(quick);
-    QCOMPARE(repo.launchConfig().profiles.size(), 1);
+    const SshProfile *resolvedQuick = repo.findProfile(quick.id);
+    QVERIFY(resolvedQuick != nullptr);
+    QCOMPARE(resolvedQuick->host, QStringLiteral("quick.example"));
+    const LaunchResult launch = SessionLauncher::create(
+        SessionRequest::ssh(quick.id), repo, QStringLiteral("0.1.0"));
+    QVERIFY2(launch.ok, qPrintable(launch.error));
+    QCOMPARE(launch.spec.sshProfile.host, QStringLiteral("quick.example"));
+
+    SshProfile duplicateSaved = quick;
+    duplicateSaved.id = savedProfile.id;
+    duplicateSaved.host = QStringLiteral("ephemeral-shadow.example");
+    repo.registerEphemeralProfile(duplicateSaved);
+    QCOMPARE(repo.findProfile(savedProfile.id)->host, QStringLiteral("saved.example"));
+
     repo.pruneEphemeralProfiles({});
     QVERIFY(!repo.hasEphemeralProfiles());
-    QVERIFY(repo.launchConfig().profiles.isEmpty());
+    QVERIFY(repo.findProfile(quick.id) == nullptr);
+    const LaunchResult missingLaunch = SessionLauncher::create(
+        SessionRequest::ssh(quick.id), repo, QStringLiteral("0.1.0"));
+    QVERIFY(!missingLaunch.ok);
 
     QSignalSpy appearanceSpy(&repo, &ConfigRepository::appearanceChanged);
     QSignalSpy profilesSpy(&repo, &ConfigRepository::profilesChanged);

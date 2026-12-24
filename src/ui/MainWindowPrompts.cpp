@@ -141,11 +141,6 @@ void MainWindow::quickConnect()
     }
 }
 
-AppConfigData MainWindow::launchConfig() const
-{
-    return configRepository_.launchConfig();
-}
-
 void MainWindow::showTunnelManager()
 {
     if (!tunnelManager_)

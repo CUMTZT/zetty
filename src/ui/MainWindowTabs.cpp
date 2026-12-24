@@ -367,7 +367,7 @@ bool MainWindow::openTabFromLayout(const SessionNodeState &layout,
     specs.reserve(requests.size());
     for (const SessionRequest &request : requests) {
         const LaunchResult launch = SessionLauncher::create(
-            request, launchConfig(), QStringLiteral(ZERMINAL_VERSION_STRING));
+            request, configRepository_, QStringLiteral(ZERMINAL_VERSION_STRING));
         if (!launch.ok) {
             showError(errorTitle, launch.error);
             return false;

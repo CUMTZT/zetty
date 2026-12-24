@@ -1,6 +1,7 @@
 #pragma once
 
 #include "core/Models.h"
+#include "core/ProfileResolver.h"
 
 #include <QHash>
 #include <QObject>
@@ -12,7 +13,7 @@ namespace zerminal {
 /// Owns the live AppConfigData and ephemeral quick-connect profiles with
 /// domain-scoped change signals so views do not mutate or copy raw config
 /// structures directly across the codebase.
-class ConfigRepository : public QObject {
+class ConfigRepository : public QObject, public IProfileResolver {
     Q_OBJECT
 
 public:
@@ -22,6 +23,14 @@ public:
     const QString &configDir() const { return configDir_; }
     const AppConfigData &data() const { return data_; }
     AppConfigData &mutableData() { return data_; }
+
+    const TerminalSettings &terminalSettings() const override
+    {
+        return data_.terminal;
+    }
+    const SshSettings &sshSettings() const override { return data_.ssh; }
+    const SshProfile *findProfile(const QString &id) const override;
+    const JumpHost *findJumpHost(const QString &id) const override;
 
     /// Applies settings pages from SettingsDialog, normalizes, and emits
     /// domain-scoped signals for changed sections.
@@ -33,7 +42,6 @@ public:
     void removeEphemeralProfile(const QString &profileId);
     void pruneEphemeralProfiles(const QSet<QString> &referencedIds);
     bool hasEphemeralProfiles() const { return !ephemeralProfiles_.isEmpty(); }
-    AppConfigData launchConfig() const;
 
 signals:
     void appearanceChanged(const AppearanceSettings &appearance);

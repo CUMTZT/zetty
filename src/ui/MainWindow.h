@@ -114,7 +114,6 @@ private:
     void showSettings(const QString &page);
     void showProfilesMenu();
     void quickConnect();
-    AppConfigData launchConfig() const;
     void showTunnelManager();
     void startAutoStartTunnels();
     void onTunnelStateChanged(const QString &tunnelId);

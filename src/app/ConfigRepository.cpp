@@ -77,23 +77,23 @@ void ConfigRepository::pruneEphemeralProfiles(const QSet<QString> &referencedIds
     }
 }
 
-AppConfigData ConfigRepository::launchConfig() const
+const SshProfile *ConfigRepository::findProfile(const QString &id) const
 {
-    if (ephemeralProfiles_.isEmpty())
-        return data_;
-    AppConfigData merged = data_;
-    for (auto it = ephemeralProfiles_.constBegin(); it != ephemeralProfiles_.constEnd(); ++it) {
-        bool exists = false;
-        for (const SshProfile &profile : data_.profiles) {
-            if (profile.id == it.key()) {
-                exists = true;
-                break;
-            }
-        }
-        if (!exists)
-            merged.profiles.append(it.value());
+    for (const SshProfile &profile : data_.profiles) {
+        if (profile.id == id)
+            return &profile;
     }
-    return merged;
+    const auto it = ephemeralProfiles_.constFind(id);
+    return it != ephemeralProfiles_.constEnd() ? &it.value() : nullptr;
+}
+
+const JumpHost *ConfigRepository::findJumpHost(const QString &id) const
+{
+    for (const JumpHost &jump : data_.jumpHosts) {
+        if (jump.id == id)
+            return &jump;
+    }
+    return nullptr;
 }
 
 } // namespace zerminal

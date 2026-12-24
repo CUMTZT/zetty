@@ -91,7 +91,7 @@ Pane *MainWindow::createBlankPane(const SessionRequest &request)
 bool MainWindow::openNewTab(const SessionRequest &request, QString *errorOut,
                             const QString &sftpInitialDirectory)
 {
-    const LaunchResult launch = SessionLauncher::create(request, launchConfig(), QStringLiteral(ZERMINAL_VERSION_STRING));
+    const LaunchResult launch = SessionLauncher::create(request, configRepository_, QStringLiteral(ZERMINAL_VERSION_STRING));
     if (!launch.ok) {
         if (errorOut)
             *errorOut = launch.error;
@@ -169,7 +169,7 @@ void MainWindow::onSplitRequested(TabPage *tab, Pane *source, Qt::Orientation or
 {
     if (!tab || !source)
         return;
-    const LaunchResult launch = SessionLauncher::create(request, launchConfig(), QStringLiteral(ZERMINAL_VERSION_STRING));
+    const LaunchResult launch = SessionLauncher::create(request, configRepository_, QStringLiteral(ZERMINAL_VERSION_STRING));
     if (!launch.ok) {
         showError(QStringLiteral("无法分割窗格"), launch.error);
         return;
@@ -209,7 +209,8 @@ void MainWindow::onReconnectRequested(Pane *pane)
     if (!owner)
         return;
     const LaunchResult launch = SessionLauncher::create(
-        target->request(), self->launchConfig(), QStringLiteral(ZERMINAL_VERSION_STRING));
+        target->request(), self->configRepository_,
+        QStringLiteral(ZERMINAL_VERSION_STRING));
     if (!launch.ok) {
         self->showError(QStringLiteral("无法重新连接"), launch.error);
         return;
@@ -409,7 +410,7 @@ void MainWindow::restoreSavedSession()
         QVector<PaneLaunch> launches;
         for (const SessionRequest &request : requests) {
             const LaunchResult result =
-                SessionLauncher::create(request, launchConfig(), QStringLiteral(ZERMINAL_VERSION_STRING));
+                SessionLauncher::create(request, configRepository_, QStringLiteral(ZERMINAL_VERSION_STRING));
             PaneLaunch info;
             info.local = request.isLocal;
             info.pane = createBlankPane(request);

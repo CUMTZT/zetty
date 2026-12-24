@@ -142,6 +142,8 @@ set(ZERMINAL_CORE_SOURCES
     src/core/BoundedIo.h
     src/core/ProcessRunner.h
     src/core/ProcessRunner.cpp
+    src/core/ProfileResolver.h
+    src/core/ProfileResolver.cpp
     src/core/DnsResolver.h
     src/core/DnsResolver.cpp
     src/core/PosixError.h
