@@ -63,17 +63,14 @@ int trimUrlEnd(const QString &text, int start, int end)
 
 } // namespace
 
-TerminalLinkMatch terminalLinkAt(const TerminalEmulator &emulator, int row,
-                                 int column)
+TerminalLinkLine terminalLinksInLine(const TerminalEmulator &emulator, int row,
+                                     int maxContextRows)
 {
-    TerminalLinkMatch result;
-    if (row < 0 || column < 0 || column >= emulator.cols())
-        return result;
+    TerminalLinkLine result;
     const bool alternate = emulator.isAlternateScreen();
     const int history = emulator.historySize();
-    const int rows = emulator.rows();
-    const int totalRows = alternate ? rows : history + rows;
-    if (row >= totalRows)
+    const int totalRows = alternate ? emulator.rows() : history + emulator.rows();
+    if (row < 0 || row >= totalRows || emulator.cols() <= 0)
         return result;
 
     auto rowAt = [&](int index) -> const Row & {
@@ -84,40 +81,40 @@ TerminalLinkMatch terminalLinkAt(const TerminalEmulator &emulator, int row,
         return emulator.screenRow(index - history);
     };
 
-    constexpr int kMaxLinkContextRows = 20;
     constexpr int kMaxLinkTextChars = 8192;
+    const int boundedContext = qMax(0, maxContextRows);
     const TerminalLogicalRange range = terminalLogicalLineRange(
-        row, totalRows, rowAt, kMaxLinkContextRows, kMaxLinkContextRows);
-    const int startRow = range.startRow;
-    const int endRow = range.endRow;
+        row, totalRows, rowAt, boundedContext, boundedContext);
+    result.startRow = range.startRow;
+    result.endRow = range.endRow;
+    result.contextTruncated =
+        (range.startRow > 0 && rowAt(range.startRow - 1).wrapped)
+        || (range.endRow + 1 < totalRows && rowAt(range.endRow).wrapped);
 
     const int columns = emulator.cols();
     QString text;
     QVector<TerminalTextPosition> positions;
     TerminalTextPosition lineEnd;
-    int clickIndex = -1;
     bool truncated = false;
-    for (int currentRow = startRow; currentRow <= endRow && !truncated; ++currentRow) {
+    for (int currentRow = result.startRow;
+         currentRow <= result.endRow && !truncated; ++currentRow) {
         TerminalTextRowOptions options;
         options.columns = columns;
         options.row = currentRow;
         options.hiddenAsSpace = true;
         options.maxChars = kMaxLinkTextChars;
-        options.clickColumn = currentRow == row ? column : -1;
         options.initialLineEnd = lineEnd;
         const TerminalTextRowResult extracted = appendTerminalRowText(
             rowAt(currentRow), &text, nullptr, &positions, options);
         lineEnd = extracted.lineEnd;
-        if (extracted.clickIndex >= 0)
-            clickIndex = extracted.clickIndex;
         if (extracted.truncated)
             truncated = true;
     }
 
-    int length = text.size();
+    int length = static_cast<int>(text.size());
     while (length > 0 && text.at(length - 1) == QLatin1Char(' '))
         --length;
-    if (clickIndex < 0 || clickIndex >= length)
+    if (length <= 0)
         return result;
     TerminalTextPosition endBoundary = lineEnd;
     if (length < text.size())
@@ -137,24 +134,38 @@ TerminalLinkMatch terminalLinkAt(const TerminalEmulator &emulator, int row,
         if (truncated && rawEnd >= text.size())
             continue;
         const int end = trimUrlEnd(text, start, rawEnd);
-        if (clickIndex < start || clickIndex >= end)
+        if (end <= start)
             continue;
         QString value = text.mid(start, end - start);
         if (value.startsWith(QStringLiteral("www."), Qt::CaseInsensitive))
             value.prepend(QStringLiteral("http://"));
         const QUrl url(value, QUrl::TolerantMode);
         if (!url.isValid() || url.scheme().isEmpty())
-            return result;
+            continue;
         const TerminalTextPosition startPosition = positions.at(start);
         const TerminalTextPosition endPosition = positions.at(end);
-        result.url = url;
-        result.startRow = startPosition.row;
-        result.startColumn = startPosition.column;
-        result.endRow = endPosition.row;
-        result.endColumn = endPosition.column;
-        return result;
+        TerminalLinkMatch link;
+        link.url = url;
+        link.startRow = startPosition.row;
+        link.startColumn = startPosition.column;
+        link.endRow = endPosition.row;
+        link.endColumn = endPosition.column;
+        result.links.append(link);
     }
     return result;
+}
+
+TerminalLinkMatch terminalLinkAt(const TerminalEmulator &emulator, int row,
+                                 int column)
+{
+    if (row < 0 || column < 0 || column >= emulator.cols())
+        return TerminalLinkMatch();
+    const TerminalLinkLine line = terminalLinksInLine(emulator, row);
+    for (const TerminalLinkMatch &link : line.links) {
+        if (terminalLinkContains(link, row, column))
+            return link;
+    }
+    return TerminalLinkMatch();
 }
 
 } // namespace zerminal

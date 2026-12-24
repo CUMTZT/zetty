@@ -41,6 +41,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <utility>
 
 namespace zerminal {
 
@@ -91,7 +92,23 @@ void TerminalView::updateHoveredLink(const QPointF &pos)
     hoveredLinkCell_ = cell;
     TerminalLinkMatch link;
     if (cell.x() >= 0) {
-        link = terminalLinkAt(*emulator_, globalRowForViewportRow(cell.y()), cell.x());
+        const int globalRow = globalRowForViewportRow(cell.y());
+        const bool cacheValid = !hoveredLinkLineTruncated_
+            && globalRow >= hoveredLinkLineStart_
+            && globalRow <= hoveredLinkLineEnd_;
+        if (!cacheValid) {
+            TerminalLinkLine line = terminalLinksInLine(*emulator_, globalRow);
+            hoveredLinkLineStart_ = line.startRow;
+            hoveredLinkLineEnd_ = line.endRow;
+            hoveredLinkLineTruncated_ = line.contextTruncated;
+            hoveredLinkLineLinks_ = std::move(line.links);
+        }
+        for (const TerminalLinkMatch &candidate : hoveredLinkLineLinks_) {
+            if (terminalLinkContains(candidate, globalRow, cell.x())) {
+                link = candidate;
+                break;
+            }
+        }
     }
     const bool same = link.url == hoveredLink_.url
         && link.startRow == hoveredLink_.startRow
@@ -108,6 +125,10 @@ void TerminalView::updateHoveredLink(const QPointF &pos)
 void TerminalView::clearHoveredLink()
 {
     hoveredLinkCell_ = QPoint(-1, -1);
+    hoveredLinkLineStart_ = -1;
+    hoveredLinkLineEnd_ = -1;
+    hoveredLinkLineTruncated_ = false;
+    hoveredLinkLineLinks_.clear();
     if (hoveredLink_.url.isEmpty())
         return;
     hoveredLink_ = TerminalLinkMatch();

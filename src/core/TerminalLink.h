@@ -1,6 +1,7 @@
 #pragma once
 
 #include <QUrl>
+#include <QVector>
 
 namespace zerminal {
 
@@ -15,6 +16,30 @@ struct TerminalLinkMatch {
     int endRow = 0;
     int endColumn = 0;
 };
+
+inline bool terminalLinkContains(const TerminalLinkMatch &link, int row, int column)
+{
+    if (link.url.isEmpty() || row < link.startRow || row > link.endRow)
+        return false;
+    if (row == link.startRow && column < link.startColumn)
+        return false;
+    if (row == link.endRow && column >= link.endColumn)
+        return false;
+    return true;
+}
+
+/// All URL matches found in the soft-wrapped logical line containing row.
+/// Scanning once per logical line lets hover tracking reuse the result while
+/// the pointer moves across cells of the same line.
+struct TerminalLinkLine {
+    int startRow = -1;
+    int endRow = -1;
+    bool contextTruncated = false;
+    QVector<TerminalLinkMatch> links;
+};
+
+TerminalLinkLine terminalLinksInLine(const TerminalEmulator &emulator, int row,
+                                     int maxContextRows = 20);
 
 TerminalLinkMatch terminalLinkAt(const TerminalEmulator &emulator, int row,
                                  int column);

@@ -360,6 +360,10 @@ private:
     QPoint lastMouseCell_{0, 0};
     QPoint hoveredLinkCell_{-1, -1};
     TerminalLinkMatch hoveredLink_;
+    int hoveredLinkLineStart_ = -1;
+    int hoveredLinkLineEnd_ = -1;
+    bool hoveredLinkLineTruncated_ = false;
+    QVector<TerminalLinkMatch> hoveredLinkLineLinks_;
     TerminalLinkMatch pressedLink_;
     QString imePreedit_;
 };

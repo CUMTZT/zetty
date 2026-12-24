@@ -773,6 +773,19 @@ void TestTerminalEmulator::synchronizedOutputMode()
 
 void TestTerminalEmulator::urlDetection()
 {
+    TerminalEmulator multi;
+    multi.resize(80, 4);
+    multi.feed("visit https://example.com/a and https://example.org/b\r\n");
+    const TerminalLinkLine line = terminalLinksInLine(multi, 0);
+    QCOMPARE(line.startRow, 0);
+    QCOMPARE(line.endRow, 0);
+    QCOMPARE(line.links.size(), 2);
+    QVERIFY(line.links.at(0).url.toString().startsWith(QStringLiteral("https://example.com/a")));
+    QVERIFY(line.links.at(1).url.toString().startsWith(QStringLiteral("https://example.org/b")));
+    QVERIFY(terminalLinkContains(line.links.at(0), 0, 6));
+    QVERIFY(!terminalLinkContains(line.links.at(0), 0, 3));
+    QVERIFY(!terminalLinkContains(line.links.at(0), 0, line.links.at(0).endColumn));
+
     TerminalEmulator emu;
     emu.resize(40, 5);
     emu.feed("see (https://example.com/a_(b)?q=1).");
@@ -780,6 +793,10 @@ void TestTerminalEmulator::urlDetection()
     const int start = text.indexOf(QStringLiteral("https"));
     QVERIFY(start >= 0);
     const QString expected = QStringLiteral("https://example.com/a_(b)?q=1");
+    const TerminalLinkLine invalidLine = terminalLinksInLine(emu, 99);
+    QCOMPARE(invalidLine.startRow, -1);
+    QCOMPARE(invalidLine.endRow, -1);
+    QVERIFY(invalidLine.links.isEmpty());
     const TerminalLinkMatch link = terminalLinkAt(emu, 0, start + 3);
     QCOMPARE(link.url.toString(), expected);
     QCOMPARE(link.startRow, 0);
@@ -800,6 +817,11 @@ void TestTerminalEmulator::urlDetection()
     QCOMPARE(wrappedLink.startRow, 0);
     QCOMPARE(wrappedLink.startColumn, 0);
     QVERIFY(wrappedLink.endRow > 0);
+    const TerminalLinkLine wrappedLine = terminalLinksInLine(wrapped, 1);
+    QCOMPARE(wrappedLine.startRow, 0);
+    QVERIFY(wrappedLine.endRow > 0);
+    QCOMPARE(wrappedLine.links.size(), 1);
+    QVERIFY(terminalLinkContains(wrappedLine.links.first(), 1, 0));
     QCOMPARE(terminalUrlAt(wrapped, 0, 2).toString(),
              QStringLiteral("http://example.com/verylongpath"));
     QCOMPARE(terminalUrlAt(wrapped, 1, 0).toString(),
