@@ -157,54 +157,9 @@ ITerminalTransport *TerminalView::activeTransport() const
 
 void TerminalView::updateFontMetrics()
 {
-    QString family = appearance_.fontFamily.trimmed();
-    if (family.isEmpty())
-        family = QStringLiteral("JetBrains Mono");
-    baseFont_ = QFont(family);
-    baseFont_.setPixelSize(qBound(8, appearance_.fontSize, 48));
-    baseFont_.setKerning(true);
-    baseFont_.setStyleStrategy(terminalFontStyleStrategy());
-    boldFont_ = baseFont_;
-    boldFont_.setBold(true);
-    italicFont_ = baseFont_;
-    italicFont_.setItalic(true);
-    boldItalicFont_ = baseFont_;
-    boldItalicFont_.setBold(true);
-    boldItalicFont_.setItalic(true);
-
-    // Qt's CJK fallback glyphs are rasterized noticeably taller than the same
-    // font in Chromium/xterm.js at the same pixel size.  Use a slightly smaller
-    // fallback for CJK cells so the optical height stays close to Tabby without
-    // changing the Latin glyph size.
-    const int basePixelSize = baseFont_.pixelSize();
-    const int cjkPixelSize = cjkFallbackPixelSize(baseFont_, basePixelSize);
-    auto scaledCjkFont = [cjkPixelSize](const QFont &font) {
-        QFont scaled = font;
-        scaled.setPixelSize(cjkPixelSize);
-        return scaled;
-    };
-    cjkFont_ = scaledCjkFont(baseFont_);
-    cjkBoldFont_ = scaledCjkFont(boldFont_);
-    cjkItalicFont_ = scaledCjkFont(italicFont_);
-    cjkBoldItalicFont_ = scaledCjkFont(boldItalicFont_);
-    baseFontMetrics_ = QFontMetricsF(baseFont_);
-    boldFontMetrics_ = QFontMetricsF(boldFont_);
-    italicFontMetrics_ = QFontMetricsF(italicFont_);
-    boldItalicFontMetrics_ = QFontMetricsF(boldItalicFont_);
-    cjkFontMetrics_ = QFontMetricsF(cjkFont_);
-    cjkBoldFontMetrics_ = QFontMetricsF(cjkBoldFont_);
-    cjkItalicFontMetrics_ = QFontMetricsF(cjkItalicFont_);
-    cjkBoldItalicFontMetrics_ = QFontMetricsF(cjkBoldItalicFont_);
-
-    cellWidth_ = baseFontMetrics_.horizontalAdvance(QLatin1Char('M'));
-    if (cellWidth_ <= 1.0)
-        cellWidth_ = qMax<qreal>(5.0, baseFontMetrics_.averageCharWidth());
-    fontLineHeight_ = qMax<qreal>(1.0, baseFontMetrics_.height());
-    fontAscent_ = baseFontMetrics_.ascent();
-    fontDescent_ = baseFontMetrics_.descent();
-    const qreal lineHeight = qBound(1.0, appearance_.lineHeight, 2.0);
-    cellHeight_ = qMax(fontLineHeight_, std::ceil(fontLineHeight_ * lineHeight));
-    setFont(baseFont_);
+    fonts_.configure(appearance_.fontFamily, appearance_.fontSize,
+                     appearance_.lineHeight);
+    setFont(fonts_.baseFont());
 }
 
 void TerminalView::applyAppearance(const AppearanceSettings &appearance)
@@ -723,8 +678,8 @@ void TerminalView::onEmulatorContentChanged()
             const int first = qBound(0, delta.firstRow, rows_ - 1);
             const int last = qBound(first, delta.lastRow, rows_ - 1);
             if (last >= first) {
-                const qreal top = kPadTop + first * cellHeight_;
-                const qreal bottom = kPadTop + (last + 1) * cellHeight_;
+                const qreal top = kPadTop + first * fonts_.cellHeight();
+                const qreal bottom = kPadTop + (last + 1) * fonts_.cellHeight();
                 const int y = qFloor(top);
                 const QRect rowsRect(0, y, width(), qMax(1, qCeil(bottom) - y));
                 const QRect clipped = rowsRect.intersected(rect());
@@ -818,8 +773,8 @@ QRect TerminalView::cursorCellRect() const
         if (cx < line->cells.size() && line->cells.at(cx).width == 2)
             widthCells = 2;
     }
-    const QRectF area(kPadLeft + cx * cellWidth_, kPadTop + cy * cellHeight_,
-                      widthCells * cellWidth_, cellHeight_);
+    const QRectF area(kPadLeft + cx * fonts_.cellWidth(), kPadTop + cy * fonts_.cellHeight(),
+                      widthCells * fonts_.cellWidth(), fonts_.cellHeight());
     return area.toAlignedRect().adjusted(-2, -2, 2, 2).intersected(rect());
 }
 
@@ -890,7 +845,7 @@ void TerminalView::updateScrollBarGeometry()
     const int barWidth = 10;
     const int x = qMax(0, width() - static_cast<int>(kScrollGutter) - barWidth + 3);
     const int y = static_cast<int>(kPadTop);
-    const int rowHeight = qMax(0, static_cast<int>(std::floor(rows_ * cellHeight_)));
+    const int rowHeight = qMax(0, static_cast<int>(std::floor(rows_ * fonts_.cellHeight())));
     scrollBar_->setGeometry(x, y, barWidth, rowHeight);
 }
 
@@ -932,8 +887,8 @@ void TerminalView::recalcGrid()
                                            - static_cast<int>(kScrollGutter));
     const int availableHeight = qMax(1, height() - static_cast<int>(kPadTop)
                                             - static_cast<int>(kPadBottom));
-    const int newCols = qMax(1, static_cast<int>(std::floor(availableWidth / cellWidth_)));
-    const int newRows = qMax(1, static_cast<int>(std::floor(availableHeight / cellHeight_)));
+    const int newCols = qMax(1, static_cast<int>(std::floor(availableWidth / fonts_.cellWidth())));
+    const int newRows = qMax(1, static_cast<int>(std::floor(availableHeight / fonts_.cellHeight())));
     if (newCols == cols_ && newRows == rows_) {
         updateScrollBarGeometry();
         return;

@@ -74,8 +74,8 @@ QPoint TerminalView::cellAt(const QPointF &pos) const
 {
     if (cols_ < 1 || rows_ < 1)
         return QPoint(0, 0);
-    const int col = static_cast<int>(std::floor((pos.x() - kPadLeft) / cellWidth_));
-    const int row = static_cast<int>(std::floor((pos.y() - kPadTop) / cellHeight_));
+    const int col = static_cast<int>(std::floor((pos.x() - kPadLeft) / fonts_.cellWidth()));
+    const int row = static_cast<int>(std::floor((pos.y() - kPadTop) / fonts_.cellHeight()));
     return QPoint(qBound(0, col, cols_ - 1), qBound(0, row, rows_ - 1));
 }
 
@@ -83,8 +83,8 @@ void TerminalView::updateHoveredLink(const QPointF &pos)
 {
     QPoint cell(-1, -1);
     if (pos.x() >= kPadLeft && pos.y() >= kPadTop
-        && pos.x() < kPadLeft + cols_ * cellWidth_
-        && pos.y() < kPadTop + rows_ * cellHeight_) {
+        && pos.x() < kPadLeft + cols_ * fonts_.cellWidth()
+        && pos.y() < kPadTop + rows_ * fonts_.cellHeight()) {
         cell = cellAt(pos);
     }
     if (cell == hoveredLinkCell_)

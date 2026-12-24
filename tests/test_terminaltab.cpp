@@ -1,6 +1,7 @@
 #include "core/Models.h"
 #include "ui/Pane.h"
 #include "ui/TerminalFont.h"
+#include "ui/TerminalFontSet.h"
 #include "ui/TerminalSearchBar.h"
 #include "ui/TerminalView.h"
 
@@ -47,6 +48,7 @@ private slots:
     void searchLargeScrollbackScansInBackground();
     void hoverAndClickActivatesUrl();
     void cjkFontMetrics();
+    void terminalFontSetConfiguration();
 };
 
 static QString screenText(TerminalView &view)
@@ -644,6 +646,29 @@ void TestTerminalTab::cjkFontMetrics()
         QVERIFY(fallback < 14);
     else
         QCOMPARE(fallback, 14);
+}
+
+void TestTerminalTab::terminalFontSetConfiguration()
+{
+    TerminalFontSet fonts;
+    fonts.configure(QStringLiteral("JetBrains Mono"), 14, 1.25);
+    QCOMPARE(fonts.baseFont().pixelSize(), 14);
+    QVERIFY(fonts.cellWidth() > 1.0);
+    QVERIFY(fonts.cellHeight() >= fonts.lineHeight());
+    QVERIFY(fonts.baseMetrics().height() > 0.0);
+
+    CellAttributes styled;
+    styled.bold = true;
+    styled.italic = true;
+    QVERIFY(fonts.font(false, styled).bold());
+    QVERIFY(fonts.font(false, styled).italic());
+    QVERIFY(fonts.metrics(false, styled).horizontalAdvance(QStringLiteral("M")) > 0.0);
+    QVERIFY(fonts.font(true, styled).pixelSize() <= fonts.baseFont().pixelSize());
+
+    fonts.configure(QString(), 4, 9.0);
+    QCOMPARE(fonts.baseFont().pixelSize(), 8);
+    QVERIFY(fonts.cellWidth() > 1.0);
+    QVERIFY(fonts.cellHeight() >= fonts.lineHeight());
 }
 
 void TestTerminalTab::contextMenuOpensSftpForRemoteSessions()

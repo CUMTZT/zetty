@@ -257,6 +257,8 @@ set(ZERMINAL_UI_SOURCES
     src/ui/TerminalViewRender.cpp
     src/ui/TerminalFont.h
     src/ui/TerminalFont.cpp
+    src/ui/TerminalFontSet.h
+    src/ui/TerminalFontSet.cpp
     src/ui/TerminalSearchBar.h
     src/ui/TerminalSearchBar.cpp
     src/ui/Pane.h

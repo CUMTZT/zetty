@@ -361,8 +361,8 @@ void TerminalView::mousePressEvent(QMouseEvent *event)
     const bool shift = event->modifiers().testFlag(Qt::ShiftModifier);
     if (event->button() == Qt::LeftButton && !shift
         && pos.x() >= kPadLeft && pos.y() >= kPadTop
-        && pos.x() < kPadLeft + cols_ * cellWidth_
-        && pos.y() < kPadTop + rows_ * cellHeight_) {
+        && pos.x() < kPadLeft + cols_ * fonts_.cellWidth()
+        && pos.y() < kPadTop + rows_ * fonts_.cellHeight()) {
         pressedLink_ =
             terminalLinkAt(*emulator_, globalRowForViewportRow(cell.y()), cell.x());
     }
@@ -725,12 +725,12 @@ QVariant TerminalView::inputMethodQuery(Qt::InputMethodQuery query) const
     case Qt::ImEnabled:
         return true;
     case Qt::ImCursorRectangle: {
-        const int x = static_cast<int>(kPadLeft + emulator_->cursorX() * cellWidth_);
-        const int y = static_cast<int>(kPadTop + emulator_->cursorY() * cellHeight_);
-        return QRectF(x, y, cellWidth_, cellHeight_);
+        const int x = static_cast<int>(kPadLeft + emulator_->cursorX() * fonts_.cellWidth());
+        const int y = static_cast<int>(kPadTop + emulator_->cursorY() * fonts_.cellHeight());
+        return QRectF(x, y, fonts_.cellWidth(), fonts_.cellHeight());
     }
     case Qt::ImFont:
-        return baseFont_;
+        return fonts_.baseFont();
     case Qt::ImCursorPosition:
     case Qt::ImAnchorPosition:
         return 0;

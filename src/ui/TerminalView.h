@@ -6,6 +6,7 @@
 #include "core/TerminalLink.h"
 #include "core/TerminalSearch.h"
 #include "core/TerminalSelection.h"
+#include "ui/TerminalFontSet.h"
 
 #include <QElapsedTimer>
 #include <QFontMetricsF>
@@ -192,8 +193,6 @@ private:
     void resetCursorBlink(bool repaint = true);
     void scheduleFrameUpdate();
     void flushPendingFrameUpdate();
-    const QFont &cellFont(bool cjk, const CellAttributes &attrs) const;
-    const QFontMetricsF &cellFontMetrics(bool cjk, const CellAttributes &attrs) const;
     QRect cursorCellRect() const;
     void scrollToBottom();
     void setScrollOffset(int offset);
@@ -278,27 +277,7 @@ private:
     TerminalSettings terminalSettings_;
     QMap<QString, ShortcutState> shortcuts_;
 
-    QFont baseFont_;
-    QFont boldFont_;
-    QFont italicFont_;
-    QFont boldItalicFont_;
-    QFont cjkFont_;
-    QFont cjkBoldFont_;
-    QFont cjkItalicFont_;
-    QFont cjkBoldItalicFont_;
-    QFontMetricsF baseFontMetrics_{QFont()};
-    QFontMetricsF boldFontMetrics_{QFont()};
-    QFontMetricsF italicFontMetrics_{QFont()};
-    QFontMetricsF boldItalicFontMetrics_{QFont()};
-    QFontMetricsF cjkFontMetrics_{QFont()};
-    QFontMetricsF cjkBoldFontMetrics_{QFont()};
-    QFontMetricsF cjkItalicFontMetrics_{QFont()};
-    QFontMetricsF cjkBoldItalicFontMetrics_{QFont()};
-    qreal cellWidth_ = 8.5;
-    qreal cellHeight_ = 18.0;
-    qreal fontAscent_ = 12.0;
-    qreal fontLineHeight_ = 16.0;
-    qreal fontDescent_ = 4.0;
+    TerminalFontSet fonts_;
     bool geometryReady_ = false;
     int cols_ = 80;
     int rows_ = 24;

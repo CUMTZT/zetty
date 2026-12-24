@@ -137,31 +137,6 @@ void TerminalView::visibleColors(const Cell &cell, QColor *fg, QColor *bg) const
 }
 
 
-const QFont &TerminalView::cellFont(bool cjk, const CellAttributes &attrs) const
-{
-    if (cjk) {
-        return attrs.bold
-            ? (attrs.italic ? cjkBoldItalicFont_ : cjkBoldFont_)
-            : (attrs.italic ? cjkItalicFont_ : cjkFont_);
-    }
-    return attrs.bold
-        ? (attrs.italic ? boldItalicFont_ : boldFont_)
-        : (attrs.italic ? italicFont_ : baseFont_);
-}
-
-const QFontMetricsF &TerminalView::cellFontMetrics(bool cjk,
-                                                   const CellAttributes &attrs) const
-{
-    if (cjk) {
-        return attrs.bold
-            ? (attrs.italic ? cjkBoldItalicFontMetrics_ : cjkBoldFontMetrics_)
-            : (attrs.italic ? cjkItalicFontMetrics_ : cjkFontMetrics_);
-    }
-    return attrs.bold
-        ? (attrs.italic ? boldItalicFontMetrics_ : boldFontMetrics_)
-        : (attrs.italic ? italicFontMetrics_ : baseFontMetrics_);
-}
-
 void TerminalView::paintEvent(QPaintEvent *event)
 {
     const Theme &t = theme();
@@ -195,7 +170,7 @@ void TerminalView::paintEvent(QPaintEvent *event)
     if (cols_ < 1 || rows_ < 1)
         return;
 
-    const qreal lineOffset = (cellHeight_ - fontLineHeight_) / 2.0 + fontAscent_;
+    const qreal lineOffset = (fonts_.cellHeight() - fonts_.lineHeight()) / 2.0 + fonts_.ascent();
     const auto range = selection_.normalizedRange();
     const QPoint selStart = range.first;
     const QPoint selEnd = range.second;
@@ -209,16 +184,16 @@ void TerminalView::paintEvent(QPaintEvent *event)
 
     int firstRow = 0;
     int lastRow = rows_ - 1;
-    if (cellHeight_ > 0.0) {
-        if (dirty.bottom() < kPadTop || dirty.top() >= kPadTop + rows_ * cellHeight_) {
+    if (fonts_.cellHeight() > 0.0) {
+        if (dirty.bottom() < kPadTop || dirty.top() >= kPadTop + rows_ * fonts_.cellHeight()) {
             firstRow = 1;
             lastRow = 0;
         } else {
             firstRow = qBound(0, static_cast<int>(
-                                     std::floor((dirty.top() - kPadTop) / cellHeight_)),
+                                     std::floor((dirty.top() - kPadTop) / fonts_.cellHeight())),
                               rows_ - 1);
             lastRow = qBound(0, static_cast<int>(
-                                    std::floor((dirty.bottom() - kPadTop) / cellHeight_)),
+                                    std::floor((dirty.bottom() - kPadTop) / fonts_.cellHeight())),
                              rows_ - 1);
         }
     }
@@ -226,7 +201,7 @@ void TerminalView::paintEvent(QPaintEvent *event)
         const Row *line = lineForViewportRow(row);
         if (!line)
             continue;
-        const qreal top = kPadTop + row * cellHeight_;
+        const qreal top = kPadTop + row * fonts_.cellHeight();
         const qreal baseline = top + lineOffset;
 
         // 1. Background colors, grouped into runs.
@@ -241,8 +216,8 @@ void TerminalView::paintEvent(QPaintEvent *event)
                 ++col;
             }
             if (background != t.terminalBg) {
-                painter.fillRect(QRectF(kPadLeft + start * cellWidth_, top,
-                                        (col - start + 1) * cellWidth_, cellHeight_),
+                painter.fillRect(QRectF(kPadLeft + start * fonts_.cellWidth(), top,
+                                        (col - start + 1) * fonts_.cellWidth(), fonts_.cellHeight()),
                                  background);
             }
             ++col;
@@ -255,8 +230,8 @@ void TerminalView::paintEvent(QPaintEvent *event)
             const int to =
                 row == selEndViewport ? qBound(0, selEnd.x(), cols_ - 1) : cols_ - 1;
             if (to >= from) {
-                painter.fillRect(QRectF(kPadLeft + from * cellWidth_, top,
-                                        (to - from + 1) * cellWidth_, cellHeight_),
+                painter.fillRect(QRectF(kPadLeft + from * fonts_.cellWidth(), top,
+                                        (to - from + 1) * fonts_.cellWidth(), fonts_.cellHeight()),
                                  selectionColor);
             }
         }
@@ -277,8 +252,8 @@ void TerminalView::paintEvent(QPaintEvent *event)
                 color.setAlpha(it->matchIndex == currentSearchMatch_
                                    ? (t.light ? 130 : 175)
                                    : (t.light ? 55 : 80));
-                painter.fillRect(QRectF(kPadLeft + from * cellWidth_, top,
-                                        (to - from) * cellWidth_, cellHeight_),
+                painter.fillRect(QRectF(kPadLeft + from * fonts_.cellWidth(), top,
+                                        (to - from) * fonts_.cellWidth(), fonts_.cellHeight()),
                                  color);
             }
         }
@@ -299,26 +274,26 @@ void TerminalView::paintEvent(QPaintEvent *event)
             if (cell.width == 2) {
                 const QColor fg = effectiveForeground(cell);
                 const bool cjk = isCjkGlyph(cell.glyph);
-                const QFont &font = cellFont(cjk, cell.attrs);
-                const QFontMetricsF &fm = cellFontMetrics(cjk, cell.attrs);
+                const QFont &font = fonts_.font(cjk, cell.attrs);
+                const QFontMetricsF &fm = fonts_.metrics(cjk, cell.attrs);
                 painter.setFont(font);
                 painter.setPen(fg);
                 const qreal textWidth = fm.horizontalAdvance(cell.glyph);
-                const qreal x = kPadLeft + col * cellWidth_
-                    + qMax<qreal>(0.0, (2.0 * cellWidth_ - textWidth) / 2.0);
+                const qreal x = kPadLeft + col * fonts_.cellWidth()
+                    + qMax<qreal>(0.0, (2.0 * fonts_.cellWidth() - textWidth) / 2.0);
                 painter.drawText(QPointF(x, baseline), cell.glyph);
                 if (cell.attrs.underline || cell.attrs.strikethrough) {
                     QPen pen(fg, 1.0);
                     painter.setPen(pen);
                     if (cell.attrs.underline) {
-                        const qreal y = qMin(top + cellHeight_ - 1.5, baseline + 1.5);
-                        painter.drawLine(QPointF(kPadLeft + col * cellWidth_, y),
-                                         QPointF(kPadLeft + (col + 2) * cellWidth_ - 0.5, y));
+                        const qreal y = qMin(top + fonts_.cellHeight() - 1.5, baseline + 1.5);
+                        painter.drawLine(QPointF(kPadLeft + col * fonts_.cellWidth(), y),
+                                         QPointF(kPadLeft + (col + 2) * fonts_.cellWidth() - 0.5, y));
                     }
                     if (cell.attrs.strikethrough) {
-                        const qreal y = baseline - fontAscent_ * 0.35;
-                        painter.drawLine(QPointF(kPadLeft + col * cellWidth_, y),
-                                         QPointF(kPadLeft + (col + 2) * cellWidth_ - 0.5, y));
+                        const qreal y = baseline - fonts_.ascent() * 0.35;
+                        painter.drawLine(QPointF(kPadLeft + col * fonts_.cellWidth(), y),
+                                         QPointF(kPadLeft + (col + 2) * fonts_.cellWidth() - 0.5, y));
                     }
                 }
                 col += 2;
@@ -350,22 +325,22 @@ void TerminalView::paintEvent(QPaintEvent *event)
                 ++col;
                 continue;
             }
-            const QFont &font = cellFont(false, attrs);
+            const QFont &font = fonts_.font(false, attrs);
             painter.setFont(font);
             painter.setPen(fg);
-            const qreal x = kPadLeft + start * cellWidth_;
+            const qreal x = kPadLeft + start * fonts_.cellWidth();
             painter.drawText(QPointF(x, baseline), run);
             if (attrs.underline || attrs.strikethrough) {
                 QPen pen(fg, 1.0);
                 painter.setPen(pen);
                 const qreal x1 = x;
-                const qreal x2 = x + (col - start) * cellWidth_ - 0.5;
+                const qreal x2 = x + (col - start) * fonts_.cellWidth() - 0.5;
                 if (attrs.underline) {
-                    const qreal y = qMin(top + cellHeight_ - 1.5, baseline + 1.5);
+                    const qreal y = qMin(top + fonts_.cellHeight() - 1.5, baseline + 1.5);
                     painter.drawLine(QPointF(x1, y), QPointF(x2, y));
                 }
                 if (attrs.strikethrough) {
-                    const qreal y = baseline - fontAscent_ * 0.35;
+                    const qreal y = baseline - fonts_.ascent() * 0.35;
                     painter.drawLine(QPointF(x1, y), QPointF(x2, y));
                 }
             }
@@ -383,12 +358,12 @@ void TerminalView::paintEvent(QPaintEvent *event)
                 const int clippedFrom = qBound(0, from, cols_);
                 const int clippedTo = qBound(0, to, cols_);
                 if (clippedTo > clippedFrom) {
-                    const qreal y = qMin(top + cellHeight_ - 1.5, baseline + 1.5);
+                    const qreal y = qMin(top + fonts_.cellHeight() - 1.5, baseline + 1.5);
                     QPen pen(t.terminalFg, 1.0);
                     painter.setPen(pen);
                     painter.drawLine(
-                        QPointF(kPadLeft + clippedFrom * cellWidth_, y),
-                        QPointF(kPadLeft + clippedTo * cellWidth_ - 0.5, y));
+                        QPointF(kPadLeft + clippedFrom * fonts_.cellWidth(), y),
+                        QPointF(kPadLeft + clippedTo * fonts_.cellWidth() - 0.5, y));
                 }
             }
         }
@@ -415,8 +390,8 @@ void TerminalView::paintEvent(QPaintEvent *event)
             const int cy = emulator_->cursorY();
             const Row *line = lineForViewportRow(cy);
             const Cell *cell = (line && cx < line->cells.size()) ? &line->cells.at(cx) : nullptr;
-            const qreal x = kPadLeft + cx * cellWidth_;
-            const qreal top = kPadTop + cy * cellHeight_;
+            const qreal x = kPadLeft + cx * fonts_.cellWidth();
+            const qreal top = kPadTop + cy * fonts_.cellHeight();
             const qreal baseline = top + lineOffset;
             const QColor cursorColor = t.terminalCursor;
             if (!focused) {
@@ -424,36 +399,36 @@ void TerminalView::paintEvent(QPaintEvent *event)
                 pen.setWidthF(1.4);
                 painter.setPen(pen);
                 painter.setBrush(Qt::NoBrush);
-                painter.drawRoundedRect(QRectF(x + 0.5, top + 0.5, cellWidth_ - 1.0,
-                                               cellHeight_ - 1.0),
+                painter.drawRoundedRect(QRectF(x + 0.5, top + 0.5, fonts_.cellWidth() - 1.0,
+                                               fonts_.cellHeight() - 1.0),
                                         2.0, 2.0);
             } else if (cursorStyle == CursorStyle::Bar) {
                 painter.setPen(Qt::NoPen);
                 painter.setBrush(cursorColor);
-                const qreal barWidth = qMax<qreal>(2.0, cellWidth_ * 0.2);
-                painter.drawRoundedRect(QRectF(x, top, barWidth, cellHeight_), 1.0, 1.0);
+                const qreal barWidth = qMax<qreal>(2.0, fonts_.cellWidth() * 0.2);
+                painter.drawRoundedRect(QRectF(x, top, barWidth, fonts_.cellHeight()), 1.0, 1.0);
             } else if (cursorStyle == CursorStyle::Underline) {
                 painter.setPen(Qt::NoPen);
                 painter.setBrush(cursorColor);
-                painter.drawRoundedRect(QRectF(x, top + cellHeight_ - 2.5, cellWidth_, 2.5),
+                painter.drawRoundedRect(QRectF(x, top + fonts_.cellHeight() - 2.5, fonts_.cellWidth(), 2.5),
                                         1.0, 1.0);
             } else {
-                const qreal cursorWidth = (cell && cell->width == 2) ? 2.0 * cellWidth_
-                                                                    : cellWidth_;
+                const qreal cursorWidth = (cell && cell->width == 2) ? 2.0 * fonts_.cellWidth()
+                                                                    : fonts_.cellWidth();
                 painter.setPen(Qt::NoPen);
                 painter.setBrush(cursorColor);
-                painter.drawRoundedRect(QRectF(x, top, cursorWidth, cellHeight_), 1.5, 1.5);
+                painter.drawRoundedRect(QRectF(x, top, cursorWidth, fonts_.cellHeight()), 1.5, 1.5);
                 if (cell && cell->width != 0 && !cell->attrs.hidden
                     && !cell->glyph.trimmed().isEmpty()) {
                     const bool cjk = cell->width == 2 && isCjkGlyph(cell->glyph);
-                    const QFont &font = cellFont(cjk, cell->attrs);
-                    const QFontMetricsF &fm = cellFontMetrics(cjk, cell->attrs);
+                    const QFont &font = fonts_.font(cjk, cell->attrs);
+                    const QFontMetricsF &fm = fonts_.metrics(cjk, cell->attrs);
                     painter.setFont(font);
                     painter.setPen(t.terminalBg);
                     qreal textX = x;
                     if (cell->width == 2) {
                         const qreal textWidth = fm.horizontalAdvance(cell->glyph);
-                        textX = x + qMax<qreal>(0.0, (2.0 * cellWidth_ - textWidth) / 2.0);
+                        textX = x + qMax<qreal>(0.0, (2.0 * fonts_.cellWidth() - textWidth) / 2.0);
                     }
                     painter.drawText(QPointF(textX, baseline), cell->glyph);
                 }
@@ -465,13 +440,13 @@ void TerminalView::paintEvent(QPaintEvent *event)
 
     // 5. In-progress IME composition.
     if (!imePreedit_.isEmpty() && isSessionActive()) {
-        const qreal x = kPadLeft + emulator_->cursorX() * cellWidth_;
-        const qreal top = kPadTop + emulator_->cursorY() * cellHeight_;
+        const qreal x = kPadLeft + emulator_->cursorX() * fonts_.cellWidth();
+        const qreal top = kPadTop + emulator_->cursorY() * fonts_.cellHeight();
         const qreal baseline = top + lineOffset;
-        painter.setFont(baseFont_);
+        painter.setFont(fonts_.baseFont());
         painter.setPen(t.accent);
         painter.drawText(QPointF(x, baseline), imePreedit_);
-        const qreal width = baseFontMetrics_.horizontalAdvance(imePreedit_);
+        const qreal width = fonts_.baseMetrics().horizontalAdvance(imePreedit_);
         painter.setPen(QPen(t.accent, 1.2));
         painter.drawLine(QPointF(x, baseline + 2.0), QPointF(x + width, baseline + 2.0));
     }
