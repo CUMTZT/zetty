@@ -16,13 +16,10 @@ QString rowText(const TerminalEmulator &emu, int row)
 {
     QString text;
     const Row &r = emu.screenRow(row);
-    for (const Cell &cell : r.cells) {
-        if (cell.width == 0)
+    for (const CompactCell &cell : r.cells) {
+        if (cell.width() == 0)
             continue;
-        if (cell.glyph == QStringLiteral(" "))
-            text.append(QLatin1Char(' '));
-        else
-            text.append(cell.glyph);
+        cell.appendGlyphTo(&text, &emu.glyphPool().pooledGlyphs());
     }
     while (text.endsWith(QLatin1Char(' ')))
         text.chop(1);
@@ -33,10 +30,10 @@ QString historyText(const TerminalEmulator &emu, int row)
 {
     QString text;
     const Row &r = emu.historyRow(row);
-    for (const Cell &cell : r.cells) {
-        if (cell.width == 0)
+    for (const CompactCell &cell : r.cells) {
+        if (cell.width() == 0)
             continue;
-        text.append(cell.glyph);
+        cell.appendGlyphTo(&text, &emu.glyphPool().pooledGlyphs());
     }
     while (text.endsWith(QLatin1Char(' ')))
         text.chop(1);
@@ -206,22 +203,22 @@ void TestTerminalEmulator::sgrColorsAndAttributes()
     emu.resize(30, 2);
     emu.feed("\x1b[1;3;31mA\x1b[0;38;2;1;2;3;48;5;200mB\x1b[0;92mC\x1b[0mD");
     const Row &row = emu.screenRow(0);
-    QCOMPARE(row.cells[0].glyph, QStringLiteral("A"));
-    QVERIFY(row.cells[0].attrs.bold);
-    QVERIFY(row.cells[0].attrs.italic);
-    QCOMPARE(row.cells[0].fg.kind, TermColor::Indexed);
-    QCOMPARE(row.cells[0].fg.value, 1u);
-    QCOMPARE(row.cells[0].bg.kind, TermColor::Default);
+    QCOMPARE(emu.cellGlyph(row.cells[0]), QStringLiteral("A"));
+    QVERIFY(row.cells[0].attributes().bold);
+    QVERIFY(row.cells[0].attributes().italic);
+    QCOMPARE(row.cells[0].foreground().kind, TermColor::Indexed);
+    QCOMPARE(row.cells[0].foreground().value, 1u);
+    QCOMPARE(row.cells[0].background().kind, TermColor::Default);
 
-    QCOMPARE(row.cells[1].fg.kind, TermColor::Rgb);
-    QCOMPARE(row.cells[1].fg.value, 0x010203u);
-    QCOMPARE(row.cells[1].bg.kind, TermColor::Indexed);
-    QCOMPARE(row.cells[1].bg.value, 200u);
-    QVERIFY(!row.cells[1].attrs.bold);
+    QCOMPARE(row.cells[1].foreground().kind, TermColor::Rgb);
+    QCOMPARE(row.cells[1].foreground().value, 0x010203u);
+    QCOMPARE(row.cells[1].background().kind, TermColor::Indexed);
+    QCOMPARE(row.cells[1].background().value, 200u);
+    QVERIFY(!row.cells[1].attributes().bold);
 
-    QCOMPARE(row.cells[2].fg.kind, TermColor::Indexed);
-    QCOMPARE(row.cells[2].fg.value, 10u);
-    QCOMPARE(row.cells[3].fg.kind, TermColor::Default);
+    QCOMPARE(row.cells[2].foreground().kind, TermColor::Indexed);
+    QCOMPARE(row.cells[2].foreground().value, 10u);
+    QCOMPARE(row.cells[3].foreground().kind, TermColor::Default);
 }
 
 void TestTerminalEmulator::sgrColonAndRgb()
@@ -230,13 +227,13 @@ void TestTerminalEmulator::sgrColonAndRgb()
     emu.resize(10, 2);
     emu.feed("\x1b[38:2::10:20:30mA\x1b[48:5:42mB\x1b[4:0mC\x1b[4:3mD\x1b[0m");
     const Row &row = emu.screenRow(0);
-    QCOMPARE(row.cells[0].fg.kind, TermColor::Rgb);
-    QCOMPARE(row.cells[0].fg.value, (10u << 16) | (20u << 8) | 30u);
-    QCOMPARE(row.cells[1].bg.kind, TermColor::Indexed);
-    QCOMPARE(row.cells[1].bg.value, 42u);
+    QCOMPARE(row.cells[0].foreground().kind, TermColor::Rgb);
+    QCOMPARE(row.cells[0].foreground().value, (10u << 16) | (20u << 8) | 30u);
+    QCOMPARE(row.cells[1].background().kind, TermColor::Indexed);
+    QCOMPARE(row.cells[1].background().value, 42u);
     // "4:0" turns underline off; "4:3" turns it back on.
-    QVERIFY(!row.cells[2].attrs.underline);
-    QVERIFY(row.cells[3].attrs.underline);
+    QVERIFY(!row.cells[2].attributes().underline);
+    QVERIFY(row.cells[3].attributes().underline);
 }
 
 void TestTerminalEmulator::scrollRegionAndInsertDeleteLines()
@@ -331,9 +328,9 @@ void TestTerminalEmulator::saveRestoreCursor()
     QCOMPARE(emu.cursorY(), 1);
     emu.feed("Q");
     const Row &row = emu.screenRow(1);
-    QCOMPARE(row.cells[2].glyph, QStringLiteral("Q"));
-    QCOMPARE(row.cells[2].fg.kind, TermColor::Indexed);
-    QCOMPARE(row.cells[2].fg.value, 1u);
+    QCOMPARE(emu.cellGlyph(row.cells[2]), QStringLiteral("Q"));
+    QCOMPARE(row.cells[2].foreground().kind, TermColor::Indexed);
+    QCOMPARE(row.cells[2].foreground().value, 1u);
 
     // CSI s / CSI u save and restore as well.
     emu.feed("\x1b[3;4H\x1b[s\x1b[1;1H\x1b[u");
@@ -382,18 +379,18 @@ void TestTerminalEmulator::utf8ChineseAndCombining()
     emu.feed(chinese.mid(2, 2));
     emu.feed(chinese.mid(4));
     const Row &row = emu.screenRow(0);
-    QCOMPARE(row.cells[0].width, 2);
-    QCOMPARE(row.cells[0].glyph, QStringLiteral("中"));
-    QCOMPARE(row.cells[1].width, 0);
-    QCOMPARE(row.cells[2].width, 2);
-    QCOMPARE(row.cells[2].glyph, QStringLiteral("文"));
-    QCOMPARE(row.cells[3].width, 0);
+    QCOMPARE(row.cells[0].width(), 2);
+    QCOMPARE(emu.cellGlyph(row.cells[0]), QStringLiteral("中"));
+    QCOMPARE(row.cells[1].width(), 0);
+    QCOMPARE(row.cells[2].width(), 2);
+    QCOMPARE(emu.cellGlyph(row.cells[2]), QStringLiteral("文"));
+    QCOMPARE(row.cells[3].width(), 0);
     QCOMPARE(emu.cursorX(), 4);
 
     emu.feed("e\xcc\x81x");
-    QCOMPARE(row.cells[4].glyph, QStringLiteral("e\u0301"));
-    QCOMPARE(row.cells[4].width, 1);
-    QCOMPARE(row.cells[5].glyph, QStringLiteral("x"));
+    QCOMPARE(emu.cellGlyph(row.cells[4]), QStringLiteral("e\u0301"));
+    QCOMPARE(row.cells[4].width(), 1);
+    QCOMPARE(emu.cellGlyph(row.cells[5]), QStringLiteral("x"));
     QCOMPARE(emu.cursorX(), 6);
 }
 
@@ -433,12 +430,12 @@ void TestTerminalEmulator::decLineDrawing()
     emu.resize(10, 2);
     emu.feed("\x1b(0lqk\x1b(Bok");
     const Row &row = emu.screenRow(0);
-    QCOMPARE(row.cells[0].glyph, QStringLiteral("\u250c"));
-    QCOMPARE(row.cells[1].glyph, QStringLiteral("\u2500"));
-    QCOMPARE(row.cells[2].glyph, QStringLiteral("\u2510"));
-    QCOMPARE(row.cells[3].glyph, QStringLiteral("o"));
-    QCOMPARE(row.cells[4].glyph, QStringLiteral("k"));
-    QCOMPARE(row.cells[4].width, 1);
+    QCOMPARE(emu.cellGlyph(row.cells[0]), QStringLiteral("\u250c"));
+    QCOMPARE(emu.cellGlyph(row.cells[1]), QStringLiteral("\u2500"));
+    QCOMPARE(emu.cellGlyph(row.cells[2]), QStringLiteral("\u2510"));
+    QCOMPARE(emu.cellGlyph(row.cells[3]), QStringLiteral("o"));
+    QCOMPARE(emu.cellGlyph(row.cells[4]), QStringLiteral("k"));
+    QCOMPARE(row.cells[4].width(), 1);
 }
 
 void TestTerminalEmulator::cursorStyleAndModes()
@@ -502,23 +499,23 @@ void TestTerminalEmulator::wideCharacterOverwrite()
     // Overwrite the second half of 文 with a narrow character.
     emu.feed("\x1b[1;4HX");
     const Row &row = emu.screenRow(0);
-    QCOMPARE(row.cells[0].glyph, QStringLiteral("中"));
-    QCOMPARE(row.cells[1].width, 0);
-    QCOMPARE(row.cells[2].width, 1);
-    QCOMPARE(row.cells[3].glyph, QStringLiteral("X"));
-    QCOMPARE(row.cells[3].width, 1);
-    QVERIFY(row.cells[3].width != 0);
+    QCOMPARE(emu.cellGlyph(row.cells[0]), QStringLiteral("中"));
+    QCOMPARE(row.cells[1].width(), 0);
+    QCOMPARE(row.cells[2].width(), 1);
+    QCOMPARE(emu.cellGlyph(row.cells[3]), QStringLiteral("X"));
+    QCOMPARE(row.cells[3].width(), 1);
+    QVERIFY(row.cells[3].width() != 0);
 
     // Erasing through the lead of a wide glyph must not leave an orphan.
     emu.feed("\x1b[2J\x1b[1;1H\xe4\xb8\xadX\x1b[1;1H\x1b[1K");
     const Row &row2 = emu.screenRow(0);
-    for (const Cell &c : row2.cells) {
-        QVERIFY(c.width == 0 || c.width == 1 || c.width == 2);
-        if (c.width == 0)
-            QVERIFY(c.glyph.isEmpty());
+    for (const CompactCell &c : row2.cells) {
+        QVERIFY(c.width() == 0 || c.width() == 1 || c.width() == 2);
+        if (c.width() == 0)
+            QVERIFY(emu.cellGlyph(c).isEmpty());
     }
-    QVERIFY(row2.cells[0].width != 0 || row2.cells[0].glyph == QStringLiteral(" "));
-    QVERIFY(row2.cells[0].width == 1); // orphan wide lead was turned into a blank
+    QVERIFY(row2.cells[0].width() != 0 || emu.cellGlyph(row2.cells[0]) == QStringLiteral(" "));
+    QVERIFY(row2.cells[0].width() == 1); // orphan wide lead was turned into a blank
 }
 
 void TestTerminalEmulator::clearAndReset()
@@ -567,9 +564,9 @@ void TestTerminalEmulator::repeatCharacter()
 
     emu.feed(QStringLiteral("中").toUtf8());
     emu.feed("\x1b[b");
-    QCOMPARE(emu.screenRow(0).cells.at(7).glyph, QStringLiteral("中"));
-    QCOMPARE(emu.screenRow(0).cells.at(7).width, 2);
-    QCOMPARE(emu.screenRow(0).cells.at(8).width, 0);
+    QCOMPARE(emu.cellGlyph(emu.screenRow(0).cells.at(7)), QStringLiteral("中"));
+    QCOMPARE(emu.screenRow(0).cells.at(7).width(), 2);
+    QCOMPARE(emu.screenRow(0).cells.at(8).width(), 0);
 }
 
 void TestTerminalEmulator::codepointWidths()

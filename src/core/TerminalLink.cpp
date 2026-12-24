@@ -104,6 +104,7 @@ TerminalLinkLine terminalLinksInLine(const TerminalEmulator &emulator, int row,
         options.hiddenAsSpace = true;
         options.maxChars = kMaxLinkTextChars;
         options.initialLineEnd = lineEnd;
+        options.pooledGlyphs = &emulator.glyphPool().pooledGlyphs();
         const TerminalTextRowResult extracted = appendTerminalRowText(
             rowAt(currentRow), &text, nullptr, &positions, options);
         lineEnd = extracted.lineEnd;

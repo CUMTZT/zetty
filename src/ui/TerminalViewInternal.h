@@ -30,11 +30,22 @@ inline bool isWordCharacter(QChar ch)
     return extra.contains(ch);
 }
 
-inline int cellWordClass(const Cell &cell)
+inline int cellWordClass(const CompactCell &cell,
+                         const QVector<QString> *pooledGlyphs)
 {
-    if (cell.width == 0)
+    if (cell.width() == 0)
         return 2; // continuation of a wide glyph belongs to the same run
-    const QChar ch = cell.glyph.isEmpty() ? QLatin1Char(' ') : cell.glyph.at(0);
+    QChar ch = QLatin1Char(' ');
+    if (cell.glyphInPool()) {
+        const QString &glyph = TerminalGlyphPool::glyphFrom(
+            pooledGlyphs, cell.rawGlyph() & TerminalGlyphPool::kIndexMask);
+        if (!glyph.isEmpty())
+            ch = glyph.at(0);
+    } else if (cell.rawGlyph() != 0) {
+        ch = cell.rawGlyph() <= 0xffffu
+            ? QChar(static_cast<ushort>(cell.rawGlyph()))
+            : QChar::highSurrogate(cell.rawGlyph());
+    }
     if (ch.isSpace())
         return 0;
     if (isWordCharacter(ch))

@@ -37,38 +37,51 @@ QColor indexedColor(int index, const Theme &theme)
     return QColor(gray, gray, gray);
 }
 
-void visibleColors(const Cell &cell, const Theme &theme, QColor *fg, QColor *bg)
+void resolveVisibleColors(const TermColor &fgColor, const TermColor &bgColor,
+                          const CellAttributes &attrs, const Theme &theme,
+                          QColor *fg, QColor *bg)
 {
     QColor foreground;
-    if (cell.fg.isDefault()) {
+    if (fgColor.isDefault()) {
         foreground = theme.terminalFg;
-    } else if (cell.fg.kind == TermColor::Rgb) {
-        foreground = QColor((cell.fg.value >> 16) & 0xff, (cell.fg.value >> 8) & 0xff,
-                            cell.fg.value & 0xff);
+    } else if (fgColor.kind == TermColor::Rgb) {
+        foreground = QColor((fgColor.value >> 16) & 0xff, (fgColor.value >> 8) & 0xff,
+                            fgColor.value & 0xff);
     } else {
-        int index = static_cast<int>(cell.fg.value & 0xff);
-        if (cell.attrs.bold && index < 8)
+        int index = static_cast<int>(fgColor.value & 0xff);
+        if (attrs.bold && index < 8)
             index += 8;
         foreground = indexedColor(index, theme);
     }
 
     QColor background;
-    if (cell.bg.isDefault()) {
+    if (bgColor.isDefault()) {
         background = theme.terminalBg;
-    } else if (cell.bg.kind == TermColor::Rgb) {
-        background = QColor((cell.bg.value >> 16) & 0xff, (cell.bg.value >> 8) & 0xff,
-                            cell.bg.value & 0xff);
+    } else if (bgColor.kind == TermColor::Rgb) {
+        background = QColor((bgColor.value >> 16) & 0xff, (bgColor.value >> 8) & 0xff,
+                            bgColor.value & 0xff);
     } else {
-        background = indexedColor(static_cast<int>(cell.bg.value & 0xff), theme);
+        background = indexedColor(static_cast<int>(bgColor.value & 0xff), theme);
     }
-    if (cell.attrs.dim)
+    if (attrs.dim)
         foreground = blendColor(foreground, background, 0.35);
-    if (cell.attrs.reverse)
+    if (attrs.reverse)
         std::swap(foreground, background);
     if (fg)
         *fg = foreground;
     if (bg)
         *bg = background;
+}
+
+void visibleColors(const Cell &cell, const Theme &theme, QColor *fg, QColor *bg)
+{
+    resolveVisibleColors(cell.fg, cell.bg, cell.attrs, theme, fg, bg);
+}
+
+void visibleColors(const CompactCell &cell, const Theme &theme, QColor *fg, QColor *bg)
+{
+    resolveVisibleColors(cell.foreground(), cell.background(), cell.attributes(),
+                         theme, fg, bg);
 }
 
 QColor effectiveForeground(const Cell &cell, const Theme &theme)
@@ -79,7 +92,23 @@ QColor effectiveForeground(const Cell &cell, const Theme &theme)
     return fg;
 }
 
+QColor effectiveForeground(const CompactCell &cell, const Theme &theme)
+{
+    QColor fg;
+    QColor bg;
+    visibleColors(cell, theme, &fg, &bg);
+    return fg;
+}
+
 QColor effectiveBackground(const Cell &cell, const Theme &theme)
+{
+    QColor fg;
+    QColor bg;
+    visibleColors(cell, theme, &fg, &bg);
+    return bg;
+}
+
+QColor effectiveBackground(const CompactCell &cell, const Theme &theme)
 {
     QColor fg;
     QColor bg;

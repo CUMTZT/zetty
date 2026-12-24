@@ -25,6 +25,7 @@ struct TerminalSearchMatch {
 struct TerminalSearchBuffer {
     int columns = 0;
     QVector<Row> rows;
+    QVector<QString> pooledGlyphs;
 };
 
 TerminalSearchBuffer snapshotTerminalSearchBuffer(const TerminalEmulator &emulator);

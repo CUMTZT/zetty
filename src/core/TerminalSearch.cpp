@@ -328,7 +328,8 @@ bool validateRegexPolicy(const QString &pattern, QString *error)
 
 template <typename RowAt>
 QVector<TerminalSearchMatch> searchTerminalRows(
-    int columns, int totalRows, RowAt rowAt, const QString &needle,
+    int columns, int totalRows, RowAt rowAt,
+    const QVector<QString> *pooledGlyphs, const QString &needle,
     bool caseSensitive, bool useRegularExpression, QString *error,
     const std::atomic<bool> *cancel)
 {
@@ -382,6 +383,7 @@ QVector<TerminalSearchMatch> searchTerminalRows(
             options.row = current;
             options.hiddenAsSpace = true;
             options.initialLineEnd = lineEnd;
+            options.pooledGlyphs = pooledGlyphs;
             const TerminalTextRowResult extracted = appendTerminalRowText(
                 rowAt(current), &text, &spans, nullptr, options);
             lineEnd = extracted.lineEnd;
@@ -475,6 +477,7 @@ TerminalSearchBuffer snapshotTerminalSearchBuffer(const TerminalEmulator &emulat
 {
     TerminalSearchBuffer buffer;
     buffer.columns = emulator.cols();
+    buffer.pooledGlyphs = emulator.glyphPool().pooledGlyphs();
     const bool alternate = emulator.isAlternateScreen();
     if (alternate) {
         const int rows = emulator.rows();
@@ -510,7 +513,8 @@ QVector<TerminalSearchMatch> findTerminalMatches(const TerminalEmulator &emulato
             return emulator.historyRow(row);
         return emulator.screenRow(row - history);
     };
-    return searchTerminalRows(emulator.cols(), totalRows, rowAt, needle,
+    return searchTerminalRows(emulator.cols(), totalRows, rowAt,
+                              &emulator.glyphPool().pooledGlyphs(), needle,
                               caseSensitive, useRegularExpression, error, nullptr);
 }
 
@@ -525,8 +529,8 @@ QVector<TerminalSearchMatch> findTerminalMatches(const TerminalSearchBuffer &buf
         return buffer.rows.at(row);
     };
     return searchTerminalRows(buffer.columns, static_cast<int>(buffer.rows.size()),
-                              rowAt, needle, caseSensitive, useRegularExpression,
-                              error, cancel);
+                              rowAt, &buffer.pooledGlyphs, needle, caseSensitive,
+                              useRegularExpression, error, cancel);
 }
 
 } // namespace zerminal

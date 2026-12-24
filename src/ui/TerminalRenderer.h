@@ -26,6 +26,7 @@ struct TerminalSearchSegment {
 struct TerminalRenderState {
     const Theme *theme = nullptr;
     const TerminalFontSet *fonts = nullptr;
+    const QVector<QString> *pooledGlyphs = nullptr;
     int columns = 0;
     int rows = 0;
     const TerminalSelection *selection = nullptr;

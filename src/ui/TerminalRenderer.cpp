@@ -16,26 +16,29 @@ namespace zerminal {
 
 namespace {
 
-bool sameBackgroundColor(const Cell &first, const Cell &next)
+bool sameBackgroundColor(const CompactCell &first, const CompactCell &next)
 {
-    if (first.attrs.reverse != next.attrs.reverse)
+    if (first.isReverse() != next.isReverse())
         return false;
-    if (!first.attrs.reverse)
-        return first.bg == next.bg;
-    return first.bg == next.bg && first.fg == next.fg
-        && first.attrs.bold == next.attrs.bold
-        && first.attrs.dim == next.attrs.dim;
+    if (!first.isReverse())
+        return first.rawBackground() == next.rawBackground();
+    return first.rawBackground() == next.rawBackground()
+        && first.rawForeground() == next.rawForeground()
+        && first.isBold() == next.isBold()
+        && first.isDim() == next.isDim();
 }
 
-bool sameForegroundColor(const Cell &first, const Cell &next)
+bool sameForegroundColor(const CompactCell &first, const CompactCell &next)
 {
-    if (first.attrs.reverse != next.attrs.reverse)
+    if (first.isReverse() != next.isReverse())
         return false;
-    if (first.attrs.reverse)
-        return first.bg == next.bg;
-    if (first.fg != next.fg || first.attrs.bold != next.attrs.bold)
+    if (first.isReverse())
+        return first.rawBackground() == next.rawBackground();
+    if (first.rawForeground() != next.rawForeground()
+        || first.isBold() != next.isBold()) {
         return false;
-    return !first.attrs.dim || first.bg == next.bg;
+    }
+    return !first.isDim() || first.rawBackground() == next.rawBackground();
 }
 
 } // namespace
@@ -119,7 +122,7 @@ void TerminalRenderer::paint(QPainter &painter, const QRect &dirty, int widthVal
         painter.setRenderHint(QPainter::Antialiasing, false);
         int col = 0;
         while (col < cols) {
-            const Cell &firstCell = line->cells.at(col);
+            const CompactCell &firstCell = line->cells.at(col);
             const QColor background =
                 terminal_palette::effectiveBackground(firstCell, t);
             const int start = col;
@@ -180,30 +183,32 @@ void TerminalRenderer::paint(QPainter &painter, const QRect &dirty, int widthVal
         // 3. Glyphs.
         col = 0;
         while (col < cols) {
-            const Cell &cell = line->cells.at(col);
-            if (cell.attrs.hidden) {
-                col += qMax(1, cell.width);
+            const CompactCell &cell = line->cells.at(col);
+            const CellAttributes attrs = cell.attributes();
+            if (attrs.hidden) {
+                col += qMax(1, cell.width());
                 continue;
             }
-            if (cell.width == 0) {
+            if (cell.width() == 0) {
                 ++col;
                 continue;
             }
-            if (cell.width == 2) {
+            if (cell.width() == 2) {
                 const QColor fg = terminal_palette::effectiveForeground(cell, t);
-                const bool cjk = isCjkGlyph(cell.glyph);
-                const QFont &font = fonts.font(cjk, cell.attrs);
-                const QFontMetricsF &fm = fonts.metrics(cjk, cell.attrs);
+                const QString glyph = cell.glyph(state.pooledGlyphs);
+                const bool cjk = isCjkGlyph(glyph);
+                const QFont &font = fonts.font(cjk, attrs);
+                const QFontMetricsF &fm = fonts.metrics(cjk, attrs);
                 painter.setFont(font);
                 painter.setPen(fg);
-                const qreal textWidth = fm.horizontalAdvance(cell.glyph);
+                const qreal textWidth = fm.horizontalAdvance(glyph);
                 const qreal x = terminal_view::kPadLeft + col * fonts.cellWidth()
                     + qMax<qreal>(0.0, (2.0 * fonts.cellWidth() - textWidth) / 2.0);
-                painter.drawText(QPointF(x, baseline), cell.glyph);
-                if (cell.attrs.underline || cell.attrs.strikethrough) {
+                painter.drawText(QPointF(x, baseline), glyph);
+                if (attrs.underline || attrs.strikethrough) {
                     QPen pen(fg, 1.0);
                     painter.setPen(pen);
-                    if (cell.attrs.underline) {
+                    if (attrs.underline) {
                         const qreal y = qMin(top + fonts.cellHeight() - 1.5, baseline + 1.5);
                         painter.drawLine(
                             QPointF(terminal_view::kPadLeft + col * fonts.cellWidth(), y),
@@ -211,7 +216,7 @@ void TerminalRenderer::paint(QPainter &painter, const QRect &dirty, int widthVal
                                         + (col + 2) * fonts.cellWidth() - 0.5,
                                     y));
                     }
-                    if (cell.attrs.strikethrough) {
+                    if (attrs.strikethrough) {
                         const qreal y = baseline - fonts.ascent() * 0.35;
                         painter.drawLine(
                             QPointF(terminal_view::kPadLeft + col * fonts.cellWidth(), y),
@@ -227,22 +232,22 @@ void TerminalRenderer::paint(QPainter &painter, const QRect &dirty, int widthVal
             // Width-1 run: group same foreground and font attributes to let
             // shaping/ligatures work across cells.
             const QColor fg = terminal_palette::effectiveForeground(cell, t);
-            const CellAttributes attrs = cell.attrs;
             const int start = col;
             QString run;
             while (col < cols) {
-                const Cell &next = line->cells.at(col);
-                if (next.width != 1 || next.attrs.hidden)
+                const CompactCell &next = line->cells.at(col);
+                if (next.width() != 1 || next.isHidden())
                     break;
-                if (next.attrs.bold != attrs.bold || next.attrs.italic != attrs.italic
-                    || next.attrs.underline != attrs.underline
-                    || next.attrs.strikethrough != attrs.strikethrough
-                    || next.attrs.dim != attrs.dim) {
+                const CellAttributes nextAttrs = next.attributes();
+                if (nextAttrs.bold != attrs.bold || nextAttrs.italic != attrs.italic
+                    || nextAttrs.underline != attrs.underline
+                    || nextAttrs.strikethrough != attrs.strikethrough
+                    || nextAttrs.dim != attrs.dim) {
                     break;
                 }
                 if (!sameForegroundColor(cell, next))
                     break;
-                run.append(next.glyph);
+                next.appendGlyphTo(&run, state.pooledGlyphs);
                 ++col;
             }
             if (run.isEmpty()) {
@@ -303,7 +308,7 @@ void TerminalRenderer::paint(QPainter &painter, const QRect &dirty, int widthVal
             const int cy = state.cursorY;
             const Row *line =
                 state.lineForViewportRow ? state.lineForViewportRow(cy) : nullptr;
-            const Cell *cell =
+            const CompactCell *cell =
                 (line && cx >= 0 && cx < line->cells.size()) ? &line->cells.at(cx) : nullptr;
             const qreal x = terminal_view::kPadLeft + cx * fonts.cellWidth();
             const qreal top = terminal_view::kPadTop + cy * fonts.cellHeight();
@@ -332,26 +337,29 @@ void TerminalRenderer::paint(QPainter &painter, const QRect &dirty, int widthVal
                                         1.0, 1.0);
             } else {
                 const qreal cursorWidth =
-                    (cell && cell->width == 2) ? 2.0 * fonts.cellWidth() : fonts.cellWidth();
+                    (cell && cell->width() == 2) ? 2.0 * fonts.cellWidth() : fonts.cellWidth();
                 painter.setPen(Qt::NoPen);
                 painter.setBrush(cursorColor);
                 painter.drawRoundedRect(QRectF(x, top, cursorWidth, fonts.cellHeight()),
                                         1.5, 1.5);
-                if (cell && cell->width != 0 && !cell->attrs.hidden
-                    && !cell->glyph.trimmed().isEmpty()) {
-                    const bool cjk = cell->width == 2 && isCjkGlyph(cell->glyph);
-                    const QFont &font = fonts.font(cjk, cell->attrs);
-                    const QFontMetricsF &fm = fonts.metrics(cjk, cell->attrs);
-                    painter.setFont(font);
-                    painter.setPen(t.terminalBg);
-                    qreal textX = x;
-                    if (cell->width == 2) {
-                        const qreal textWidth = fm.horizontalAdvance(cell->glyph);
-                        textX = x
-                            + qMax<qreal>(0.0,
-                                          (2.0 * fonts.cellWidth() - textWidth) / 2.0);
+                if (cell && cell->width() != 0 && !cell->isHidden()) {
+                    const QString cursorGlyph = cell->glyph(state.pooledGlyphs);
+                    if (!cursorGlyph.trimmed().isEmpty()) {
+                        const CellAttributes attrs = cell->attributes();
+                        const bool cjk = cell->width() == 2 && isCjkGlyph(cursorGlyph);
+                        const QFont &font = fonts.font(cjk, attrs);
+                        const QFontMetricsF &fm = fonts.metrics(cjk, attrs);
+                        painter.setFont(font);
+                        painter.setPen(t.terminalBg);
+                        qreal textX = x;
+                        if (cell->width() == 2) {
+                            const qreal textWidth = fm.horizontalAdvance(cursorGlyph);
+                            textX = x
+                                + qMax<qreal>(0.0,
+                                              (2.0 * fonts.cellWidth() - textWidth) / 2.0);
+                        }
+                        painter.drawText(QPointF(textX, baseline), cursorGlyph);
                     }
-                    painter.drawText(QPointF(textX, baseline), cell->glyph);
                 }
             }
         }

@@ -14,12 +14,9 @@ int TerminalEmulator::codepointWidth(uint cp)
     return UnicodeWidth::codepointWidth(cp);
 }
 
-Cell TerminalEmulator::blankCell()
+CompactCell TerminalEmulator::blankCell()
 {
-    Cell cell;
-    cell.glyph = QStringLiteral(" ");
-    cell.width = 1;
-    return cell;
+    return CompactCell::blank();
 }
 
 TerminalEmulator::TerminalEmulator(QObject *parent)
@@ -85,6 +82,7 @@ void TerminalEmulator::resetState(bool clearHistory)
     if (clearHistory) {
         historyTrimmed_ += static_cast<int>(history_.size());
         history_.clear();
+        glyphPool_.clear();
         ++contentReset_;
     }
 
@@ -301,30 +299,30 @@ const Row &TerminalEmulator::screenRow(int index) const
     return activeLines().at(index);
 }
 
-Cell TerminalEmulator::makeBlank() const
+CompactCell TerminalEmulator::makeBlank() const
 {
-    Cell cell;
-    cell.glyph = QStringLiteral(" ");
-    cell.bg = bg_;
-    cell.width = 1;
+    CompactCell cell;
+    cell.setRawCodepoint(' ');
+    cell.setBackground(bg_);
+    cell.setWidth(1);
     return cell;
 }
 
-Cell TerminalEmulator::makeContinuation() const
+CompactCell TerminalEmulator::makeContinuation() const
 {
-    Cell cell;
-    cell.glyph.clear();
-    cell.fg = fg_;
-    cell.bg = bg_;
-    cell.attrs = attrs_;
-    cell.width = 0;
+    CompactCell cell;
+    cell.setRawCodepoint(0);
+    cell.setForeground(fg_);
+    cell.setBackground(bg_);
+    cell.setAttributes(attrs_);
+    cell.setWidth(0);
     return cell;
 }
 
 Row TerminalEmulator::makeBlankRow() const
 {
     Row row;
-    row.cells = QVector<Cell>(cols_);
+    row.cells = QVector<CompactCell>(cols_);
     row.wrapped = false;
     return row;
 }
@@ -334,8 +332,8 @@ void TerminalEmulator::resetRow(Row &row) const
     row.wrapped = false;
     if (row.cells.size() != cols_)
         row.cells.resize(cols_);
-    const Cell blank = blankCell();
-    for (Cell &cell : row.cells)
+    const CompactCell blank = blankCell();
+    for (CompactCell &cell : row.cells)
         cell = blank;
 }
 
@@ -369,20 +367,20 @@ void TerminalEmulator::sanitizeRow(Row &row) const
     const int n = qMin(cols_, row.cells.size());
     int i = 0;
     while (i < n) {
-        Cell &cell = row.cells[i];
-        if (cell.width == 2) {
-            if (i + 1 < n && row.cells[i + 1].width == 0) {
+        CompactCell &cell = row.cells[i];
+        if (cell.width() == 2) {
+            if (i + 1 < n && row.cells[i + 1].width() == 0) {
                 i += 2;
                 continue;
             }
             cell = blankCell();
             ++i;
-        } else if (cell.width == 0) {
+        } else if (cell.width() == 0) {
             cell = blankCell();
             ++i;
         } else {
-            if (cell.width != 1)
-                cell.width = 1;
+            if (cell.width() != 1)
+                cell.setWidth(1);
             ++i;
         }
     }
@@ -392,14 +390,14 @@ void TerminalEmulator::clearWideAt(Row &row, int col)
 {
     if (col < 0 || col >= row.cells.size())
         return;
-    Cell &cell = row.cells[col];
-    if (cell.width == 2) {
+    CompactCell &cell = row.cells[col];
+    if (cell.width() == 2) {
         cell = blankCell();
         if (col + 1 < row.cells.size())
             row.cells[col + 1] = blankCell();
-    } else if (cell.width == 0) {
+    } else if (cell.width() == 0) {
         cell = blankCell();
-        if (col > 0 && row.cells[col - 1].width == 2)
+        if (col > 0 && row.cells[col - 1].width() == 2)
             row.cells[col - 1] = blankCell();
     }
 }
@@ -568,16 +566,16 @@ void TerminalEmulator::printAscii(ushort ch)
         sanitizeRow(row);
     }
     clearWideAt(row, cx_);
-    Cell cell;
-    cell.glyph = (ch >= 0x20 && ch < 0x100)
+    CompactCell cell;
+    cell.setRawCodepoint(ch);
+    cell.setForeground(fg_);
+    cell.setBackground(bg_);
+    cell.setAttributes(attrs_);
+    cell.setWidth(1);
+    row.cells[cx_] = cell;
+    lastGlyph_ = (ch >= 0x20 && ch < 0x100)
         ? terminal_glyphs::latin1Glyph(ch)
         : QString(QChar(ch));
-    cell.fg = fg_;
-    cell.bg = bg_;
-    cell.attrs = attrs_;
-    cell.width = 1;
-    row.cells[cx_] = cell;
-    lastGlyph_ = cell.glyph;
     lastWidth_ = 1;
     const int next = cx_ + 1;
     if (next >= cols_) {
@@ -660,12 +658,12 @@ int TerminalEmulator::writeGlyph(const QString &glyph, int width, bool insert)
     if (width == 2)
         clearWideAt(row, cx_ + 1);
 
-    Cell lead;
-    lead.glyph = glyph;
-    lead.fg = fg_;
-    lead.bg = bg_;
-    lead.attrs = attrs_;
-    lead.width = width;
+    CompactCell lead;
+    lead.setGlyphOrFallback(glyph, &glyphPool_);
+    lead.setForeground(fg_);
+    lead.setBackground(bg_);
+    lead.setAttributes(attrs_);
+    lead.setWidth(width);
     row.cells[cx_] = lead;
     if (width == 2)
         row.cells[cx_ + 1] = makeContinuation();
@@ -704,13 +702,18 @@ void TerminalEmulator::appendCombining(const QString &glyph)
     if (x < 0)
         return;
     markRowDirty(y);
-    if (row.cells[x].width == 0 && x > 0)
+    if (row.cells[x].width() == 0 && x > 0)
         --x;
-    Cell &cell = row.cells[x];
+    CompactCell &cell = row.cells[x];
     // A row limit does not bound the number of marks attached to one cell.
     constexpr int maxCellCodeUnits = 32;
-    if (cell.width != 0 && glyph.size() <= maxCellCodeUnits - cell.glyph.size())
-        cell.glyph += glyph;
+    if (cell.width() != 0) {
+        QString combined = cell.glyph(glyphPool_);
+        if (glyph.size() <= maxCellCodeUnits - combined.size()) {
+            combined += glyph;
+            cell.setGlyphOrFallback(combined, &glyphPool_);
+        }
+    }
 }
 
 } // namespace zerminal

@@ -29,10 +29,14 @@ QString logicalScreenRowText(const TerminalEmulator &emulator, int row, int *sta
     int walkedForward = 0;
     for (int r = startRow; r < totalRows && walkedForward < 16; ++r, ++walkedForward) {
         const Row &line = emulator.screenRow(r);
-        for (const Cell &cell : line.cells) {
-            if (cell.width == 0)
+        const QVector<QString> *pooledGlyphs = &emulator.glyphPool().pooledGlyphs();
+        for (const CompactCell &cell : line.cells) {
+            if (cell.width() == 0)
                 continue;
-            text.append(cell.glyph.isEmpty() ? QStringLiteral(" ") : cell.glyph);
+            if (cell.rawGlyph() == 0)
+                text.append(QLatin1Char(' '));
+            else
+                cell.appendGlyphTo(&text, pooledGlyphs);
         }
         if (!line.wrapped)
             break;

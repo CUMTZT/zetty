@@ -770,7 +770,7 @@ QRect TerminalView::cursorCellRect() const
         return QRect();
     int widthCells = 1;
     if (const Row *line = lineForViewportRow(cy)) {
-        if (cx < line->cells.size() && line->cells.at(cx).width == 2)
+        if (cx < line->cells.size() && line->cells.at(cx).width() == 2)
             widthCells = 2;
     }
     const QRectF area(kPadLeft + cx * fonts_.cellWidth(), kPadTop + cy * fonts_.cellHeight(),

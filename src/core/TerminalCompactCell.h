@@ -1,6 +1,6 @@
 #pragma once
 
-#include "core/TerminalEmulator.h"
+#include "core/TerminalCellTypes.h"
 
 #include <QHash>
 #include <QString>
@@ -26,6 +26,8 @@ public:
     /// Returns the pooled index, or kInvalidIndex when the pool is full.
     uint32_t intern(const QString &glyph);
     const QString &glyph(uint32_t index) const;
+    static const QString &glyphFrom(const QVector<QString> *glyphs, uint32_t index);
+    const QVector<QString> &pooledGlyphs() const { return glyphs_; }
     int size() const { return glyphs_.size(); }
     int maxGlyphs() const { return maxGlyphs_; }
     void clear();
@@ -51,10 +53,20 @@ public:
 
     bool glyphInPool() const { return (glyph_ & TerminalGlyphPool::kPoolFlag) != 0; }
     uint32_t rawGlyph() const { return glyph_; }
+    void setRawCodepoint(uint32_t codepoint);
     QString glyph(const TerminalGlyphPool &pool) const;
+    QString glyph(const QVector<QString> *pooledGlyphs) const;
+    void appendGlyphTo(QString *out, const QVector<QString> *pooledGlyphs) const;
+    qsizetype glyphSize(const QVector<QString> *pooledGlyphs) const;
     /// Returns false when a multi-codepoint glyph cannot be interned.
     bool setGlyph(const QString &glyph, TerminalGlyphPool *pool);
+    /// Writes glyph into the cell, falling back to its first code point when
+    /// the glyph pool is full.
+    void setGlyphOrFallback(const QString &glyph, TerminalGlyphPool *pool);
 
+    uint32_t rawForeground() const { return fg_; }
+    uint32_t rawBackground() const { return bg_; }
+    uint32_t rawAttributes() const { return attrs_; }
     TermColor foreground() const;
     void setForeground(const TermColor &color);
     TermColor background() const;
@@ -62,6 +74,10 @@ public:
 
     CellAttributes attributes() const;
     void setAttributes(const CellAttributes &attributes);
+    bool isHidden() const { return (attrs_ & (1u << 6)) != 0; }
+    bool isBold() const { return (attrs_ & (1u << 0)) != 0; }
+    bool isDim() const { return (attrs_ & (1u << 1)) != 0; }
+    bool isReverse() const { return (attrs_ & (1u << 5)) != 0; }
     int width() const { return static_cast<int>((attrs_ >> kWidthShift) & 0x3u); }
     void setWidth(int width);
 

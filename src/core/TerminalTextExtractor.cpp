@@ -21,24 +21,25 @@ TerminalTextRowResult appendTerminalRowText(
     while (column < limit
            && (options.lastColumnInclusive < 0
                || column <= options.lastColumnInclusive)) {
-        const Cell &cell = row.cells.at(column);
-        if (cell.width <= 0) {
+        const CompactCell &cell = row.cells.at(column);
+        if (cell.width() <= 0) {
             ++column;
             continue;
         }
-        const int width = qMax(1, cell.width);
+        const int width = qMax(1, cell.width());
         if (options.clickColumn >= column
             && options.clickColumn < column + width) {
             result.clickIndex = static_cast<int>(text->size());
         }
-        const bool hidden = options.hiddenAsSpace && cell.attrs.hidden;
-        const qsizetype glyphSize = hidden ? 1 : cell.glyph.size();
+        const bool hidden = options.hiddenAsSpace && cell.isHidden();
+        const qsizetype glyphSize =
+            hidden ? 1 : cell.glyphSize(options.pooledGlyphs);
         if (options.maxChars >= 0
             && text->size() + glyphSize > options.maxChars) {
             result.truncated = true;
             break;
         }
-        if (spans && (hidden || !cell.glyph.isEmpty())) {
+        if (spans && (hidden || glyphSize > 0)) {
             spans->append(TerminalTextCellSpan{text->size(), options.row, column});
         }
         if (charPositions) {
@@ -49,7 +50,7 @@ TerminalTextRowResult appendTerminalRowText(
         if (hidden)
             text->append(QLatin1Char(' '));
         else
-            text->append(cell.glyph);
+            cell.appendGlyphTo(text, options.pooledGlyphs);
         column += width;
         result.lineEnd = TerminalTextPosition{options.row, column};
     }

@@ -149,14 +149,17 @@ void TerminalView::selectWordAt(const QPoint &cell)
     const Row *line = lineForViewportRow(cell.y());
     if (!line || cell.x() < 0 || cell.x() >= cols_ || line->cells.size() != cols_)
         return;
-    const int cls = cellWordClass(line->cells.at(cell.x()));
+    const QVector<QString> *pooledGlyphs = &emulator_->glyphPool().pooledGlyphs();
+    const int cls = cellWordClass(line->cells.at(cell.x()), pooledGlyphs);
     int left = cell.x();
     int right = cell.x();
     if (cls == 2) {
-        while (left > 0 && cellWordClass(line->cells.at(left - 1)) == 2)
+        while (left > 0 && cellWordClass(line->cells.at(left - 1), pooledGlyphs) == 2)
             --left;
-        while (right + 1 < cols_ && cellWordClass(line->cells.at(right + 1)) == 2)
+        while (right + 1 < cols_
+               && cellWordClass(line->cells.at(right + 1), pooledGlyphs) == 2) {
             ++right;
+        }
     }
     const int selectionRow = globalRowForViewportRow(cell.y());
     selection_.setActiveRange(QPoint(left, selectionRow), QPoint(right, selectionRow));
@@ -183,6 +186,7 @@ QString TerminalView::selectionText() const
         options.row = row;
         options.firstColumn = from;
         options.lastColumnInclusive = to;
+        options.pooledGlyphs = &emulator_->glyphPool().pooledGlyphs();
         appendTerminalRowText(*line, &lineText, nullptr, nullptr, options);
         while (lineText.endsWith(QLatin1Char(' ')))
             lineText.chop(1);
@@ -214,6 +218,7 @@ bool TerminalView::hasNonWhitespaceSelection() const
         options.row = row;
         options.firstColumn = from;
         options.lastColumnInclusive = to;
+        options.pooledGlyphs = &emulator_->glyphPool().pooledGlyphs();
         appendTerminalRowText(*line, &lineText, nullptr, nullptr, options);
         for (const QChar ch : lineText) {
             if (!ch.isSpace())

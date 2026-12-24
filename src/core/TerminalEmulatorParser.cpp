@@ -540,12 +540,12 @@ void TerminalEmulator::dispatchEscape(uint cp)
             markFullDirty();
             for (Row &row : lines) {
                 row.wrapped = false;
-                for (Cell &cell : row.cells) {
-                    cell.glyph = QStringLiteral("E");
-                    cell.fg = fg_;
-                    cell.bg = bg_;
-                    cell.attrs = attrs_;
-                    cell.width = 1;
+                for (CompactCell &cell : row.cells) {
+                    cell.setRawCodepoint('E');
+                    cell.setForeground(fg_);
+                    cell.setBackground(bg_);
+                    cell.setAttributes(attrs_);
+                    cell.setWidth(1);
                 }
             }
             cx_ = 0;

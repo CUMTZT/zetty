@@ -39,6 +39,8 @@ struct TerminalTextRowOptions {
     /// Column whose cell receives clickIndex in the result, or -1.
     int clickColumn = -1;
     TerminalTextPosition initialLineEnd;
+    /// Optional pooled multi-codepoint glyphs for CompactCell decoding.
+    const QVector<QString> *pooledGlyphs = nullptr;
 };
 
 struct TerminalTextRowResult {

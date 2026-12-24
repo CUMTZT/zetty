@@ -63,6 +63,7 @@ void TerminalView::paintEvent(QPaintEvent *event)
     TerminalRenderState state;
     state.theme = &t;
     state.fonts = &fonts_;
+    state.pooledGlyphs = &emulator_->glyphPool().pooledGlyphs();
     state.columns = cols_;
     state.rows = rows_;
     state.selection = &selection_;

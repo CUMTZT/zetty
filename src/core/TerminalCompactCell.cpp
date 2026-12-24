@@ -79,10 +79,16 @@ uint32_t TerminalGlyphPool::intern(const QString &glyph)
 
 const QString &TerminalGlyphPool::glyph(uint32_t index) const
 {
+    return glyphFrom(&glyphs_, index);
+}
+
+const QString &TerminalGlyphPool::glyphFrom(const QVector<QString> *glyphs,
+                                            uint32_t index)
+{
     static const QString empty;
-    if (index >= static_cast<uint32_t>(glyphs_.size()))
+    if (!glyphs || index >= static_cast<uint32_t>(glyphs->size()))
         return empty;
-    return glyphs_.at(static_cast<int>(index));
+    return glyphs->at(static_cast<int>(index));
 }
 
 void TerminalGlyphPool::clear()
@@ -128,10 +134,22 @@ TermColor CompactCell::decodeColor(uint32_t packed)
     return color;
 }
 
+void CompactCell::setRawCodepoint(uint32_t codepoint)
+{
+    glyph_ = codepoint & TerminalGlyphPool::kIndexMask;
+}
+
 QString CompactCell::glyph(const TerminalGlyphPool &pool) const
 {
-    if (glyphInPool())
-        return pool.glyph(glyph_ & TerminalGlyphPool::kIndexMask);
+    return glyph(&pool.pooledGlyphs());
+}
+
+QString CompactCell::glyph(const QVector<QString> *pooledGlyphs) const
+{
+    if (glyphInPool()) {
+        return TerminalGlyphPool::glyphFrom(
+            pooledGlyphs, glyph_ & TerminalGlyphPool::kIndexMask);
+    }
     // Terminal cells treat U+0000 as empty (wide-cell placeholder/unset).
     if (glyph_ == 0)
         return QString();
@@ -139,6 +157,38 @@ QString CompactCell::glyph(const TerminalGlyphPool &pool) const
         return QString(QChar(static_cast<ushort>(glyph_)));
     const char32_t codepoint = static_cast<char32_t>(glyph_);
     return QString::fromUcs4(&codepoint, 1);
+}
+
+void CompactCell::appendGlyphTo(QString *out,
+                                const QVector<QString> *pooledGlyphs) const
+{
+    if (!out)
+        return;
+    if (glyphInPool()) {
+        out->append(TerminalGlyphPool::glyphFrom(
+            pooledGlyphs, glyph_ & TerminalGlyphPool::kIndexMask));
+        return;
+    }
+    if (glyph_ == 0)
+        return;
+    if (glyph_ <= 0xffffu) {
+        out->append(QChar(static_cast<ushort>(glyph_)));
+        return;
+    }
+    out->append(QChar::highSurrogate(glyph_));
+    out->append(QChar::lowSurrogate(glyph_));
+}
+
+qsizetype CompactCell::glyphSize(const QVector<QString> *pooledGlyphs) const
+{
+    if (glyphInPool()) {
+        return TerminalGlyphPool::glyphFrom(
+                   pooledGlyphs, glyph_ & TerminalGlyphPool::kIndexMask)
+            .size();
+    }
+    if (glyph_ == 0)
+        return 0;
+    return glyph_ <= 0xffffu ? 1 : 2;
 }
 
 bool CompactCell::setGlyph(const QString &glyphText, TerminalGlyphPool *pool)
@@ -161,6 +211,24 @@ bool CompactCell::setGlyph(const QString &glyphText, TerminalGlyphPool *pool)
     }
     glyph_ = TerminalGlyphPool::kPoolFlag | index;
     return true;
+}
+
+void CompactCell::setGlyphOrFallback(const QString &glyphText,
+                                     TerminalGlyphPool *pool)
+{
+    if (setGlyph(glyphText, pool))
+        return;
+    if (glyphText.isEmpty()) {
+        glyph_ = 0;
+        return;
+    }
+    const QChar first = glyphText.at(0);
+    if (glyphText.size() >= 2 && first.isHighSurrogate()
+        && glyphText.at(1).isLowSurrogate()) {
+        setRawCodepoint(QChar::surrogateToUcs4(first, glyphText.at(1)));
+        return;
+    }
+    setRawCodepoint(first.unicode());
 }
 
 TermColor CompactCell::foreground() const
