@@ -17,8 +17,10 @@
 #include <QFileInfo>
 #include <QFutureWatcher>
 #include <QLocale>
+#include <QMetaObject>
 #include <QMetaType>
 #include <QPointer>
+#include <QVector>
 #include <QProcess>
 #include <QProcessEnvironment>
 #include <QQueue>
@@ -30,6 +32,7 @@
 
 #include <atomic>
 #include <exception>
+#include <mutex>
 #include <optional>
 #include <cerrno>
 #include <cstring>
@@ -46,9 +49,28 @@ namespace zerminal {
 namespace sftpInternal {
 
 std::atomic<int> g_pendingRemoteCleanups{0};
+std::mutex g_cleanupWaitMutex;
+QVector<QPointer<QEventLoop>> g_cleanupWaiters;
 bool g_shutdownBudgetActive = false;
 QElapsedTimer g_shutdownBudgetTimer;
 qint64 g_shutdownBudgetMs = 0;
+
+void beginPendingRemoteCleanup()
+{
+    g_pendingRemoteCleanups.fetch_add(1, std::memory_order_acq_rel);
+}
+
+void finishPendingRemoteCleanup()
+{
+    if (g_pendingRemoteCleanups.fetch_sub(1, std::memory_order_acq_rel) > 1)
+        return;
+    std::lock_guard<std::mutex> lock(g_cleanupWaitMutex);
+    for (const QPointer<QEventLoop> &waiter : g_cleanupWaiters) {
+        if (waiter)
+            QMetaObject::invokeMethod(waiter, &QEventLoop::quit, Qt::QueuedConnection);
+    }
+    g_cleanupWaiters.clear();
+}
 
 int shutdownStopWaitMs(int defaultMs)
 {
@@ -299,22 +321,21 @@ void waitForPendingRemoteCleanup()
     if (remaining <= 0)
         return;
     QEventLoop loop;
-    QTimer pollTimer;
-    pollTimer.setInterval(25);
-    QObject::connect(&pollTimer, &QTimer::timeout, &loop, [&loop]() {
-        const qint64 left = g_shutdownBudgetMs - g_shutdownBudgetTimer.elapsed();
-        if (g_pendingRemoteCleanups.load() <= 0 || left <= 0)
-            loop.quit();
-    });
+    {
+        std::lock_guard<std::mutex> lock(g_cleanupWaitMutex);
+        g_cleanupWaiters.append(&loop);
+    }
     QTimer timeoutTimer;
     timeoutTimer.setSingleShot(true);
     QObject::connect(&timeoutTimer, &QTimer::timeout, &loop, &QEventLoop::quit);
-    pollTimer.start();
     timeoutTimer.start(static_cast<int>(qMin<qint64>(remaining, 600000)));
-    if (g_pendingRemoteCleanups.load() > 0)
+    if (g_pendingRemoteCleanups.load(std::memory_order_acquire) > 0)
         loop.exec(QEventLoop::ExcludeUserInputEvents);
-    pollTimer.stop();
     timeoutTimer.stop();
+    {
+        std::lock_guard<std::mutex> lock(g_cleanupWaitMutex);
+        g_cleanupWaiters.removeAll(QPointer<QEventLoop>(&loop));
+    }
 }
 
 void waitForPendingRemoteCleanup(int timeoutMs)

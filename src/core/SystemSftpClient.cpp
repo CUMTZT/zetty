@@ -462,14 +462,14 @@ public:
         state->paths = paths;
         state->done = std::move(done);
         state->config = configFile_;
-        g_pendingRemoteCleanups.fetch_add(1);
+        beginPendingRemoteCleanup();
         const QString program = program_;
         const QStringList args = args_;
         state->startNext = [program, args](const std::shared_ptr<CleanupState> &current) {
             if (!current)
                 return;
             if (current->offset >= current->paths.size()) {
-                g_pendingRemoteCleanups.fetch_sub(1);
+                finishPendingRemoteCleanup();
                 auto done = std::move(current->done);
                 current->done = {};
                 if (done)
@@ -502,7 +502,7 @@ public:
                                            }
                                        });
                 } else {
-                    g_pendingRemoteCleanups.fetch_sub(1);
+                    finishPendingRemoteCleanup();
                     auto done = std::move(current->done);
                     current->done = {};
                     if (done)

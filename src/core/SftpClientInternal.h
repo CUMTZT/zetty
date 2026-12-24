@@ -22,7 +22,8 @@ inline constexpr int kMaxListingLineBytes = 64 * 1024;
 inline constexpr int kMaxSftpProcessOutputBytes = 64 * 1024 * 1024;
 inline constexpr int kMaxSftpProcessErrorBytes = 1024 * 1024;
 
-extern std::atomic<int> g_pendingRemoteCleanups;
+void beginPendingRemoteCleanup();
+void finishPendingRemoteCleanup();
 
 int shutdownStopWaitMs(int defaultMs);
 bool batchSafe(const QString &value);
