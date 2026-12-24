@@ -28,6 +28,7 @@
 #include "core/SplitTreeModel.h"
 #include "core/SshEndpointKey.h"
 #include "core/SshValidation.h"
+#include "core/TerminalCompactCell.h"
 #include "core/TerminalEmulator.h"
 #include "core/TerminalSelection.h"
 #include "core/UnixFd.h"
@@ -75,6 +76,7 @@ private slots:
     void dnsResolverNumericAndCancellation();
     void credentialVaultKeyEncodeAndParse();
     void loggingLevelConfiguration();
+    void terminalCompactCellAndGlyphPool();
     void terminalSelectionStateAndTrim();
 };
 
@@ -1213,6 +1215,105 @@ void TestArchitecture::loggingLevelConfiguration()
     QVERIFY(configureLogLevel(QStringLiteral("error")));
     QVERIFY(!QLoggingCategory("zerminal.test").isWarningEnabled());
     QVERIFY(QLoggingCategory("zerminal.test").isCriticalEnabled());
+}
+
+void TestArchitecture::terminalCompactCellAndGlyphPool()
+{
+    QCOMPARE(sizeof(CompactCell), size_t(16));
+
+    TerminalGlyphPool pool;
+    CompactCell blank = CompactCell::blank();
+    QCOMPARE(blank.glyph(pool), QStringLiteral(" "));
+    QCOMPARE(blank.width(), 1);
+    QCOMPARE(blank.foreground().kind, TermColor::Default);
+    QCOMPARE(blank.background().kind, TermColor::Default);
+    QVERIFY(!blank.attributes().bold);
+    QVERIFY(!blank.glyphInPool());
+
+    CompactCell ascii;
+    QVERIFY(ascii.setGlyph(QStringLiteral("A"), &pool));
+    QVERIFY(!ascii.glyphInPool());
+    QCOMPARE(ascii.glyph(pool), QStringLiteral("A"));
+
+    CompactCell cjk;
+    QVERIFY(cjk.setGlyph(QStringLiteral("中"), &pool));
+    QVERIFY(!cjk.glyphInPool());
+    QCOMPARE(cjk.glyph(pool), QStringLiteral("中"));
+
+    const char32_t emojiCp = 0x1f600;
+    const QString emoji = QString::fromUcs4(&emojiCp, 1);
+    CompactCell emojiCell;
+    QVERIFY(emojiCell.setGlyph(emoji, &pool));
+    QVERIFY(!emojiCell.glyphInPool());
+    QCOMPARE(emojiCell.glyph(pool), emoji);
+
+    const QString cluster = QStringLiteral("e") + QChar(0x0301);
+    CompactCell clusterCell;
+    QVERIFY(clusterCell.setGlyph(cluster, &pool));
+    QVERIFY(clusterCell.glyphInPool());
+    QCOMPARE(pool.size(), 1);
+    QCOMPARE(clusterCell.glyph(pool), cluster);
+    CompactCell sameCluster;
+    QVERIFY(sameCluster.setGlyph(cluster, &pool));
+    QCOMPARE(pool.size(), 1);
+    QCOMPARE(sameCluster.rawGlyph(), clusterCell.rawGlyph());
+    CompactCell missingPool;
+    QVERIFY(!missingPool.setGlyph(cluster, nullptr));
+
+    TerminalGlyphPool limitedPool(1);
+    const QString cluster2 = QStringLiteral("o") + QChar(0x0302);
+    CompactCell limitedCell;
+    QVERIFY(limitedCell.setGlyph(cluster, &limitedPool));
+    QCOMPARE(limitedPool.size(), 1);
+    QCOMPARE(limitedPool.intern(cluster2), TerminalGlyphPool::kInvalidIndex);
+    QVERIFY(!limitedCell.setGlyph(cluster2, &limitedPool));
+    QCOMPARE(limitedCell.glyph(limitedPool), cluster);
+    QCOMPARE(limitedPool.size(), 1);
+    QVERIFY(limitedCell.setGlyph(QStringLiteral("Z"), &limitedPool));
+    QCOMPARE(limitedCell.glyph(limitedPool), QStringLiteral("Z"));
+
+    QVERIFY(ascii.setGlyph(QString(), &pool));
+    QVERIFY(!ascii.glyphInPool());
+    QVERIFY(ascii.glyph(pool).isEmpty());
+
+    CompactCell styled;
+    styled.setForeground(TermColor::indexed(200));
+    styled.setBackground(TermColor::rgb(0x12, 0x34, 0x56));
+    const TermColor fg = styled.foreground();
+    const TermColor bg = styled.background();
+    QCOMPARE(fg.kind, TermColor::Indexed);
+    QCOMPARE(fg.value, 200u);
+    QCOMPARE(bg.kind, TermColor::Rgb);
+    QCOMPARE(bg.value, 0x123456u);
+    styled.setForeground(TermColor::defaultColor());
+    QCOMPARE(styled.foreground().kind, TermColor::Default);
+
+    CellAttributes attrs;
+    attrs.bold = true;
+    attrs.dim = true;
+    attrs.italic = true;
+    attrs.underline = true;
+    attrs.blink = true;
+    attrs.reverse = true;
+    attrs.hidden = true;
+    attrs.strikethrough = true;
+    styled.setAttributes(attrs);
+    QVERIFY(styled.attributes() == attrs);
+    styled.setWidth(2);
+    QCOMPARE(styled.width(), 2);
+    QVERIFY(styled.attributes() == attrs);
+    CellAttributes plain;
+    styled.setAttributes(plain);
+    QVERIFY(styled.attributes() == plain);
+    QCOMPARE(styled.width(), 2);
+    styled.setWidth(-1);
+    QCOMPARE(styled.width(), 0);
+    styled.setWidth(99);
+    QCOMPARE(styled.width(), 2);
+
+    pool.clear();
+    QCOMPARE(pool.size(), 0);
+    QVERIFY(pool.glyph(0).isEmpty());
 }
 
 void TestArchitecture::terminalSelectionStateAndTrim()

@@ -120,6 +120,8 @@ set(ZERMINAL_CORE_SOURCES
     src/core/TerminalEmulatorScreen.cpp
     src/core/TerminalGlyphCache.h
     src/core/TerminalGlyphCache.cpp
+    src/core/TerminalCompactCell.h
+    src/core/TerminalCompactCell.cpp
     src/core/TerminalTextExtractor.h
     src/core/TerminalTextExtractor.cpp
     src/core/PromptDirectoryParser.h
