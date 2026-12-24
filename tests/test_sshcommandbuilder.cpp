@@ -16,6 +16,7 @@ private slots:
     void splitArgumentsErrors();
     void plainCommand();
     void plainCommandWithOptions();
+    void explicitProbeAndControlOptions();
     void remoteCommandAppended();
     void pathsWithSpaces();
     void jumpChainGeneratesConfig();
@@ -100,6 +101,58 @@ void TestSshCommandBuilder::plainCommandWithOptions()
     p.extraArgs.clear();
     const SshBuildResult r2 = SshCommandBuilder::build(p, {}, settings);
     QCOMPARE(r2.args.last(), QStringLiteral("10.0.0.8"));
+}
+
+void TestSshCommandBuilder::explicitProbeAndControlOptions()
+{
+    SshProfile profile;
+    profile.host = QStringLiteral("example.com");
+    profile.user = QStringLiteral("root");
+    profile.extraArgs = QStringLiteral("-A --");
+
+    SshBuildOptions options;
+    options.controlPath = QStringLiteral("/tmp/zerminal-test-control.sock");
+    options.controlPersist = QStringLiteral("no");
+    options.batchMode = true;
+    options.noSession = true;
+    const SshBuildResult result = SshCommandBuilder::build(
+        profile, {}, SshSettings(), QStringLiteral("ssh"), options);
+    QVERIFY2(result.ok, qPrintable(result.error));
+    QVERIFY(result.args.contains(QStringLiteral("-N")));
+    QVERIFY(result.args.contains(QStringLiteral("BatchMode=yes")));
+    QVERIFY(result.args.contains(QStringLiteral("ControlPersist=no")));
+    QVERIFY(!result.args.contains(QStringLiteral("ControlPersist=15")));
+    const int separator = result.args.indexOf(QStringLiteral("--"));
+    QVERIFY(separator > 0);
+    QCOMPARE(separator + 1, result.args.size() - 1);
+    QCOMPARE(result.args.last(), QStringLiteral("root@example.com"));
+    QVERIFY(result.args.indexOf(QStringLiteral("-N")) < separator);
+
+    JumpHost jump;
+    jump.id = QStringLiteral("jump");
+    jump.name = QStringLiteral("jump");
+    jump.host = QStringLiteral("jump.example.com");
+    jump.user = QStringLiteral("ops");
+    profile.extraArgs.clear();
+    profile.jumpHostIds = QStringList{jump.id};
+    options.inheritOpenSshConfig = false;
+    const SshBuildResult withJump = SshCommandBuilder::build(
+        profile, {jump}, SshSettings(), QStringLiteral("ssh"), options);
+    QVERIFY2(withJump.ok, qPrintable(withJump.error));
+    QVERIFY(withJump.configText.contains(QStringLiteral("BatchMode yes")));
+    QVERIFY(withJump.args.contains(QStringLiteral("BatchMode=yes")));
+    QVERIFY(withJump.args.contains(QStringLiteral("-N")));
+
+    profile.jumpHostIds.clear();
+    SshBuildOptions badPersist = options;
+    badPersist.controlPersist = QStringLiteral("15 30");
+    QVERIFY(!SshCommandBuilder::build(profile, {}, SshSettings(),
+                                      QStringLiteral("ssh"), badPersist).ok);
+    SshBuildOptions badSftp = options;
+    badSftp.sftp = true;
+    badSftp.noSession = true;
+    QVERIFY(!SshCommandBuilder::build(profile, {}, SshSettings(),
+                                      QStringLiteral("sftp"), badSftp).ok);
 }
 
 void TestSshCommandBuilder::remoteCommandAppended()

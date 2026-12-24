@@ -209,18 +209,6 @@ QString openSshFailureGuidance(const SshConnectionStage stage, bool needsInterac
     return QString();
 }
 
-QString addBatchModeToJumpBlocks(QString text)
-{
-    QStringList lines = text.split(QLatin1Char('\n'));
-    for (int i = 0; i < lines.size(); ++i) {
-        if (lines.at(i).startsWith(QStringLiteral("Host zerminal-jump-"))) {
-            lines.insert(i + 1, QStringLiteral("    BatchMode yes"));
-            ++i;
-        }
-    }
-    return lines.join(QLatin1Char('\n'));
-}
-
 } // namespace
 
 SshConnectionTester::SshConnectionTester(QObject *parent)
@@ -711,6 +699,7 @@ void SshConnectionTester::startOpenSshProbe()
     SshBuildOptions options;
     options.inheritOpenSshConfig = true;
     options.systemConfigPath = QStringLiteral("/etc/ssh/ssh_config");
+    options.batchMode = true;
     const QString userConfig = QDir(QDir::homePath()).filePath(QStringLiteral(".ssh/config"));
     if (QFileInfo::exists(userConfig) && QFileInfo(userConfig).isFile())
         options.userConfigPath = userConfig;
@@ -724,11 +713,9 @@ void SshConnectionTester::startOpenSshProbe()
             openSshProfile_, {}, QUuid::createUuid().toString(QUuid::WithoutBraces));
         if (!controlPath.isEmpty()) {
             options.controlPath = controlPath;
+            options.noSession = true;
+            options.controlPersist = QStringLiteral("no");
             openSshAuthControlPath_ = controlPath;
-            const QString userExtraArgs = probeProfile.extraArgs.trimmed();
-            probeProfile.extraArgs = userExtraArgs.isEmpty()
-                ? QStringLiteral("-N -o ControlPersist=no")
-                : QStringLiteral("-N -o ControlPersist=no ") + userExtraArgs;
         } else {
             openSshProbeAuthOnly_ = false;
         }
@@ -761,14 +748,13 @@ void SshConnectionTester::startOpenSshProbe()
         QString configError;
         configFile_ = TempConfigFile::materialize(
             QStringLiteral("zerminal-ssh-test-XXXXXX"), QStringLiteral("SSH"),
-            addBatchModeToJumpBlocks(build.configText), &configError);
+            build.configText, &configError);
         if (!configFile_) {
             failOpenSshProbe(SshConnectionStage::LocalConfig, false, configError);
             return;
         }
         command << QStringLiteral("-F") << configFile_->fileName();
     }
-    command << QStringLiteral("-o") << QStringLiteral("BatchMode=yes");
     command << args;
     if (openSshProbeForward_) {
         const bool nextIsJump = openSshProbeIndex_ + 1 < openSshJumps_.size();

@@ -72,6 +72,14 @@ void appendConfigOption(QString *config, const QString &key, const QString &valu
     config->append(QStringLiteral("    %1 %2\n").arg(key, value));
 }
 
+void appendInvocationFlags(QStringList *args, const SshBuildOptions &options)
+{
+    if (options.noSession && !options.sftp)
+        args->append(QStringLiteral("-N"));
+    if (options.batchMode)
+        args->append(QStringList{QStringLiteral("-o"), QStringLiteral("BatchMode=yes")});
+}
+
 QString buildJumpConfigText(const QVector<JumpHost> &jumpHosts,
                             const SshSettings &sshSettings,
                             const SshBuildOptions &options, QStringList *aliases)
@@ -107,6 +115,8 @@ QString buildJumpConfigText(const QVector<JumpHost> &jumpHosts,
             appendConfigOption(&config, QStringLiteral("ServerAliveInterval"), QStringLiteral("30"));
             appendConfigOption(&config, QStringLiteral("ServerAliveCountMax"), QStringLiteral("3"));
         }
+        if (options.batchMode)
+            appendConfigOption(&config, QStringLiteral("BatchMode"), QStringLiteral("yes"));
         if (!options.knownHostsPath.isEmpty()) {
             appendConfigOption(&config, QStringLiteral("UserKnownHostsFile"),
                                quoteConfigValue(options.knownHostsPath));
@@ -248,6 +258,10 @@ SshBuildResult SshCommandBuilder::build(const SshProfile &profile,
         return fail(QStringLiteral("SSH 私钥路径无效"));
     if (!isValidSshPath(options.controlPath) || !isValidSshPath(options.knownHostsPath))
         return fail(QStringLiteral("SSH 连接共享或主机密钥文件路径无效"));
+    if (sshTextHasControlOrSpace(options.controlPersist.trimmed()))
+        return fail(QStringLiteral("SSH ControlPersist 参数无效"));
+    if (options.sftp && options.noSession)
+        return fail(QStringLiteral("SFTP 不支持 -N 参数"));
     if (profile.remoteCommand.contains(QLatin1Char('\n'))
         || profile.remoteCommand.contains(QLatin1Char('\r'))
         || profile.remoteCommand.contains(QChar(0))) {
@@ -314,6 +328,7 @@ SshBuildResult SshCommandBuilder::build(const SshProfile &profile,
 
     // Options that apply to the final ssh invocation.
     auto appendCommonOptions = [&](QStringList *args) {
+        appendInvocationFlags(args, options);
         if (profile.port != 22)
             args->append(QStringList{options.sftp ? QStringLiteral("-P") : QStringLiteral("-p"),
                                      QString::number(profile.port)});
@@ -348,12 +363,13 @@ SshBuildResult SshCommandBuilder::build(const SshProfile &profile,
                                  QStringLiteral("-o"),
                                  QStringLiteral("ControlPath=%1")
                                      .arg(quoteConfigValue(options.controlPath))});
-        if (!options.reuseControlMaster) {
+        if (!options.reuseControlMaster && !options.controlPersist.trimmed().isEmpty()) {
             // Keep the authenticated master briefly after the terminal is
             // replaced so background cleanup of abandoned SFTP staging files
             // can still reuse the same authenticated connection.
             args->append(QStringList{QStringLiteral("-o"),
-                                     QStringLiteral("ControlPersist=15")});
+                                     QStringLiteral("ControlPersist=%1")
+                                         .arg(options.controlPersist.trimmed())});
         }
     };
 
@@ -446,6 +462,7 @@ SshBuildResult SshCommandBuilder::buildJumpAliasProbe(const SshProfile &profile,
             QStringLiteral("-J"),
             aliases.mid(0, jumpIndex).join(QLatin1Char(','))});
     }
+    appendInvocationFlags(&result.args, options);
     if (!options.knownHostsPath.isEmpty()) {
         result.args.append(QStringList{
             QStringLiteral("-o"),

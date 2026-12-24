@@ -22,6 +22,12 @@ struct SshBuildOptions {
     /// When true, connect through an existing shared connection instead of
     /// creating one (used by the SFTP browser).
     bool reuseControlMaster = false;
+    /// Explicit invocation flags for non-interactive/probe callers.
+    bool batchMode = false;
+    bool noSession = false;
+    /// ControlPersist value emitted when a fresh shared connection is created.
+    /// Empty omits the option; the default keeps the existing 15s grace period.
+    QString controlPersist = QStringLiteral("15");
     QString knownHostsPath;
 };
 

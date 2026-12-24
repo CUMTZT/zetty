@@ -190,6 +190,7 @@ public:
         if (QFileInfo::exists(userConfig) && QFileInfo(userConfig).isFile())
             options.userConfigPath = userConfig;
         options.sftp = true;
+        options.batchMode = true;
         options.controlPath = spec_.controlPath.isEmpty()
             ? SshCommandBuilder::sharedControlPath(spec_.profile, spec_.jumpHosts)
             : spec_.controlPath;
@@ -213,8 +214,7 @@ public:
         QString separator;
         if (!args.isEmpty() && args.last() == QLatin1String("--"))
             separator = args.takeLast();
-        args.append(QStringList{QStringLiteral("-b"), QStringLiteral("-"),
-                                QStringLiteral("-o"), QStringLiteral("BatchMode=yes")});
+        args.append(QStringList{QStringLiteral("-b"), QStringLiteral("-")});
         if (build.usesConfigFile) {
             QString configError;
             configFile_ = TempConfigFile::materialize(
