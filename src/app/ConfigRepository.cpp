@@ -96,4 +96,74 @@ const JumpHost *ConfigRepository::findJumpHost(const QString &id) const
     return nullptr;
 }
 
+const SshTunnel *ConfigRepository::findTunnel(const QString &id) const
+{
+    for (const SshTunnel &tunnel : data_.tunnels) {
+        if (tunnel.id == id)
+            return &tunnel;
+    }
+    return nullptr;
+}
+
+bool ConfigRepository::addTunnel(const SshTunnel &tunnel)
+{
+    SshTunnel prepared = tunnel;
+    prepared.id = prepared.id.trimmed();
+    if (prepared.id.isEmpty() || findTunnel(prepared.id))
+        return false;
+    const QVector<SshTunnel> previousTunnels = data_.tunnels;
+    data_.tunnels.append(prepared);
+    ConfigStore::normalize(&data_);
+    if (!findTunnel(prepared.id)) {
+        data_.tunnels = previousTunnels;
+        return false;
+    }
+    emit tunnelsChanged();
+    return true;
+}
+
+bool ConfigRepository::updateTunnel(const QString &tunnelId, const SshTunnel &updated)
+{
+    const QString normalizedId = tunnelId.trimmed();
+    if (normalizedId.isEmpty())
+        return false;
+    int index = -1;
+    for (int i = 0; i < data_.tunnels.size(); ++i) {
+        if (data_.tunnels.at(i).id == normalizedId) {
+            index = i;
+            break;
+        }
+    }
+    if (index < 0)
+        return false;
+    SshTunnel prepared = updated;
+    prepared.id = normalizedId;
+    const QVector<SshTunnel> previousTunnels = data_.tunnels;
+    data_.tunnels[index] = prepared;
+    ConfigStore::normalize(&data_);
+    if (!findTunnel(normalizedId)) {
+        data_.tunnels = previousTunnels;
+        return false;
+    }
+    emit tunnelsChanged();
+    return true;
+}
+
+bool ConfigRepository::removeTunnel(const QString &tunnelId)
+{
+    const QString normalizedId = tunnelId.trimmed();
+    bool removed = false;
+    for (int i = data_.tunnels.size() - 1; i >= 0; --i) {
+        if (data_.tunnels.at(i).id == normalizedId) {
+            data_.tunnels.removeAt(i);
+            removed = true;
+        }
+    }
+    if (!removed)
+        return false;
+    ConfigStore::normalize(&data_);
+    emit tunnelsChanged();
+    return true;
+}
+
 } // namespace zerminal

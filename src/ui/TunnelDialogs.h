@@ -18,6 +18,7 @@ class QVBoxLayout;
 
 namespace zerminal {
 
+class ConfigRepository;
 class SshTunnelManager;
 
 /// Editor for one local (-L), remote (-R) or dynamic SOCKS (-D) tunnel.
@@ -58,18 +59,12 @@ class TunnelManagerDialog : public ZDialog {
     Q_OBJECT
 
 public:
-    TunnelManagerDialog(AppConfigData *data, SshTunnelManager *manager,
-                        std::function<void()> saveCallback, QWidget *parent = nullptr);
-    TunnelManagerDialog(std::function<AppConfigData *()> dataProvider,
-                        SshTunnelManager *manager,
+    TunnelManagerDialog(ConfigRepository *configRepository, SshTunnelManager *manager,
                         std::function<void()> saveCallback, QWidget *parent = nullptr);
     void refresh();
 
 private:
-    AppConfigData *data() const
-    {
-        return dataProvider_ ? dataProvider_() : nullptr;
-    }
+    const AppConfigData *configData() const;
     void rebuildTunnels();
     void addTunnel();
     void editTunnel(const QString &tunnelId);
@@ -78,7 +73,7 @@ private:
     bool startTunnel(const SshTunnel &tunnel);
     QString profileName(const QString &profileId) const;
 
-    std::function<AppConfigData *()> dataProvider_;
+    QPointer<ConfigRepository> configRepository_;
     QPointer<SshTunnelManager> manager_;
     std::function<void()> saveCallback_;
     QScrollArea *scroll_ = nullptr;

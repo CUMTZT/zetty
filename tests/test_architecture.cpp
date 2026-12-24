@@ -73,6 +73,7 @@ private slots:
     void knownHostsStoreCreatesPrivateFile();
     void socks5ProtocolHandshakeAndAuth();
     void configRepositoryDomainSignalsAndEphemeral();
+    void configRepositoryTunnelMutations();
     void sshPromptBrokerSerializesAndCancels();
     void applicationContextComposesServices();
     void autoReconnectCoordinatorBackoffAndLimits();
@@ -1109,6 +1110,77 @@ void TestArchitecture::configRepositoryDomainSignalsAndEphemeral()
     QCOMPARE(appearanceSpy.count(), 1);
     QCOMPARE(profilesSpy.count(), 1);
     QCOMPARE(repo.data().appearance.themeId, QStringLiteral("nord"));
+}
+
+void TestArchitecture::configRepositoryTunnelMutations()
+{
+    QTemporaryDir dir;
+    QVERIFY(dir.isValid());
+    AppConfigData initial;
+    SshProfile profile;
+    profile.id = QStringLiteral("prod");
+    profile.name = QStringLiteral("Prod");
+    profile.host = QStringLiteral("prod.example");
+    profile.user = QStringLiteral("alice");
+    initial.profiles.append(profile);
+    ConfigRepository repo(dir.path(), initial);
+    QSignalSpy tunnelsSpy(&repo, &ConfigRepository::tunnelsChanged);
+
+    SshTunnel first;
+    first.id = QStringLiteral("t1");
+    first.name = QStringLiteral("Database");
+    first.profileId = profile.id;
+    first.type = TunnelType::Local;
+    first.listenAddress = QStringLiteral("127.0.0.1");
+    first.listenPort = 15432;
+    first.targetHost = QStringLiteral("db.internal");
+    first.targetPort = 5432;
+    QVERIFY(repo.addTunnel(first));
+    QCOMPARE(tunnelsSpy.count(), 1);
+    QVERIFY(repo.findTunnel(first.id) != nullptr);
+    QCOMPARE(repo.findTunnel(first.id)->targetPort, 5432);
+
+    QVERIFY(!repo.addTunnel(first));
+    QCOMPARE(tunnelsSpy.count(), 1);
+    QCOMPARE(repo.data().tunnels.size(), 1);
+
+    SshTunnel invalid = first;
+    invalid.id.clear();
+    QVERIFY(!repo.addTunnel(invalid));
+    invalid.id = QStringLiteral("invalid-type");
+    invalid.type = TunnelType::Unknown;
+    QVERIFY(!repo.addTunnel(invalid));
+    invalid.type = TunnelType::Local;
+    invalid.targetPort = 0;
+    QVERIFY(!repo.addTunnel(invalid));
+    QVERIFY(repo.findTunnel(invalid.id) == nullptr);
+    QCOMPARE(tunnelsSpy.count(), 1);
+
+    SshTunnel updated = first;
+    updated.id = QStringLiteral("renamed-id");
+    updated.name = QStringLiteral("Database 2");
+    updated.socksUsername = QStringLiteral("ignored-for-local");
+    QVERIFY(repo.updateTunnel(first.id, updated));
+    QCOMPARE(tunnelsSpy.count(), 2);
+    QCOMPARE(repo.findTunnel(first.id)->name, QStringLiteral("Database 2"));
+    QCOMPARE(repo.findTunnel(first.id)->id, first.id);
+    QVERIFY(repo.findTunnel(updated.id) == nullptr);
+    QVERIFY(repo.findTunnel(first.id)->socksUsername.isEmpty());
+
+    SshTunnel invalidUpdate = first;
+    invalidUpdate.name = QStringLiteral("Should Not Apply");
+    invalidUpdate.targetHost.clear();
+    QVERIFY(!repo.updateTunnel(first.id, invalidUpdate));
+    QCOMPARE(tunnelsSpy.count(), 2);
+    QCOMPARE(repo.findTunnel(first.id)->name, QStringLiteral("Database 2"));
+    QCOMPARE(repo.findTunnel(first.id)->targetHost, QStringLiteral("db.internal"));
+
+    QVERIFY(!repo.updateTunnel(QStringLiteral("missing"), updated));
+    QVERIFY(!repo.removeTunnel(QStringLiteral("missing")));
+    QVERIFY(repo.removeTunnel(first.id));
+    QCOMPARE(tunnelsSpy.count(), 3);
+    QVERIFY(repo.findTunnel(first.id) == nullptr);
+    QVERIFY(repo.data().tunnels.isEmpty());
 }
 
 void TestArchitecture::sshPromptBrokerSerializesAndCancels()

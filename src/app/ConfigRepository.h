@@ -31,6 +31,14 @@ public:
     const SshSettings &sshSettings() const override { return data_.ssh; }
     const SshProfile *findProfile(const QString &id) const override;
     const JumpHost *findJumpHost(const QString &id) const override;
+    const SshTunnel *findTunnel(const QString &id) const;
+
+    /// Tunnel mutations are scoped here so non-modal editors never hold or
+    /// mutate a raw AppConfigData pointer.  Each method normalizes and emits
+    /// tunnelsChanged().
+    bool addTunnel(const SshTunnel &tunnel);
+    bool updateTunnel(const QString &tunnelId, const SshTunnel &updated);
+    bool removeTunnel(const QString &tunnelId);
 
     /// Applies settings pages from SettingsDialog, normalizes, and emits
     /// domain-scoped signals for changed sections.

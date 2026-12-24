@@ -1,3 +1,4 @@
+#include "app/ConfigRepository.h"
 #include "core/Models.h"
 #include "core/CredentialVault.h"
 #include "core/SshTunnelManager.h"
@@ -963,10 +964,14 @@ void TestProfileEditor::tunnelManagerDialogAddsTunnel()
     profile.backend = SshBackend::OpenSsh;
     data.profiles.append(profile);
 
+    QTemporaryDir configDir;
+    QVERIFY(configDir.isValid());
+    ConfigRepository repository(configDir.path(), data);
+
     SshTunnelManager manager;
     int saves = 0;
     TunnelManagerDialog managerDialog(
-        &data, &manager, [&saves]() { ++saves; });
+        &repository, &manager, [&saves]() { ++saves; });
     auto *add = managerDialog.findChild<QPushButton *>(QStringLiteral("addTunnelButton"));
     QVERIFY(add);
     QTimer::singleShot(0, []() {
@@ -1007,9 +1012,9 @@ void TestProfileEditor::tunnelManagerDialogAddsTunnel()
     });
     add->click();
 
-    QCOMPARE(data.tunnels.size(), 1);
+    QCOMPARE(repository.data().tunnels.size(), 1);
     QCOMPARE(saves, 1);
-    const SshTunnel &tunnel = data.tunnels.first();
+    const SshTunnel &tunnel = repository.data().tunnels.first();
     QCOMPARE(tunnel.name, QStringLiteral("数据库"));
     QCOMPARE(tunnel.profileId, profile.id);
     QCOMPARE(tunnel.type, TunnelType::Local);

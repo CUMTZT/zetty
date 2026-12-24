@@ -64,23 +64,10 @@ void TunnelCoordinator::handleTunnelStateChanged(const QString &tunnelId)
     if (autoOpenedAuth_.contains(tunnelId))
         return;
 
-    const AppConfigData &data = configRepo_->data();
-    const SshTunnel *tunnel = nullptr;
-    for (const SshTunnel &candidate : data.tunnels) {
-        if (candidate.id == tunnelId) {
-            tunnel = &candidate;
-            break;
-        }
-    }
+    const SshTunnel *tunnel = configRepo_->findTunnel(tunnelId);
     if (!tunnel)
         return;
-    const SshProfile *profile = nullptr;
-    for (const SshProfile &candidate : data.profiles) {
-        if (candidate.id == tunnel->profileId) {
-            profile = &candidate;
-            break;
-        }
-    }
+    const SshProfile *profile = configRepo_->findProfile(tunnel->profileId);
     if (!profile || profile->backend != SshBackend::OpenSsh)
         return;
 
@@ -104,16 +91,9 @@ void TunnelCoordinator::retryPendingForProfile(const QString &profileId)
 {
     if (profileId.isEmpty() || !configRepo_ || !tunnelManager_ || isBlocked())
         return;
-    const AppConfigData &data = configRepo_->data();
     const QSet<QString> pending = pendingAuthRetries_;
     for (const QString &tunnelId : pending) {
-        const SshTunnel *tunnel = nullptr;
-        for (const SshTunnel &candidate : data.tunnels) {
-            if (candidate.id == tunnelId) {
-                tunnel = &candidate;
-                break;
-            }
-        }
+        const SshTunnel *tunnel = configRepo_->findTunnel(tunnelId);
         if (!tunnel) {
             pendingAuthRetries_.remove(tunnelId);
             autoOpenedAuth_.remove(tunnelId);
@@ -125,7 +105,7 @@ void TunnelCoordinator::retryPendingForProfile(const QString &profileId)
         if (tunnelManager_->isActive(tunnelId))
             continue;
         autoRetryingTunnelIds_.insert(tunnelId);
-        tunnelManager_->startTunnel(*tunnel, data);
+        tunnelManager_->startTunnel(*tunnel, configRepo_->data());
         autoRetryingTunnelIds_.remove(tunnelId);
     }
 }

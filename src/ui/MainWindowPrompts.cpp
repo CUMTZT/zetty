@@ -153,8 +153,7 @@ void MainWindow::showTunnelManager()
     }
     const QPointer<MainWindow> self(this);
     auto *dialog = new TunnelManagerDialog(
-        [self]() -> AppConfigData * { return self ? &self->data_ : nullptr; },
-        tunnelManager_,
+        &configRepository_, tunnelManager_,
         [self]() {
             if (self && !self->closing_)
                 self->saveNow(false);
