@@ -5,12 +5,14 @@
 #include "core/SftpCopyJob.h"
 #include "core/SftpDeleteScan.h"
 #include "core/SftpDirectoryDownloadScan.h"
+#include "core/SftpEntryModel.h"
 #include "core/SftpOperationState.h"
 #include "core/SftpSearchEngine.h"
 #include "core/SftpTransferQueue.h"
 
 #include <QFutureWatcher>
 #include <QList>
+#include <QPersistentModelIndex>
 #include <QPointer>
 #include <QSet>
 #include <QStringList>
@@ -29,8 +31,7 @@ class QProgressBar;
 class QPushButton;
 class QShortcut;
 class QTimer;
-class QTreeWidget;
-class QTreeWidgetItem;
+class QTreeView;
 class QVBoxLayout;
 class QHBoxLayout;
 class QResizeEvent;
@@ -43,6 +44,7 @@ namespace zerminal {
 
 class IconButton;
 class SftpEditManager;
+class SftpEntryViewProxy;
 class SftpTransferQueueDialog;
 
 /// Remote file browser for both SFTP backends, embedded beside the terminal.
@@ -134,8 +136,8 @@ private:
     void applyTheme();
     void startConnection();
     void navigate(const QString &path);
-    void activateItem(QTreeWidgetItem *item);
-    QTreeWidgetItem *findItemForRemotePath(const QString &remotePath);
+    void activateItem(const QModelIndex &viewIndex);
+    int findSourceRowForRemotePath(const QString &remotePath);
     void populate(const QString &path,
                   const std::shared_ptr<const QVector<SftpEntry>> &entries,
                   bool holdBusy = false);
@@ -158,8 +160,8 @@ private:
                                   const QString &exceptName = QString()) const;
     void navigateHistory(int delta);
     void clearPendingViewState();
-    QTreeWidgetItem *addEntryItem(const QString &displayName, const SftpEntry &entry,
-                                  const QString &remotePath);
+    SftpEntryRow makeEntryRow(const QString &displayName, const SftpEntry &entry,
+                              const QString &remotePath) const;
     void appendSortMenu(QMenu *menu);
     void setSort(SortColumn column, bool ascending);
     void setDirectoriesFirst(bool enabled);
@@ -257,8 +259,9 @@ private:
     void startCopyJob(const QVector<SftpCopyJob::Source> &sources, int skipped);
     void requestUserClose();
     bool confirmCloseWithPendingEdits();
-    void beginInlineEdit(QTreeWidgetItem *item);
-    void commitInlineRename(QTreeWidgetItem *item, int column);
+    void beginInlineEdit(int sourceRow);
+    void commitInlineRename(int sourceRow, const QString &editedName);
+    void clearRenameState();
     void removeNewEntryPlaceholder();
     void createDirectory();
     void createFile();
@@ -267,7 +270,10 @@ private:
                        bool sourceIsDirectory = false);
     void finishPathEdit();
     void commitPathEdit();
-    EntrySelection entrySelection(const QTreeWidgetItem &item) const;
+    EntrySelection entrySelection(int sourceRow) const;
+    int sourceRowForViewIndex(const QModelIndex &viewIndex) const;
+    QModelIndex viewIndexForSourceRow(int sourceRow, int column = 0) const;
+    QList<int> selectedSourceRows() const;
     bool canOperate() const { return operation_.isConnected() && !busy_ && !closedByUser_; }
     bool canOpenTerminal() const
     {
@@ -296,10 +302,12 @@ private:
     QWidget *searchSummaryBar_ = nullptr;
     QLabel *searchSummaryLabel_ = nullptr;
     QPushButton *searchReturnButton_ = nullptr;
-    QTreeWidget *tree_ = nullptr;
+    SftpEntryModel *entryModel_ = nullptr;
+    SftpEntryViewProxy *entryProxy_ = nullptr;
+    QTreeView *tree_ = nullptr;
     QPointer<QMenu> contextMenu_;
     QPointer<QObject> activeInlineEditor_;
-    QTreeWidgetItem *renamingItem_ = nullptr;
+    QPersistentModelIndex renamingIndex_;
     QString renamingSourcePath_;
     QString renamingOriginalName_;
     bool creatingEntry_ = false;

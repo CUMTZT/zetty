@@ -19,7 +19,7 @@
 #include <QScrollBar>
 #include <QTemporaryDir>
 #include <QTimer>
-#include <QTreeWidget>
+#include <QTreeView>
 #include <QtTest>
 
 #include <memory>
@@ -659,14 +659,17 @@ static SftpLaunchSpec makeLaunchSpec(const QString &program)
     return spec;
 }
 
+static int treeRowCount(const QTreeView *tree);
+static QString treeRowText(const QTreeView *tree, int row);
+
 static QStringList resultNames(SftpPanel &panel)
 {
-    auto *tree = panel.findChild<QTreeWidget *>(QStringLiteral("sftpList"));
+    auto *tree = panel.findChild<QTreeView *>(QStringLiteral("sftpList"));
     QStringList names;
     if (!tree)
         return names;
-    for (int i = 0; i < tree->topLevelItemCount(); ++i)
-        names.append(tree->topLevelItem(i)->text(0));
+    for (int i = 0; i < treeRowCount(tree); ++i)
+        names.append(treeRowText(tree, i));
     return names;
 }
 
@@ -812,16 +815,56 @@ static QPushButton *currentCrumbButton(SftpPanel &panel)
     return nullptr;
 }
 
-static QTreeWidgetItem *treeItemNamed(QTreeWidget *tree, const QString &name)
+static int treeRowCount(const QTreeView *tree)
 {
-    for (int i = 0; i < tree->topLevelItemCount(); ++i) {
-        if (tree->topLevelItem(i)->text(0) == name)
-            return tree->topLevelItem(i);
-    }
-    return nullptr;
+    return (tree && tree->model()) ? tree->model()->rowCount() : 0;
 }
 
-static void scheduleTreeMenuAction(QTreeWidget *tree, QTreeWidgetItem *item,
+static QString treeRowText(const QTreeView *tree, int row)
+{
+    return (tree && tree->model() && row >= 0 && row < tree->model()->rowCount())
+        ? tree->model()->index(row, 0).data().toString()
+        : QString();
+}
+
+static QModelIndex treeIndexNamed(const QTreeView *tree, const QString &name)
+{
+    if (!tree || !tree->model())
+        return QModelIndex();
+    const QAbstractItemModel *model = tree->model();
+    for (int i = 0; i < model->rowCount(); ++i) {
+        const QModelIndex index = model->index(i, 0);
+        if (index.data().toString() == name)
+            return index;
+    }
+    return QModelIndex();
+}
+
+static QModelIndexList treeSelectedRows(const QTreeView *tree)
+{
+    if (!tree || !tree->selectionModel())
+        return QModelIndexList();
+    return tree->selectionModel()->selectedRows(0);
+}
+
+static bool isTreeIndexSelected(const QTreeView *tree, const QModelIndex &index)
+{
+    return tree && tree->selectionModel() && index.isValid()
+        && tree->selectionModel()->isRowSelected(index.row(), index.parent());
+}
+
+static void setTreeIndexSelected(QTreeView *tree, const QModelIndex &index,
+                                 bool selected = true)
+{
+    if (!tree || !tree->selectionModel() || !index.isValid())
+        return;
+    tree->selectionModel()->select(
+        index, (selected ? QItemSelectionModel::Select
+                         : QItemSelectionModel::Deselect)
+            | QItemSelectionModel::Rows);
+}
+
+static void scheduleTreeMenuAction(QTreeView *tree, const QModelIndex &item,
                                    const QString &label, bool *triggered,
                                    bool makeCurrent = true)
 {
@@ -845,12 +888,12 @@ static void scheduleTreeMenuAction(QTreeWidget *tree, QTreeWidgetItem *item,
         menu->close();
     });
     if (makeCurrent)
-        tree->setCurrentItem(item);
-    const QPoint pos = tree->visualItemRect(item).center();
+        tree->setCurrentIndex(item);
+    const QPoint pos = tree->visualRect(item).center();
     tree->customContextMenuRequested(pos);
 }
 
-static void scheduleTreeSubMenuAction(QTreeWidget *tree, QTreeWidgetItem *item,
+static void scheduleTreeSubMenuAction(QTreeView *tree, const QModelIndex &item,
                                       const QString &menuLabel, const QString &label,
                                       bool *triggered, bool makeCurrent = true)
 {
@@ -879,12 +922,12 @@ static void scheduleTreeSubMenuAction(QTreeWidget *tree, QTreeWidgetItem *item,
         menu->close();
     });
     if (makeCurrent)
-        tree->setCurrentItem(item);
-    const QPoint pos = tree->visualItemRect(item).center();
+        tree->setCurrentIndex(item);
+    const QPoint pos = tree->visualRect(item).center();
     tree->customContextMenuRequested(pos);
 }
 
-static QStringList treeMenuLabels(QTreeWidget *tree, QTreeWidgetItem *item)
+static QStringList treeMenuLabels(QTreeView *tree, const QModelIndex &item)
 {
     QStringList labels;
     QTimer::singleShot(0, tree, [&labels]() {
@@ -896,9 +939,9 @@ static QStringList treeMenuLabels(QTreeWidget *tree, QTreeWidgetItem *item)
         menu->close();
     });
     tree->clearSelection();
-    item->setSelected(true);
-    tree->setCurrentItem(item);
-    const QPoint pos = tree->visualItemRect(item).center();
+    setTreeIndexSelected(tree, item, true);
+    tree->setCurrentIndex(item);
+    const QPoint pos = tree->visualRect(item).center();
     tree->customContextMenuRequested(pos);
     QTest::qWait(50);
     return labels;
@@ -906,18 +949,18 @@ static QStringList treeMenuLabels(QTreeWidget *tree, QTreeWidgetItem *item)
 
 static bool triggerSortAction(SftpPanel &panel, const QString &label)
 {
-    auto *tree = panel.findChild<QTreeWidget *>(QStringLiteral("sftpList"));
+    auto *tree = panel.findChild<QTreeView *>(QStringLiteral("sftpList"));
     if (!tree)
         return false;
-    QTreeWidgetItem *item = nullptr;
-    for (int i = 0; i < tree->topLevelItemCount(); ++i) {
-        QTreeWidgetItem *candidate = tree->topLevelItem(i);
-        if (candidate->text(0) != QStringLiteral("上一级")) {
+    QModelIndex item;
+    for (int i = 0; i < treeRowCount(tree); ++i) {
+        const QModelIndex candidate = tree->model()->index(i, 0);
+        if (candidate.data().toString() != QStringLiteral("上一级")) {
             item = candidate;
             break;
         }
     }
-    if (!item)
+    if (!item.isValid())
         return false;
     bool triggered = false;
     scheduleTreeSubMenuAction(tree, item, QStringLiteral("排序"), label, &triggered,
@@ -1096,27 +1139,27 @@ void TestSftpSearch::largeSearchResultsPaged()
 
     submitAdvancedSearch(*panel, QStringLiteral("entry-"), false, false);
     waitForSearchResult(*panel);
-    auto *tree = panel->findChild<QTreeWidget *>(QStringLiteral("sftpList"));
+    auto *tree = panel->findChild<QTreeView *>(QStringLiteral("sftpList"));
     QVERIFY(tree);
     auto *loadMore =
         panel->findChild<QPushButton *>(QStringLiteral("sftpLoadMoreButton"));
     QVERIFY(loadMore);
-    QTRY_COMPARE_WITH_TIMEOUT(tree->topLevelItemCount(), 500, 15000);
+    QTRY_COMPARE_WITH_TIMEOUT(treeRowCount(tree), 500, 15000);
     QVERIFY(loadMore->isVisible());
     QVERIFY(loadMore->text().contains(QStringLiteral("700")));
     QVERIFY(searchSummaryText(*panel).contains(QStringLiteral("1200")));
-    QVERIFY(treeItemNamed(tree, QStringLiteral("entry-000.txt")));
+    QVERIFY(treeIndexNamed(tree, QStringLiteral("entry-000.txt")).isValid());
 
     loadMore->click();
-    QTRY_COMPARE_WITH_TIMEOUT(tree->topLevelItemCount(), 1000, 10000);
+    QTRY_COMPARE_WITH_TIMEOUT(treeRowCount(tree), 1000, 10000);
     QVERIFY(loadMore->isVisible());
     QVERIFY(loadMore->text().contains(QStringLiteral("200")));
     loadMore->click();
-    QTRY_COMPARE_WITH_TIMEOUT(tree->topLevelItemCount(), 1200, 10000);
+    QTRY_COMPARE_WITH_TIMEOUT(treeRowCount(tree), 1200, 10000);
     QVERIFY(!loadMore->isVisible());
-    QVERIFY(treeItemNamed(tree, QStringLiteral("entry-1199.txt")));
+    QVERIFY(treeIndexNamed(tree, QStringLiteral("entry-1199.txt")).isValid());
     QVERIFY(triggerSortAction(*panel, QStringLiteral("降序")));
-    QTRY_COMPARE_WITH_TIMEOUT(tree->topLevelItemCount(), 500, 10000);
+    QTRY_COMPARE_WITH_TIMEOUT(treeRowCount(tree), 500, 10000);
     QVERIFY(loadMore->isVisible());
     QVERIFY(loadMore->text().contains(QStringLiteral("700")));
     panel->close();
@@ -1170,17 +1213,11 @@ void TestSftpSearch::renameSelectedFile()
     auto panel = createPanel(program);
     QVERIFY(QTest::qWaitForWindowExposed(panel.get()));
     QTRY_VERIFY(resultNames(*panel).contains(QStringLiteral("alpha.txt")));
-    auto *tree = panel->findChild<QTreeWidget *>(QStringLiteral("sftpList"));
+    auto *tree = panel->findChild<QTreeView *>(QStringLiteral("sftpList"));
     QVERIFY(tree);
-    QTreeWidgetItem *target = nullptr;
-    for (int i = 0; i < tree->topLevelItemCount(); ++i) {
-        if (tree->topLevelItem(i)->text(0) == QStringLiteral("alpha.txt")) {
-            target = tree->topLevelItem(i);
-            break;
-        }
-    }
-    QVERIFY(target);
-    tree->setCurrentItem(target);
+    const QModelIndex target = treeIndexNamed(tree, QStringLiteral("alpha.txt"));
+    QVERIFY(target.isValid());
+    tree->setCurrentIndex(target);
 
     bool submitted = false;
     QTimer::singleShot(0, [&]() {
@@ -1217,7 +1254,7 @@ void TestSftpSearch::newDirectoryInlineEdit()
     auto panel = createPanel(program);
     QVERIFY(QTest::qWaitForWindowExposed(panel.get()));
     QTRY_VERIFY(resultNames(*panel).contains(QStringLiteral("alpha.txt")));
-    auto *tree = panel->findChild<QTreeWidget *>(QStringLiteral("sftpList"));
+    auto *tree = panel->findChild<QTreeView *>(QStringLiteral("sftpList"));
     IconButton *newDir = newDirectoryButton(*panel);
     QVERIFY(tree);
     QVERIFY(newDir);
@@ -1259,7 +1296,7 @@ void TestSftpSearch::newFileInlineCreate()
     auto panel = createPanel(program);
     QVERIFY(QTest::qWaitForWindowExposed(panel.get()));
     QTRY_VERIFY(resultNames(*panel).contains(QStringLiteral("existing.txt")));
-    auto *tree = panel->findChild<QTreeWidget *>(QStringLiteral("sftpList"));
+    auto *tree = panel->findChild<QTreeView *>(QStringLiteral("sftpList"));
     auto *status = panel->findChild<QLabel *>(QStringLiteral("sftpStatus"));
     IconButton *newFile = newFileButton(*panel);
     QVERIFY(tree);
@@ -1318,7 +1355,7 @@ void TestSftpSearch::refreshPreservesSelectionAndScroll()
     panel->resize(700, 320);
     QVERIFY(QTest::qWaitForWindowExposed(panel.get()));
     QTRY_VERIFY(resultNames(*panel).contains(QStringLiteral("entry-000.txt")));
-    auto *tree = panel->findChild<QTreeWidget *>(QStringLiteral("sftpList"));
+    auto *tree = panel->findChild<QTreeView *>(QStringLiteral("sftpList"));
     auto *filterEdit = panel->findChild<QLineEdit *>(QStringLiteral("sftpFilter"));
     QVERIFY(tree);
     QVERIFY(filterEdit);
@@ -1334,14 +1371,14 @@ void TestSftpSearch::refreshPreservesSelectionAndScroll()
     QVERIFY(filterEdit->isVisible());
     filterEdit->setText(QStringLiteral("entry"));
 
-    QTreeWidgetItem *first = treeItemNamed(tree, QStringLiteral("entry-005.txt"));
-    QTreeWidgetItem *second = treeItemNamed(tree, QStringLiteral("entry-010.txt"));
-    QVERIFY(first);
-    QVERIFY(second);
-    tree->setCurrentItem(first);
+    QModelIndex first = treeIndexNamed(tree, QStringLiteral("entry-005.txt"));
+    QModelIndex second = treeIndexNamed(tree, QStringLiteral("entry-010.txt"));
+    QVERIFY(first.isValid());
+    QVERIFY(second.isValid());
+    tree->setCurrentIndex(first);
     tree->clearSelection();
-    first->setSelected(true);
-    second->setSelected(true);
+    setTreeIndexSelected(tree, first, true);
+    setTreeIndexSelected(tree, second, true);
     QScrollBar *scroll = tree->verticalScrollBar();
     QVERIFY(scroll);
     QTRY_VERIFY(scroll->maximum() > 20);
@@ -1358,13 +1395,13 @@ void TestSftpSearch::refreshPreservesSelectionAndScroll()
     QTest::qWait(100);
     QCOMPARE(listed.count(), 1);
 
-    QTRY_VERIFY_WITH_TIMEOUT(tree->selectedItems().size() == 2, 5000);
+    QTRY_VERIFY_WITH_TIMEOUT(treeSelectedRows(tree).size() == 2, 5000);
     QStringList selectedNames;
-    for (QTreeWidgetItem *item : tree->selectedItems())
-        selectedNames.append(item->text(0));
+    for (const QModelIndex &item : treeSelectedRows(tree))
+        selectedNames.append(item.data().toString());
     QVERIFY(selectedNames.contains(QStringLiteral("entry-005.txt")));
     QVERIFY(selectedNames.contains(QStringLiteral("entry-010.txt")));
-    QCOMPARE(tree->currentItem()->text(0), QStringLiteral("entry-005.txt"));
+    QCOMPARE(tree->currentIndex().data().toString(), QStringLiteral("entry-005.txt"));
     QCOMPARE(scroll->value(), scrollValue);
     QCOMPARE(filterEdit->text(), QStringLiteral("entry"));
     panel->close();
@@ -1379,45 +1416,45 @@ void TestSftpSearch::largeDirectoryLoadsCompletely()
 
     auto panel = createPanel(program);
     QVERIFY(QTest::qWaitForWindowExposed(panel.get()));
-    auto *tree = panel->findChild<QTreeWidget *>(QStringLiteral("sftpList"));
+    auto *tree = panel->findChild<QTreeView *>(QStringLiteral("sftpList"));
     QVERIFY(tree);
     auto *loadMoreButton = panel->findChild<QPushButton *>(QStringLiteral("sftpLoadMoreButton"));
     QVERIFY(loadMoreButton);
     auto *filterEdit = panel->findChild<QLineEdit *>(QStringLiteral("sftpFilter"));
     QVERIFY(filterEdit);
-    QTRY_COMPARE_WITH_TIMEOUT(tree->topLevelItemCount(), 501, 15000);
-    QCOMPARE(tree->topLevelItem(1)->text(0), QStringLiteral("entry-000.txt"));
+    QTRY_COMPARE_WITH_TIMEOUT(treeRowCount(tree), 501, 15000);
+    QCOMPARE(treeRowText(tree, 1), QStringLiteral("entry-000.txt"));
     QVERIFY(loadMoreButton->isVisible());
     QVERIFY(loadMoreButton->text().contains(QStringLiteral("700")));
-    QVERIFY(!treeItemNamed(tree, QStringLiteral("entry-900.txt")));
+    QVERIFY(!treeIndexNamed(tree, QStringLiteral("entry-900.txt")).isValid());
     filterEdit->setText(QStringLiteral("entry-9"));
-    QTRY_COMPARE_WITH_TIMEOUT(tree->topLevelItemCount(), 101, 5000);
-    QVERIFY(treeItemNamed(tree, QStringLiteral("entry-900.txt")));
-    QVERIFY(treeItemNamed(tree, QStringLiteral("entry-999.txt")));
+    QTRY_COMPARE_WITH_TIMEOUT(treeRowCount(tree), 100, 5000);
+    QVERIFY(treeIndexNamed(tree, QStringLiteral("entry-900.txt")).isValid());
+    QVERIFY(treeIndexNamed(tree, QStringLiteral("entry-999.txt")).isValid());
     QVERIFY(!loadMoreButton->isVisible());
     filterEdit->clear();
-    QTRY_COMPARE_WITH_TIMEOUT(tree->topLevelItemCount(), 501, 5000);
-    QVERIFY(treeItemNamed(tree, QStringLiteral("entry-000.txt")));
-    QVERIFY(!treeItemNamed(tree, QStringLiteral("entry-900.txt")));
+    QTRY_COMPARE_WITH_TIMEOUT(treeRowCount(tree), 501, 5000);
+    QVERIFY(treeIndexNamed(tree, QStringLiteral("entry-000.txt")).isValid());
+    QVERIFY(!treeIndexNamed(tree, QStringLiteral("entry-900.txt")).isValid());
     QVERIFY(loadMoreButton->isVisible());
     loadMoreButton->click();
-    QTRY_COMPARE(tree->topLevelItemCount(), 1001);
+    QTRY_COMPARE(treeRowCount(tree), 1001);
     QVERIFY(loadMoreButton->isVisible());
     QVERIFY(loadMoreButton->text().contains(QStringLiteral("200")));
     loadMoreButton->click();
-    QTRY_COMPARE(tree->topLevelItemCount(), 1201);
-    QCOMPARE(tree->topLevelItem(1200)->text(0), QStringLiteral("entry-999.txt"));
+    QTRY_COMPARE(treeRowCount(tree), 1201);
+    QCOMPARE(treeRowText(tree, 1200), QStringLiteral("entry-999.txt"));
     QVERIFY(!loadMoreButton->isVisible());
 
     filterEdit->setText(QStringLiteral("entry-119"));
-    QTRY_COMPARE_WITH_TIMEOUT(tree->topLevelItemCount(), 12, 5000);
-    QVERIFY(!treeItemNamed(tree, QStringLiteral("entry-000.txt")));
-    QVERIFY(treeItemNamed(tree, QStringLiteral("entry-1190.txt")));
-    QVERIFY(treeItemNamed(tree, QStringLiteral("entry-1199.txt")));
+    QTRY_COMPARE_WITH_TIMEOUT(treeRowCount(tree), 11, 5000);
+    QVERIFY(!treeIndexNamed(tree, QStringLiteral("entry-000.txt")).isValid());
+    QVERIFY(treeIndexNamed(tree, QStringLiteral("entry-1190.txt")).isValid());
+    QVERIFY(treeIndexNamed(tree, QStringLiteral("entry-1199.txt")).isValid());
     QVERIFY(!loadMoreButton->isVisible());
     filterEdit->clear();
-    QTRY_COMPARE_WITH_TIMEOUT(tree->topLevelItemCount(), 501, 5000);
-    QVERIFY(treeItemNamed(tree, QStringLiteral("entry-000.txt")));
+    QTRY_COMPARE_WITH_TIMEOUT(treeRowCount(tree), 501, 5000);
+    QVERIFY(treeIndexNamed(tree, QStringLiteral("entry-000.txt")).isValid());
     QVERIFY(loadMoreButton->isVisible());
     panel->close();
 }
@@ -1430,30 +1467,31 @@ void TestSftpSearch::largeDirectorySelectAllAndRefresh()
     QVERIFY(!program.isEmpty());
     auto panel = createPanel(program);
     QVERIFY(QTest::qWaitForWindowExposed(panel.get()));
-    auto *tree = panel->findChild<QTreeWidget *>(QStringLiteral("sftpList"));
+    auto *tree = panel->findChild<QTreeView *>(QStringLiteral("sftpList"));
     QVERIFY(tree);
-    QTRY_COMPARE_WITH_TIMEOUT(tree->topLevelItemCount(), 501, 15000);
+    QTRY_COMPARE_WITH_TIMEOUT(treeRowCount(tree), 501, 15000);
 
     tree->clearSelection();
     tree->setFocus();
     QTest::keyClick(tree, Qt::Key_A, Qt::ControlModifier);
-    QTRY_COMPARE(tree->selectedItems().size(), 650);
-    QCOMPARE(tree->topLevelItemCount(), 651);
-    QTreeWidgetItem *last = treeItemNamed(tree, QStringLiteral("entry-649.txt"));
-    QVERIFY(last);
-    QVERIFY(last->isSelected());
+    QTRY_COMPARE(treeSelectedRows(tree).size(), 650);
+    QCOMPARE(treeRowCount(tree), 651);
+    QModelIndex last = treeIndexNamed(tree, QStringLiteral("entry-649.txt"));
+    QVERIFY(last.isValid());
+    QVERIFY(isTreeIndexSelected(tree, last));
 
     auto *client = panel->findChild<SftpClient *>();
     QVERIFY(client);
     QSignalSpy listed(client, &SftpClient::directoryListed);
-    QSignalSpy selectionReset(tree, &QTreeWidget::itemSelectionChanged);
+    QSignalSpy selectionReset(tree->selectionModel(),
+                              &QItemSelectionModel::selectionChanged);
     QTest::keyClick(tree, Qt::Key_F5);
     QTRY_VERIFY_WITH_TIMEOUT(!listed.isEmpty(), 5000);
     QTRY_VERIFY_WITH_TIMEOUT(selectionReset.count() > 0, 5000);
-    QTRY_COMPARE_WITH_TIMEOUT(tree->selectedItems().size(), 650, 5000);
-    last = treeItemNamed(tree, QStringLiteral("entry-649.txt"));
-    QVERIFY(last);
-    QVERIFY(last->isSelected());
+    QTRY_COMPARE_WITH_TIMEOUT(treeSelectedRows(tree).size(), 650, 5000);
+    last = treeIndexNamed(tree, QStringLiteral("entry-649.txt"));
+    QVERIFY(last.isValid());
+    QVERIFY(isTreeIndexSelected(tree, last));
     panel->close();
 }
 
@@ -1467,23 +1505,22 @@ void TestSftpSearch::keyboardSelectAllAndDelete()
     auto panel = createPanel(program);
     QVERIFY(QTest::qWaitForWindowExposed(panel.get()));
     QTRY_VERIFY(resultNames(*panel).contains(QStringLiteral("alpha.txt")));
-    auto *tree = panel->findChild<QTreeWidget *>(QStringLiteral("sftpList"));
+    auto *tree = panel->findChild<QTreeView *>(QStringLiteral("sftpList"));
     auto *filterEdit = panel->findChild<QLineEdit *>(QStringLiteral("sftpFilter"));
     QVERIFY(tree);
     QVERIFY(filterEdit);
     filterEdit->setText(QStringLiteral("txt"));
-    QTRY_COMPARE_WITH_TIMEOUT(tree->topLevelItemCount(), 3, 5000);
+    QTRY_COMPARE_WITH_TIMEOUT(treeRowCount(tree), 2, 5000);
 
-    QTreeWidgetItem *parent = treeItemNamed(tree, QStringLiteral("上一级"));
-    QVERIFY(parent);
+    const QModelIndex parent = treeIndexNamed(tree, QStringLiteral("上一级"));
+    QVERIFY(!parent.isValid());
     tree->clearSelection();
     tree->setFocus();
     QTest::keyClick(tree, Qt::Key_A, Qt::ControlModifier);
-    QCOMPARE(tree->selectedItems().size(), 2);
-    QVERIFY(!parent->isSelected());
+    QCOMPARE(treeSelectedRows(tree).size(), 2);
     QStringList selectedNames;
-    for (QTreeWidgetItem *item : tree->selectedItems())
-        selectedNames.append(item->text(0));
+    for (const QModelIndex &item : treeSelectedRows(tree))
+        selectedNames.append(item.data().toString());
     QVERIFY(selectedNames.contains(QStringLiteral("alpha.txt")));
     QVERIFY(selectedNames.contains(QStringLiteral(".hidden.txt")));
 
@@ -1545,12 +1582,12 @@ void TestSftpSearch::pathEntryNavigates()
                        QPoint(crumbBar->width() - 12, crumbBar->height() / 2));
     pathEdit = panel->findChild<QLineEdit *>(QStringLiteral("sftpPathEdit"));
     QVERIFY(pathEdit && pathEdit->isVisible());
-    auto *tree = panel->findChild<QTreeWidget *>(QStringLiteral("sftpList"));
+    auto *tree = panel->findChild<QTreeView *>(QStringLiteral("sftpList"));
     QVERIFY(tree);
-    QTreeWidgetItem *alpha = treeItemNamed(tree, QStringLiteral("alpha.txt"));
-    QVERIFY(alpha);
+    QModelIndex alpha = treeIndexNamed(tree, QStringLiteral("alpha.txt"));
+    QVERIFY(alpha.isValid());
     QTest::mouseClick(tree->viewport(), Qt::LeftButton, Qt::NoModifier,
-                      tree->visualItemRect(alpha).center());
+                      tree->visualRect(alpha).center());
     QTRY_VERIFY(!pathEdit->isVisible());
     panel->close();
 }
@@ -1565,10 +1602,10 @@ void TestSftpSearch::moveViaPathEntry()
     auto panel = createPanel(program);
     QVERIFY(QTest::qWaitForWindowExposed(panel.get()));
     QTRY_VERIFY(resultNames(*panel).contains(QStringLiteral("alpha.txt")));
-    auto *tree = panel->findChild<QTreeWidget *>(QStringLiteral("sftpList"));
+    auto *tree = panel->findChild<QTreeView *>(QStringLiteral("sftpList"));
     QVERIFY(tree);
-    QTreeWidgetItem *item = treeItemNamed(tree, QStringLiteral("alpha.txt"));
-    QVERIFY(item);
+    QModelIndex item = treeIndexNamed(tree, QStringLiteral("alpha.txt"));
+    QVERIFY(item.isValid());
 
     bool triggered = false;
     QTimer guard;
@@ -1646,10 +1683,10 @@ void TestSftpSearch::deleteDirectorySymlinkWithUnlink()
     auto panel = createPanel(program);
     QVERIFY(QTest::qWaitForWindowExposed(panel.get()));
     QTRY_VERIFY(resultNames(*panel).contains(QStringLiteral("loop")));
-    auto *tree = panel->findChild<QTreeWidget *>(QStringLiteral("sftpList"));
+    auto *tree = panel->findChild<QTreeView *>(QStringLiteral("sftpList"));
     QVERIFY(tree);
-    QTreeWidgetItem *loop = treeItemNamed(tree, QStringLiteral("loop"));
-    QVERIFY(loop);
+    QModelIndex loop = treeIndexNamed(tree, QStringLiteral("loop"));
+    QVERIFY(loop.isValid());
 
     QTimer confirmTimer;
     armDialogButtonClick(confirmTimer, QStringLiteral("删除"));
@@ -1678,16 +1715,16 @@ void TestSftpSearch::deleteSelectedItems()
     auto panel = createPanel(program);
     QVERIFY(QTest::qWaitForWindowExposed(panel.get()));
     QTRY_VERIFY(resultNames(*panel).contains(QStringLiteral("alpha.txt")));
-    auto *tree = panel->findChild<QTreeWidget *>(QStringLiteral("sftpList"));
+    auto *tree = panel->findChild<QTreeView *>(QStringLiteral("sftpList"));
     QVERIFY(tree);
-    QTreeWidgetItem *alpha = treeItemNamed(tree, QStringLiteral("alpha.txt"));
-    QTreeWidgetItem *beta = treeItemNamed(tree, QStringLiteral("beta.log"));
-    QVERIFY(alpha);
-    QVERIFY(beta);
+    QModelIndex alpha = treeIndexNamed(tree, QStringLiteral("alpha.txt"));
+    QModelIndex beta = treeIndexNamed(tree, QStringLiteral("beta.log"));
+    QVERIFY(alpha.isValid());
+    QVERIFY(beta.isValid());
     tree->clearSelection();
-    alpha->setSelected(true);
-    beta->setSelected(true);
-    QCOMPARE(tree->selectedItems().size(), 2);
+    setTreeIndexSelected(tree, alpha, true);
+    setTreeIndexSelected(tree, beta, true);
+    QCOMPARE(treeSelectedRows(tree).size(), 2);
 
     QTimer confirmTimer;
     armDialogButtonClick(confirmTimer, QStringLiteral("删除"));
@@ -1721,10 +1758,10 @@ void TestSftpSearch::recursiveDeleteNonEmptyDirectory()
     auto panel = createPanel(program);
     QVERIFY(QTest::qWaitForWindowExposed(panel.get()));
     QTRY_VERIFY(resultNames(*panel).contains(QStringLiteral("sub")));
-    auto *tree = panel->findChild<QTreeWidget *>(QStringLiteral("sftpList"));
+    auto *tree = panel->findChild<QTreeView *>(QStringLiteral("sftpList"));
     QVERIFY(tree);
-    QTreeWidgetItem *sub = treeItemNamed(tree, QStringLiteral("sub"));
-    QVERIFY(sub);
+    QModelIndex sub = treeIndexNamed(tree, QStringLiteral("sub"));
+    QVERIFY(sub.isValid());
 
     QString promptText;
     QTimer confirmTimer;
@@ -1773,13 +1810,13 @@ void TestSftpSearch::copyAndPasteDirectory()
     QVERIFY(QTest::qWaitForWindowExposed(panel.get()));
     QTRY_VERIFY(resultNames(*panel).contains(QStringLiteral("source")));
 
-    auto *tree = panel->findChild<QTreeWidget *>(QStringLiteral("sftpList"));
+    auto *tree = panel->findChild<QTreeView *>(QStringLiteral("sftpList"));
     QVERIFY(tree);
-    QTreeWidgetItem *source = treeItemNamed(tree, QStringLiteral("source"));
-    QVERIFY(source);
+    QModelIndex source = treeIndexNamed(tree, QStringLiteral("source"));
+    QVERIFY(source.isValid());
     tree->clearSelection();
-    source->setSelected(true);
-    tree->setCurrentItem(source);
+    setTreeIndexSelected(tree, source, true);
+    tree->setCurrentIndex(source);
 
     bool triggered = false;
     scheduleTreeMenuAction(tree, source, QStringLiteral("复制"), &triggered);
@@ -1815,13 +1852,13 @@ void TestSftpSearch::copyAndPasteIntoDifferentDirectory()
     QVERIFY(QTest::qWaitForWindowExposed(panel.get()));
     QTRY_VERIFY(resultNames(*panel).contains(QStringLiteral("source")));
 
-    auto *tree = panel->findChild<QTreeWidget *>(QStringLiteral("sftpList"));
+    auto *tree = panel->findChild<QTreeView *>(QStringLiteral("sftpList"));
     QVERIFY(tree);
-    QTreeWidgetItem *source = treeItemNamed(tree, QStringLiteral("source"));
-    QVERIFY(source);
+    QModelIndex source = treeIndexNamed(tree, QStringLiteral("source"));
+    QVERIFY(source.isValid());
     tree->clearSelection();
-    source->setSelected(true);
-    tree->setCurrentItem(source);
+    setTreeIndexSelected(tree, source, true);
+    tree->setCurrentIndex(source);
     bool triggered = false;
     scheduleTreeMenuAction(tree, source, QStringLiteral("复制"), &triggered);
     QTRY_VERIFY(triggered);
@@ -1953,11 +1990,11 @@ void TestSftpSearch::symlinkDirectoryResolvesOnActivation()
     QTRY_VERIFY(QFileInfo::exists(logPath));
     QVERIFY2(!fileContents(logPath).contains("/proberoot/link"),
              fileContents(logPath).constData());
-    auto *tree = panel->findChild<QTreeWidget *>(QStringLiteral("sftpList"));
+    auto *tree = panel->findChild<QTreeView *>(QStringLiteral("sftpList"));
     QVERIFY(tree);
-    QTreeWidgetItem *link = treeItemNamed(tree, QStringLiteral("link"));
-    QVERIFY(link);
-    emit tree->itemDoubleClicked(link, 0);
+    QModelIndex link = treeIndexNamed(tree, QStringLiteral("link"));
+    QVERIFY(link.isValid());
+    emit tree->doubleClicked(link);
     QTRY_VERIFY(visibleEntryNames(*panel).contains(QStringLiteral("file.txt")));
     QVERIFY(fileContents(logPath).contains("/proberoot/link"));
     panel->close();
@@ -2015,26 +2052,26 @@ done
     QVERIFY(QTest::qWaitForWindowExposed(panel.get()));
     QTRY_VERIFY(resultNames(*panel).contains(QStringLiteral("alpha.txt")));
 
-    auto *tree = panel->findChild<QTreeWidget *>(QStringLiteral("sftpList"));
+    auto *tree = panel->findChild<QTreeView *>(QStringLiteral("sftpList"));
     auto *filterEdit = panel->findChild<QLineEdit *>(QStringLiteral("sftpFilter"));
     QVERIFY(tree);
     QVERIFY(filterEdit);
     filterEdit->setText(QStringLiteral("alpha"));
-    QTRY_COMPARE_WITH_TIMEOUT(tree->topLevelItemCount(), 2, 5000);
-    QTreeWidgetItem *alpha = treeItemNamed(tree, QStringLiteral("alpha.txt"));
-    QVERIFY(alpha);
-    tree->setCurrentItem(alpha);
+    QTRY_COMPARE_WITH_TIMEOUT(treeRowCount(tree), 1, 5000);
+    QModelIndex alpha = treeIndexNamed(tree, QStringLiteral("alpha.txt"));
+    QVERIFY(alpha.isValid());
+    tree->setCurrentIndex(alpha);
     tree->clearSelection();
-    alpha->setSelected(true);
+    setTreeIndexSelected(tree, alpha, true);
 
     tree->setFocus();
     QTest::keyClick(tree, Qt::Key_F5);
     QTRY_VERIFY_WITH_TIMEOUT(fileContents(marker).trimmed().toInt() >= 3, 5000);
-    QTRY_VERIFY_WITH_TIMEOUT(tree->selectedItems().size() == 1, 5000);
-    QCOMPARE(tree->selectedItems().first()->text(0), QStringLiteral("alpha.txt"));
-    QCOMPARE(tree->currentItem()->text(0), QStringLiteral("alpha.txt"));
+    QTRY_VERIFY_WITH_TIMEOUT(treeSelectedRows(tree).size() == 1, 5000);
+    QCOMPARE(treeSelectedRows(tree).first().data().toString(), QStringLiteral("alpha.txt"));
+    QCOMPARE(tree->currentIndex().data().toString(), QStringLiteral("alpha.txt"));
     QCOMPARE(filterEdit->text(), QStringLiteral("alpha"));
-    QCOMPARE(tree->topLevelItemCount(), 2);
+    QCOMPARE(treeRowCount(tree), 1);
     panel->close();
 }
 
@@ -2089,7 +2126,7 @@ done
     panel->resize(700, 520);
     panel->show();
     QVERIFY(QTest::qWaitForWindowExposed(panel.get()));
-    auto *tree = panel->findChild<QTreeWidget *>(QStringLiteral("sftpList"));
+    auto *tree = panel->findChild<QTreeView *>(QStringLiteral("sftpList"));
     auto *reconnectButton =
         panel->findChild<QPushButton *>(QStringLiteral("sftpReconnectButton"));
     QVERIFY(tree);
@@ -2114,7 +2151,7 @@ done
     reconnectButton->click();
     QTRY_VERIFY_WITH_TIMEOUT(!reconnectButton->isVisible(), 5000);
     QTRY_VERIFY_WITH_TIMEOUT(
-        treeItemNamed(tree, QStringLiteral("recovered.txt")) != nullptr, 5000);
+        treeIndexNamed(tree, QStringLiteral("recovered.txt")).isValid(), 5000);
     QTRY_VERIFY_WITH_TIMEOUT(
         statusText(*panel).contains(QStringLiteral("SFTP 连接已恢复")), 5000);
     panel->close();
@@ -2221,15 +2258,15 @@ void TestSftpSearch::retryFailedCopy()
     QVERIFY(!program.isEmpty());
     auto panel = createPanel(program);
     QVERIFY(QTest::qWaitForWindowExposed(panel.get()));
-    auto *tree = panel->findChild<QTreeWidget *>(QStringLiteral("sftpList"));
+    auto *tree = panel->findChild<QTreeView *>(QStringLiteral("sftpList"));
     QVERIFY(tree);
     QTRY_VERIFY(resultNames(*panel).contains(QStringLiteral("alpha.txt")));
 
-    QTreeWidgetItem *source = treeItemNamed(tree, QStringLiteral("alpha.txt"));
-    QVERIFY(source);
+    QModelIndex source = treeIndexNamed(tree, QStringLiteral("alpha.txt"));
+    QVERIFY(source.isValid());
     tree->clearSelection();
-    source->setSelected(true);
-    tree->setCurrentItem(source);
+    setTreeIndexSelected(tree, source, true);
+    tree->setCurrentIndex(source);
     bool triggered = false;
     scheduleTreeMenuAction(tree, source, QStringLiteral("复制"), &triggered);
     QTRY_VERIFY(triggered);
@@ -2262,15 +2299,15 @@ void TestSftpSearch::retryFailedMove()
     QVERIFY(!program.isEmpty());
     auto panel = createPanel(program);
     QVERIFY(QTest::qWaitForWindowExposed(panel.get()));
-    auto *tree = panel->findChild<QTreeWidget *>(QStringLiteral("sftpList"));
+    auto *tree = panel->findChild<QTreeView *>(QStringLiteral("sftpList"));
     QVERIFY(tree);
     QTRY_VERIFY(resultNames(*panel).contains(QStringLiteral("alpha.txt")));
 
-    QTreeWidgetItem *source = treeItemNamed(tree, QStringLiteral("alpha.txt"));
-    QVERIFY(source);
+    QModelIndex source = treeIndexNamed(tree, QStringLiteral("alpha.txt"));
+    QVERIFY(source.isValid());
     tree->clearSelection();
-    source->setSelected(true);
-    tree->setCurrentItem(source);
+    setTreeIndexSelected(tree, source, true);
+    tree->setCurrentIndex(source);
     bool triggered = false;
     scheduleTreeMenuAction(tree, source, QStringLiteral("移动到…"), &triggered);
     QTRY_VERIFY(triggered);
@@ -2578,7 +2615,7 @@ void TestSftpSearch::historyNavigation()
 
     forward->click();
     QTRY_VERIFY(resultNames(*panel).contains(QStringLiteral("gamma.txt")));
-    auto *tree = panel->findChild<QTreeWidget *>(QStringLiteral("sftpList"));
+    auto *tree = panel->findChild<QTreeView *>(QStringLiteral("sftpList"));
     QVERIFY(tree);
     tree->setFocus();
     QTest::keyClick(tree, Qt::Key_Left, Qt::AltModifier);
@@ -2622,7 +2659,7 @@ void TestSftpSearch::openTerminalAtCurrentDirectory()
     QTRY_VERIFY(visibleEntryNames(*panel).contains(QStringLiteral("alpha.log")));
     QTRY_VERIFY(button->isVisible() && button->isEnabled());
 
-    auto *tree = panel->findChild<QTreeWidget *>(QStringLiteral("sftpList"));
+    auto *tree = panel->findChild<QTreeView *>(QStringLiteral("sftpList"));
     QVERIFY(tree);
     bool switchTriggered = false;
     QTimer::singleShot(0, tree, [&switchTriggered]() {
@@ -2777,14 +2814,14 @@ void TestSftpSearch::sortAndFilterPreserveSelection()
 
     auto panel = createPanel(program);
     QVERIFY(QTest::qWaitForWindowExposed(panel.get()));
-    auto *tree = panel->findChild<QTreeWidget *>(QStringLiteral("sftpList"));
+    auto *tree = panel->findChild<QTreeView *>(QStringLiteral("sftpList"));
     QVERIFY(tree);
     QTRY_VERIFY(resultNames(*panel).contains(QStringLiteral("b.txt")));
-    QTreeWidgetItem *beta = treeItemNamed(tree, QStringLiteral("b.txt"));
-    QVERIFY(beta);
-    tree->setCurrentItem(beta);
+    QModelIndex beta = treeIndexNamed(tree, QStringLiteral("b.txt"));
+    QVERIFY(beta.isValid());
+    tree->setCurrentIndex(beta);
     tree->clearSelection();
-    beta->setSelected(true);
+    setTreeIndexSelected(tree, beta, true);
 
     SftpSettings preferences;
     preferences.sortField = SftpSortField::Size;
@@ -2794,17 +2831,17 @@ void TestSftpSearch::sortAndFilterPreserveSelection()
     QTRY_COMPARE(visibleEntryNames(*panel),
                  QStringList({QStringLiteral("dir"), QStringLiteral("a.txt"),
                               QStringLiteral("c.txt"), QStringLiteral("b.txt")}));
-    QTRY_COMPARE(tree->selectedItems().size(), 1);
-    QCOMPARE(tree->selectedItems().first()->text(0), QStringLiteral("b.txt"));
-    QVERIFY(tree->currentItem());
-    QCOMPARE(tree->currentItem()->text(0), QStringLiteral("b.txt"));
+    QTRY_COMPARE(treeSelectedRows(tree).size(), 1);
+    QCOMPARE(treeSelectedRows(tree).first().data().toString(), QStringLiteral("b.txt"));
+    QVERIFY(tree->currentIndex().isValid());
+    QCOMPARE(tree->currentIndex().data().toString(), QStringLiteral("b.txt"));
 
     auto *filterEdit = panel->findChild<QLineEdit *>(QStringLiteral("sftpFilter"));
     QVERIFY(filterEdit);
     filterEdit->setText(QStringLiteral("b"));
-    QTRY_COMPARE_WITH_TIMEOUT(tree->topLevelItemCount(), 2, 5000);
-    QTRY_COMPARE(tree->selectedItems().size(), 1);
-    QCOMPARE(tree->selectedItems().first()->text(0), QStringLiteral("b.txt"));
+    QTRY_COMPARE_WITH_TIMEOUT(treeRowCount(tree), 1, 5000);
+    QTRY_COMPARE(treeSelectedRows(tree).size(), 1);
+    QCOMPARE(treeSelectedRows(tree).first().data().toString(), QStringLiteral("b.txt"));
     panel->close();
 }
 
@@ -2818,7 +2855,7 @@ void TestSftpSearch::applySftpPreferences()
     auto panel = createPanel(program);
     QVERIFY(QTest::qWaitForWindowExposed(panel.get()));
     QTRY_VERIFY(resultNames(*panel).contains(QStringLiteral("a.txt")));
-    auto *tree = panel->findChild<QTreeWidget *>(QStringLiteral("sftpList"));
+    auto *tree = panel->findChild<QTreeView *>(QStringLiteral("sftpList"));
     QVERIFY(tree);
 
     SftpSettings last;
@@ -2879,12 +2916,12 @@ void TestSftpSearch::copyRemotePaths()
     auto panel = createPanel(program);
     QVERIFY(QTest::qWaitForWindowExposed(panel.get()));
     QTRY_VERIFY(resultNames(*panel).contains(QStringLiteral("alpha.txt")));
-    auto *tree = panel->findChild<QTreeWidget *>(QStringLiteral("sftpList"));
+    auto *tree = panel->findChild<QTreeView *>(QStringLiteral("sftpList"));
     QVERIFY(tree);
-    QTreeWidgetItem *alpha = treeItemNamed(tree, QStringLiteral("alpha.txt"));
-    QTreeWidgetItem *beta = treeItemNamed(tree, QStringLiteral("beta.log"));
-    QVERIFY(alpha);
-    QVERIFY(beta);
+    QModelIndex alpha = treeIndexNamed(tree, QStringLiteral("alpha.txt"));
+    QModelIndex beta = treeIndexNamed(tree, QStringLiteral("beta.log"));
+    QVERIFY(alpha.isValid());
+    QVERIFY(beta.isValid());
 
     QApplication::clipboard()->clear();
     bool triggered = false;
@@ -2893,8 +2930,8 @@ void TestSftpSearch::copyRemotePaths()
     QCOMPARE(QApplication::clipboard()->text(), QStringLiteral("/searchroot/alpha.txt"));
 
     tree->clearSelection();
-    alpha->setSelected(true);
-    beta->setSelected(true);
+    setTreeIndexSelected(tree, alpha, true);
+    setTreeIndexSelected(tree, beta, true);
     QApplication::clipboard()->clear();
     triggered = false;
     scheduleTreeMenuAction(tree, alpha, QStringLiteral("复制路径 (2)"), &triggered, false);
@@ -2905,8 +2942,8 @@ void TestSftpSearch::copyRemotePaths()
     QCOMPARE(copied, QStringList({QStringLiteral("/searchroot/alpha.txt"),
                                   QStringLiteral("/searchroot/beta.log")}));
 
-    QTreeWidgetItem *parent = treeItemNamed(tree, QStringLiteral("上一级"));
-    QVERIFY(parent);
+    QModelIndex parent = treeIndexNamed(tree, QStringLiteral("上一级"));
+    QVERIFY(parent.isValid());
     QApplication::clipboard()->clear();
     triggered = false;
     scheduleTreeMenuAction(tree, parent, QStringLiteral("复制当前路径"), &triggered, false);
@@ -2925,10 +2962,10 @@ void TestSftpSearch::changePermissions()
     auto panel = createPanel(program);
     QVERIFY(QTest::qWaitForWindowExposed(panel.get()));
     QTRY_VERIFY(resultNames(*panel).contains(QStringLiteral("alpha.txt")));
-    auto *tree = panel->findChild<QTreeWidget *>(QStringLiteral("sftpList"));
+    auto *tree = panel->findChild<QTreeView *>(QStringLiteral("sftpList"));
     QVERIFY(tree);
-    QTreeWidgetItem *alpha = treeItemNamed(tree, QStringLiteral("alpha.txt"));
-    QVERIFY(alpha);
+    QModelIndex alpha = treeIndexNamed(tree, QStringLiteral("alpha.txt"));
+    QVERIFY(alpha.isValid());
 
     QTimer permissionsTimer;
     permissionsTimer.setInterval(10);
@@ -2974,23 +3011,23 @@ void TestSftpSearch::changePermissionsBatch()
     auto panel = createPanel(program);
     QVERIFY(QTest::qWaitForWindowExposed(panel.get()));
     QTRY_VERIFY(resultNames(*panel).contains(QStringLiteral("alpha.txt")));
-    auto *tree = panel->findChild<QTreeWidget *>(QStringLiteral("sftpList"));
+    auto *tree = panel->findChild<QTreeView *>(QStringLiteral("sftpList"));
     QVERIFY(tree);
-    QTreeWidgetItem *alpha = treeItemNamed(tree, QStringLiteral("alpha.txt"));
-    QTreeWidgetItem *beta = treeItemNamed(tree, QStringLiteral("beta.log"));
-    QTreeWidgetItem *directory = treeItemNamed(tree, QStringLiteral("sub"));
-    QTreeWidgetItem *link = treeItemNamed(tree, QStringLiteral("loop"));
-    QVERIFY(alpha);
-    QVERIFY(beta);
-    QVERIFY(directory);
-    QVERIFY(link);
+    QModelIndex alpha = treeIndexNamed(tree, QStringLiteral("alpha.txt"));
+    QModelIndex beta = treeIndexNamed(tree, QStringLiteral("beta.log"));
+    QModelIndex directory = treeIndexNamed(tree, QStringLiteral("sub"));
+    QModelIndex link = treeIndexNamed(tree, QStringLiteral("loop"));
+    QVERIFY(alpha.isValid());
+    QVERIFY(beta.isValid());
+    QVERIFY(directory.isValid());
+    QVERIFY(link.isValid());
 
-    tree->setCurrentItem(alpha);
+    tree->setCurrentIndex(alpha);
     tree->clearSelection();
-    alpha->setSelected(true);
-    beta->setSelected(true);
-    directory->setSelected(true);
-    link->setSelected(true);
+    setTreeIndexSelected(tree, alpha, true);
+    setTreeIndexSelected(tree, beta, true);
+    setTreeIndexSelected(tree, directory, true);
+    setTreeIndexSelected(tree, link, true);
 
     QString dialogText;
     QTimer permissionsTimer;
@@ -3051,16 +3088,16 @@ void TestSftpSearch::changePermissionsBatchPartialFailure()
     auto panel = createPanel(program);
     QVERIFY(QTest::qWaitForWindowExposed(panel.get()));
     QTRY_VERIFY(resultNames(*panel).contains(QStringLiteral("alpha.txt")));
-    auto *tree = panel->findChild<QTreeWidget *>(QStringLiteral("sftpList"));
+    auto *tree = panel->findChild<QTreeView *>(QStringLiteral("sftpList"));
     QVERIFY(tree);
-    QTreeWidgetItem *alpha = treeItemNamed(tree, QStringLiteral("alpha.txt"));
-    QTreeWidgetItem *beta = treeItemNamed(tree, QStringLiteral("beta.log"));
-    QVERIFY(alpha);
-    QVERIFY(beta);
-    tree->setCurrentItem(alpha);
+    QModelIndex alpha = treeIndexNamed(tree, QStringLiteral("alpha.txt"));
+    QModelIndex beta = treeIndexNamed(tree, QStringLiteral("beta.log"));
+    QVERIFY(alpha.isValid());
+    QVERIFY(beta.isValid());
+    tree->setCurrentIndex(alpha);
     tree->clearSelection();
-    alpha->setSelected(true);
-    beta->setSelected(true);
+    setTreeIndexSelected(tree, alpha, true);
+    setTreeIndexSelected(tree, beta, true);
 
     QString errorText;
     bool submitted = false;
@@ -3133,13 +3170,13 @@ void TestSftpSearch::editActionVisibility()
     auto panel = createPanel(program);
     QVERIFY(QTest::qWaitForWindowExposed(panel.get()));
     QTRY_VERIFY(resultNames(*panel).contains(QStringLiteral("alpha.txt")));
-    auto *tree = panel->findChild<QTreeWidget *>(QStringLiteral("sftpList"));
+    auto *tree = panel->findChild<QTreeView *>(QStringLiteral("sftpList"));
     QVERIFY(tree);
 
-    QTreeWidgetItem *file = treeItemNamed(tree, QStringLiteral("alpha.txt"));
-    QTreeWidgetItem *link = treeItemNamed(tree, QStringLiteral("loop"));
-    QVERIFY(file);
-    QVERIFY(link);
+    QModelIndex file = treeIndexNamed(tree, QStringLiteral("alpha.txt"));
+    QModelIndex link = treeIndexNamed(tree, QStringLiteral("loop"));
+    QVERIFY(file.isValid());
+    QVERIFY(link.isValid());
     QVERIFY(treeMenuLabels(tree, file).contains(QStringLiteral("编辑")));
     QVERIFY(!treeMenuLabels(tree, link).contains(QStringLiteral("编辑")));
     panel->close();
@@ -3159,13 +3196,13 @@ void TestSftpSearch::cancelCopyJob()
     QVERIFY(QTest::qWaitForWindowExposed(panel.get()));
     QTRY_VERIFY(resultNames(*panel).contains(QStringLiteral("alpha.txt")));
 
-    auto *tree = panel->findChild<QTreeWidget *>(QStringLiteral("sftpList"));
+    auto *tree = panel->findChild<QTreeView *>(QStringLiteral("sftpList"));
     QVERIFY(tree);
-    QTreeWidgetItem *source = treeItemNamed(tree, QStringLiteral("alpha.txt"));
-    QVERIFY(source);
+    QModelIndex source = treeIndexNamed(tree, QStringLiteral("alpha.txt"));
+    QVERIFY(source.isValid());
     tree->clearSelection();
-    source->setSelected(true);
-    tree->setCurrentItem(source);
+    setTreeIndexSelected(tree, source, true);
+    tree->setCurrentIndex(source);
 
     bool triggered = false;
     scheduleTreeMenuAction(tree, source, QStringLiteral("复制"), &triggered);

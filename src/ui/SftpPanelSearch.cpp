@@ -41,8 +41,7 @@
 #include <QTemporaryDir>
 #include <QTemporaryFile>
 #include <QTimer>
-#include <QTreeWidget>
-#include <QTreeWidgetItem>
+#include <QTreeView>
 #include <QVBoxLayout>
 #include <QVariant>
 
@@ -81,33 +80,11 @@ bool SftpPanel::searchHitLess(const SearchHit &a, const SearchHit &b) const
     return sortAscending_ ? order < 0 : order > 0;
 }
 
-QTreeWidgetItem *SftpPanel::addEntryItem(const QString &displayName, const SftpEntry &entry,
-                                         const QString &remotePath)
+SftpEntryRow SftpPanel::makeEntryRow(const QString &displayName,
+                                     const SftpEntry &entry,
+                                     const QString &remotePath) const
 {
-    auto *item = new QTreeWidgetItem(tree_);
-    item->setText(0, displayName);
-    item->setIcon(0, iconForEntry(entry.isDirectory, entry.isSymlink));
-    item->setText(1, entry.isDirectory ? QString() : formatSize(entry.size));
-    item->setText(2, formatDate(entry.mtime));
-    item->setText(3, modeString(entry.permissions));
-    item->setTextAlignment(1, Qt::AlignRight | Qt::AlignVCenter);
-    item->setTextAlignment(2, Qt::AlignRight | Qt::AlignVCenter);
-    item->setTextAlignment(3, Qt::AlignRight | Qt::AlignVCenter);
-    QFont metaFont = uiFont(12);
-    metaFont.setFamily(QStringLiteral("JetBrains Mono"));
-    for (int column = 1; column <= 3; ++column) {
-        item->setFont(column, metaFont);
-        item->setForeground(column, QBrush(theme().textMuted));
-    }
-    item->setData(0, IsDirectoryRole, entry.isDirectory);
-    item->setData(0, IsSymlinkRole, entry.isSymlink);
-    item->setData(0, IsRegularFileRole, entry.isRegularFile);
-    item->setData(0, EntrySizeRole, entry.size);
-    item->setData(0, EntryMtimeRole, entry.mtime);
-    item->setData(0, EntryModeRole, entry.permissions);
-    item->setData(0, RemotePathRole, remotePath);
-    item->setToolTip(0, remotePath);
-    return item;
+    return SftpEntryRow::entryRow(displayName, remotePath, entry);
 }
 
 void SftpPanel::openAdvancedSearch()
@@ -327,7 +304,7 @@ void SftpPanel::finishSearch()
 
     displayShowsSearch_ = true;
     renderedEntryCount_ = 0;
-    tree_->clear();
+    entryModel_->clear();
     renderNextPage();
     tree_->scrollToTop();
 

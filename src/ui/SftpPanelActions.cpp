@@ -7,6 +7,7 @@
 #include "ui/IconButton.h"
 #include "ui/IconPainter.h"
 #include "ui/LocalFileDrop.h"
+#include "ui/SftpEntryViewProxy.h"
 #include "ui/SftpEditManager.h"
 #include "ui/SftpTransferQueueDialog.h"
 #include "ui/Theme.h"
@@ -41,8 +42,7 @@
 #include <QTemporaryDir>
 #include <QTemporaryFile>
 #include <QTimer>
-#include <QTreeWidget>
-#include <QTreeWidgetItem>
+#include <QTreeView>
 #include <QVBoxLayout>
 #include <QVariant>
 
@@ -500,7 +500,7 @@ void SftpPanel::finishDeleteBatch()
 
 void SftpPanel::changePermissions(const QList<EntrySelection> &entries)
 {
-    if (!canOperate() || searchEngine_.isActive() || renamingItem_ || creatingEntry_)
+    if (!canOperate() || searchEngine_.isActive() || renamingIndex_.isValid() || creatingEntry_)
         return;
 
     QList<EntrySelection> targets;
@@ -718,54 +718,62 @@ void SftpPanel::finishPermissionBatch()
     guard->navigate(guard->currentPath_);
 }
 
+void SftpPanel::clearRenameState()
+{
+    renamingIndex_ = QPersistentModelIndex();
+    if (entryProxy_)
+        entryProxy_->setEditableSourceRow(-1);
+    renamingSourcePath_.clear();
+    renamingOriginalName_.clear();
+    creatingEntry_ = false;
+    creatingFile_ = false;
+}
+
 void SftpPanel::renameItem(EntrySelection entry)
 {
-    if (!canOperate() || searchEngine_.isActive() || !tree_)
+    if (!canOperate() || searchEngine_.isActive() || !tree_ || !entryModel_)
         return;
-    QTreeWidgetItem *item = nullptr;
-    for (int i = 0; i < tree_->topLevelItemCount(); ++i) {
-        QTreeWidgetItem *candidate = tree_->topLevelItem(i);
-        if (candidate
-            && candidate->data(0, RemotePathRole).toString() == entry.remotePath) {
-            item = candidate;
-            break;
-        }
-    }
-    if (!item)
+    const int sourceRow = entryModel_->rowForRemotePath(entry.remotePath);
+    if (sourceRow < 0)
         return;
-    if (renamingItem_ && renamingItem_ != item) {
-        QSignalBlocker blocker(tree_);
-        renamingItem_->setFlags(renamingItem_->flags() & ~Qt::ItemIsEditable);
-    }
-    renamingItem_ = item;
+    clearRenameState();
+    renamingIndex_ = entryModel_->index(sourceRow, SftpEntryModel::NameColumn);
     renamingSourcePath_ = entry.remotePath;
     renamingOriginalName_ = entry.name;
     creatingEntry_ = false;
     creatingFile_ = false;
-    beginInlineEdit(item);
+    beginInlineEdit(sourceRow);
 }
 
-void SftpPanel::beginInlineEdit(QTreeWidgetItem *item)
+void SftpPanel::beginInlineEdit(int sourceRow)
 {
-    if (!tree_ || !item || shutdownRequested_ || closedByUser_)
+    if (!tree_ || !entryModel_ || !entryProxy_ || shutdownRequested_ || closedByUser_
+        || sourceRow < 0 || sourceRow >= entryModel_->rowCount()) {
         return;
+    }
     if (activeInlineEditor_) {
         activeInlineEditor_->disconnect(this);
         activeInlineEditor_.clear();
     }
-    tree_->clearSelection();
-    tree_->setCurrentItem(item);
-    tree_->scrollToItem(item);
-    tree_->setFocus(Qt::OtherFocusReason);
-    {
-        QSignalBlocker blocker(tree_);
-        item->setFlags(item->flags() | Qt::ItemIsEditable);
+    const QModelIndex viewIndex = viewIndexForSourceRow(sourceRow, 0);
+    if (!viewIndex.isValid())
+        return;
+    if (QItemSelectionModel *selection = tree_->selectionModel()) {
+        selection->select(
+            viewIndex,
+            QItemSelectionModel::ClearAndSelect | QItemSelectionModel::Rows);
     }
-    tree_->editItem(item, 0);
+    tree_->setCurrentIndex(viewIndex);
+    tree_->scrollTo(viewIndex);
+    tree_->setFocus(Qt::OtherFocusReason);
+    entryProxy_->setEditableSourceRow(sourceRow);
+    tree_->edit(viewIndex);
+    const QPersistentModelIndex expectedIndex = renamingIndex_;
     QPointer<SftpPanel> self(this);
-    QTimer::singleShot(0, tree_, [self, item]() {
+    QTimer::singleShot(0, tree_, [self, expectedIndex]() {
         if (!self || self->shutdownRequested_ || !self->tree_
-            || self->renamingItem_ != item) {
+            || !self->renamingIndex_.isValid()
+            || self->renamingIndex_ != expectedIndex) {
             return;
         }
         QLineEdit *editor = nullptr;
@@ -782,77 +790,43 @@ void SftpPanel::beginInlineEdit(QTreeWidgetItem *item)
         self->activeInlineEditor_ = editor;
         editor->selectAll();
         QPointer<SftpPanel> guard(self);
-        connect(editor, &QObject::destroyed, self, [guard, item, editor]() {
+        connect(editor, &QObject::destroyed, self, [guard, expectedIndex, editor]() {
             if (!guard || guard->shutdownRequested_ || !guard->tree_)
                 return;
             if (guard->activeInlineEditor_.data() == editor)
                 guard->activeInlineEditor_.clear();
-            if (guard->renamingItem_ != item)
+            if (!guard->renamingIndex_.isValid()
+                || guard->renamingIndex_ != expectedIndex) {
                 return;
+            }
             if (guard->creatingEntry_) {
                 guard->removeNewEntryPlaceholder();
                 return;
             }
-            bool itemAlive = false;
-            for (QTreeWidgetItemIterator it(guard->tree_); *it; ++it) {
-                if (*it == item) {
-                    itemAlive = true;
-                    break;
-                }
-            }
-            if (!itemAlive) {
-                guard->renamingItem_ = nullptr;
-                guard->renamingSourcePath_.clear();
-                guard->renamingOriginalName_.clear();
-                guard->creatingEntry_ = false;
-                guard->creatingFile_ = false;
-                return;
-            }
-            QSignalBlocker blocker(guard->tree_);
-            item->setFlags(item->flags() & ~Qt::ItemIsEditable);
-            guard->renamingItem_ = nullptr;
-            guard->renamingSourcePath_.clear();
-            guard->renamingOriginalName_.clear();
-            guard->creatingEntry_ = false;
-            guard->creatingFile_ = false;
+            guard->clearRenameState();
         });
     });
 }
 
-void SftpPanel::commitInlineRename(QTreeWidgetItem *item, int column)
+void SftpPanel::commitInlineRename(int sourceRow, const QString &editedName)
 {
-    if (shutdownRequested_ || closedByUser_ || !canOperate() || !tree_ || column != 0
-        || !renamingItem_ || item != renamingItem_) {
+    if (shutdownRequested_ || closedByUser_ || !canOperate() || !tree_ || !entryModel_
+        || !renamingIndex_.isValid() || sourceRow != renamingIndex_.row()) {
         return;
     }
     const bool creatingPlaceholder = creatingEntry_;
     const bool creatingFile = creatingFile_;
     const QString sourcePath = renamingSourcePath_;
     const QString originalName = renamingOriginalName_;
-    const QString newName = item->text(0).trimmed();
+    const QString newName = editedName.trimmed();
 
-    auto finish = [&]() {
-        QSignalBlocker blocker(tree_);
-        item->setFlags(item->flags() & ~Qt::ItemIsEditable);
-        renamingItem_ = nullptr;
-        renamingSourcePath_.clear();
-        renamingOriginalName_.clear();
-        creatingEntry_ = false;
-        creatingFile_ = false;
-    };
     auto revertAndFinish = [&]() {
         if (creatingPlaceholder) {
             removeNewEntryPlaceholder();
             return;
         }
-        QSignalBlocker blocker(tree_);
-        item->setText(0, originalName);
-        item->setFlags(item->flags() & ~Qt::ItemIsEditable);
-        renamingItem_ = nullptr;
-        renamingSourcePath_.clear();
-        renamingOriginalName_.clear();
-        creatingEntry_ = false;
-        creatingFile_ = false;
+        entryModel_->setDisplayName(sourceRow, originalName);
+        clearRenameState();
     };
 
     if (newName.isEmpty() || (!creatingPlaceholder && newName == originalName)) {
@@ -880,12 +854,8 @@ void SftpPanel::commitInlineRename(QTreeWidgetItem *item, int column)
         });
         return;
     }
-    {
-        QSignalBlocker blocker(tree_);
-        if (item->text(0) != newName)
-            item->setText(0, newName);
-    }
-    finish();
+    entryModel_->setDisplayName(sourceRow, newName);
+    clearRenameState();
     if (creatingPlaceholder) {
         const QString targetPath = joinRemotePath(currentPath_, newName);
         if (targetPath.isEmpty())
@@ -920,26 +890,17 @@ void SftpPanel::commitInlineRename(QTreeWidgetItem *item, int column)
 
 void SftpPanel::removeNewEntryPlaceholder()
 {
-    if (tree_) {
-        for (int i = 0; i < tree_->topLevelItemCount(); ++i) {
-            QTreeWidgetItem *item = tree_->topLevelItem(i);
-            if (!item || !item->data(0, IsNewEntryRole).toBool())
-                continue;
-            QSignalBlocker blocker(tree_);
-            delete tree_->takeTopLevelItem(i);
-            break;
-        }
+    if (entryModel_) {
+        const int row = entryModel_->findNewEntryRow();
+        if (row >= 0)
+            entryModel_->removeEntryRow(row);
     }
-    renamingItem_ = nullptr;
-    renamingSourcePath_.clear();
-    renamingOriginalName_.clear();
-    creatingEntry_ = false;
-    creatingFile_ = false;
+    clearRenameState();
 }
 
 void SftpPanel::createDirectory()
 {
-    if (!canOperate() || !tree_)
+    if (!canOperate() || !tree_ || !entryModel_)
         return;
     if (searchEngine_.isActive()) {
         ZDialog::information(
@@ -947,7 +908,7 @@ void SftpPanel::createDirectory()
             QStringLiteral("当前显示为搜索结果，请先点击“返回目录”后再新建目录。"));
         return;
     }
-    if (renamingItem_)
+    if (renamingIndex_.isValid())
         return;
 
     auto nameExists = [this](const QString &name) {
@@ -959,32 +920,23 @@ void SftpPanel::createDirectory()
     while (nameExists(name))
         name = QStringLiteral("%1 %2").arg(baseName).arg(suffix++);
 
-    auto *item = new QTreeWidgetItem;
-    item->setText(0, name);
-    item->setIcon(0, iconForEntry(true, false));
-    item->setData(0, IsDirectoryRole, true);
-    item->setData(0, IsNewEntryRole, true);
-    item->setToolTip(0, name);
     int insertIndex = 0;
-    if (tree_->topLevelItemCount() > 0
-        && tree_->topLevelItem(0)->data(0, IsParentRole).toBool()) {
+    if (entryModel_->rowCount() > 0
+        && entryModel_->rowAt(0).kind == SftpEntryRow::Kind::Parent) {
         insertIndex = 1;
     }
-    {
-        QSignalBlocker blocker(tree_);
-        tree_->insertTopLevelItem(insertIndex, item);
-    }
-    renamingItem_ = item;
+    entryModel_->insertEntryRow(insertIndex, SftpEntryRow::placeholderRow(name, true));
+    renamingIndex_ = entryModel_->index(insertIndex, SftpEntryModel::NameColumn);
     renamingSourcePath_.clear();
     renamingOriginalName_ = name;
     creatingEntry_ = true;
     creatingFile_ = false;
-    beginInlineEdit(item);
+    beginInlineEdit(insertIndex);
 }
 
 void SftpPanel::createFile()
 {
-    if (!canOperate() || !tree_)
+    if (!canOperate() || !tree_ || !entryModel_)
         return;
     if (searchEngine_.isActive()) {
         ZDialog::information(
@@ -992,7 +944,7 @@ void SftpPanel::createFile()
             QStringLiteral("当前显示为搜索结果，请先点击“返回目录”后再新建文件。"));
         return;
     }
-    if (renamingItem_)
+    if (renamingIndex_.isValid())
         return;
 
     auto nameExists = [this](const QString &name) {
@@ -1004,27 +956,18 @@ void SftpPanel::createFile()
     while (nameExists(name))
         name = QStringLiteral("%1 %2").arg(baseName).arg(suffix++);
 
-    auto *item = new QTreeWidgetItem;
-    item->setText(0, name);
-    item->setIcon(0, iconForEntry(false, false));
-    item->setData(0, IsDirectoryRole, false);
-    item->setData(0, IsNewEntryRole, true);
-    item->setToolTip(0, name);
     int insertIndex = 0;
-    if (tree_->topLevelItemCount() > 0
-        && tree_->topLevelItem(0)->data(0, IsParentRole).toBool()) {
+    if (entryModel_->rowCount() > 0
+        && entryModel_->rowAt(0).kind == SftpEntryRow::Kind::Parent) {
         insertIndex = 1;
     }
-    {
-        QSignalBlocker blocker(tree_);
-        tree_->insertTopLevelItem(insertIndex, item);
-    }
-    renamingItem_ = item;
+    entryModel_->insertEntryRow(insertIndex, SftpEntryRow::placeholderRow(name, false));
+    renamingIndex_ = entryModel_->index(insertIndex, SftpEntryModel::NameColumn);
     renamingSourcePath_.clear();
     renamingOriginalName_ = name;
     creatingEntry_ = true;
     creatingFile_ = true;
-    beginInlineEdit(item);
+    beginInlineEdit(insertIndex);
 }
 
 void SftpPanel::startNewFileUpload(const QString &remotePath, const QString &fileName)

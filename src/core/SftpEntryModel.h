@@ -76,10 +76,13 @@ public:
     void clear();
     void setRows(QVector<SftpEntryRow> rows);
     void appendEntryRow(const SftpEntryRow &entryRow);
+    void appendEntryRows(const QVector<SftpEntryRow> &entryRows);
     void insertEntryRow(int row, const SftpEntryRow &entryRow);
     bool removeEntryRow(int row);
     bool updateEntry(const QString &remotePath, const SftpEntry &entry);
+    bool setDisplayName(int row, const QString &displayName);
 
+    int findNewEntryRow() const;
     int rowForRemotePath(const QString &remotePath) const;
     QModelIndex indexForRemotePath(const QString &remotePath,
                                    int column = NameColumn) const;

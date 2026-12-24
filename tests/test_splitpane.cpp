@@ -23,7 +23,7 @@
 #include <QStandardPaths>
 #include <QTemporaryDir>
 #include <QTimer>
-#include <QTreeWidget>
+#include <QTreeView>
 #include <QtTest>
 
 #include <signal.h>
@@ -712,12 +712,15 @@ done
     SftpPanel *remoteSftp = nullptr;
     QTRY_VERIFY((remoteSftp = remotePane->findChild<SftpPanel *>()) != nullptr);
     QVERIFY(remoteSftp->isVisible());
-    QTreeWidget *remoteTree =
-        remoteSftp->findChild<QTreeWidget *>(QStringLiteral("sftpList"));
+    QTreeView *remoteTree =
+        remoteSftp->findChild<QTreeView *>(QStringLiteral("sftpList"));
     QVERIFY(remoteTree);
-    auto hasAlpha = [](QTreeWidget *tree) {
-        for (int i = 0; i < tree->topLevelItemCount(); ++i) {
-            if (tree->topLevelItem(i)->text(0) == QStringLiteral("alpha.txt"))
+    auto hasAlpha = [](QTreeView *tree) {
+        const QAbstractItemModel *model = tree->model();
+        if (!model)
+            return false;
+        for (int i = 0; i < model->rowCount(); ++i) {
+            if (model->index(i, 0).data().toString() == QStringLiteral("alpha.txt"))
                 return true;
         }
         return false;
@@ -743,7 +746,7 @@ done
     sftpButton->click();
     QTRY_VERIFY((remoteSftp = remotePane->findChild<SftpPanel *>()) != nullptr);
     QVERIFY(remoteSftp->isVisible());
-    remoteTree = remoteSftp->findChild<QTreeWidget *>(QStringLiteral("sftpList"));
+    remoteTree = remoteSftp->findChild<QTreeView *>(QStringLiteral("sftpList"));
     QVERIFY(remoteTree);
     QTRY_VERIFY_WITH_TIMEOUT(hasAlpha(remoteTree), 5000);
     currentCrumb = currentCrumbButton(remoteSftp);

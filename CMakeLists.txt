@@ -277,6 +277,8 @@ set(ZERMINAL_UI_SOURCES
     src/ui/Pane.cpp
     src/ui/SftpEditManager.h
     src/ui/SftpEditManager.cpp
+    src/ui/SftpEntryViewProxy.h
+    src/ui/SftpEntryViewProxy.cpp
     src/ui/SftpPanel.h
     src/ui/SftpPanelInternal.h
     src/ui/SftpPanel.cpp

@@ -1,5 +1,6 @@
 #pragma once
 
+#include "core/SftpEntryModel.h"
 #include "core/SftpPathUtils.h"
 
 #include <QIcon>
@@ -11,17 +12,16 @@ namespace zerminal {
 
 namespace sftp_panel {
 
-enum Role {
-    IsDirectoryRole = Qt::UserRole,
-    IsSymlinkRole,
-    IsRegularFileRole,
-    IsParentRole,
-    IsNewEntryRole,
-    EntrySizeRole,
-    EntryMtimeRole,
-    EntryModeRole,
-    RemotePathRole,
-};
+using sftp_entry_model::DisplayNameRole;
+using sftp_entry_model::EntryModeRole;
+using sftp_entry_model::EntryMtimeRole;
+using sftp_entry_model::EntrySizeRole;
+using sftp_entry_model::IsDirectoryRole;
+using sftp_entry_model::IsNewEntryRole;
+using sftp_entry_model::IsParentRole;
+using sftp_entry_model::IsRegularFileRole;
+using sftp_entry_model::IsSymlinkRole;
+using sftp_entry_model::RemotePathRole;
 
 constexpr int kSftpDisplayPageSize = 500;
 constexpr int kSftpSelectAllMaterializeLimit = 5000;

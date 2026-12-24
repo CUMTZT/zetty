@@ -90,6 +90,8 @@ QVariant SftpEntryModel::data(const QModelIndex &index, int role) const
     switch (role) {
     case Qt::DisplayRole:
         return displayTextForColumn(row, index.column());
+    case Qt::EditRole:
+        return index.column() == NameColumn ? QVariant(row.displayName) : QVariant();
     case Qt::ToolTipRole:
         if (index.column() == NameColumn)
             return row.remotePath.isEmpty() ? row.displayName : row.remotePath;
@@ -176,6 +178,29 @@ void SftpEntryModel::appendEntryRow(const SftpEntryRow &entryRow)
     insertEntryRow(rows_.size(), entryRow);
 }
 
+void SftpEntryModel::appendEntryRows(const QVector<SftpEntryRow> &entryRows)
+{
+    if (entryRows.isEmpty())
+        return;
+    const int first = rows_.size();
+    const int last = first + entryRows.size() - 1;
+    beginInsertRows(QModelIndex(), first, last);
+    rows_.reserve(rows_.size() + entryRows.size());
+    for (int i = 0; i < entryRows.size(); ++i) {
+        const SftpEntryRow &entryRow = entryRows.at(i);
+        const int row = first + i;
+        rows_.append(entryRow);
+        if (!entryRow.remotePath.isEmpty()) {
+            const int previousCount =
+                rowCountByRemotePath_.value(entryRow.remotePath, 0);
+            rowCountByRemotePath_.insert(entryRow.remotePath, previousCount + 1);
+            if (previousCount == 0)
+                rowIndexByRemotePath_.insert(entryRow.remotePath, row);
+        }
+    }
+    endInsertRows();
+}
+
 void SftpEntryModel::insertEntryRow(int row, const SftpEntryRow &entryRow)
 {
     if (row < 0 || row > rows_.size())
@@ -255,6 +280,29 @@ bool SftpEntryModel::updateEntry(const QString &remotePath, const SftpEntry &ent
                                   EntrySizeRole, EntryMtimeRole,
                                   EntryModeRole});
     return true;
+}
+
+bool SftpEntryModel::setDisplayName(int row, const QString &displayName)
+{
+    if (row < 0 || row >= rows_.size())
+        return false;
+    if (rows_.at(row).displayName == displayName)
+        return true;
+    rows_[row].displayName = displayName;
+    const QModelIndex nameIndex = index(row, NameColumn);
+    emit dataChanged(nameIndex, nameIndex,
+                     QVector<int>{Qt::DisplayRole, Qt::ToolTipRole,
+                                  DisplayNameRole});
+    return true;
+}
+
+int SftpEntryModel::findNewEntryRow() const
+{
+    for (int row = 0; row < rows_.size(); ++row) {
+        if (rows_.at(row).kind == SftpEntryRow::Kind::Placeholder)
+            return row;
+    }
+    return -1;
 }
 
 int SftpEntryModel::rowForRemotePath(const QString &remotePath) const

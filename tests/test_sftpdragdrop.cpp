@@ -19,7 +19,7 @@
 #include <QSignalSpy>
 #include <QTemporaryDir>
 #include <QTimer>
-#include <QTreeWidget>
+#include <QTreeView>
 #include <QUrl>
 #include <QtTest>
 
@@ -358,7 +358,7 @@ void TestSftpDragDrop::sftpPanelDropUploadsToCurrentDirectory()
     QSignalSpy listed(client, &SftpClient::directoryListed);
     QTRY_COMPARE_WITH_TIMEOUT(ready.count(), 1, 10000);
     QTRY_VERIFY_WITH_TIMEOUT(listed.count() >= 1, 10000);
-    QTreeWidget *tree = panel.findChild<QTreeWidget *>();
+    QTreeView *tree = panel.findChild<QTreeView *>();
     QVERIFY(tree);
     const QString target = QDir(remoteDir).filePath(QStringLiteral("source.txt"));
     QVERIFY(!sendDragMove(tree->viewport(), {source}, Qt::MoveAction, Qt::MoveAction));
@@ -430,7 +430,7 @@ void TestSftpDragDrop::sftpPanelDropUploadsDirectory()
     QSignalSpy listed(client, &SftpClient::directoryListed);
     QTRY_COMPARE_WITH_TIMEOUT(ready.count(), 1, 10000);
     QTRY_VERIFY_WITH_TIMEOUT(listed.count() >= 1, 10000);
-    QTreeWidget *tree = panel.findChild<QTreeWidget *>();
+    QTreeView *tree = panel.findChild<QTreeView *>();
     QVERIFY(tree);
 
     Qt::DropAction peonyDrop = Qt::IgnoreAction;
