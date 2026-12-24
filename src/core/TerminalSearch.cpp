@@ -15,6 +15,7 @@ namespace {
 constexpr int kMaxTerminalMatches = 10000;
 constexpr int kMaxRegexPatternLength = 512;
 constexpr qint64 kMaxRegexRepeat = 1000;
+constexpr int kMaxConsecutiveOverlappingUnbounded = 3;
 
 bool validateRegexPolicy(const QString &pattern, QString *error)
 {
@@ -32,15 +33,51 @@ bool validateRegexPolicy(const QString &pattern, QString *error)
     struct GroupFrame {
         bool containsQuantifier = false;
         bool containsAlternation = false;
+        QString lastQuantifiedToken;
+        int repeatQuantifiedRun = 0;
     };
     struct LastAtom {
         bool isGroup = false;
         bool containsQuantifier = false;
         bool containsAlternation = false;
+        QString token;
     };
 
+    GroupFrame rootFrame;
     QVector<GroupFrame> stack;
     LastAtom last;
+    const auto currentFrame = [&]() -> GroupFrame & {
+        return stack.isEmpty() ? rootFrame : stack.last();
+    };
+    const auto resetOverlapRun = [&]() {
+        GroupFrame &frame = currentFrame();
+        frame.lastQuantifiedToken.clear();
+        frame.repeatQuantifiedRun = 0;
+    };
+    const auto flushUnquantifiedAtom = [&]() {
+        if (last.isGroup || !last.token.isEmpty())
+            resetOverlapRun();
+    };
+    const auto noteQuantifier = [&](bool unbounded, bool possessive) {
+        if (!stack.isEmpty())
+            stack.last().containsQuantifier = true;
+        if (!unbounded || possessive || last.token.isEmpty()) {
+            resetOverlapRun();
+            return true;
+        }
+        GroupFrame &frame = currentFrame();
+        if (frame.lastQuantifiedToken == last.token) {
+            ++frame.repeatQuantifiedRun;
+        } else {
+            frame.lastQuantifiedToken = last.token;
+            frame.repeatQuantifiedRun = 1;
+        }
+        if (frame.repeatQuantifiedRun >= kMaxConsecutiveOverlappingUnbounded) {
+            return reject(
+                QStringLiteral("正则表达式包含连续重叠的无界量词，已拒绝执行"));
+        }
+        return true;
+    };
     const auto isHighRiskGroup = [](const LastAtom &atom) {
         return atom.isGroup
             && (atom.containsQuantifier || atom.containsAlternation);
@@ -58,14 +95,18 @@ bool validateRegexPolicy(const QString &pattern, QString *error)
                 const int end = pattern.indexOf(QStringLiteral("\\E"), quoteStart);
                 if (end < 0) {
                     // An unterminated \Q quotes the remainder as a literal.
-                    if (quoteStart < length)
+                    if (quoteStart < length) {
+                        flushUnquantifiedAtom();
                         last = LastAtom();
+                    }
                     i = length;
                 } else {
                     // Empty \Q\E is a zero-width marker and leaves the previous
                     // atom in place for a following quantifier.
-                    if (end > quoteStart)
+                    if (end > quoteStart) {
+                        flushUnquantifiedAtom();
                         last = LastAtom();
+                    }
                     i = end + 2;
                 }
                 continue;
@@ -84,6 +125,7 @@ bool validateRegexPolicy(const QString &pattern, QString *error)
                 return reject(
                     QStringLiteral("正则表达式包含反向引用或子程序调用，已拒绝执行"));
             }
+            const int atomStart = i;
             if ((next == QLatin1Char('p') || next == QLatin1Char('P')
                  || next == QLatin1Char('N') || next == QLatin1Char('x'))
                 && i + 2 < length
@@ -93,10 +135,13 @@ bool validateRegexPolicy(const QString &pattern, QString *error)
             } else {
                 i += 2;
             }
+            flushUnquantifiedAtom();
             last = LastAtom();
+            last.token = pattern.mid(atomStart, i - atomStart);
             continue;
         }
         if (ch == QLatin1Char('[')) {
+            const int atomStart = i;
             int cursor = i + 1;
             if (cursor < length && pattern.at(cursor) == QLatin1Char('^'))
                 ++cursor;
@@ -114,7 +159,9 @@ bool validateRegexPolicy(const QString &pattern, QString *error)
                 ++cursor;
             }
             i = qMin(cursor, length);
+            flushUnquantifiedAtom();
             last = LastAtom();
+            last.token = pattern.mid(atomStart, i - atomStart);
             continue;
         }
         if (ch == QLatin1Char('(')) {
@@ -225,6 +272,7 @@ bool validateRegexPolicy(const QString &pattern, QString *error)
                     cursor = flagCursor + 1;
                 }
             }
+            flushUnquantifiedAtom();
             stack.append(GroupFrame());
             i = cursor;
             last = LastAtom();
@@ -238,8 +286,10 @@ bool validateRegexPolicy(const QString &pattern, QString *error)
                     stack.last().containsAlternation |= child.containsAlternation;
                 }
                 last = LastAtom{true, child.containsQuantifier,
-                                child.containsAlternation};
+                                child.containsAlternation, QString()};
+                resetOverlapRun();
             } else {
+                flushUnquantifiedAtom();
                 last = LastAtom();
             }
             ++i;
@@ -248,6 +298,7 @@ bool validateRegexPolicy(const QString &pattern, QString *error)
         if (ch == QLatin1Char('|')) {
             if (!stack.isEmpty())
                 stack.last().containsAlternation = true;
+            resetOverlapRun();
             last = LastAtom();
             ++i;
             continue;
@@ -258,15 +309,18 @@ bool validateRegexPolicy(const QString &pattern, QString *error)
                 return reject(
                     QStringLiteral("正则表达式包含嵌套量词或重复分支，已拒绝执行"));
             }
-            if (!stack.isEmpty())
-                stack.last().containsQuantifier = true;
-            last = LastAtom();
+            const bool unbounded = ch != QLatin1Char('?');
             ++i;
+            bool possessive = false;
             if (i < length
                 && (pattern.at(i) == QLatin1Char('?')
                     || pattern.at(i) == QLatin1Char('+'))) {
+                possessive = pattern.at(i) == QLatin1Char('+');
                 ++i;
             }
+            if (!noteQuantifier(unbounded, possessive))
+                return false;
+            last = LastAtom();
             continue;
         }
         if (ch == QLatin1Char('{')) {
@@ -305,22 +359,31 @@ bool validateRegexPolicy(const QString &pattern, QString *error)
                     return reject(
                         QStringLiteral("正则表达式包含嵌套量词或重复分支，已拒绝执行"));
                 }
-                if (!stack.isEmpty())
-                    stack.last().containsQuantifier = true;
-                last = LastAtom();
+                const bool hasComma = cursor > i + 1
+                    && pattern.mid(i + 1, cursor - (i + 1)).contains(QLatin1Char(','));
+                const bool unbounded = hasComma && !hasMaximum;
                 i = cursor + 1;
+                bool possessive = false;
                 if (i < length
                     && (pattern.at(i) == QLatin1Char('?')
                         || pattern.at(i) == QLatin1Char('+'))) {
+                    possessive = pattern.at(i) == QLatin1Char('+');
                     ++i;
                 }
+                if (!noteQuantifier(unbounded, possessive))
+                    return false;
+                last = LastAtom();
                 continue;
             }
+            flushUnquantifiedAtom();
             last = LastAtom();
+            last.token = QString(ch);
             ++i;
             continue;
         }
+        flushUnquantifiedAtom();
         last = LastAtom();
+        last.token = QString(ch);
         ++i;
     }
     return true;

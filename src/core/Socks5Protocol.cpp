@@ -6,6 +6,20 @@
 
 namespace zerminal {
 
+namespace {
+
+void consumeAndCleanse(QByteArray *bytes, int count)
+{
+    if (!bytes || count <= 0)
+        return;
+    const int bounded = qMin(count, bytes->size());
+    if (bytes->isDetached())
+        OPENSSL_cleanse(bytes->data(), static_cast<size_t>(bounded));
+    bytes->remove(0, bounded);
+}
+
+} // namespace
+
 QByteArray socks5Reply(quint8 code)
 {
     const char response[10] = {
@@ -114,7 +128,7 @@ Socks5Result advanceSocks5(Socks5Stage *stage, QByteArray *handshake,
             passwordLength);
         ByteArrayCleanser usernameCleanser(&username);
         ByteArrayCleanser passwordCleanser(&password);
-        handshake->remove(0, 2 + usernameLength + 1 + passwordLength);
+        consumeAndCleanse(handshake, 2 + usernameLength + 1 + passwordLength);
 
         QByteArray expectedUser = config.username.toUtf8();
         QByteArray expectedPass = config.password.toUtf8();

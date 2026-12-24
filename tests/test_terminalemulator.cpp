@@ -759,6 +759,10 @@ void TestTerminalEmulator::searchRegexRejectsHighRiskPatterns()
         QStringLiteral("(a+)(?#c)+"),
         QStringLiteral("(a+)\\Q\\E+"),
         QStringLiteral("(a+)\\E+"),
+        QStringLiteral(".*.*.*x"),
+        QStringLiteral("a+a+a+b"),
+        QStringLiteral("\\w+\\w+\\w+!"),
+        QStringLiteral(".*(?#c).*(?#d).*x"),
         QString(513, QLatin1Char('a')),
     };
     for (const QString &pattern : risky) {
@@ -805,6 +809,17 @@ void TestTerminalEmulator::searchRegexRejectsHighRiskPatterns()
     error.clear();
     QVERIFY(findTerminalMatches(emu, QStringLiteral("(a){1000}"), false, true, &error)
                 .isEmpty());
+    QVERIFY2(error.isEmpty(), qPrintable(error));
+
+    error.clear();
+    QVERIFY(findTerminalMatches(emu, QStringLiteral("foo.*bar.*baz"), false, true, &error)
+                .isEmpty());
+    QVERIFY2(error.isEmpty(), qPrintable(error));
+
+    error.clear();
+    QCOMPARE(findTerminalMatches(emu, QStringLiteral("\\s*\\w+\\s+\\d+\\s*"), false, true, &error)
+                 .size(),
+             0);
     QVERIFY2(error.isEmpty(), qPrintable(error));
 }
 
