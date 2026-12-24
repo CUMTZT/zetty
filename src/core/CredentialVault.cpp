@@ -17,6 +17,7 @@
 #include <openssl/rand.h>
 
 #include <cstring>
+#include <utility>
 
 namespace zerminal {
 
@@ -76,7 +77,7 @@ bool CredentialVault::exists() const
 }
 
 bool CredentialVault::deriveKey(const QString &password, const QByteArray &salt, int iterations,
-                                QByteArray *key, QString *error) const
+                                SecretBuffer *key, QString *error) const
 {
     if (!key || salt.isEmpty() || iterations <= 0) {
         if (error)
@@ -91,7 +92,7 @@ bool CredentialVault::deriveKey(const QString &password, const QByteArray &salt,
                                      salt.size(), iterations, EVP_sha256(), kKeyLen,
                                      reinterpret_cast<unsigned char *>(key->data()));
     if (ok != 1) {
-        cleanseByteArray(key);
+        key->clear();
         if (error)
             *error = QStringLiteral("无法派生保险库密钥（%1）").arg(opensslError());
         return false;
@@ -102,17 +103,17 @@ bool CredentialVault::deriveKey(const QString &password, const QByteArray &salt,
 bool CredentialVault::decryptEntries(const QString &password, const QByteArray &salt,
                                      int iterations, const QByteArray &iv, const QByteArray &aad,
                                      const QByteArray &tag, const QByteArray &cipherText,
-                                     QByteArray *key, QMap<QString, QString> *entries,
+                                     SecretBuffer *key, QMap<QString, QString> *entries,
                                      QString *error) const
 {
-    QByteArray derived;
+    SecretBuffer derived;
     if (!deriveKey(password, salt, iterations, &derived, error))
         return false;
 
     QByteArray plain(cipherText.size() + kTagLen, '\0');
     EVP_CIPHER_CTX *ctx = EVP_CIPHER_CTX_new();
     if (!ctx) {
-        OPENSSL_cleanse(derived.data(), static_cast<size_t>(derived.size()));
+        derived.clear();
         if (error)
             *error = opensslError();
         return false;
@@ -160,7 +161,7 @@ bool CredentialVault::decryptEntries(const QString &password, const QByteArray &
 
     if (!ok) {
         OPENSSL_cleanse(plain.data(), static_cast<size_t>(plain.size()));
-        OPENSSL_cleanse(derived.data(), static_cast<size_t>(derived.size()));
+        derived.clear();
         if (error)
             *error = QStringLiteral("主密码错误或保险库已损坏");
         return false;
@@ -170,7 +171,7 @@ bool CredentialVault::decryptEntries(const QString &password, const QByteArray &
     const QJsonDocument doc = QJsonDocument::fromJson(plain, &parseError);
     OPENSSL_cleanse(plain.data(), static_cast<size_t>(plain.size()));
     if (parseError.error != QJsonParseError::NoError || !doc.isObject()) {
-        OPENSSL_cleanse(derived.data(), static_cast<size_t>(derived.size()));
+        derived.clear();
         if (error)
             *error = QStringLiteral("保险库内容格式无效");
         return false;
@@ -179,7 +180,7 @@ bool CredentialVault::decryptEntries(const QString &password, const QByteArray &
     const QJsonObject obj = doc.object();
     for (auto it = obj.constBegin(); it != obj.constEnd(); ++it) {
         if (!it.value().isString()) {
-            OPENSSL_cleanse(derived.data(), static_cast<size_t>(derived.size()));
+            derived.clear();
             if (error)
                 *error = QStringLiteral("保险库内容格式无效");
             return false;
@@ -189,14 +190,12 @@ bool CredentialVault::decryptEntries(const QString &password, const QByteArray &
     if (entries)
         *entries = parsed;
     if (key)
-        *key = derived;
-    else
-        OPENSSL_cleanse(derived.data(), static_cast<size_t>(derived.size()));
+        *key = std::move(derived);
     return true;
 }
 
 bool CredentialVault::writeEncrypted(const QMap<QString, QString> &entries,
-                                     const QByteArray &key, const QByteArray &salt,
+                                     const SecretBuffer &key, const QByteArray &salt,
                                      int iterations, QString *error)
 {
     QJsonObject obj;
@@ -337,16 +336,14 @@ bool CredentialVault::create(const QString &masterPassword, QString *error)
             *error = opensslError();
         return false;
     }
-    QByteArray key;
-    ByteArrayCleanser keyCleanser(&key);
+    SecretBuffer key;
     if (!deriveKey(masterPassword, salt, kdfIterations(), &key, error))
         return false;
     QMap<QString, QString> empty;
     if (!writeEncrypted(empty, key, salt, kdfIterations(), error))
         return false;
     unlocked_ = true;
-    cleanseByteArray(&key_);
-    key_ = key;
+    key_ = std::move(key);
     salt_ = salt;
     iterations_ = kdfIterations();
     secrets_ = empty;
@@ -413,16 +410,14 @@ bool CredentialVault::unlock(const QString &masterPassword, QString *error)
     }
 
     QMap<QString, QString> entries;
-    QByteArray derived;
+    SecretBuffer derived;
     const QByteArray aad = version >= 2 ? vaultAad(version, iterations, salt, iv) : QByteArray();
     if (!decryptEntries(masterPassword, salt, iterations, iv, aad, tag, cipherText, &derived,
                         &entries, error)) {
         return false;
     }
     unlocked_ = true;
-    cleanseByteArray(&key_);
-    key_ = derived;
-    cleanseByteArray(&derived);
+    key_ = std::move(derived);
     salt_ = salt;
     iterations_ = iterations;
     secrets_ = entries;
@@ -431,7 +426,7 @@ bool CredentialVault::unlock(const QString &masterPassword, QString *error)
 
 void CredentialVault::lock()
 {
-    cleanseByteArray(&key_);
+    key_.clear();
     cleanseByteArray(&salt_);
     iterations_ = 0;
     for (auto it = secrets_.begin(); it != secrets_.end(); ++it)
@@ -458,14 +453,12 @@ bool CredentialVault::changeMasterPassword(const QString &newMasterPassword, QSt
             *error = opensslError();
         return false;
     }
-    QByteArray newKey;
-    ByteArrayCleanser newKeyCleanser(&newKey);
+    SecretBuffer newKey;
     if (!deriveKey(newMasterPassword, newSalt, kdfIterations(), &newKey, error))
         return false;
     if (!writeEncrypted(secrets_, newKey, newSalt, kdfIterations(), error))
         return false;
-    cleanseByteArray(&key_);
-    key_ = newKey;
+    key_ = std::move(newKey);
     salt_ = newSalt;
     iterations_ = kdfIterations();
     return true;

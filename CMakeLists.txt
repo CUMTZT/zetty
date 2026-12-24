@@ -146,6 +146,8 @@ set(ZERMINAL_CORE_SOURCES
     src/core/DnsResolver.cpp
     src/core/PosixError.h
     src/core/SecureMemory.h
+    src/core/SecretBuffer.h
+    src/core/SecretBuffer.cpp
     src/core/SftpTypes.h
     src/core/SftpTreeScanner.h
     src/core/SftpError.h

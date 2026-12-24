@@ -1,5 +1,7 @@
 #pragma once
 
+#include "core/SecretBuffer.h"
+
 #include <QByteArray>
 #include <QMap>
 #include <QString>
@@ -49,17 +51,17 @@ public:
 
 private:
     bool deriveKey(const QString &password, const QByteArray &salt, int iterations,
-                   QByteArray *key, QString *error) const;
+                   SecretBuffer *key, QString *error) const;
     bool decryptEntries(const QString &password, const QByteArray &salt, int iterations,
                         const QByteArray &iv, const QByteArray &aad, const QByteArray &tag,
-                        const QByteArray &cipherText, QByteArray *key,
+                        const QByteArray &cipherText, SecretBuffer *key,
                         QMap<QString, QString> *entries, QString *error) const;
-    bool writeEncrypted(const QMap<QString, QString> &entries, const QByteArray &key,
+    bool writeEncrypted(const QMap<QString, QString> &entries, const SecretBuffer &key,
                         const QByteArray &salt, int iterations, QString *error);
 
     QString filePath_;
     bool unlocked_ = false;
-    QByteArray key_;
+    SecretBuffer key_;
     QByteArray salt_;
     int iterations_ = 0;
     quint64 writeRevision_ = 0;

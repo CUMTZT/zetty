@@ -9,6 +9,7 @@
 #include "core/PromptDirectoryParser.h"
 #include "core/PtyProcess.h"
 #include "core/RemoteTempTracker.h"
+#include "core/SecretBuffer.h"
 #include "core/BuiltinSshBackend.h"
 #include "core/CredentialVaultKey.h"
 #include "core/DnsResolver.h"
@@ -63,6 +64,7 @@ private slots:
     void sftpDeleteScanAndSearchEngine();
     void sftpDirectoryDownloadScanAndUploadPlanner();
     void remoteTempTrackerLifecycle();
+    void secretBufferLifecycle();
     void sftpBfsQueueOrdering();
     void sftpEntryModelFormattingAndSorting();
     void sftpOperationCoordinatorStateTransitions();
@@ -457,6 +459,50 @@ void TestArchitecture::remoteTempTrackerLifecycle()
     QVERIFY(tracker.contains(QStringLiteral("/tmp/item-2")));
     tracker.clear();
     QVERIFY(tracker.isEmpty());
+}
+
+void TestArchitecture::secretBufferLifecycle()
+{
+    auto bytesOf = [](const SecretBuffer &buffer) {
+        return buffer.isEmpty() ? QByteArray()
+                                : QByteArray(buffer.constData(), buffer.size());
+    };
+
+    SecretBuffer empty;
+    QVERIFY(empty.isEmpty());
+    QCOMPARE(empty.size(), 0);
+
+    QByteArray source("secret-value");
+    SecretBuffer buffer(source);
+    QCOMPARE(bytesOf(buffer), source);
+    source[0] = 'X';
+    QCOMPARE(bytesOf(buffer), QByteArray("secret-value"));
+
+    SecretBuffer moved(std::move(buffer));
+    QVERIFY(buffer.isEmpty());
+    QCOMPARE(bytesOf(moved), QByteArray("secret-value"));
+    SecretBuffer assigned;
+    assigned = std::move(moved);
+    QVERIFY(moved.isEmpty());
+    QCOMPARE(bytesOf(assigned), QByteArray("secret-value"));
+
+    assigned.assign(QByteArray("abcdef"));
+    QCOMPARE(bytesOf(assigned), QByteArray("abcdef"));
+    assigned.resize(3);
+    QCOMPARE(bytesOf(assigned), QByteArray("abc"));
+    assigned.resize(5);
+    QCOMPARE(bytesOf(assigned), QByteArray("abc\0\0", 5));
+    assigned.assign(assigned.constData() + 1, assigned.size() - 1);
+    QCOMPARE(bytesOf(assigned), QByteArray("bc\0\0", 4));
+    assigned.assign(assigned.constData(), assigned.size());
+    QCOMPARE(bytesOf(assigned), QByteArray("bc\0\0", 4));
+    assigned.resize(0);
+    QVERIFY(assigned.isEmpty());
+    assigned.assign(static_cast<const char *>(nullptr), 4);
+    QVERIFY(assigned.isEmpty());
+    assigned.assign(QByteArray("next"));
+    assigned.clear();
+    QVERIFY(assigned.isEmpty());
 }
 
 void TestArchitecture::sftpBfsQueueOrdering()
