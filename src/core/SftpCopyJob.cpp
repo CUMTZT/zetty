@@ -175,7 +175,7 @@ void SftpCopyJob::requestNextDirectory()
         beginDownloads();
         return;
     }
-    const Directory directory = pendingDirectories_.takeFirst();
+    const Directory directory = pendingDirectories_.takeNext();
     scanCurrentSource_ = directory.source;
     scanCurrentTarget_ = directory.target;
     scanCurrentDepth_ = directory.depth;
@@ -369,7 +369,7 @@ void SftpCopyJob::beginCreateDirectories()
         return;
     }
     phase_ = Phase::CreatingDirectories;
-    pendingMkdirs_ = directories_;
+    pendingMkdirs_.assign(directories_);
     firstError_.clear();
     emit statusChanged(QStringLiteral("正在创建目标目录…"));
     requestNextMkdir();
@@ -391,7 +391,7 @@ void SftpCopyJob::requestNextMkdir()
         finish(false, QStringLiteral("SFTP 连接已关闭"));
         return;
     }
-    const Directory directory = pendingMkdirs_.takeFirst();
+    const Directory directory = pendingMkdirs_.takeNext();
     mkdirRequestId_ = client_->createDirectory(directory.target);
 }
 

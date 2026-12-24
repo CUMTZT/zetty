@@ -35,7 +35,6 @@ void SftpSearchEngine::start(const QString &root, const QString &pattern,
     }
     queue_.append(root_);
     seenDirs_.insert(root_);
-    queueIndex_ = 0;
     pendingPath_.clear();
     hits_.clear();
     failedDirs_ = 0;
@@ -51,8 +50,8 @@ SftpSearchEngine::NextStep SftpSearchEngine::takeNextDirectory(QString *pathOut)
         pathOut->clear();
     if (!running_)
         return NextStep::Finished;
-    while (queueIndex_ < queue_.size()) {
-        const QString path = queue_.at(queueIndex_++);
+    while (!queue_.isEmpty()) {
+        const QString path = queue_.takeNext();
         if (path.isEmpty())
             continue;
         if (directoriesStarted_ >= limits_.maxDirectories) {
@@ -126,7 +125,6 @@ void SftpSearchEngine::finish()
     queue_.clear();
     seenDirs_.clear();
     expression_ = QRegularExpression();
-    queueIndex_ = 0;
 }
 
 void SftpSearchEngine::reset()
@@ -142,7 +140,6 @@ void SftpSearchEngine::reset()
     pendingPath_.clear();
     queue_.clear();
     seenDirs_.clear();
-    queueIndex_ = 0;
     hits_.clear();
     failedDirs_ = 0;
     directoriesStarted_ = 0;

@@ -42,7 +42,7 @@ QString SftpDeleteScan::takeNextDirectory()
         currentDir_.clear();
         return QString();
     }
-    currentDir_ = pendingDirs_.takeFirst();
+    currentDir_ = pendingDirs_.takeNext();
     return currentDir_;
 }
 

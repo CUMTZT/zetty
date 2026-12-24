@@ -1,6 +1,7 @@
 #pragma once
 
 #include "core/SftpClient.h"
+#include "core/SftpTreeScanner.h"
 #include "core/SftpTypes.h"
 
 #include <QObject>
@@ -99,12 +100,12 @@ private:
 
     QPointer<SftpClient> client_;
     QVector<Source> sources_;
-    QVector<Directory> pendingDirectories_;
+    SftpBfsQueue<Directory> pendingDirectories_;
     QVector<Directory> directories_;
     QVector<File> files_;
     QStringList createdFiles_;
     QStringList createdDirectories_;
-    QVector<Directory> pendingMkdirs_;
+    SftpBfsQueue<Directory> pendingMkdirs_;
     QString scanCurrentSource_;
     QString scanCurrentTarget_;
     int scanCurrentDepth_ = 0;

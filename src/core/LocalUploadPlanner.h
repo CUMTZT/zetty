@@ -1,5 +1,7 @@
 #pragma once
 
+#include "core/SftpTreeScanner.h"
+
 #include <QString>
 #include <QStringList>
 #include <QVector>
@@ -53,7 +55,7 @@ private:
     bool active_ = false;
     bool cancelRequested_ = false;
     bool hasDirectories_ = false;
-    QStringList pendingDirs_;
+    SftpBfsQueue<QString> pendingDirs_;
     QVector<FileItem> files_;
     int skipped_ = 0;
 };

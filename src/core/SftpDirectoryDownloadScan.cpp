@@ -38,7 +38,7 @@ SftpDirectoryDownloadScan::DirectoryItem SftpDirectoryDownloadScan::takeNextDire
         currentLocal_.clear();
         return {};
     }
-    const DirectoryItem item = pendingDirs_.takeFirst();
+    const DirectoryItem item = pendingDirs_.takeNext();
     currentRemote_ = item.remotePath;
     currentLocal_ = item.localPath;
     return item;

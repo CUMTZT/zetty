@@ -1,5 +1,6 @@
 #pragma once
 
+#include "core/SftpTreeScanner.h"
 #include "core/SftpTypes.h"
 
 #include <QSet>
@@ -37,7 +38,7 @@ public:
 private:
     bool active_ = false;
     QString currentDir_;
-    QStringList pendingDirs_;
+    SftpBfsQueue<QString> pendingDirs_;
     QStringList files_;
     QStringList directories_;
     QSet<QString> seenDirs_;

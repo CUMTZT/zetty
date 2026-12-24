@@ -1,5 +1,6 @@
 #pragma once
 
+#include "core/SftpTreeScanner.h"
 #include "core/SftpTypes.h"
 
 #include <QSet>
@@ -52,7 +53,7 @@ private:
     bool cancelRequested_ = false;
     QString currentRemote_;
     QString currentLocal_;
-    QVector<DirectoryItem> pendingDirs_;
+    SftpBfsQueue<DirectoryItem> pendingDirs_;
     QVector<FileItem> files_;
     QSet<QString> seenDirs_;
     QStringList localDirs_;

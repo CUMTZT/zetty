@@ -170,7 +170,7 @@ void LocalUploadPlanner::start(Plan plan)
     clear();
     active_ = true;
     hasDirectories_ = !plan.remoteDirectories.isEmpty();
-    pendingDirs_ = std::move(plan.remoteDirectories);
+    pendingDirs_.assign(plan.remoteDirectories);
     files_ = std::move(plan.files);
     skipped_ = plan.skipped;
 }
@@ -189,7 +189,7 @@ QString LocalUploadPlanner::takeNextDirectory()
 {
     if (!active_ || pendingDirs_.isEmpty())
         return QString();
-    return pendingDirs_.takeFirst();
+    return pendingDirs_.takeNext();
 }
 
 } // namespace zerminal

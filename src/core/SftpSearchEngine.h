@@ -1,5 +1,6 @@
 #pragma once
 
+#include "core/SftpTreeScanner.h"
 #include "core/SftpTypes.h"
 
 #include <QRegularExpression>
@@ -79,9 +80,8 @@ private:
     QRegularExpression expression_;
     QString root_;
     QString pendingPath_;
-    QStringList queue_;
+    SftpBfsQueue<QString> queue_;
     QSet<QString> seenDirs_;
-    int queueIndex_ = 0;
     QVector<SftpSearchHit> hits_;
     int failedDirs_ = 0;
     SftpSearchLimits limits_;

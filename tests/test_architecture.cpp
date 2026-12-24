@@ -23,6 +23,7 @@
 #include "core/SftpRetryPolicy.h"
 #include "core/SftpSearchEngine.h"
 #include "core/SftpTransferQueue.h"
+#include "core/SftpTreeScanner.h"
 #include "core/Socks5Protocol.h"
 #include "core/SplitTreeModel.h"
 #include "core/SshEndpointKey.h"
@@ -59,6 +60,7 @@ private slots:
     void sftpTransferQueueLifecycle();
     void sftpDeleteScanAndSearchEngine();
     void sftpDirectoryDownloadScanAndUploadPlanner();
+    void sftpBfsQueueOrdering();
     void sftpEntryModelFormattingAndSorting();
     void sftpOperationCoordinatorStateTransitions();
     void promptDirectoryParserCases();
@@ -416,6 +418,33 @@ void TestArchitecture::sftpDirectoryDownloadScanAndUploadPlanner()
     QVERIFY(planner.isCancelRequested());
     planner.clear();
     QVERIFY(!planner.isActive());
+}
+
+void TestArchitecture::sftpBfsQueueOrdering()
+{
+    SftpBfsQueue<QString> queue;
+    QVERIFY(queue.isEmpty());
+    QCOMPARE(queue.size(), 0);
+    QVERIFY(queue.takeNext().isEmpty());
+
+    queue.append(QStringLiteral("a"));
+    queue.append(QStringLiteral("b"));
+    queue.append(QStringLiteral("c"));
+    QCOMPARE(queue.size(), 3);
+    QVERIFY(!queue.isEmpty());
+    QCOMPARE(queue.takeNext(), QStringLiteral("a"));
+    QCOMPARE(queue.takeNext(), QStringLiteral("b"));
+    QCOMPARE(queue.size(), 1);
+    QCOMPARE(queue.takeNext(), QStringLiteral("c"));
+    QVERIFY(queue.isEmpty());
+    QVERIFY(queue.takeNext().isEmpty());
+
+    queue.assign(QStringList{QStringLiteral("x"), QStringLiteral("y")});
+    QCOMPARE(queue.size(), 2);
+    QCOMPARE(queue.takeNext(), QStringLiteral("x"));
+    QCOMPARE(queue.takeNext(), QStringLiteral("y"));
+    queue.clear();
+    QVERIFY(queue.isEmpty());
 }
 
 void TestArchitecture::sftpEntryModelFormattingAndSorting()

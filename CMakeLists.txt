@@ -145,6 +145,7 @@ set(ZERMINAL_CORE_SOURCES
     src/core/PosixError.h
     src/core/SecureMemory.h
     src/core/SftpTypes.h
+    src/core/SftpTreeScanner.h
     src/core/SftpError.h
     src/core/SftpRetryPolicy.h
     src/core/SftpPathUtils.h
