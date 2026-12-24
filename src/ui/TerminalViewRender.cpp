@@ -43,38 +43,8 @@ namespace zerminal {
 
 using namespace terminal_view;
 
-namespace {
-
-bool sameBackgroundColor(const Cell &first, const Cell &next)
-{
-    if (first.attrs.reverse != next.attrs.reverse)
-        return false;
-    if (!first.attrs.reverse)
-        return first.bg == next.bg;
-    return first.bg == next.bg && first.fg == next.fg
-        && first.attrs.bold == next.attrs.bold
-        && first.attrs.dim == next.attrs.dim;
-}
-
-bool sameForegroundColor(const Cell &first, const Cell &next)
-{
-    if (first.attrs.reverse != next.attrs.reverse)
-        return false;
-    if (first.attrs.reverse)
-        return first.bg == next.bg;
-    if (first.fg != next.fg || first.attrs.bold != next.attrs.bold)
-        return false;
-    return !first.attrs.dim || first.bg == next.bg;
-}
-
-} // namespace
-
 void TerminalView::paintEvent(QPaintEvent *event)
 {
-    const Theme &t = theme();
-    QPainter painter(this);
-    painter.setRenderHint(QPainter::Antialiasing, true);
-
     const QRect dirty = event ? event->rect() : rect();
     if (dirty.isEmpty())
         return;
@@ -82,307 +52,50 @@ void TerminalView::paintEvent(QPaintEvent *event)
         pendingFullFrame_ = false;
         pendingFrameRect_ = QRect();
     }
-    const qreal w = width();
-    const qreal h = height();
-    const qreal radius = qMin<qreal>(kCornerRadius, qMin(w, h) / 2.0);
-    if (radius > 0.0) {
-        QPainterPath shape;
-        shape.moveTo(0, 0);
-        shape.lineTo(w, 0);
-        shape.lineTo(w, h - radius);
-        shape.quadTo(w, h, w - radius, h);
-        shape.lineTo(radius, h);
-        shape.quadTo(0, h, 0, h - radius);
-        shape.closeSubpath();
-        painter.setClipPath(shape);
-    }
-    painter.setClipRect(dirty, Qt::IntersectClip);
-    painter.fillRect(dirty, t.terminalBg);
 
-    if (cols_ < 1 || rows_ < 1)
-        return;
+    const Theme &t = theme();
+    const int cx = emulator_->cursorX();
+    const int cy = emulator_->cursorY();
+    const bool cursorVisible = (state_ == State::Running || state_ == State::Unknown)
+        && emulator_->cursorVisible() && scrollOffset_ == 0 && imePreedit_.isEmpty()
+        && cx >= 0 && cx < cols_ && cy >= 0 && cy < rows_;
 
-    const qreal lineOffset = (fonts_.cellHeight() - fonts_.lineHeight()) / 2.0 + fonts_.ascent();
-    const auto range = selection_.normalizedRange();
-    const QPoint selStart = range.first;
-    const QPoint selEnd = range.second;
-    const int selStartViewport = viewportRowForGlobalRow(selStart.y());
-    const int selEndViewport = viewportRowForGlobalRow(selEnd.y());
-    const QColor selectionColor = [&]() {
-        QColor c = t.selection;
-        c.setAlpha(t.light ? 70 : 88);
-        return c;
-    }();
-
-    int firstRow = 0;
-    int lastRow = rows_ - 1;
-    if (fonts_.cellHeight() > 0.0) {
-        if (dirty.bottom() < kPadTop || dirty.top() >= kPadTop + rows_ * fonts_.cellHeight()) {
-            firstRow = 1;
-            lastRow = 0;
-        } else {
-            firstRow = qBound(0, static_cast<int>(
-                                     std::floor((dirty.top() - kPadTop) / fonts_.cellHeight())),
-                              rows_ - 1);
-            lastRow = qBound(0, static_cast<int>(
-                                    std::floor((dirty.bottom() - kPadTop) / fonts_.cellHeight())),
-                             rows_ - 1);
-        }
-    }
-    for (int row = firstRow; row <= lastRow; ++row) {
-        const Row *line = lineForViewportRow(row);
-        if (!line)
-            continue;
-        const qreal top = kPadTop + row * fonts_.cellHeight();
-        const qreal baseline = top + lineOffset;
-
-        // 1. Background colors, grouped into runs.
-        painter.setRenderHint(QPainter::Antialiasing, false);
-        int col = 0;
-        while (col < cols_) {
-            const Cell &firstCell = line->cells.at(col);
-            const QColor background =
-                terminal_palette::effectiveBackground(firstCell, t);
-            const int start = col;
-            while (col + 1 < cols_
-                   && sameBackgroundColor(firstCell, line->cells.at(col + 1))) {
-                ++col;
-            }
-            if (background != t.terminalBg) {
-                painter.fillRect(QRectF(kPadLeft + start * fonts_.cellWidth(), top,
-                                        (col - start + 1) * fonts_.cellWidth(), fonts_.cellHeight()),
-                                 background);
-            }
-            ++col;
-        }
-
-        // 2. Selection overlay.
-        if (selection_.isActive() && row >= selStartViewport && row <= selEndViewport) {
-            const int from =
-                row == selStartViewport ? qBound(0, selStart.x(), cols_ - 1) : 0;
-            const int to =
-                row == selEndViewport ? qBound(0, selEnd.x(), cols_ - 1) : cols_ - 1;
-            if (to >= from) {
-                painter.fillRect(QRectF(kPadLeft + from * fonts_.cellWidth(), top,
-                                        (to - from + 1) * fonts_.cellWidth(), fonts_.cellHeight()),
-                                 selectionColor);
-            }
-        }
-        if (!searchSegments_.isEmpty()) {
-            const int globalRow = globalRowForViewportRow(row);
-            const auto first = std::lower_bound(
-                searchSegments_.cbegin(), searchSegments_.cend(), globalRow,
-                [](const SearchSegment &segment, int targetRow) {
-                    return segment.row < targetRow;
-                });
-            for (auto it = first; it != searchSegments_.cend() && it->row == globalRow;
-                 ++it) {
-                const int from = qBound(0, it->startColumn, cols_);
-                const int to = qBound(0, it->endColumn, cols_);
-                if (to <= from)
-                    continue;
-                QColor color = t.accent;
-                color.setAlpha(it->matchIndex == currentSearchMatch_
-                                   ? (t.light ? 130 : 175)
-                                   : (t.light ? 55 : 80));
-                painter.fillRect(QRectF(kPadLeft + from * fonts_.cellWidth(), top,
-                                        (to - from) * fonts_.cellWidth(), fonts_.cellHeight()),
-                                 color);
-            }
-        }
-        painter.setRenderHint(QPainter::Antialiasing, true);
-
-        // 3. Glyphs.
-        col = 0;
-        while (col < cols_) {
-            const Cell &cell = line->cells.at(col);
-            if (cell.attrs.hidden) {
-                col += qMax(1, cell.width);
-                continue;
-            }
-            if (cell.width == 0) {
-                ++col;
-                continue;
-            }
-            if (cell.width == 2) {
-                const QColor fg = terminal_palette::effectiveForeground(cell, t);
-                const bool cjk = isCjkGlyph(cell.glyph);
-                const QFont &font = fonts_.font(cjk, cell.attrs);
-                const QFontMetricsF &fm = fonts_.metrics(cjk, cell.attrs);
-                painter.setFont(font);
-                painter.setPen(fg);
-                const qreal textWidth = fm.horizontalAdvance(cell.glyph);
-                const qreal x = kPadLeft + col * fonts_.cellWidth()
-                    + qMax<qreal>(0.0, (2.0 * fonts_.cellWidth() - textWidth) / 2.0);
-                painter.drawText(QPointF(x, baseline), cell.glyph);
-                if (cell.attrs.underline || cell.attrs.strikethrough) {
-                    QPen pen(fg, 1.0);
-                    painter.setPen(pen);
-                    if (cell.attrs.underline) {
-                        const qreal y = qMin(top + fonts_.cellHeight() - 1.5, baseline + 1.5);
-                        painter.drawLine(QPointF(kPadLeft + col * fonts_.cellWidth(), y),
-                                         QPointF(kPadLeft + (col + 2) * fonts_.cellWidth() - 0.5, y));
-                    }
-                    if (cell.attrs.strikethrough) {
-                        const qreal y = baseline - fonts_.ascent() * 0.35;
-                        painter.drawLine(QPointF(kPadLeft + col * fonts_.cellWidth(), y),
-                                         QPointF(kPadLeft + (col + 2) * fonts_.cellWidth() - 0.5, y));
-                    }
-                }
-                col += 2;
-                continue;
-            }
-
-            // Width-1 run: group same foreground and font attributes to let
-            // shaping/ligatures work across cells (JetBrains Mono, Fira Code, ...).
-            const QColor fg = terminal_palette::effectiveForeground(cell, t);
-            const CellAttributes attrs = cell.attrs;
-            const int start = col;
-            QString run;
-            while (col < cols_) {
-                const Cell &next = line->cells.at(col);
-                if (next.width != 1 || next.attrs.hidden)
-                    break;
-                if (next.attrs.bold != attrs.bold || next.attrs.italic != attrs.italic
-                    || next.attrs.underline != attrs.underline
-                    || next.attrs.strikethrough != attrs.strikethrough
-                    || next.attrs.dim != attrs.dim) {
-                    break;
-                }
-                if (!sameForegroundColor(cell, next))
-                    break;
-                run.append(next.glyph);
-                ++col;
-            }
-            if (run.isEmpty()) {
-                ++col;
-                continue;
-            }
-            const QFont &font = fonts_.font(false, attrs);
-            painter.setFont(font);
-            painter.setPen(fg);
-            const qreal x = kPadLeft + start * fonts_.cellWidth();
-            painter.drawText(QPointF(x, baseline), run);
-            if (attrs.underline || attrs.strikethrough) {
-                QPen pen(fg, 1.0);
-                painter.setPen(pen);
-                const qreal x1 = x;
-                const qreal x2 = x + (col - start) * fonts_.cellWidth() - 0.5;
-                if (attrs.underline) {
-                    const qreal y = qMin(top + fonts_.cellHeight() - 1.5, baseline + 1.5);
-                    painter.drawLine(QPointF(x1, y), QPointF(x2, y));
-                }
-                if (attrs.strikethrough) {
-                    const qreal y = baseline - fonts_.ascent() * 0.35;
-                    painter.drawLine(QPointF(x1, y), QPointF(x2, y));
-                }
-            }
-        }
-        if (!hoveredLink_.url.isEmpty()) {
-            const int linkStartViewport =
-                viewportRowForGlobalRow(hoveredLink_.startRow);
-            const int linkEndViewport =
-                viewportRowForGlobalRow(hoveredLink_.endRow);
-            if (row >= linkStartViewport && row <= linkEndViewport) {
-                const int from =
-                    row == linkStartViewport ? hoveredLink_.startColumn : 0;
-                const int to =
-                    row == linkEndViewport ? hoveredLink_.endColumn : cols_;
-                const int clippedFrom = qBound(0, from, cols_);
-                const int clippedTo = qBound(0, to, cols_);
-                if (clippedTo > clippedFrom) {
-                    const qreal y = qMin(top + fonts_.cellHeight() - 1.5, baseline + 1.5);
-                    QPen pen(t.terminalFg, 1.0);
-                    painter.setPen(pen);
-                    painter.drawLine(
-                        QPointF(kPadLeft + clippedFrom * fonts_.cellWidth(), y),
-                        QPointF(kPadLeft + clippedTo * fonts_.cellWidth() - 0.5, y));
-                }
-            }
-        }
-    }
-
-    // 4. Cursor.
-    const bool showCursor = (state_ == State::Running || state_ == State::Unknown)
-        && emulator_->cursorVisible()
-        && scrollOffset_ == 0 && imePreedit_.isEmpty()
-        && emulator_->cursorX() >= 0 && emulator_->cursorX() < cols_
-        && emulator_->cursorY() >= 0 && emulator_->cursorY() < rows_;
-    if (showCursor) {
-        CursorStyle cursorStyle = appearance_.cursorStyle;
+    TerminalRenderState state;
+    state.theme = &t;
+    state.fonts = &fonts_;
+    state.columns = cols_;
+    state.rows = rows_;
+    state.selection = &selection_;
+    state.searchSegments = &searchSegments_;
+    state.currentSearchMatch = currentSearchMatch_;
+    state.hoveredLink = hoveredLink_;
+    state.cursorVisible = cursorVisible;
+    state.cursorX = cx;
+    state.cursorY = cy;
+    if (cursorVisible) {
+        state.cursorStyle = appearance_.cursorStyle;
         if (emulator_->hasApplicationCursorStyle())
-            cursorStyle = emulator_->applicationCursorStyle();
+            state.cursorStyle = emulator_->applicationCursorStyle();
         bool blink = appearance_.cursorBlink;
         if (emulator_->cursorBlinkSetByApp())
             blink = emulator_->applicationCursorBlink();
-        const bool focused = hasFocus();
-        const bool cursorVisibleNow = !focused || !blink || blinkOn_;
-        lastCursorPaintRect_ = cursorVisibleNow ? cursorCellRect() : QRect();
-        if (cursorVisibleNow) {
-            const int cx = emulator_->cursorX();
-            const int cy = emulator_->cursorY();
-            const Row *line = lineForViewportRow(cy);
-            const Cell *cell = (line && cx < line->cells.size()) ? &line->cells.at(cx) : nullptr;
-            const qreal x = kPadLeft + cx * fonts_.cellWidth();
-            const qreal top = kPadTop + cy * fonts_.cellHeight();
-            const qreal baseline = top + lineOffset;
-            const QColor cursorColor = t.terminalCursor;
-            if (!focused) {
-                QPen pen(cursorColor);
-                pen.setWidthF(1.4);
-                painter.setPen(pen);
-                painter.setBrush(Qt::NoBrush);
-                painter.drawRoundedRect(QRectF(x + 0.5, top + 0.5, fonts_.cellWidth() - 1.0,
-                                               fonts_.cellHeight() - 1.0),
-                                        2.0, 2.0);
-            } else if (cursorStyle == CursorStyle::Bar) {
-                painter.setPen(Qt::NoPen);
-                painter.setBrush(cursorColor);
-                const qreal barWidth = qMax<qreal>(2.0, fonts_.cellWidth() * 0.2);
-                painter.drawRoundedRect(QRectF(x, top, barWidth, fonts_.cellHeight()), 1.0, 1.0);
-            } else if (cursorStyle == CursorStyle::Underline) {
-                painter.setPen(Qt::NoPen);
-                painter.setBrush(cursorColor);
-                painter.drawRoundedRect(QRectF(x, top + fonts_.cellHeight() - 2.5, fonts_.cellWidth(), 2.5),
-                                        1.0, 1.0);
-            } else {
-                const qreal cursorWidth = (cell && cell->width == 2) ? 2.0 * fonts_.cellWidth()
-                                                                    : fonts_.cellWidth();
-                painter.setPen(Qt::NoPen);
-                painter.setBrush(cursorColor);
-                painter.drawRoundedRect(QRectF(x, top, cursorWidth, fonts_.cellHeight()), 1.5, 1.5);
-                if (cell && cell->width != 0 && !cell->attrs.hidden
-                    && !cell->glyph.trimmed().isEmpty()) {
-                    const bool cjk = cell->width == 2 && isCjkGlyph(cell->glyph);
-                    const QFont &font = fonts_.font(cjk, cell->attrs);
-                    const QFontMetricsF &fm = fonts_.metrics(cjk, cell->attrs);
-                    painter.setFont(font);
-                    painter.setPen(t.terminalBg);
-                    qreal textX = x;
-                    if (cell->width == 2) {
-                        const qreal textWidth = fm.horizontalAdvance(cell->glyph);
-                        textX = x + qMax<qreal>(0.0, (2.0 * fonts_.cellWidth() - textWidth) / 2.0);
-                    }
-                    painter.drawText(QPointF(textX, baseline), cell->glyph);
-                }
-            }
-        }
+        state.cursorFocused = hasFocus();
+        state.cursorVisibleNow = !state.cursorFocused || !blink || blinkOn_;
+        lastCursorPaintRect_ =
+            state.cursorVisibleNow ? cursorCellRect() : QRect();
     } else {
         lastCursorPaintRect_ = QRect();
     }
+    state.imePreedit = imePreedit_;
+    state.imeActive = isSessionActive();
+    state.lineForViewportRow = [this](int row) { return lineForViewportRow(row); };
+    state.globalRowForViewportRow =
+        [this](int row) { return globalRowForViewportRow(row); };
+    state.viewportRowForGlobalRow =
+        [this](int row) { return viewportRowForGlobalRow(row); };
 
-    // 5. In-progress IME composition.
-    if (!imePreedit_.isEmpty() && isSessionActive()) {
-        const qreal x = kPadLeft + emulator_->cursorX() * fonts_.cellWidth();
-        const qreal top = kPadTop + emulator_->cursorY() * fonts_.cellHeight();
-        const qreal baseline = top + lineOffset;
-        painter.setFont(fonts_.baseFont());
-        painter.setPen(t.accent);
-        painter.drawText(QPointF(x, baseline), imePreedit_);
-        const qreal width = fonts_.baseMetrics().horizontalAdvance(imePreedit_);
-        painter.setPen(QPen(t.accent, 1.2));
-        painter.drawLine(QPointF(x, baseline + 2.0), QPointF(x + width, baseline + 2.0));
-    }
+    QPainter painter(this);
+    TerminalRenderer::paint(painter, dirty, width(), height(), state);
 }
 
 void TerminalView::resizeEvent(QResizeEvent *event)

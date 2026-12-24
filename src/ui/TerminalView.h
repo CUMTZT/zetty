@@ -7,6 +7,7 @@
 #include "core/TerminalSearch.h"
 #include "core/TerminalSelection.h"
 #include "ui/TerminalFontSet.h"
+#include "ui/TerminalRenderer.h"
 
 #include <QElapsedTimer>
 #include <QFontMetricsF>
@@ -319,12 +320,7 @@ private:
     bool searchRefreshPending_ = false;
     QString searchError_;
     QVector<TerminalSearchMatch> searchMatches_;
-    struct SearchSegment {
-        int row = 0;
-        int startColumn = 0;
-        int endColumn = 0;
-        int matchIndex = 0;
-    };
+    using SearchSegment = TerminalSearchSegment;
     QVector<SearchSegment> searchSegments_;
     QFutureWatcher<SearchJobResult> *searchWatcher_ = nullptr;
     std::shared_ptr<std::atomic<bool>> searchCancel_;
