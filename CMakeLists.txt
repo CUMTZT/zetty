@@ -194,6 +194,7 @@ set(ZERMINAL_CORE_SOURCES
     src/core/BuiltinSshInternal.h
     src/core/BuiltinSshBackend.cpp
     src/core/BuiltinSshAuth.cpp
+    src/core/BuiltinSshRelay.cpp
     src/core/BuiltinSshTunnel.cpp
     src/core/BuiltinSshSftpOps.cpp
 )
