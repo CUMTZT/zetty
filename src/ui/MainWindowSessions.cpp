@@ -2,7 +2,10 @@
 
 #include "Version.h"
 #include "core/ConfigStore.h"
+#include "core/CredentialVaultKey.h"
 #include "core/Logging.h"
+#include "core/ProxyBridge.h"
+#include "core/SecretBuffer.h"
 #include "core/SecureMemory.h"
 #include "core/SessionLauncher.h"
 #include "core/SftpClient.h"
@@ -10,6 +13,7 @@
 #include "core/SplitTreeModel.h"
 #include "core/SshEndpointKey.h"
 #include "core/SshTunnelManager.h"
+#include "core/SshValidation.h"
 #include "ui/Editors.h"
 #include "ui/FramedWindow.h"
 #include "ui/HomePage.h"
@@ -26,9 +30,13 @@
 #include <memory>
 #include <QAction>
 #include <QApplication>
+#include <QCheckBox>
+#include <QComboBox>
 #include <QDesktopServices>
 #include <QDir>
 #include <QFileInfo>
+#include <QGridLayout>
+#include <QHBoxLayout>
 #include <QUrl>
 #include <QKeySequence>
 #include <QLabel>
@@ -38,6 +46,7 @@
 #include <QPlainTextEdit>
 #include <QPushButton>
 #include <QScopeGuard>
+#include <QSpinBox>
 #include <QStackedWidget>
 #include <QTextEdit>
 #include <QTimer>
@@ -92,10 +101,58 @@ Pane *MainWindow::createBlankPane(const SessionRequest &request)
     return pane;
 }
 
+LaunchResult MainWindow::createLaunch(const SessionRequest &request)
+{
+    QString proxyAuthPath;
+    std::shared_ptr<QFile> proxyAuthKeepAlive;
+    if (!request.isLocal) {
+        const SshProfile *profile = configRepository_.findProfile(request.profileId);
+        if (profile && profile->backend == SshBackend::OpenSsh) {
+            const ProxyConfig effectiveProxy =
+                request.hasProxyOverride ? request.proxyOverride : profile->proxy;
+            if (effectiveProxy.isEnabled() && effectiveProxy.authEnabled) {
+                SshPromptRequest prompt;
+                prompt.type = SshPromptRequest::Type::ProxyPassword;
+                prompt.vaultKey = CredentialVaultKey::profile(
+                    profile->id, CredentialVaultKey::Kind::ProxyPassword);
+                prompt.hopTitle = QStringLiteral("代理服务器");
+                prompt.host = effectiveProxy.host;
+                prompt.port = effectiveProxy.port;
+                prompt.user = effectiveProxy.username;
+                SshPromptResponse response = promptService_.handleSync(prompt);
+                if (!response.accepted) {
+                    cleanseString(&response.secret);
+                    LaunchResult cancelled;
+                    cancelled.ok = false;
+                    cancelled.error = QStringLiteral("已取消输入代理密码");
+                    return cancelled;
+                }
+                QString secret = std::move(response.secret);
+                StringCleanser secretCleanser(&secret);
+                QByteArray utf8 = secret.toUtf8();
+                ByteArrayCleanser utf8Cleanser(&utf8);
+                SecretBuffer buffer;
+                buffer.assign(utf8.constData(), utf8.size());
+                QString authError;
+                proxyAuthKeepAlive = materializeProxyAuthFile(buffer, &proxyAuthPath, &authError);
+                if (!proxyAuthKeepAlive) {
+                    LaunchResult failed;
+                    failed.ok = false;
+                    failed.error = authError;
+                    return failed;
+                }
+            }
+        }
+    }
+    return SessionLauncher::create(request, configRepository_,
+                                   QStringLiteral(ZERMINAL_VERSION_STRING),
+                                   proxyAuthPath, proxyAuthKeepAlive);
+}
+
 bool MainWindow::openNewTab(const SessionRequest &request, QString *errorOut,
                             const QString &sftpInitialDirectory)
 {
-    const LaunchResult launch = SessionLauncher::create(request, configRepository_, QStringLiteral(ZERMINAL_VERSION_STRING));
+    const LaunchResult launch = createLaunch(request);
     if (!launch.ok) {
         if (errorOut)
             *errorOut = launch.error;
@@ -173,7 +230,7 @@ void MainWindow::onSplitRequested(TabPage *tab, Pane *source, Qt::Orientation or
 {
     if (!tab || !source)
         return;
-    const LaunchResult launch = SessionLauncher::create(request, configRepository_, QStringLiteral(ZERMINAL_VERSION_STRING));
+    const LaunchResult launch = createLaunch(request);
     if (!launch.ok) {
         showError(QStringLiteral("无法分割窗格"), launch.error);
         return;
@@ -212,9 +269,7 @@ void MainWindow::onReconnectRequested(Pane *pane)
     }
     if (!owner)
         return;
-    const LaunchResult launch = SessionLauncher::create(
-        target->request(), self->configRepository_,
-        QStringLiteral(ZERMINAL_VERSION_STRING));
+    const LaunchResult launch = createLaunch(target->request());
     if (!launch.ok) {
         self->showError(QStringLiteral("无法重新连接"), launch.error);
         return;
@@ -223,6 +278,237 @@ void MainWindow::onReconnectRequested(Pane *pane)
     if (self->currentTab() == owner)
         target->focusTerminal();
     self->scheduleSave();
+}
+
+void MainWindow::onReconnectWithProxyRequested(Pane *pane)
+{
+    if (!pane)
+        return;
+    QPointer<MainWindow> self(this);
+    QPointer<Pane> target(pane);
+    const bool isLocal = target->request().isLocal;
+    const SshProfile *profile = isLocal
+        ? nullptr
+        : configRepository_.findProfile(target->request().profileId);
+    if (!isLocal && !profile) {
+        showError(QStringLiteral("无法通过代理重连"),
+                  QStringLiteral("找不到对应的 SSH 主机配置（可能已被删除）。"));
+        return;
+    }
+
+    ProxyConfig initial;
+    if (target->request().hasProxyOverride && target->request().proxyOverride.isEnabled()) {
+        initial = target->request().proxyOverride;
+    } else if (profile && profile->proxy.isEnabled()) {
+        initial = profile->proxy;
+    } else {
+        initial.type = data_.terminal.localProxyType != ProxyType::None
+            ? data_.terminal.localProxyType
+            : (isLocal ? ProxyType::Http : ProxyType::Socks5);
+        initial.host = data_.terminal.localProxyHost.isEmpty()
+            ? QStringLiteral("127.0.0.1")
+            : data_.terminal.localProxyHost;
+        initial.port = data_.terminal.localProxyPort > 0
+            ? data_.terminal.localProxyPort
+            : (initial.type == ProxyType::Http ? 17891 : 1080);
+    }
+
+    ZDialog dialog(isLocal ? QStringLiteral("通过临时代理重新打开")
+                           : QStringLiteral("通过临时代理重新连接"));
+    dialog.setCenterAnchor(this);
+    dialog.setFixedWidth(440);
+    auto *subtitle = new QLabel(
+        isLocal
+            ? QStringLiteral("仅对当前本地终端注入 http_proxy / https_proxy / all_proxy，不修改全局设置。")
+            : QStringLiteral("仅对当前 SSH 窗格及其 SFTP 侧栏生效，不修改已保存的主机配置。"),
+        &dialog);
+    subtitle->setProperty("role", "subtitle");
+    subtitle->setWordWrap(true);
+    dialog.bodyLayout()->addWidget(subtitle);
+
+    auto *errorLabel = new QLabel(&dialog);
+    errorLabel->setProperty("role", "error");
+    errorLabel->setWordWrap(true);
+    errorLabel->hide();
+    dialog.bodyLayout()->addWidget(errorLabel);
+
+    auto *grid = new QGridLayout();
+    grid->setHorizontalSpacing(12);
+    grid->setVerticalSpacing(10);
+    grid->setColumnStretch(1, 1);
+
+    auto *typeLabel = new QLabel(QStringLiteral("代理类型"), &dialog);
+    typeLabel->setProperty("role", "fieldLabel");
+    auto *typeCombo = new QComboBox(&dialog);
+    typeCombo->addItem(QStringLiteral("SOCKS5"), proxyTypeToString(ProxyType::Socks5));
+    typeCombo->addItem(QStringLiteral("HTTP（CONNECT）"), proxyTypeToString(ProxyType::Http));
+    typeCombo->setCurrentIndex(qMax(0, typeCombo->findData(proxyTypeToString(initial.type))));
+    grid->addWidget(typeLabel, 0, 0);
+    grid->addWidget(typeCombo, 0, 1);
+
+    auto *endpointLabel = new QLabel(QStringLiteral("代理地址"), &dialog);
+    endpointLabel->setProperty("role", "fieldLabel");
+    auto *endpointRow = new QHBoxLayout();
+    endpointRow->setSpacing(8);
+    auto *hostEdit = new QLineEdit(initial.host, &dialog);
+    hostEdit->setPlaceholderText(QStringLiteral("127.0.0.1"));
+    auto *portSpin = new QSpinBox(&dialog);
+    portSpin->setRange(1, 65535);
+    portSpin->setValue(qBound(1, initial.port > 0 ? initial.port : defaultProxyPort(initial.type), 65535));
+    endpointRow->addWidget(hostEdit, 1);
+    endpointRow->addWidget(portSpin);
+    grid->addWidget(endpointLabel, 1, 0);
+    grid->addLayout(endpointRow, 1, 1);
+
+    auto *authCheck = new QCheckBox(QStringLiteral("使用用户名/密码认证"), &dialog);
+    authCheck->setChecked(!isLocal && initial.authEnabled);
+    authCheck->setVisible(!isLocal);
+    grid->addWidget(authCheck, 2, 1);
+
+    auto *userLabel = new QLabel(QStringLiteral("代理用户名"), &dialog);
+    userLabel->setProperty("role", "fieldLabel");
+    auto *userEdit = new QLineEdit(initial.username, &dialog);
+    userEdit->setMaxLength(255);
+    grid->addWidget(userLabel, 3, 0);
+    grid->addWidget(userEdit, 3, 1);
+    dialog.bodyLayout()->addLayout(grid);
+
+    auto syncAuth = [isLocal, authCheck, userLabel, userEdit]() {
+        const bool show = !isLocal && authCheck->isChecked();
+        userLabel->setVisible(show);
+        userEdit->setVisible(show);
+        userEdit->setEnabled(show);
+    };
+    syncAuth();
+    QObject::connect(authCheck, &QCheckBox::toggled, &dialog, [syncAuth](bool) { syncAuth(); });
+    QObject::connect(typeCombo, QOverload<int>::of(&QComboBox::currentIndexChanged),
+                     &dialog, [isLocal, typeCombo, portSpin](int) {
+                         const ProxyType next =
+                             proxyTypeFromString(typeCombo->currentData().toString());
+                         const int httpDefault = isLocal ? 17891 : 8080;
+                         if (next == ProxyType::Http && portSpin->value() == 1080)
+                             portSpin->setValue(httpDefault);
+                         else if (next == ProxyType::Socks5
+                                  && (portSpin->value() == 8080 || portSpin->value() == 17891)) {
+                             portSpin->setValue(1080);
+                         }
+                     });
+
+    ProxyConfig chosen;
+    dialog.footerLayout()->addStretch(1);
+    auto *cancelButton = new QPushButton(QStringLiteral("取消"), &dialog);
+    auto *okButton = new QPushButton(isLocal ? QStringLiteral("重新打开")
+                                             : QStringLiteral("重新连接"),
+                                     &dialog);
+    okButton->setProperty("role", "primary");
+    okButton->setDefault(true);
+    dialog.footerLayout()->addWidget(cancelButton);
+    dialog.footerLayout()->addWidget(okButton);
+    QObject::connect(cancelButton, &QPushButton::clicked, &dialog, &QDialog::reject);
+    QObject::connect(okButton, &QPushButton::clicked, &dialog, [&]() {
+        ProxyConfig cfg;
+        cfg.type = proxyTypeFromString(typeCombo->currentData().toString());
+        cfg.host = normalizeProxyHost(hostEdit->text());
+        cfg.port = portSpin->value();
+        cfg.authEnabled = !isLocal && authCheck->isChecked();
+        cfg.username = userEdit->text().trimmed();
+        if (!isValidProxyHost(cfg.host)) {
+            errorLabel->setText(QStringLiteral("代理地址不能为空，不能包含空格或 @，且不能以 - 开头。"));
+            errorLabel->show();
+            hostEdit->setFocus();
+            return;
+        }
+        if (cfg.authEnabled && !isValidProxyUsername(cfg.username, cfg.type)) {
+            errorLabel->setText(cfg.type == ProxyType::Http
+                                    ? QStringLiteral("HTTP 代理用户名不能为空，且不能包含冒号或换行符。")
+                                    : QStringLiteral("SOCKS5 代理用户名长度必须为 1–255 字节。"));
+            errorLabel->show();
+            userEdit->setFocus();
+            return;
+        }
+        if (!cfg.authEnabled)
+            cfg.username.clear();
+        chosen = cfg;
+        dialog.accept();
+    });
+
+    if (dialog.exec() != QDialog::Accepted || !self || !target)
+        return;
+
+    if (!isLocal && target->hasPendingSftpEdits()
+        && !ZDialog::confirm(
+            self.data(), QStringLiteral("通过代理重新连接"),
+            QStringLiteral("当前会话仍有尚未上传完成的本地修改。\n"
+                           "重新连接将关闭 SFTP 侧栏并停止自动上传。\n\n继续重新连接？"),
+            QStringLiteral("重新连接"))) {
+        return;
+    }
+    if (!self || !target)
+        return;
+
+    self->cancelAutoReconnect(target.data(), true);
+    TabPage *owner = nullptr;
+    for (TabPage *tab : self->tabs_) {
+        if (tab && tab->panes().contains(target.data())) {
+            owner = tab;
+            break;
+        }
+    }
+    if (!owner)
+        return;
+
+    SessionRequest request = target->request();
+    request.hasProxyOverride = true;
+    request.proxyOverride = chosen;
+    const LaunchResult launch = self->createLaunch(request);
+    if (!launch.ok) {
+        self->showError(QStringLiteral("无法通过代理重连"), launch.error);
+        return;
+    }
+    target->startSession(launch.spec);
+    if (self->currentTab() == owner)
+        target->focusTerminal();
+}
+
+void MainWindow::onReconnectWithoutProxyRequested(Pane *pane)
+{
+    if (!pane || !pane->request().hasProxyOverride)
+        return;
+    QPointer<MainWindow> self(this);
+    QPointer<Pane> target(pane);
+    const bool isLocal = target->request().isLocal;
+    if (!isLocal && target->hasPendingSftpEdits()
+        && !ZDialog::confirm(
+            this, QStringLiteral("恢复原配置重新连接"),
+            QStringLiteral("当前会话仍有尚未上传完成的本地修改。\n"
+                           "重新连接将关闭 SFTP 侧栏并停止自动上传。\n\n继续重新连接？"),
+            QStringLiteral("重新连接"))) {
+        return;
+    }
+    if (!self || !target)
+        return;
+    self->cancelAutoReconnect(target.data(), true);
+    TabPage *owner = nullptr;
+    for (TabPage *tab : self->tabs_) {
+        if (tab && tab->panes().contains(target.data())) {
+            owner = tab;
+            break;
+        }
+    }
+    if (!owner)
+        return;
+
+    SessionRequest request = target->request();
+    request.hasProxyOverride = false;
+    request.proxyOverride = ProxyConfig{};
+    const LaunchResult launch = self->createLaunch(request);
+    if (!launch.ok) {
+        self->showError(QStringLiteral("无法重新连接"), launch.error);
+        return;
+    }
+    target->startSession(launch.spec);
+    if (self->currentTab() == owner)
+        target->focusTerminal();
 }
 
 void MainWindow::onPaneSessionEstablished(Pane *pane)
@@ -430,8 +716,7 @@ void MainWindow::restoreSavedSession()
         QVector<Pane *> orderedPanes;
         QVector<PaneLaunch> launches;
         for (const SessionRequest &request : requests) {
-            const LaunchResult result =
-                SessionLauncher::create(request, configRepository_, QStringLiteral(ZERMINAL_VERSION_STRING));
+            const LaunchResult result = createLaunch(request);
             PaneLaunch info;
             info.local = request.isLocal;
             info.pane = createBlankPane(request);

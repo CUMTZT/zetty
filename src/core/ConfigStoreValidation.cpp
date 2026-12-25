@@ -1,6 +1,8 @@
 #include "core/ConfigStore.h"
 #include "core/ConfigStoreInternal.h"
+#include "core/Logging.h"
 #include "core/ShortcutModel.h"
+#include "core/SshValidation.h"
 
 #include <QHash>
 #include <QtMath>
@@ -101,6 +103,21 @@ void normalize(AppConfigData *data)
     TerminalSettings &t = data->terminal;
     t.shell = t.shell.trimmed();
     t.workingDirectory = t.workingDirectory.trimmed();
+    if (t.localProxyType == ProxyType::None) {
+        t.localProxyType = ProxyType::Http;
+        t.localProxyEnabled = false;
+    }
+    t.localProxyHost = normalizeProxyHost(t.localProxyHost);
+    if (!isValidProxyHost(t.localProxyHost)) {
+        t.localProxyHost = QStringLiteral("127.0.0.1");
+        t.localProxyEnabled = false;
+    }
+    if (!isValidSshPort(t.localProxyPort))
+        t.localProxyPort = t.localProxyType == ProxyType::Socks5 ? 1080 : 17891;
+    t.localProxyNoProxy.remove(QLatin1Char('\r'));
+    t.localProxyNoProxy.remove(QLatin1Char('\n'));
+    t.localProxyNoProxy.remove(QChar(0));
+    t.localProxyNoProxy = t.localProxyNoProxy.trimmed();
     t.scrollbackLines = qBound(100, t.scrollbackLines, 200000);
 
     SftpSettings &sftp = data->sftp;
@@ -196,6 +213,23 @@ void normalize(AppConfigData *data)
             jumps.append(id);
         }
         p.jumpHostIds = jumps;
+        p.proxy.host = normalizeProxyHost(p.proxy.host);
+        p.proxy.username = p.proxy.username.trimmed();
+        if (!p.proxy.isEnabled()) {
+            p.proxy = ProxyConfig{};
+        } else if (!isValidProxyHost(p.proxy.host)
+                   || !isValidSshPort(p.proxy.port)) {
+            qCWarning(lcConfig) << "Ignoring invalid proxy configuration for profile"
+                                << p.name;
+            p.proxy = ProxyConfig{};
+        } else if (!p.proxy.authEnabled) {
+            p.proxy.username.clear();
+        } else if (!isValidProxyUsername(p.proxy.username, p.proxy.type)) {
+            qCWarning(lcConfig) << "Ignoring invalid proxy username for profile"
+                                << p.name;
+            p.proxy.authEnabled = false;
+            p.proxy.username.clear();
+        }
         profiles.append(p);
     }
     data->profiles = profiles;

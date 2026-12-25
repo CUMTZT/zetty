@@ -31,6 +31,7 @@ namespace zerminal {
 
 class FramedWindow;
 class HomePage;
+struct LaunchResult;
 class SshTunnelManager;
 class TitleBar;
 class ZTabBar;
@@ -66,6 +67,7 @@ private:
     Pane *createBlankPane(const SessionRequest &request);
     bool openNewTab(const SessionRequest &request, QString *errorOut = nullptr,
                     const QString &sftpInitialDirectory = QString());
+    LaunchResult createLaunch(const SessionRequest &request);
     void addTabPage(TabPage *page, bool select);
     void connectTab(TabPage *page);
     void setCurrentTab(int index);
@@ -95,6 +97,8 @@ private:
     void onSplitRequested(TabPage *tab, Pane *source, Qt::Orientation orientation,
                           SessionRequest request);
     void onReconnectRequested(Pane *pane);
+    void onReconnectWithProxyRequested(Pane *pane);
+    void onReconnectWithoutProxyRequested(Pane *pane);
     void onPaneSessionEstablished(Pane *pane);
     void onPaneSessionEndedUnexpectedly(Pane *pane, bool wasEstablished);
     void scheduleAutoReconnect(Pane *pane);

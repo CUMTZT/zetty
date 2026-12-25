@@ -730,6 +730,10 @@ Pane::Pane(const SessionRequest &request, QWidget *parent)
             [this]() { emit closeRequested(this); });
     connect(view_, &TerminalView::reconnectRequested, this,
             [this]() { emit reconnectRequested(this); });
+    connect(view_, &TerminalView::reconnectWithProxyRequested, this,
+            [this]() { emit reconnectWithProxyRequested(this); });
+    connect(view_, &TerminalView::reconnectWithoutProxyRequested, this,
+            [this]() { emit reconnectWithoutProxyRequested(this); });
     connect(view_, &TerminalView::localFilesDropped, this, &Pane::uploadLocalFiles);
     connect(view_, &TerminalView::openLocalDirectoryRequested, this,
             [this](const QString &directory) {
@@ -1123,6 +1127,8 @@ void Pane::updateMetadata(const LaunchSpec &spec)
             connectionLabel_ = displayName_;
         }
     }
+    if (spec.request.hasProxyOverride && spec.request.proxyOverride.isEnabled())
+        connectionLabel_ += QStringLiteral("  ·  临时代理");
     jumpNames_ = spec.jumpHostNames;
     builtinSsh_ = (spec.backend == LaunchBackend::BuiltinSsh);
     local_ = spec.isLocal;
@@ -1236,6 +1242,7 @@ bool Pane::startSession(const LaunchSpec &spec)
         hasPendingSftpSpec_ = false;
         pendingSftpSpec_ = SftpLaunchSpec();
     }
+    request_ = spec.request;
     updateMetadata(spec);
     const bool started = view_->startSession(spec);
     updateStatusBar();

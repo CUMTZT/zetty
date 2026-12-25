@@ -445,6 +445,11 @@ void SshConnectionTester::testProfile(const SshProfile &profile, const AppConfig
         return;
     }
 
+    if (profile.proxy.isEnabled() && profile.proxy.authEnabled) {
+        finish(false, true,
+               QStringLiteral("OpenSSH 代理需要密码认证，请直接发起连接或改用内置 SSH 后端测试"));
+        return;
+    }
     testOpenSsh(profile, config, false);
 }
 

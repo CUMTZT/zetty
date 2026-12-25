@@ -3,6 +3,7 @@
 #include "core/ConfigStore.h"
 #include "core/SshValidation.h"
 
+#include <QCoreApplication>
 #include <QCryptographicHash>
 #include <QDir>
 #include <QFile>
@@ -80,9 +81,115 @@ void appendInvocationFlags(QStringList *args, const SshBuildOptions &options)
         args->append(QStringList{QStringLiteral("-o"), QStringLiteral("BatchMode=yes")});
 }
 
+QString posixShellQuote(const QString &value)
+{
+    QString out;
+    out.reserve(value.size() + 2);
+    out.append(QLatin1Char('\''));
+    for (const QChar ch : value) {
+        if (ch == QLatin1Char('\''))
+            out.append(QStringLiteral("'\\''"));
+        else
+            out.append(ch);
+    }
+    out.append(QLatin1Char('\''));
+    return out;
+}
+
+bool extraArgsConflictWithProxy(const QStringList &extraArgs)
+{
+    for (int i = 0; i < extraArgs.size(); ++i) {
+        const QString &token = extraArgs.at(i);
+        if (token == QLatin1String("--"))
+            break;
+        if (token == QLatin1String("-J")
+            || (token.startsWith(QLatin1String("-J")) && token.size() > 2)) {
+            return true;
+        }
+        QString optionValue;
+        if (token == QLatin1String("-o") && i + 1 < extraArgs.size()) {
+            optionValue = extraArgs.at(++i);
+        } else if (token.startsWith(QLatin1String("-o")) && token.size() > 2) {
+            optionValue = token.mid(2);
+        } else {
+            continue;
+        }
+        const QString trimmed = optionValue.trimmed();
+        int split = trimmed.indexOf(QLatin1Char('='));
+        if (split < 0) {
+            for (int pos = 0; pos < trimmed.size(); ++pos) {
+                if (trimmed.at(pos).isSpace()) {
+                    split = pos;
+                    break;
+                }
+            }
+        }
+        const QString key = (split < 0 ? trimmed : trimmed.left(split)).trimmed();
+        if (key.compare(QStringLiteral("ProxyCommand"), Qt::CaseInsensitive) == 0
+            || key.compare(QStringLiteral("ProxyJump"), Qt::CaseInsensitive) == 0) {
+            return true;
+        }
+    }
+    return false;
+}
+
+QString buildProxyCommand(const ProxyConfig &proxy,
+                          const SshSettings &sshSettings,
+                          const SshBuildOptions &options,
+                          QString *error)
+{
+    if (!proxy.isEnabled())
+        return QString();
+    const QString host = normalizeProxyHost(proxy.host);
+    if (!isValidProxyHost(host) || !isValidSshPort(proxy.port)) {
+        if (error)
+            *error = QStringLiteral("代理地址或端口配置无效");
+        return QString();
+    }
+    if (proxy.authEnabled && !isValidProxyUsername(proxy.username, proxy.type)) {
+        if (error)
+            *error = QStringLiteral("代理用户名配置无效");
+        return QString();
+    }
+    if (!isValidSshPath(options.proxyAuthFile)) {
+        if (error)
+            *error = QStringLiteral("代理凭据文件路径无效");
+        return QString();
+    }
+
+    QString bridgeProgram = options.proxyBridgeProgram.trimmed();
+    if (bridgeProgram.isEmpty())
+        bridgeProgram = QCoreApplication::applicationFilePath().trimmed();
+    if (bridgeProgram.isEmpty() || !isValidSshPath(bridgeProgram)) {
+        if (error)
+            *error = QStringLiteral("无法定位代理桥接程序路径");
+        return QString();
+    }
+
+    QStringList parts;
+    parts << posixShellQuote(bridgeProgram)
+          << QStringLiteral("--proxy-bridge")
+          << QStringLiteral("--type") << proxyTypeToString(proxy.type)
+          << QStringLiteral("--proxy-host") << posixShellQuote(host)
+          << QStringLiteral("--proxy-port") << QString::number(proxy.port)
+          << QStringLiteral("--target-host") << QStringLiteral("%h")
+          << QStringLiteral("--target-port") << QStringLiteral("%p")
+          << QStringLiteral("--timeout")
+          << QString::number(qBound(1, sshSettings.connectTimeout, 120));
+    if (proxy.authEnabled) {
+        parts << QStringLiteral("--proxy-user") << posixShellQuote(proxy.username);
+        if (!options.proxyAuthFile.trimmed().isEmpty())
+            parts << QStringLiteral("--auth-file")
+                  << posixShellQuote(options.proxyAuthFile.trimmed());
+    }
+    return parts.join(QLatin1Char(' '));
+}
+
 QString buildJumpConfigText(const QVector<JumpHost> &jumpHosts,
                             const SshSettings &sshSettings,
-                            const SshBuildOptions &options, QStringList *aliases)
+                            const SshBuildOptions &options,
+                            const QString &proxyCommand,
+                            QStringList *aliases)
 {
     QStringList aliasList;
     QString config = QStringLiteral(
@@ -104,10 +211,13 @@ QString buildJumpConfigText(const QVector<JumpHost> &jumpHosts,
                                quoteConfigValue(ConfigStore::expandHome(jump.identityFile)));
             appendConfigOption(&config, QStringLiteral("IdentitiesOnly"), QStringLiteral("yes"));
         }
-        // The hop itself must be reached directly, not through a host-wide
-        // ProxyJump/ProxyCommand inherited from the user's ssh_config.
+        // The hop itself must be reached directly, except hop 0 which carries
+        // the profile's native proxy command when configured.
         appendConfigOption(&config, QStringLiteral("ProxyJump"), QStringLiteral("none"));
-        appendConfigOption(&config, QStringLiteral("ProxyCommand"), QStringLiteral("none"));
+        if (i == 0 && !proxyCommand.isEmpty())
+            appendConfigOption(&config, QStringLiteral("ProxyCommand"), proxyCommand);
+        else
+            appendConfigOption(&config, QStringLiteral("ProxyCommand"), QStringLiteral("none"));
         if (sshSettings.connectTimeout > 0)
             appendConfigOption(&config, QStringLiteral("ConnectTimeout"),
                                QString::number(sshSettings.connectTimeout));
@@ -305,6 +415,18 @@ SshBuildResult SshCommandBuilder::build(const SshProfile &profile,
     const bool extraEndsOptions = extraSeparator >= 0
         && extraSeparator == extraArgs.size() - 1;
 
+    QString proxyCommand;
+    if (profile.proxy.isEnabled()) {
+        if (extraArgsConflictWithProxy(extraArgs)) {
+            return fail(QStringLiteral(
+                "已启用原生代理，请移除附加 SSH 参数中的 ProxyCommand / ProxyJump / -J"));
+        }
+        QString proxyError;
+        proxyCommand = buildProxyCommand(profile.proxy, sshSettings, options, &proxyError);
+        if (proxyCommand.isEmpty())
+            return fail(proxyError);
+    }
+
     for (const JumpHost &jump : jumpHosts) {
         if (jump.host.trimmed().isEmpty())
             return fail(QStringLiteral("跳板机“%1”的主机地址为空").arg(jump.name));
@@ -388,6 +510,11 @@ SshBuildResult SshCommandBuilder::build(const SshProfile &profile,
     };
 
     if (!hasJumps) {
+        if (!proxyCommand.isEmpty()) {
+            result.args.append(QStringList{
+                QStringLiteral("-o"),
+                QStringLiteral("ProxyCommand=%1").arg(proxyCommand)});
+        }
         appendCommonOptions(&result.args);
         appendOptionsAndTarget(&result.args);
         result.ok = true;
@@ -395,7 +522,8 @@ SshBuildResult SshCommandBuilder::build(const SshProfile &profile,
     }
 
     QStringList aliases;
-    const QString config = buildJumpConfigText(jumpHosts, sshSettings, options, &aliases);
+    const QString config =
+        buildJumpConfigText(jumpHosts, sshSettings, options, proxyCommand, &aliases);
 
     result.usesConfigFile = true;
     result.configText = config;
@@ -451,8 +579,17 @@ SshBuildResult SshCommandBuilder::buildJumpAliasProbe(const SshProfile &profile,
             return fail(QStringLiteral("跳板机“%1”的私钥路径无效").arg(jump.name));
     }
 
+    QString proxyCommand;
+    if (profile.proxy.isEnabled()) {
+        QString proxyError;
+        proxyCommand = buildProxyCommand(profile.proxy, sshSettings, options, &proxyError);
+        if (proxyCommand.isEmpty())
+            return fail(proxyError);
+    }
+
     QStringList aliases;
-    const QString config = buildJumpConfigText(jumpHosts, sshSettings, options, &aliases);
+    const QString config =
+        buildJumpConfigText(jumpHosts, sshSettings, options, proxyCommand, &aliases);
     result.usesConfigFile = true;
     result.configText = config;
     result.hasJumpHosts = true;

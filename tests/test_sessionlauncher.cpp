@@ -13,6 +13,8 @@ class TestSessionLauncher : public QObject {
 
 private slots:
     void localSessionUsesConfiguredShell();
+    void localSessionInjectsProxyEnvironment();
+    void sessionRequestProxyOverrideIsIsolated();
     void missingProfileIsRejected();
     void builtinRequiresUsername();
     void builtinPlanCarriesJumpHosts();
@@ -36,6 +38,95 @@ void TestSessionLauncher::localSessionUsesConfiguredShell()
     QCOMPARE(result.spec.program, QStringLiteral("/bin/sh"));
     QCOMPARE(result.spec.workingDirectory, QDir::tempPath());
     QVERIFY(result.spec.environment.contains(QStringLiteral("TERM")));
+    QVERIFY(!result.spec.environment.contains(QStringLiteral("http_proxy")));
+}
+
+void TestSessionLauncher::localSessionInjectsProxyEnvironment()
+{
+    AppConfigData config;
+    config.terminal.shell = QStringLiteral("/bin/sh");
+    config.terminal.workingDirectory = QDir::tempPath();
+    config.terminal.localProxyEnabled = true;
+    config.terminal.localProxyType = ProxyType::Socks5;
+    config.terminal.localProxyHost = QStringLiteral("::1");
+    config.terminal.localProxyPort = 1080;
+    config.terminal.localProxyNoProxy = QStringLiteral("localhost,127.0.0.1");
+    ConfigStore::normalize(&config);
+
+    const LaunchResult socks =
+        SessionLauncher::create(SessionRequest::local(), config, QStringLiteral("0.1.0"));
+    QVERIFY2(socks.ok, qPrintable(socks.error));
+    QCOMPARE(socks.spec.environment.value(QStringLiteral("all_proxy")),
+             QStringLiteral("socks5h://[::1]:1080"));
+    QCOMPARE(socks.spec.environment.value(QStringLiteral("ALL_PROXY")),
+             QStringLiteral("socks5h://[::1]:1080"));
+    QCOMPARE(socks.spec.environment.value(QStringLiteral("http_proxy")),
+             QStringLiteral("socks5h://[::1]:1080"));
+    QCOMPARE(socks.spec.environment.value(QStringLiteral("no_proxy")),
+             QStringLiteral("localhost,127.0.0.1"));
+
+    config.terminal.localProxyType = ProxyType::Http;
+    config.terminal.localProxyHost = QStringLiteral("127.0.0.1");
+    config.terminal.localProxyPort = 7890;
+    ConfigStore::normalize(&config);
+    const LaunchResult http =
+        SessionLauncher::create(SessionRequest::local(), config, QStringLiteral("0.1.0"));
+    QVERIFY2(http.ok, qPrintable(http.error));
+    QCOMPARE(http.spec.environment.value(QStringLiteral("http_proxy")),
+             QStringLiteral("http://127.0.0.1:7890"));
+    QCOMPARE(http.spec.environment.value(QStringLiteral("HTTPS_PROXY")),
+             QStringLiteral("http://127.0.0.1:7890"));
+}
+
+void TestSessionLauncher::sessionRequestProxyOverrideIsIsolated()
+{
+    AppConfigData config;
+    SshProfile profile;
+    profile.id = QStringLiteral("direct");
+    profile.name = QStringLiteral("Direct");
+    profile.host = QStringLiteral("target.example");
+    profile.user = QStringLiteral("alice");
+    profile.backend = SshBackend::Builtin;
+    config.profiles.append(profile);
+    ConfigStore::normalize(&config);
+
+    SessionRequest overridden = SessionRequest::ssh(profile.id);
+    overridden.hasProxyOverride = true;
+    overridden.proxyOverride.type = ProxyType::Socks5;
+    overridden.proxyOverride.host = QStringLiteral("127.0.0.1");
+    overridden.proxyOverride.port = 1080;
+
+    const LaunchResult withProxy =
+        SessionLauncher::create(overridden, config, QStringLiteral("0.1.0"));
+    QVERIFY2(withProxy.ok, qPrintable(withProxy.error));
+    QCOMPARE(withProxy.spec.builtinSsh.proxy.type, ProxyType::Socks5);
+    QCOMPARE(withProxy.spec.builtinSsh.proxy.port, 1080);
+    QCOMPARE(withProxy.spec.sshProfile.proxy.type, ProxyType::Socks5);
+
+    const LaunchResult plain = SessionLauncher::create(
+        SessionRequest::ssh(profile.id), config, QStringLiteral("0.1.0"));
+    QVERIFY2(plain.ok, qPrintable(plain.error));
+    QCOMPARE(plain.spec.builtinSsh.proxy.type, ProxyType::None);
+    QCOMPARE(plain.spec.sshProfile.proxy.type, ProxyType::None);
+
+    // Local terminal per-pane override must also be isolated from global setting.
+    config.terminal.shell = QStringLiteral("/bin/sh");
+    config.terminal.workingDirectory = QDir::tempPath();
+    config.terminal.localProxyEnabled = false;
+    SessionRequest localOverridden = SessionRequest::local();
+    localOverridden.hasProxyOverride = true;
+    localOverridden.proxyOverride.type = ProxyType::Http;
+    localOverridden.proxyOverride.host = QStringLiteral("127.0.0.1");
+    localOverridden.proxyOverride.port = 7890;
+    const LaunchResult localWithProxy =
+        SessionLauncher::create(localOverridden, config, QStringLiteral("0.1.0"));
+    QVERIFY2(localWithProxy.ok, qPrintable(localWithProxy.error));
+    QCOMPARE(localWithProxy.spec.environment.value(QStringLiteral("http_proxy")),
+             QStringLiteral("http://127.0.0.1:7890"));
+    const LaunchResult localPlain =
+        SessionLauncher::create(SessionRequest::local(), config, QStringLiteral("0.1.0"));
+    QVERIFY2(localPlain.ok, qPrintable(localPlain.error));
+    QVERIFY(!localPlain.spec.environment.contains(QStringLiteral("http_proxy")));
 }
 
 void TestSessionLauncher::missingProfileIsRejected()

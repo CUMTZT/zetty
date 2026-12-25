@@ -316,6 +316,23 @@ ProfileEditorDialog::ProfileEditorDialog(const SshProfile &profile,
     ui_->authCombo->setCurrentIndex(qMax(
         0, ui_->authCombo->findData(sshAuthMethodToString(profile.authMethod))));
 
+    ui_->proxyTypeCombo->addItem(QStringLiteral("不使用代理"),
+                                 proxyTypeToString(ProxyType::None));
+    ui_->proxyTypeCombo->addItem(QStringLiteral("SOCKS5"),
+                                 proxyTypeToString(ProxyType::Socks5));
+    ui_->proxyTypeCombo->addItem(QStringLiteral("HTTP（CONNECT）"),
+                                 proxyTypeToString(ProxyType::Http));
+    ui_->proxyTypeCombo->setCurrentIndex(qMax(
+        0, ui_->proxyTypeCombo->findData(proxyTypeToString(profile.proxy.type))));
+    ui_->proxyHostEdit->setText(profile.proxy.host);
+    ui_->proxyPortSpin->setRange(1, 65535);
+    const int initialProxyPort = profile.proxy.port > 0
+        ? profile.proxy.port
+        : (profile.proxy.type == ProxyType::Http ? 8080 : 1080);
+    ui_->proxyPortSpin->setValue(qBound(1, initialProxyPort, 65535));
+    ui_->proxyAuthCheck->setChecked(profile.proxy.authEnabled);
+    ui_->proxyUsernameEdit->setText(profile.proxy.username);
+
     for (const JumpHost &jump : jumpHosts_) {
         QString text = jump.name;
         QString address = jump.user.isEmpty() ? jump.host
@@ -345,6 +362,7 @@ ProfileEditorDialog::ProfileEditorDialog(const SshProfile &profile,
     ui_->jumpButtonsLayout->setStretch(2, 1);
     updateJumpButtons();
     updateBackendUi();
+    updateProxyUi();
 
     connect(ui_->browseIdentityButton, &QPushButton::clicked, this,
             &ProfileEditorDialog::browseIdentity);
@@ -353,7 +371,22 @@ ProfileEditorDialog::ProfileEditorDialog(const SshProfile &profile,
     connect(ui_->hostEdit, &QLineEdit::textChanged, this,
             [this]() { ui_->resolvedConfigLabel->hide(); });
     connect(ui_->backendCombo, QOverload<int>::of(&QComboBox::currentIndexChanged), this,
-            [this](int) { updateBackendUi(); });
+            [this](int) { updateBackendUi(); updateProxyUi(); });
+    connect(ui_->proxyTypeCombo, QOverload<int>::of(&QComboBox::currentIndexChanged), this,
+            [this](int) {
+                const ProxyType next =
+                    proxyTypeFromString(ui_->proxyTypeCombo->currentData().toString());
+                const int currentPort = ui_->proxyPortSpin->value();
+                if (next == ProxyType::Http && currentPort == 1080)
+                    ui_->proxyPortSpin->setValue(8080);
+                else if (next == ProxyType::Socks5 && currentPort == 8080)
+                    ui_->proxyPortSpin->setValue(1080);
+                updateProxyUi();
+            });
+    connect(ui_->proxyAuthCheck, &QCheckBox::toggled, this,
+            [this](bool) { updateProxyUi(); });
+    connect(ui_->jumpList, &QListWidget::itemChanged, this,
+            [this](QListWidgetItem *) { updateProxyUi(); });
     connect(ui_->jumpUpButton, &QPushButton::clicked, this, [this]() { moveJump(-1); });
     connect(ui_->jumpDownButton, &QPushButton::clicked, this, [this]() { moveJump(1); });
     connect(ui_->jumpList, &QListWidget::currentRowChanged, this,
@@ -385,6 +418,39 @@ void ProfileEditorDialog::updateBackendUi()
         builtin
             ? QStringLiteral("支持密码、键盘交互/OTP、公钥与 SSH Agent。使用公钥认证时，请保留同名的 .pub 文件。")
             : QStringLiteral("使用系统 SSH 和 ~/.ssh/config，连接时在终端中完成认证。"));
+}
+
+void ProfileEditorDialog::updateProxyUi()
+{
+    const ProxyType type =
+        proxyTypeFromString(ui_->proxyTypeCombo->currentData().toString());
+    const bool enabled = type != ProxyType::None;
+    const bool auth = enabled && ui_->proxyAuthCheck->isChecked();
+    ui_->proxyEndpointLabel->setVisible(enabled);
+    ui_->proxyEndpointWidget->setVisible(enabled);
+    ui_->proxyAuthCheck->setVisible(enabled);
+    ui_->proxyUsernameLabel->setVisible(auth);
+    ui_->proxyUsernameEdit->setVisible(auth);
+    ui_->proxyUsernameEdit->setEnabled(auth);
+
+    bool hasJump = false;
+    for (int i = 0; i < ui_->jumpList->count(); ++i) {
+        if (ui_->jumpList->item(i)->checkState() == Qt::Checked) {
+            hasJump = true;
+            break;
+        }
+    }
+    if (!enabled) {
+        ui_->proxyHintLabel->hide();
+        return;
+    }
+    QString hint = auth
+        ? QStringLiteral("代理密码在连接时输入，可保存到加密密码保险库（不写入明文配置）。")
+        : QStringLiteral("内置 SSH 与 OpenSSH 均通过内置代理桥接支持 SOCKS5 / HTTP CONNECT，无需外部 nc。");
+    if (hasJump)
+        hint += QStringLiteral(" 已配置跳板机，代理将仅作用于第一跳。");
+    ui_->proxyHintLabel->setText(hint);
+    ui_->proxyHintLabel->show();
 }
 
 void ProfileEditorDialog::showResolvedConfig()
@@ -550,12 +616,66 @@ void ProfileEditorDialog::submit()
     if (backend == SshBackend::OpenSsh && !extraArgs.isEmpty()) {
         bool ok = true;
         QString parseError;
-        SshCommandBuilder::splitArguments(extraArgs, &ok, &parseError);
+        const QStringList parsedExtra =
+            SshCommandBuilder::splitArguments(extraArgs, &ok, &parseError);
         if (!ok) {
             setError(parseError);
             ui_->extraArgsEdit->setFocus();
             return;
         }
+        const ProxyType selectedProxy =
+            proxyTypeFromString(ui_->proxyTypeCombo->currentData().toString());
+        if (selectedProxy != ProxyType::None) {
+            for (int i = 0; i < parsedExtra.size(); ++i) {
+                const QString &tok = parsedExtra.at(i);
+                if (tok == QLatin1String("--"))
+                    break;
+                if (tok == QLatin1String("-J")
+                    || (tok.startsWith(QLatin1String("-J")) && tok.size() > 2)) {
+                    setError(QStringLiteral("已启用原生代理，请移除附加 SSH 参数中的 -J。"));
+                    ui_->extraArgsEdit->setFocus();
+                    return;
+                }
+                QString opt;
+                if (tok == QLatin1String("-o") && i + 1 < parsedExtra.size())
+                    opt = parsedExtra.at(++i);
+                else if (tok.startsWith(QLatin1String("-o")) && tok.size() > 2)
+                    opt = tok.mid(2);
+                else
+                    continue;
+                const QString trimmed = opt.trimmed();
+                if (trimmed.startsWith(QLatin1String("ProxyCommand"), Qt::CaseInsensitive)
+                    || trimmed.startsWith(QLatin1String("ProxyJump"), Qt::CaseInsensitive)) {
+                    setError(QStringLiteral(
+                        "已启用原生代理，请移除附加 SSH 参数中的 ProxyCommand / ProxyJump。"));
+                    ui_->extraArgsEdit->setFocus();
+                    return;
+                }
+            }
+        }
+    }
+
+    ProxyConfig proxy;
+    proxy.type = proxyTypeFromString(ui_->proxyTypeCombo->currentData().toString());
+    if (proxy.isEnabled()) {
+        proxy.host = normalizeProxyHost(ui_->proxyHostEdit->text());
+        proxy.port = ui_->proxyPortSpin->value();
+        proxy.authEnabled = ui_->proxyAuthCheck->isChecked();
+        proxy.username = ui_->proxyUsernameEdit->text().trimmed();
+        if (!isValidProxyHost(proxy.host)) {
+            setError(QStringLiteral("代理地址不能为空，不能包含空格或 @，且不能以 - 开头。"));
+            ui_->proxyHostEdit->setFocus();
+            return;
+        }
+        if (proxy.authEnabled && !isValidProxyUsername(proxy.username, proxy.type)) {
+            setError(proxy.type == ProxyType::Http
+                         ? QStringLiteral("HTTP 代理用户名不能为空，且不能包含冒号或换行符。")
+                         : QStringLiteral("SOCKS5 代理用户名长度必须为 1–255 字节。"));
+            ui_->proxyUsernameEdit->setFocus();
+            return;
+        }
+        if (!proxy.authEnabled)
+            proxy.username.clear();
     }
 
     result_.name = name;
@@ -567,6 +687,7 @@ void ProfileEditorDialog::submit()
     result_.extraArgs = extraArgs;
     result_.backend = backend;
     result_.authMethod = auth;
+    result_.proxy = proxy;
     result_.jumpHostIds.clear();
     for (int i = 0; i < ui_->jumpList->count(); ++i) {
         const QListWidgetItem *item = ui_->jumpList->item(i);
@@ -678,6 +799,7 @@ SecretPromptDialog::SecretPromptDialog(const SshPromptRequest &request, QWidget 
     const bool passphrase = request.type == SshPromptRequest::Type::Passphrase;
     const bool interactive = request.type == SshPromptRequest::Type::KeyboardInteractive;
     const bool socks = request.type == SshPromptRequest::Type::SocksPassword;
+    const bool proxy = request.type == SshPromptRequest::Type::ProxyPassword;
 
     if (password)
         setDialogTitle(QStringLiteral("输入 SSH 密码"));
@@ -685,6 +807,8 @@ SecretPromptDialog::SecretPromptDialog(const SshPromptRequest &request, QWidget 
         setDialogTitle(QStringLiteral("输入私钥口令"));
     else if (socks)
         setDialogTitle(QStringLiteral("输入 SOCKS5 密码"));
+    else if (proxy)
+        setDialogTitle(QStringLiteral("输入代理密码"));
     else if (interactive) {
         QString title = QStringLiteral("SSH 二次验证");
         if (request.promptCount > 1) {
@@ -707,6 +831,8 @@ SecretPromptDialog::SecretPromptDialog(const SshPromptRequest &request, QWidget 
         headingText = QStringLiteral("私钥受口令保护");
     else if (socks)
         headingText = QStringLiteral("需要 SOCKS5 密码");
+    else if (proxy)
+        headingText = QStringLiteral("需要代理密码");
     else
         headingText = QStringLiteral("远程主机要求验证");
     heading->setText(headingText);
@@ -716,7 +842,7 @@ SecretPromptDialog::SecretPromptDialog(const SshPromptRequest &request, QWidget 
     QString detailText = request.hopTitle;
     if (!request.hopTitle.isEmpty())
         detailText += QLatin1Char('\n');
-    if (socks) {
+    if (socks || proxy) {
         if (!request.host.isEmpty()) {
             QString address = request.host;
             if (request.port > 0)
@@ -763,16 +889,17 @@ SecretPromptDialog::SecretPromptDialog(const SshPromptRequest &request, QWidget 
     secret_ = new QLineEdit(this);
     secret_->setEchoMode((interactive && request.echo) ? QLineEdit::Normal : QLineEdit::Password);
     secret_->setPlaceholderText(
-        socks ? QStringLiteral("SOCKS5 密码")
-              : (passphrase ? QStringLiteral("私钥口令")
-                            : (password ? QStringLiteral("SSH 密码")
-                                        : QStringLiteral("验证信息"))));
+        proxy ? QStringLiteral("代理密码")
+              : (socks ? QStringLiteral("SOCKS5 密码")
+                       : (passphrase ? QStringLiteral("私钥口令")
+                                     : (password ? QStringLiteral("SSH 密码")
+                                                 : QStringLiteral("验证信息")))));
     secret_->setMaxLength(1024);
     secret_->setMinimumHeight(36);
     bodyLayout()->addWidget(secret_);
 
     const bool canRemember =
-        !request.vaultKey.isEmpty() && (password || passphrase || socks);
+        !request.vaultKey.isEmpty() && (password || passphrase || socks || proxy);
     if (canRemember) {
         remember_ = new QCheckBox(QStringLiteral("保存到密码保险库（主密码加密）"), this);
         remember_->setChecked(false);

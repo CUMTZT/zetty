@@ -19,6 +19,7 @@ function(zerminal_add_test target)
 endfunction()
 
 zerminal_add_test(test_configstore)
+zerminal_add_test(test_proxyclient)
 zerminal_add_test(test_sshcommandbuilder)
 zerminal_add_test(test_sshconfigimport)
 zerminal_add_test(test_sshkeyboardinteractive)

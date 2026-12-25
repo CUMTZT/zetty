@@ -76,6 +76,8 @@ signals:
     void closeRequested(Pane *pane);
     void splitRequested(Pane *source, Qt::Orientation orientation, SessionRequest request);
     void reconnectRequested(Pane *pane);
+    void reconnectWithProxyRequested(Pane *pane);
+    void reconnectWithoutProxyRequested(Pane *pane);
     void maximizeRequested(Pane *pane);
     void paneDragStarted(Pane *pane, const QPoint &globalPos);
     void paneDragMoved(Pane *pane, const QPoint &globalPos);

@@ -299,6 +299,11 @@ bool SshTunnelManager::startTunnelInternal(const SshTunnel &tunnel,
         runtime.reusedControlMaster = true;
     }
 
+    if (controlPath.isEmpty() && profile.proxy.isEnabled() && profile.proxy.authEnabled) {
+        return fail(QStringLiteral(
+            "OpenSSH 隧道通过带认证代理启动时，请先打开该主机终端以复用连接，或改用内置 SSH 后端"));
+    }
+
     SshProfile tunnelProfile = profile;
     tunnelProfile.remoteCommand.clear();
     const SshBuildResult build =

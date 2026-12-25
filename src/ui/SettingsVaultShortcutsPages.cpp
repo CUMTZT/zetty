@@ -164,6 +164,9 @@ QString SettingsDialog::vaultEntryLabel(const QString &key) const
     case CredentialVaultKey::Kind::SocksPassword:
         kind = QStringLiteral("SOCKS5 密码");
         break;
+    case CredentialVaultKey::Kind::ProxyPassword:
+        kind = QStringLiteral("代理密码");
+        break;
     }
     switch (parts.owner) {
     case CredentialVaultKey::Owner::Profile:

@@ -29,6 +29,11 @@ struct SshBuildOptions {
     /// Empty omits the option; the default keeps the existing 15s grace period.
     QString controlPersist = QStringLiteral("15");
     QString knownHostsPath;
+    /// Path to the zerminal executable used for `--proxy-bridge`.
+    /// Empty defaults to QCoreApplication::applicationFilePath().
+    QString proxyBridgeProgram;
+    /// Optional single-use 0600 credential file for authenticated proxy bridge.
+    QString proxyAuthFile;
 };
 
 struct SshBuildResult {

@@ -59,6 +59,8 @@ signals:
     void splitRequested(Pane *source, Qt::Orientation orientation, SessionRequest request);
     void closeRequested(TabPage *tab);
     void reconnectRequested(Pane *pane);
+    void reconnectWithProxyRequested(Pane *pane);
+    void reconnectWithoutProxyRequested(Pane *pane);
     void titleChanged(TabPage *tab);
     void stateChanged(TabPage *tab);
     void bell(TabPage *tab);

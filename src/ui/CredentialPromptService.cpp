@@ -83,7 +83,8 @@ SshPromptResponse CredentialPromptService::runPrompt(
 
     const bool passwordLike = request.type == SshPromptRequest::Type::Password
         || request.type == SshPromptRequest::Type::Passphrase
-        || request.type == SshPromptRequest::Type::SocksPassword;
+        || request.type == SshPromptRequest::Type::SocksPassword
+        || request.type == SshPromptRequest::Type::ProxyPassword;
     if (!request.vaultKey.isEmpty()) {
         if (cancelled())
             return SshPromptResponse();

@@ -37,6 +37,7 @@ public:
 
 private:
     void updateBackendUi();
+    void updateProxyUi();
     void showResolvedConfig();
     void updateJumpButtons();
     void moveJump(int delta);

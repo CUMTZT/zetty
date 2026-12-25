@@ -11,6 +11,7 @@ enum class SshConnectionStage {
     LocalConfig,
     Resolve,
     Tcp,
+    Proxy,
     Handshake,
     HostKey,
     Authentication,
@@ -50,6 +51,8 @@ inline QString sshConnectionStageText(SshConnectionStage stage)
         return QStringLiteral("解析主机");
     case SshConnectionStage::Tcp:
         return QStringLiteral("建立 TCP 连接");
+    case SshConnectionStage::Proxy:
+        return QStringLiteral("通过代理连接");
     case SshConnectionStage::Handshake:
         return QStringLiteral("SSH 握手");
     case SshConnectionStage::HostKey:

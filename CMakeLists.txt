@@ -149,6 +149,12 @@ set(ZERMINAL_CORE_SOURCES
     src/core/ProfileResolver.cpp
     src/core/DnsResolver.h
     src/core/DnsResolver.cpp
+    src/core/TcpConnector.h
+    src/core/TcpConnector.cpp
+    src/core/ProxyClient.h
+    src/core/ProxyClient.cpp
+    src/core/ProxyBridge.h
+    src/core/ProxyBridge.cpp
     src/core/PosixError.h
     src/core/SecureMemory.h
     src/core/SecretBuffer.h

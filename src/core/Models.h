@@ -33,12 +33,65 @@ struct AppearanceSettings {
     bool cursorBlink = true;
 };
 
+enum class ProxyType {
+    None = 0,
+    Socks5 = 1,
+    Http = 2,
+};
+
+inline QString proxyTypeToString(ProxyType type)
+{
+    switch (type) {
+    case ProxyType::Socks5:
+        return QStringLiteral("socks5");
+    case ProxyType::Http:
+        return QStringLiteral("http");
+    case ProxyType::None:
+    default:
+        return QStringLiteral("none");
+    }
+}
+
+inline ProxyType proxyTypeFromString(const QString &value)
+{
+    const QString normalized = value.trimmed().toLower();
+    if (normalized == QLatin1String("socks5"))
+        return ProxyType::Socks5;
+    if (normalized == QLatin1String("http"))
+        return ProxyType::Http;
+    return ProxyType::None;
+}
+
+inline int defaultProxyPort(ProxyType type)
+{
+    if (type == ProxyType::Socks5)
+        return 1080;
+    if (type == ProxyType::Http)
+        return 8080;
+    return 0;
+}
+
+struct ProxyConfig {
+    ProxyType type = ProxyType::None;
+    QString host;
+    int port = 0;
+    bool authEnabled = false;
+    QString username;
+
+    bool isEnabled() const { return type != ProxyType::None; }
+};
+
 struct TerminalSettings {
     QString shell;              // empty -> $SHELL -> login shell -> /bin/bash
     QString workingDirectory;   // empty -> home directory
     int scrollbackLines = 5000;
     bool copyOnSelect = false;  // legacy key: copy when clicking an existing selection
     bool rightClickPaste = false;
+    bool localProxyEnabled = false;
+    ProxyType localProxyType = ProxyType::Http;
+    QString localProxyHost = QStringLiteral("127.0.0.1");
+    int localProxyPort = 17891;
+    QString localProxyNoProxy = QStringLiteral("localhost,127.0.0.1,::1");
 };
 
 enum class SftpSortField {
@@ -198,6 +251,8 @@ struct SshProfile {
     SshBackend backend = SshBackend::OpenSsh;
     // Built-in libssh2 backend only.
     SshAuthMethod authMethod = SshAuthMethod::Auto;
+    // Optional SOCKS5 / HTTP CONNECT proxy applied to the first hop.
+    ProxyConfig proxy;
 };
 
 /// An OpenSSH forwarding configured independently of a terminal.  The type is
@@ -261,6 +316,9 @@ struct SessionRequest {
     // The launcher runs a `cd` once the shell is ready and keeps it across
     // reconnect/restore.  Empty uses the profile/shell default.
     QString remoteDirectory;
+    // Per-pane temporary proxy override (not persisted to config.json).
+    bool hasProxyOverride = false;
+    ProxyConfig proxyOverride;
 
     static SessionRequest local()
     {
@@ -279,7 +337,14 @@ struct SessionRequest {
 
     bool operator==(const SessionRequest &other) const
     {
-        return isLocal == other.isLocal
+        const bool sameProxy = hasProxyOverride == other.hasProxyOverride
+            && (!hasProxyOverride
+                || (proxyOverride.type == other.proxyOverride.type
+                    && proxyOverride.host == other.proxyOverride.host
+                    && proxyOverride.port == other.proxyOverride.port
+                    && proxyOverride.authEnabled == other.proxyOverride.authEnabled
+                    && proxyOverride.username == other.proxyOverride.username));
+        return isLocal == other.isLocal && sameProxy
             && (isLocal
                 || (profileId == other.profileId
                     && remoteDirectory == other.remoteDirectory));
@@ -349,6 +414,7 @@ struct BuiltinSshHop {
 struct BuiltinSshPlan {
     QVector<BuiltinSshHop> jumps;
     BuiltinSshHop target;
+    ProxyConfig proxy;
     QString knownHostsPath;
     int connectTimeout = 10;
     bool keepAlive = true;

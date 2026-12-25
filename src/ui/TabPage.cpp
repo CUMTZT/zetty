@@ -553,6 +553,10 @@ void TabPage::attachPane(Pane *pane)
     connect(pane, &Pane::closeRequested, this, &TabPage::closePane);
     connect(pane, &Pane::splitRequested, this, &TabPage::splitRequested);
     connect(pane, &Pane::reconnectRequested, this, &TabPage::reconnectRequested);
+    connect(pane, &Pane::reconnectWithProxyRequested, this,
+            &TabPage::reconnectWithProxyRequested);
+    connect(pane, &Pane::reconnectWithoutProxyRequested, this,
+            &TabPage::reconnectWithoutProxyRequested);
     connect(pane, &Pane::maximizeRequested, this, &TabPage::togglePaneMaximize);
     connect(pane, &Pane::paneDragStarted, this,
             [this](Pane *source, const QPoint &globalPos) {

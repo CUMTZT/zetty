@@ -667,6 +667,28 @@ void TerminalView::contextMenuEvent(QContextMenuEvent *event)
     menu.addSeparator();
     QAction *reconnect = menu.addAction(makeIcon(IconType::Reconnect, t.textSecondary, 16),
                                          QStringLiteral("重新连接"));
+    QAction *reconnectWithProxy = nullptr;
+    QAction *reconnectWithoutProxy = nullptr;
+    const bool hasOverride = currentSpec_.request.hasProxyOverride;
+    if (currentSpec_.isLocal) {
+        reconnectWithProxy = menu.addAction(
+            makeIcon(IconType::Shield, t.textSecondary, 16),
+            hasOverride ? QStringLiteral("更换临时代理并重新打开…")
+                        : QStringLiteral("通过代理重新打开…"));
+        if (hasOverride) {
+            reconnectWithoutProxy = menu.addAction(
+                QStringLiteral("恢复原配置重新打开"));
+        }
+    } else if (currentSpec_.hasSshSnapshot) {
+        reconnectWithProxy = menu.addAction(
+            makeIcon(IconType::Shield, t.textSecondary, 16),
+            hasOverride ? QStringLiteral("更换临时代理并重新连接…")
+                        : QStringLiteral("通过代理重新连接…"));
+        if (hasOverride) {
+            reconnectWithoutProxy = menu.addAction(
+                QStringLiteral("恢复原配置重新连接"));
+        }
+    }
     QAction *close = menu.addAction(makeIcon(IconType::Close, t.textSecondary, 16),
                                      QStringLiteral("关闭窗格"));
     close->setShortcut(QKeySequence(shortcutTexts(QStringLiteral("close-pane"), shortcuts_).value(0)));
@@ -696,6 +718,10 @@ void TerminalView::contextMenuEvent(QContextMenuEvent *event)
         emit openLocalDirectoryRequested(localWorkingDirectory());
     else if (chosen == reconnect)
         emit reconnectRequested();
+    else if (reconnectWithProxy && chosen == reconnectWithProxy)
+        emit reconnectWithProxyRequested();
+    else if (reconnectWithoutProxy && chosen == reconnectWithoutProxy)
+        emit reconnectWithoutProxyRequested();
     else if (chosen == close)
         emit closePaneRequested();
 }

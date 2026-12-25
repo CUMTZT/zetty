@@ -16,7 +16,12 @@ bool SshEndpointKey::sameConnection(const SshProfile &a, const SshProfile &b)
 {
     return a.host == b.host && a.user == b.user && a.port == b.port
         && a.identityFile == b.identityFile && a.extraArgs == b.extraArgs
-        && a.backend == b.backend;
+        && a.backend == b.backend
+        && a.proxy.type == b.proxy.type
+        && a.proxy.host == b.proxy.host
+        && a.proxy.port == b.proxy.port
+        && a.proxy.authEnabled == b.proxy.authEnabled
+        && a.proxy.username == b.proxy.username;
 }
 
 bool SshEndpointKey::sameJumpHost(const JumpHost &a, const JumpHost &b)
@@ -59,6 +64,15 @@ QByteArray SshEndpointKey::stableDigest() const
     feed(QString::number(profile_.port));
     feed(profile_.identityFile);
     feed(profile_.extraArgs);
+    if (profile_.proxy.isEnabled()) {
+        feed(proxyTypeToString(profile_.proxy.type));
+        feed(profile_.proxy.host);
+        feed(QString::number(profile_.proxy.port));
+        feed(profile_.proxy.authEnabled ? QStringLiteral("1") : QStringLiteral("0"));
+        feed(profile_.proxy.username);
+    } else {
+        feed(QStringLiteral("none"));
+    }
     feed(QString::number(jumps_.size()));
     for (const JumpHost &jump : jumps_) {
         feed(jump.user);

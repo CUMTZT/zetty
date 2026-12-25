@@ -219,6 +219,19 @@ QJsonObject toJson(const AppConfigData &data)
     terminal.insert(QStringLiteral("scrollback"), data.terminal.scrollbackLines);
     terminal.insert(QStringLiteral("copyOnSelect"), data.terminal.copyOnSelect);
     terminal.insert(QStringLiteral("rightClickPaste"), data.terminal.rightClickPaste);
+    if (data.terminal.localProxyEnabled
+        || data.terminal.localProxyHost != QLatin1String("127.0.0.1")
+        || data.terminal.localProxyPort != 17891
+        || data.terminal.localProxyType != ProxyType::Http
+        || data.terminal.localProxyNoProxy != QLatin1String("localhost,127.0.0.1,::1")) {
+        QJsonObject localProxy;
+        localProxy.insert(QStringLiteral("enabled"), data.terminal.localProxyEnabled);
+        localProxy.insert(QStringLiteral("type"), proxyTypeToString(data.terminal.localProxyType));
+        localProxy.insert(QStringLiteral("host"), data.terminal.localProxyHost);
+        localProxy.insert(QStringLiteral("port"), data.terminal.localProxyPort);
+        localProxy.insert(QStringLiteral("noProxy"), data.terminal.localProxyNoProxy);
+        terminal.insert(QStringLiteral("localProxy"), localProxy);
+    }
     root.insert(QStringLiteral("terminal"), terminal);
 
     QJsonObject sftp;
@@ -295,6 +308,16 @@ QJsonObject toJson(const AppConfigData &data)
         o.insert(QStringLiteral("backend"), sshBackendToString(p.backend));
         o.insert(QStringLiteral("authMethod"), sshAuthMethodToString(p.authMethod));
         o.insert(QStringLiteral("jumpHosts"), stringListToJson(p.jumpHostIds));
+        if (p.proxy.isEnabled()) {
+            QJsonObject proxyObj;
+            proxyObj.insert(QStringLiteral("type"), proxyTypeToString(p.proxy.type));
+            proxyObj.insert(QStringLiteral("host"), p.proxy.host);
+            proxyObj.insert(QStringLiteral("port"), p.proxy.port);
+            proxyObj.insert(QStringLiteral("authEnabled"), p.proxy.authEnabled);
+            if (!p.proxy.username.isEmpty())
+                proxyObj.insert(QStringLiteral("username"), p.proxy.username);
+            o.insert(QStringLiteral("proxy"), proxyObj);
+        }
         profilesArray.append(o);
     }
     root.insert(QStringLiteral("profiles"), profilesArray);
@@ -350,6 +373,19 @@ AppConfigData fromJson(const QJsonObject &object, QStringList *warnings,
     data.terminal.scrollbackLines = readInt(terminal, "scrollback", data.terminal.scrollbackLines);
     data.terminal.copyOnSelect = readBool(terminal, "copyOnSelect", false);
     data.terminal.rightClickPaste = readBool(terminal, "rightClickPaste", false);
+    const QJsonValue localProxyValue = terminal.value(QStringLiteral("localProxy"));
+    if (localProxyValue.isObject()) {
+        const QJsonObject lp = localProxyValue.toObject();
+        data.terminal.localProxyEnabled = readBool(lp, "enabled", false);
+        data.terminal.localProxyType = proxyTypeFromString(
+            readString(lp, "type", QStringLiteral("http")));
+        data.terminal.localProxyHost =
+            readString(lp, "host", data.terminal.localProxyHost);
+        data.terminal.localProxyPort =
+            readInt(lp, "port", data.terminal.localProxyPort);
+        data.terminal.localProxyNoProxy =
+            readString(lp, "noProxy", data.terminal.localProxyNoProxy);
+    }
     if (sourceVersion < 3) {
         data.terminal.copyOnSelect = false;
         data.terminal.rightClickPaste = false;
@@ -451,6 +487,16 @@ AppConfigData fromJson(const QJsonObject &object, QStringList *warnings,
                 readString(o, "backend", QStringLiteral("openssh")));
             p.authMethod = sshAuthMethodFromString(
                 readString(o, "authMethod", QStringLiteral("auto")));
+            const QJsonValue proxyValue = o.value(QStringLiteral("proxy"));
+            if (proxyValue.isObject()) {
+                const QJsonObject proxyObj = proxyValue.toObject();
+                p.proxy.type = proxyTypeFromString(
+                    readString(proxyObj, "type", QStringLiteral("none")));
+                p.proxy.host = readString(proxyObj, "host");
+                p.proxy.port = readInt(proxyObj, "port", defaultProxyPort(p.proxy.type));
+                p.proxy.authEnabled = readBool(proxyObj, "authEnabled", false);
+                p.proxy.username = readString(proxyObj, "username");
+            }
             data.profiles.append(p);
         }
     }

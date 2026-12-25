@@ -19,6 +19,7 @@ public:
         Password,
         Passphrase,
         SocksPassword,
+        ProxyPassword,
     };
 
     struct Parts {

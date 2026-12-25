@@ -45,6 +45,8 @@ QString kindSuffix(CredentialVaultKey::Kind kind)
         return QStringLiteral(":passphrase");
     case CredentialVaultKey::Kind::SocksPassword:
         return QStringLiteral(":socks-password");
+    case CredentialVaultKey::Kind::ProxyPassword:
+        return QStringLiteral(":proxy-password");
     }
     return QString();
 }
@@ -59,6 +61,7 @@ bool parseKind(const QString &rest, CredentialVaultKey::Kind *kind, QString *id)
         {":password", CredentialVaultKey::Kind::Password},
         {":passphrase", CredentialVaultKey::Kind::Passphrase},
         {":socks-password", CredentialVaultKey::Kind::SocksPassword},
+        {":proxy-password", CredentialVaultKey::Kind::ProxyPassword},
     };
     for (const Suffix &suffix : suffixes) {
         const QString text = QString::fromLatin1(suffix.text);

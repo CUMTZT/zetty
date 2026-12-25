@@ -6,7 +6,10 @@
 #include "core/Libssh2RaII.h"
 #include "core/Logging.h"
 #include "core/PosixError.h"
+#include "core/ProxyClient.h"
+#include "core/SecretBuffer.h"
 #include "core/SecureMemory.h"
+#include "core/TcpConnector.h"
 #include "core/UnixFd.h"
 
 #include <QCoreApplication>
@@ -192,11 +195,7 @@ QString sftpError(LIBSSH2_SESSION *session, LIBSSH2_SFTP *sftp, const QString &f
 
 bool setNonBlocking(int fd, bool enabled)
 {
-    const int flags = ::fcntl(fd, F_GETFL, 0);
-    if (flags < 0)
-        return false;
-    const int wanted = enabled ? (flags | O_NONBLOCK) : (flags & ~O_NONBLOCK);
-    return ::fcntl(fd, F_SETFL, wanted) == 0;
+    return setSocketNonBlocking(fd, enabled);
 }
 
 #ifdef Q_OS_MACOS
@@ -220,10 +219,8 @@ int createSocket(int family, int type, int protocol)
 {
 #ifdef Q_OS_MACOS
     std::lock_guard<std::mutex> guard(socketForkMutex);
-    return configureSocket(::socket(family, type, protocol));
-#else
-    return ::socket(family, type | SOCK_CLOEXEC, protocol);
 #endif
+    return createCloexecSocket(family, type, protocol);
 }
 
 int acceptSocket(int listener)
@@ -290,86 +287,7 @@ bool createSocketPair(int fds[2])
 int connectTcp(const QString &host, int port, int timeoutMs,
                const std::atomic<bool> &cancel, QString *error)
 {
-    if (error)
-        error->clear();
-
-    const qint64 deadline = timeoutMs > 0 ? timeoutMs : 15000;
-    QElapsedTimer elapsed;
-    elapsed.start();
-    std::vector<ResolvedAddress> addresses;
-    QString resolveError;
-    if (!resolveHostAddresses(host, port, static_cast<int>(deadline), cancel,
-                              &addresses, &resolveError)) {
-        if (error)
-            *error = resolveError;
-        return -1;
-    }
-
-    QString lastError;
-    int connectedFd = -1;
-    for (const ResolvedAddress &address : addresses) {
-        if (cancel.load())
-            break;
-        const int remaining = qMax(200, static_cast<int>(deadline - elapsed.elapsed()));
-        UniqueFd fd(createSocket(address.family, address.socktype, address.protocol));
-        if (!fd.isValid()) {
-            lastError = posixErrorString(errno);
-            continue;
-        }
-        setNonBlocking(fd.get(), true);
-        int rc = ::connect(fd.get(),
-                           reinterpret_cast<const struct sockaddr *>(&address.address),
-                           address.length);
-        if (rc != 0 && errno != EINPROGRESS) {
-            lastError = posixErrorString(errno);
-            continue;
-        }
-        if (rc != 0) {
-            struct pollfd pfd;
-            pfd.fd = fd.get();
-            pfd.events = POLLOUT;
-            pfd.revents = 0;
-            bool ready = false;
-            QElapsedTimer wait;
-            wait.start();
-            while (!cancel.load()) {
-                const int left = remaining - static_cast<int>(wait.elapsed());
-                if (left <= 0)
-                    break;
-                const int pr = ::poll(&pfd, 1, qMin(left, 100));
-                if (pr > 0) {
-                    ready = true;
-                    break;
-                }
-                if (pr < 0 && errno != EINTR)
-                    break;
-            }
-            if (!ready) {
-                lastError = cancel.load() ? QStringLiteral("连接已取消")
-                                          : QStringLiteral("连接超时（%1 秒）").arg(timeoutMs / 1000);
-                continue;
-            }
-            int soError = 0;
-            socklen_t soLen = sizeof(soError);
-            if (::getsockopt(fd.get(), SOL_SOCKET, SO_ERROR, &soError, &soLen) != 0 || soError != 0) {
-                lastError = posixErrorString(soError != 0 ? soError : errno);
-                continue;
-            }
-        }
-        // Back to blocking mode for the libssh2 handshake.
-        setNonBlocking(fd.get(), false);
-        int one = 1;
-        ::setsockopt(fd.get(), IPPROTO_TCP, TCP_NODELAY, &one, sizeof(one));
-        ::setsockopt(fd.get(), SOL_SOCKET, SO_KEEPALIVE, &one, sizeof(one));
-        connectedFd = fd.release();
-        break;
-    }
-    if (connectedFd < 0 && error) {
-        *error = lastError.isEmpty()
-            ? QStringLiteral("无法连接到 %1:%2").arg(host).arg(port)
-            : QStringLiteral("无法连接到 %1:%2：%3").arg(host).arg(port).arg(lastError);
-    }
-    return connectedFd;
+    return connectTcpSocket(host, port, timeoutMs, cancel, error);
 }
 
 int createTunnelListener(const QString &address, int port, int *errorCode, QString *error)
@@ -959,6 +877,61 @@ bool BuiltinSshWorker::connectNode(int index, int relayFd, QString *error)
                 *error = QStringLiteral("%1：%2").arg(hopTitle(index), message);
             return false;
         }
+    } else if (plan_.proxy.isEnabled()) {
+        ProxyConnectRequest proxyReq;
+        proxyReq.config = plan_.proxy;
+        proxyReq.targetHost = hop.host;
+        proxyReq.targetPort = hop.port;
+        proxyReq.timeoutMs = plan_.connectTimeout * 1000;
+
+        if (plan_.proxy.authEnabled) {
+            SshPromptRequest request;
+            request.type = SshPromptRequest::Type::ProxyPassword;
+            // Proxy belongs to the target profile even when connecting to jump 0.
+            request.vaultKey = CredentialVaultKey::profile(
+                plan_.target.id, CredentialVaultKey::Kind::ProxyPassword);
+            request.hopTitle = QStringLiteral("代理服务器");
+            request.host = plan_.proxy.host;
+            request.port = plan_.proxy.port;
+            request.user = plan_.proxy.username;
+            SshPromptResponse response = ask(request);
+            if (!response.accepted) {
+                cleanseString(&response.secret);
+                const QString message = QStringLiteral("用户取消输入代理密码");
+                emitConnectionProgress(index, SshConnectionStage::Proxy,
+                                       SshConnectionState::Failed, message);
+                if (error)
+                    *error = QStringLiteral("%1：%2").arg(hopTitle(index), message);
+                return false;
+            }
+            QString secret = std::move(response.secret);
+            StringCleanser secretCleanser(&secret);
+            QByteArray secretUtf8 = secret.toUtf8();
+            ByteArrayCleanser utf8Cleanser(&secretUtf8);
+            proxyReq.password.assign(secretUtf8.constData(), secretUtf8.size());
+        }
+
+        emitConnectionProgress(index, SshConnectionStage::Proxy,
+                               SshConnectionState::Running);
+        const ProxyConnectResult proxyResult =
+            connectViaProxy(proxyReq, session_->cancelled);
+        if (proxyResult.fd < 0) {
+            QString message = proxyResult.error;
+            if (proxyResult.authFailed) {
+                message += QStringLiteral("（可前往设置 → 密码保险库更新代理密码）");
+            }
+            const SshConnectionStage stage =
+                proxyResult.failedStage == SshConnectionStage::None
+                ? SshConnectionStage::Proxy
+                : proxyResult.failedStage;
+            emitConnectionProgress(index, stage, SshConnectionState::Failed, message);
+            if (error)
+                *error = QStringLiteral("%1：%2").arg(hopTitle(index), message);
+            return false;
+        }
+        emitConnectionProgress(index, SshConnectionStage::Proxy,
+                               SshConnectionState::Succeeded);
+        fd = proxyResult.fd;
     } else {
         QString connectError;
         fd = connectTcp(hop.host, hop.port, plan_.connectTimeout * 1000,

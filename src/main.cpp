@@ -1,6 +1,7 @@
 #include "Version.h"
 #include "core/ConfigStore.h"
 #include "core/Logging.h"
+#include "core/ProxyBridge.h"
 #include "core/QtCompat.h"
 #include "ui/MainWindow.h"
 
@@ -92,6 +93,9 @@ QString backupCorruptConfig(const QString &configPath)
 
 int main(int argc, char **argv)
 {
+    if (isProxyBridgeInvocation(argc, argv))
+        return runProxyBridge(argc, argv);
+
 #if QT_VERSION < QT_VERSION_CHECK(6, 0, 0)
     QApplication::setAttribute(Qt::AA_EnableHighDpiScaling);
     QApplication::setAttribute(Qt::AA_UseHighDpiPixmaps);

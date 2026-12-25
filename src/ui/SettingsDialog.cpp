@@ -368,6 +368,77 @@ QWidget *SettingsDialog::buildTerminalPage()
             [this](int value) { data_.ssh.connectTimeout = value; });
     connect(ui.keepAliveCheck, &QCheckBox::toggled, this,
             [this](bool checked) { data_.ssh.keepAlive = checked; });
+
+    ui.localProxyTypeCombo->addItem(QStringLiteral("HTTP"),
+                                    proxyTypeToString(ProxyType::Http));
+    ui.localProxyTypeCombo->addItem(QStringLiteral("SOCKS5（socks5h，代理端解析 DNS）"),
+                                    proxyTypeToString(ProxyType::Socks5));
+    const int initialTypeIndex = ui.localProxyTypeCombo->findData(
+        proxyTypeToString(data_.terminal.localProxyType));
+    ui.localProxyTypeCombo->setCurrentIndex(qMax(0, initialTypeIndex));
+    ui.localProxyEnabledCheck->setChecked(data_.terminal.localProxyEnabled);
+    ui.localProxyHostEdit->setText(data_.terminal.localProxyHost);
+    ui.localProxyPortSpin->setValue(qBound(1, data_.terminal.localProxyPort, 65535));
+    ui.localProxyNoProxyEdit->setText(data_.terminal.localProxyNoProxy);
+
+    QComboBox *localProxyTypeCombo = ui.localProxyTypeCombo;
+    QLineEdit *localProxyHostEdit = ui.localProxyHostEdit;
+    QSpinBox *localProxyPortSpin = ui.localProxyPortSpin;
+    QLineEdit *localProxyNoProxyEdit = ui.localProxyNoProxyEdit;
+    QLabel *localProxyHintLabel = ui.localProxyHintLabel;
+    auto syncLocalProxyUi = [this, localProxyTypeCombo, localProxyHostEdit,
+                             localProxyPortSpin, localProxyNoProxyEdit,
+                             localProxyHintLabel]() {
+        const bool enabled = data_.terminal.localProxyEnabled;
+        localProxyTypeCombo->setEnabled(enabled);
+        localProxyHostEdit->setEnabled(enabled);
+        localProxyPortSpin->setEnabled(enabled);
+        localProxyNoProxyEdit->setEnabled(enabled);
+        const QString host = data_.terminal.localProxyHost.trimmed();
+        const QString authority = host.contains(QLatin1Char(':'))
+            ? QStringLiteral("[%1]:%2").arg(host, QString::number(data_.terminal.localProxyPort))
+            : QStringLiteral("%1:%2").arg(host, QString::number(data_.terminal.localProxyPort));
+        const QString scheme = data_.terminal.localProxyType == ProxyType::Socks5
+            ? QStringLiteral("socks5h")
+            : QStringLiteral("http");
+        localProxyHintLabel->setText(
+            enabled
+                ? QStringLiteral("新建本地终端将自动设置 http_proxy / https_proxy / all_proxy = %1://%2（仅对新开标签生效）。")
+                      .arg(scheme, authority)
+                : QStringLiteral("关闭后新建本地终端不注入代理环境变量。"));
+    };
+    syncLocalProxyUi();
+
+    connect(ui.localProxyEnabledCheck, &QCheckBox::toggled, this,
+            [this, syncLocalProxyUi](bool checked) {
+                data_.terminal.localProxyEnabled = checked;
+                syncLocalProxyUi();
+            });
+    connect(ui.localProxyTypeCombo, QOverload<int>::of(&QComboBox::currentIndexChanged), this,
+            [this, localProxyTypeCombo, localProxyPortSpin, syncLocalProxyUi](int) {
+                const ProxyType next =
+                    proxyTypeFromString(localProxyTypeCombo->currentData().toString());
+                data_.terminal.localProxyType = next;
+                if (next == ProxyType::Socks5 && data_.terminal.localProxyPort == 17891)
+                    localProxyPortSpin->setValue(1080);
+                else if (next == ProxyType::Http && data_.terminal.localProxyPort == 1080)
+                    localProxyPortSpin->setValue(17891);
+                syncLocalProxyUi();
+            });
+    connect(ui.localProxyHostEdit, &QLineEdit::textChanged, this,
+            [this, syncLocalProxyUi](const QString &text) {
+                data_.terminal.localProxyHost = text.trimmed();
+                syncLocalProxyUi();
+            });
+    connect(ui.localProxyPortSpin, QOverload<int>::of(&QSpinBox::valueChanged), this,
+            [this, syncLocalProxyUi](int value) {
+                data_.terminal.localProxyPort = value;
+                syncLocalProxyUi();
+            });
+    connect(ui.localProxyNoProxyEdit, &QLineEdit::textChanged, this,
+            [this](const QString &text) {
+                data_.terminal.localProxyNoProxy = text.trimmed();
+            });
     return page;
 }
 

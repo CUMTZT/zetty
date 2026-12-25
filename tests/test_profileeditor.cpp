@@ -71,6 +71,7 @@ private slots:
     void profileEditorResolvesSshConfigPreview();
     void socksPasswordPromptValidatesLength();
     void vaultLabelsTunnelSocksCredentials();
+    void profileEditorConfiguresProxy();
 };
 
 void TestProfileEditor::groupComboShowsExistingGroups()
@@ -1324,6 +1325,54 @@ void TestProfileEditor::vaultLabelsTunnelSocksCredentials()
         labels += label->text() + QLatin1Char('\n');
     QVERIFY2(labels.contains(QStringLiteral("隧道 · 浏览器代理 · SOCKS5 密码")),
              qPrintable(labels));
+}
+
+void TestProfileEditor::profileEditorConfiguresProxy()
+{
+    SshProfile profile;
+    profile.name = QStringLiteral("代理测试");
+    profile.host = QStringLiteral("target.example");
+    profile.backend = SshBackend::OpenSsh;
+    profile.extraArgs = QStringLiteral("-o ProxyCommand=nc");
+
+    ProfileEditorDialog dialog(profile, {}, {});
+    auto *typeCombo = dialog.findChild<QComboBox *>(QStringLiteral("proxyTypeCombo"));
+    auto *hostEdit = dialog.findChild<QLineEdit *>(QStringLiteral("proxyHostEdit"));
+    auto *portSpin = dialog.findChild<QSpinBox *>(QStringLiteral("proxyPortSpin"));
+    auto *authCheck = dialog.findChild<QCheckBox *>(QStringLiteral("proxyAuthCheck"));
+    auto *userEdit = dialog.findChild<QLineEdit *>(QStringLiteral("proxyUsernameEdit"));
+    auto *extraEdit = dialog.findChild<QLineEdit *>(QStringLiteral("extraArgsEdit"));
+    QVERIFY(typeCombo && hostEdit && portSpin && authCheck && userEdit && extraEdit);
+
+    typeCombo->setCurrentIndex(typeCombo->findData(QStringLiteral("http")));
+    QCOMPARE(portSpin->value(), 8080);
+    typeCombo->setCurrentIndex(typeCombo->findData(QStringLiteral("socks5")));
+    QCOMPARE(portSpin->value(), 1080);
+    hostEdit->setText(QStringLiteral("127.0.0.1"));
+    authCheck->setChecked(true);
+    userEdit->setText(QStringLiteral("alice"));
+
+    QPushButton *save = nullptr;
+    for (QPushButton *button : dialog.findChildren<QPushButton *>()) {
+        if (button->text() == QStringLiteral("保存")) {
+            save = button;
+            break;
+        }
+    }
+    QVERIFY(save);
+
+    // Conflicting ProxyCommand in extraArgs must block saving.
+    save->click();
+    QVERIFY(dialog.result() != int(QDialog::Accepted));
+
+    extraEdit->clear();
+    save->click();
+    QCOMPARE(dialog.result(), int(QDialog::Accepted));
+    QCOMPARE(dialog.profile().proxy.type, ProxyType::Socks5);
+    QCOMPARE(dialog.profile().proxy.host, QStringLiteral("127.0.0.1"));
+    QCOMPARE(dialog.profile().proxy.port, 1080);
+    QVERIFY(dialog.profile().proxy.authEnabled);
+    QCOMPARE(dialog.profile().proxy.username, QStringLiteral("alice"));
 }
 
 QTEST_MAIN(TestProfileEditor)

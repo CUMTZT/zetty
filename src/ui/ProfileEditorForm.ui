@@ -422,7 +422,111 @@
         </layout>
        </widget>
       </item>
+      <item row="10" column="0">
+       <widget class="QLabel" name="proxyTypeLabel">
+        <property name="text">
+         <string>代理</string>
+        </property>
+        <property name="role" stdset="0">
+         <string>fieldLabel</string>
+        </property>
+       </widget>
+      </item>
+      <item row="10" column="1">
+       <widget class="QComboBox" name="proxyTypeCombo"/>
+      </item>
+      <item row="11" column="0">
+       <widget class="QLabel" name="proxyEndpointLabel">
+        <property name="text">
+         <string>代理地址</string>
+        </property>
+        <property name="role" stdset="0">
+         <string>fieldLabel</string>
+        </property>
+       </widget>
+      </item>
+      <item row="11" column="1">
+       <widget class="QWidget" name="proxyEndpointWidget">
+        <layout class="QHBoxLayout" name="proxyEndpointLayout">
+         <property name="spacing">
+          <number>8</number>
+         </property>
+         <property name="leftMargin">
+          <number>0</number>
+         </property>
+         <property name="topMargin">
+          <number>0</number>
+         </property>
+         <property name="rightMargin">
+          <number>0</number>
+         </property>
+         <property name="bottomMargin">
+          <number>0</number>
+         </property>
+         <item>
+          <widget class="QLineEdit" name="proxyHostEdit">
+           <property name="placeholderText">
+            <string>127.0.0.1</string>
+           </property>
+          </widget>
+         </item>
+         <item>
+          <widget class="QSpinBox" name="proxyPortSpin">
+           <property name="minimum">
+            <number>1</number>
+           </property>
+           <property name="maximum">
+            <number>65535</number>
+           </property>
+           <property name="value">
+            <number>1080</number>
+           </property>
+          </widget>
+         </item>
+        </layout>
+       </widget>
+      </item>
+      <item row="12" column="1">
+       <widget class="QCheckBox" name="proxyAuthCheck">
+        <property name="text">
+         <string>使用用户名/密码认证</string>
+        </property>
+       </widget>
+      </item>
+      <item row="13" column="0">
+       <widget class="QLabel" name="proxyUsernameLabel">
+        <property name="text">
+         <string>代理用户名</string>
+        </property>
+        <property name="role" stdset="0">
+         <string>fieldLabel</string>
+        </property>
+       </widget>
+      </item>
+      <item row="13" column="1">
+       <widget class="QLineEdit" name="proxyUsernameEdit">
+        <property name="maxLength">
+         <number>255</number>
+        </property>
+       </widget>
+      </item>
      </layout>
+    </widget>
+   </item>
+   <item>
+    <widget class="QLabel" name="proxyHintLabel">
+     <property name="visible">
+      <bool>false</bool>
+     </property>
+     <property name="text">
+      <string/>
+     </property>
+     <property name="wordWrap">
+      <bool>true</bool>
+     </property>
+     <property name="role" stdset="0">
+      <string>hint</string>
+     </property>
     </widget>
    </item>
    <item>

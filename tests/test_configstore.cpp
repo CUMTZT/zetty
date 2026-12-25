@@ -32,6 +32,7 @@ private slots:
     void savedSessionPrunedAgainstProfiles();
     void tunnelRoundTripAndNormalization();
     void socksAuthRoundTripAndNormalization();
+    void proxyRoundTripAndNormalization();
     void reconnectSettingsAreClamped();
 };
 
@@ -805,6 +806,71 @@ void TestConfigStore::socksAuthRoundTripAndNormalization()
         }
     }
     QVERIFY(sawDynamic);
+}
+
+void TestConfigStore::proxyRoundTripAndNormalization()
+{
+    QTemporaryDir dir;
+    QVERIFY(dir.isValid());
+    AppConfigData data;
+    SshProfile plain;
+    plain.id = QStringLiteral("plain");
+    plain.name = QStringLiteral("Plain");
+    plain.host = QStringLiteral("plain.example");
+    data.profiles.append(plain);
+
+    SshProfile proxied;
+    proxied.id = QStringLiteral("proxied");
+    proxied.name = QStringLiteral("Proxied");
+    proxied.host = QStringLiteral("target.example");
+    proxied.proxy.type = ProxyType::Socks5;
+    proxied.proxy.host = QStringLiteral(" [::1] ");
+    proxied.proxy.port = 1080;
+    proxied.proxy.authEnabled = true;
+    proxied.proxy.username = QStringLiteral("alice");
+    data.profiles.append(proxied);
+
+    SshProfile invalidProxy;
+    invalidProxy.id = QStringLiteral("invalid");
+    invalidProxy.name = QStringLiteral("Invalid");
+    invalidProxy.host = QStringLiteral("invalid.example");
+    invalidProxy.proxy.type = ProxyType::Http;
+    invalidProxy.proxy.host = QStringLiteral("bad host");
+    invalidProxy.proxy.port = 8080;
+    data.profiles.append(invalidProxy);
+
+    data.terminal.localProxyEnabled = true;
+    data.terminal.localProxyType = ProxyType::Socks5;
+    data.terminal.localProxyHost = QStringLiteral(" [::1] ");
+    data.terminal.localProxyPort = 1080;
+    data.terminal.localProxyNoProxy = QStringLiteral("localhost,127.0.0.1");
+
+    QString error;
+    QVERIFY2(ConfigStore::save(dir.path(), data, &error), qPrintable(error));
+
+    // Profiles without proxy should omit the "proxy" JSON object.
+    QFile file(ConfigStore::configFilePath(dir.path()));
+    QVERIFY(file.open(QIODevice::ReadOnly));
+    const QJsonObject root = QJsonDocument::fromJson(file.readAll()).object();
+    const QJsonArray profiles = root.value(QStringLiteral("profiles")).toArray();
+    QVERIFY(!profiles.at(0).toObject().contains(QStringLiteral("proxy")));
+    QVERIFY(profiles.at(1).toObject().contains(QStringLiteral("proxy")));
+
+    AppConfigData loaded;
+    QVERIFY2(ConfigStore::load(dir.path(), &loaded, &error, nullptr), qPrintable(error));
+    QCOMPARE(loaded.profiles.size(), 3);
+    QCOMPARE(loaded.profiles.at(0).proxy.type, ProxyType::None);
+    QCOMPARE(loaded.profiles.at(1).proxy.type, ProxyType::Socks5);
+    QCOMPARE(loaded.profiles.at(1).proxy.host, QStringLiteral("::1"));
+    QCOMPARE(loaded.profiles.at(1).proxy.port, 1080);
+    QVERIFY(loaded.profiles.at(1).proxy.authEnabled);
+    QCOMPARE(loaded.profiles.at(1).proxy.username, QStringLiteral("alice"));
+    QCOMPARE(loaded.profiles.at(2).proxy.type, ProxyType::None);
+    QVERIFY(loaded.terminal.localProxyEnabled);
+    QCOMPARE(loaded.terminal.localProxyType, ProxyType::Socks5);
+    QCOMPARE(loaded.terminal.localProxyHost, QStringLiteral("::1"));
+    QCOMPARE(loaded.terminal.localProxyPort, 1080);
+    QCOMPARE(loaded.terminal.localProxyNoProxy, QStringLiteral("localhost,127.0.0.1"));
 }
 
 void TestConfigStore::reconnectSettingsAreClamped()

@@ -1,5 +1,6 @@
 #include "core/SshCommandBuilder.h"
 #include "core/ConfigStore.h"
+#include "core/SshEndpointKey.h"
 
 #include <QDir>
 #include <QFile>
@@ -26,6 +27,8 @@ private slots:
     void sshCanParseGeneratedConfig();
     void jumpAliasProbeUsesGeneratedConfig();
     void effectiveControlSharingPrecedence();
+    void nativeProxyCommandAndJumpPlacement();
+    void endpointKeyIncludesProxy();
 };
 
 void TestSshCommandBuilder::splitArguments()
@@ -556,6 +559,104 @@ void TestSshCommandBuilder::effectiveControlSharingPrecedence()
         p, {}, SshSettings(), QStringLiteral("sftp"), sftpOptions);
     QVERIFY2(sftpSubsystemValue.ok, qPrintable(sftpSubsystemValue.error));
     QCOMPARE(sftpSubsystemValue.args.last(), QStringLiteral("target.example.com"));
+}
+
+void TestSshCommandBuilder::nativeProxyCommandAndJumpPlacement()
+{
+    SshProfile p;
+    p.id = QStringLiteral("proxied");
+    p.name = QStringLiteral("Proxied");
+    p.host = QStringLiteral("target.example.com");
+    p.user = QStringLiteral("alice");
+    p.port = 22;
+    p.proxy.type = ProxyType::Socks5;
+    p.proxy.host = QStringLiteral("127.0.0.1");
+    p.proxy.port = 1080;
+    p.proxy.authEnabled = true;
+    p.proxy.username = QStringLiteral("proxy'user");
+
+    SshBuildOptions options;
+    options.inheritOpenSshConfig = false;
+    options.proxyBridgeProgram = QStringLiteral("/Applications/My App/zerminal");
+    options.proxyAuthFile = QStringLiteral("/tmp/zerminal proxy auth");
+
+    const SshBuildResult plain =
+        SshCommandBuilder::build(p, {}, SshSettings(), QStringLiteral("ssh"), options);
+    QVERIFY2(plain.ok, qPrintable(plain.error));
+    QVERIFY(!plain.usesConfigFile);
+    const int oIdx = plain.args.indexOf(QStringLiteral("-o"));
+    QVERIFY(oIdx >= 0 && oIdx + 1 < plain.args.size());
+    QString proxyArg;
+    for (int i = 0; i + 1 < plain.args.size(); ++i) {
+        if (plain.args.at(i) == QLatin1String("-o")
+            && plain.args.at(i + 1).startsWith(QLatin1String("ProxyCommand="))) {
+            proxyArg = plain.args.at(i + 1);
+            break;
+        }
+    }
+    QVERIFY(!proxyArg.isEmpty());
+    QVERIFY(proxyArg.contains(QStringLiteral("'/Applications/My App/zerminal'")));
+    QVERIFY(proxyArg.contains(QStringLiteral("--proxy-bridge")));
+    QVERIFY(proxyArg.contains(QStringLiteral("--type socks5")));
+    QVERIFY(proxyArg.contains(QStringLiteral("'proxy'\\''user'")));
+    QVERIFY(proxyArg.contains(QStringLiteral("'/tmp/zerminal proxy auth'")));
+    QVERIFY(proxyArg.contains(QStringLiteral("--target-host %h --target-port %p")));
+
+    // Conflicting extraArgs must be rejected.
+    p.extraArgs = QStringLiteral("-J bastion");
+    QVERIFY(!SshCommandBuilder::build(p, {}, SshSettings(), QStringLiteral("ssh"), options).ok);
+    p.extraArgs = QStringLiteral("-o ProxyCommand=nc");
+    QVERIFY(!SshCommandBuilder::build(p, {}, SshSettings(), QStringLiteral("ssh"), options).ok);
+    p.extraArgs = QStringLiteral("-oProxyJump=none");
+    QVERIFY(!SshCommandBuilder::build(p, {}, SshSettings(), QStringLiteral("ssh"), options).ok);
+    p.extraArgs.clear();
+
+    // Jump chain: ProxyCommand only on zerminal-jump-1.
+    JumpHost j1;
+    j1.id = QStringLiteral("j1");
+    j1.name = QStringLiteral("Jump1");
+    j1.host = QStringLiteral("j1.example.com");
+    JumpHost j2;
+    j2.id = QStringLiteral("j2");
+    j2.name = QStringLiteral("Jump2");
+    j2.host = QStringLiteral("j2.example.com");
+    p.jumpHostIds = QStringList{j1.id, j2.id};
+
+    const SshBuildResult jumped = SshCommandBuilder::build(
+        p, QVector<JumpHost>{j1, j2}, SshSettings(), QStringLiteral("ssh"), options);
+    QVERIFY2(jumped.ok, qPrintable(jumped.error));
+    QVERIFY(jumped.usesConfigFile);
+    const int j1Pos = jumped.configText.indexOf(QStringLiteral("Host zerminal-jump-1"));
+    const int j2Pos = jumped.configText.indexOf(QStringLiteral("Host zerminal-jump-2"));
+    QVERIFY(j1Pos >= 0 && j2Pos > j1Pos);
+    const QString block1 = jumped.configText.mid(j1Pos, j2Pos - j1Pos);
+    const QString block2 = jumped.configText.mid(j2Pos);
+    QVERIFY(block1.contains(QStringLiteral("ProxyCommand '/Applications/My App/zerminal'")));
+    QVERIFY(!block1.contains(QStringLiteral("ProxyCommand none")));
+    QVERIFY(block2.contains(QStringLiteral("ProxyCommand none")));
+}
+
+void TestSshCommandBuilder::endpointKeyIncludesProxy()
+{
+    SshProfile a;
+    a.host = QStringLiteral("target.example");
+    a.user = QStringLiteral("alice");
+    a.port = 22;
+    SshProfile b = a;
+    b.proxy.type = ProxyType::Socks5;
+    b.proxy.host = QStringLiteral("127.0.0.1");
+    b.proxy.port = 1080;
+
+    SshEndpointKey keyA(a, {});
+    SshEndpointKey keyB(b, {});
+    QVERIFY(!keyA.matches(keyB));
+    QVERIFY(keyA.stableDigest() != keyB.stableDigest());
+
+    SshProfile c = b;
+    c.proxy.port = 1081;
+    SshEndpointKey keyC(c, {});
+    QVERIFY(!keyB.matches(keyC));
+    QVERIFY(keyB.stableDigest() != keyC.stableDigest());
 }
 
 QTEST_GUILESS_MAIN(TestSshCommandBuilder)

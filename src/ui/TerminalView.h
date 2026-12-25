@@ -144,6 +144,8 @@ signals:
     void sftpRequested();
     void closePaneRequested();
     void reconnectRequested();
+    void reconnectWithProxyRequested();
+    void reconnectWithoutProxyRequested();
     void bell();
     void urlActivated(const QUrl &url);
     void openLocalDirectoryRequested(const QString &directory);

@@ -130,6 +130,30 @@ bool SessionLauncher::buildBuiltinPlan(const SshProfile &profile,
     plan->target.port = profile.port;
     plan->target.identityFile = profile.identityFile;
     plan->target.authMethod = profile.authMethod;
+    plan->proxy = profile.proxy;
+    plan->proxy.host = normalizeProxyHost(plan->proxy.host);
+    plan->proxy.username = plan->proxy.username.trimmed();
+    if (plan->proxy.isEnabled()) {
+        if (!isValidProxyHost(plan->proxy.host) || !isValidSshPort(plan->proxy.port)) {
+            if (error) {
+                *error = QStringLiteral("SSH 主机“%1”的代理地址或端口无效")
+                             .arg(profile.name);
+            }
+            return false;
+        }
+        if (plan->proxy.authEnabled
+            && !isValidProxyUsername(plan->proxy.username, plan->proxy.type)) {
+            if (error) {
+                *error = QStringLiteral("SSH 主机“%1”的代理用户名无效")
+                             .arg(profile.name);
+            }
+            return false;
+        }
+        if (!plan->proxy.authEnabled)
+            plan->proxy.username.clear();
+    } else {
+        plan->proxy = ProxyConfig{};
+    }
 
     QString validation = builtinSshValidationError(
         QStringLiteral("SSH 主机“%1”").arg(profile.name), plan->target.host,
@@ -237,7 +261,9 @@ LaunchResult SessionLauncher::create(const SessionRequest &request,
 
 LaunchResult SessionLauncher::create(const SessionRequest &request,
                                      const IProfileResolver &resolver,
-                                     const QString &version)
+                                     const QString &version,
+                                     const QString &proxyAuthFile,
+                                     const std::shared_ptr<QFile> &proxyAuthKeepAlive)
 {
     LaunchResult result;
     LaunchSpec spec;
@@ -258,6 +284,48 @@ LaunchResult SessionLauncher::create(const SessionRequest &request,
         if (workDir.isEmpty()) {
             result.error = error;
             return result;
+        }
+
+        const TerminalSettings &term = resolver.terminalSettings();
+        bool useProxy = false;
+        ProxyType proxyType = ProxyType::None;
+        QString proxyHost;
+        int proxyPort = 0;
+        if (request.hasProxyOverride) {
+            useProxy = request.proxyOverride.isEnabled();
+            proxyType = request.proxyOverride.type;
+            proxyHost = request.proxyOverride.host;
+            proxyPort = request.proxyOverride.port;
+        } else if (term.localProxyEnabled) {
+            useProxy = term.localProxyType != ProxyType::None;
+            proxyType = term.localProxyType;
+            proxyHost = term.localProxyHost;
+            proxyPort = term.localProxyPort;
+        }
+        if (useProxy && proxyType != ProxyType::None
+            && isValidProxyHost(proxyHost) && isValidSshPort(proxyPort)) {
+            const QString host = normalizeProxyHost(proxyHost);
+            const QString authority = host.contains(QLatin1Char(':'))
+                ? QStringLiteral("[%1]:%2").arg(host, QString::number(proxyPort))
+                : QStringLiteral("%1:%2").arg(host, QString::number(proxyPort));
+            const QString scheme = proxyType == ProxyType::Socks5
+                ? QStringLiteral("socks5h")
+                : QStringLiteral("http");
+            const QString proxyUrl = QStringLiteral("%1://%2").arg(scheme, authority);
+            spec.environment.insert(QStringLiteral("http_proxy"), proxyUrl);
+            spec.environment.insert(QStringLiteral("https_proxy"), proxyUrl);
+            spec.environment.insert(QStringLiteral("all_proxy"), proxyUrl);
+            spec.environment.insert(QStringLiteral("HTTP_PROXY"), proxyUrl);
+            spec.environment.insert(QStringLiteral("HTTPS_PROXY"), proxyUrl);
+            spec.environment.insert(QStringLiteral("ALL_PROXY"), proxyUrl);
+            const QString noProxy = term.localProxyNoProxy.trimmed();
+            if (!noProxy.isEmpty()
+                && !noProxy.contains(QLatin1Char('\r'))
+                && !noProxy.contains(QLatin1Char('\n'))
+                && !noProxy.contains(QChar(0))) {
+                spec.environment.insert(QStringLiteral("no_proxy"), noProxy);
+                spec.environment.insert(QStringLiteral("NO_PROXY"), noProxy);
+            }
         }
 
         spec.program = shell;
@@ -295,6 +363,8 @@ LaunchResult SessionLauncher::create(const SessionRequest &request,
     }
 
     SshProfile effectiveProfile = *profile;
+    if (request.hasProxyOverride)
+        effectiveProfile.proxy = request.proxyOverride;
     if (!request.remoteDirectory.isEmpty()) {
         effectiveProfile.remoteCommand.clear();
         QString normalizedDirectory = request.remoteDirectory.trimmed();
@@ -323,43 +393,10 @@ LaunchResult SessionLauncher::create(const SessionRequest &request,
 
     if (effectiveProfile.backend == SshBackend::Builtin) {
         BuiltinSshPlan plan;
-        plan.connectTimeout = qBound(1, sshSettings.connectTimeout, 120);
-        plan.keepAlive = sshSettings.keepAlive;
-        plan.knownHostsPath = TempConfigFile::knownHostsPath(
-            QDir(QDir::homePath()).filePath(QStringLiteral(".ssh/known_hosts")));
-        plan.target.id = effectiveProfile.id;
-        plan.target.name = effectiveProfile.name;
-        plan.target.host = effectiveProfile.host;
-        plan.target.user = effectiveProfile.user;
-        plan.target.port = effectiveProfile.port;
-        plan.target.identityFile = effectiveProfile.identityFile;
-        plan.target.authMethod = effectiveProfile.authMethod;
-
-        QString validation = builtinSshValidationError(
-            QStringLiteral("SSH 主机“%1”").arg(effectiveProfile.name), plan.target.host,
-            plan.target.user, plan.target.port, plan.target.authMethod,
-            plan.target.identityFile);
-        if (!validation.isEmpty()) {
-            result.error = validation;
+        QString planError;
+        if (!buildBuiltinPlan(effectiveProfile, resolver, &plan, &planError)) {
+            result.error = planError;
             return result;
-        }
-        for (const JumpHost &jump : jumps) {
-            BuiltinSshHop hop;
-            hop.id = jump.id;
-            hop.name = jump.name;
-            hop.host = jump.host;
-            hop.user = jump.user;
-            hop.port = jump.port;
-            hop.identityFile = jump.identityFile;
-            hop.authMethod = jump.authMethod;
-            validation = builtinSshValidationError(
-                QStringLiteral("跳板机“%1”").arg(hop.name), hop.host, hop.user,
-                hop.port, hop.authMethod, hop.identityFile);
-            if (!validation.isEmpty()) {
-                result.error = validation;
-                return result;
-            }
-            plan.jumps.append(hop);
         }
 
         spec.backend = LaunchBackend::BuiltinSsh;
@@ -387,6 +424,7 @@ LaunchResult SessionLauncher::create(const SessionRequest &request,
     const QString userConfig = QDir(QDir::homePath()).filePath(QStringLiteral(".ssh/config"));
     if (QFileInfo::exists(userConfig) && QFileInfo(userConfig).isFile())
         options.userConfigPath = userConfig;
+    options.proxyAuthFile = proxyAuthFile;
 
     SshBuildResult build =
         SshCommandBuilder::build(effectiveProfile, jumps, sshSettings, ssh, options);
@@ -394,6 +432,8 @@ LaunchResult SessionLauncher::create(const SessionRequest &request,
         result.error = build.error;
         return result;
     }
+    if (proxyAuthKeepAlive)
+        spec.keepAliveFiles.push_back(proxyAuthKeepAlive);
 
     spec.program = ssh;
     spec.args = build.args;

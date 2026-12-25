@@ -1,5 +1,7 @@
 #pragma once
 
+#include "core/Models.h"
+
 #include <QString>
 
 namespace zerminal {
@@ -20,5 +22,14 @@ bool isValidSshPath(const QString &path);
 bool isValidSshBindAddress(const QString &address);
 
 bool isValidSshPort(int port);
+
+/// Strips outer brackets from an IPv6 literal proxy host and trims whitespace.
+QString normalizeProxyHost(const QString &host);
+
+/// Validates a SOCKS5 / HTTP proxy host (domain, IPv4, IPv6, or bracketed IPv6).
+bool isValidProxyHost(const QString &host);
+
+/// Validates a proxy username for the given proxy protocol.
+bool isValidProxyUsername(const QString &username, ProxyType type);
 
 } // namespace zerminal

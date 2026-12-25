@@ -98,6 +98,10 @@ void MainWindow::connectTab(TabPage *page)
                 onSplitRequested(page, source, orientation, request);
             });
     connect(page, &TabPage::reconnectRequested, this, &MainWindow::onReconnectRequested);
+    connect(page, &TabPage::reconnectWithProxyRequested, this,
+            &MainWindow::onReconnectWithProxyRequested);
+    connect(page, &TabPage::reconnectWithoutProxyRequested, this,
+            &MainWindow::onReconnectWithoutProxyRequested);
     connect(page, &TabPage::closeRequested, this, [this](TabPage *tab) {
         const int index = indexOfTab(tab);
         if (index >= 0)
@@ -366,8 +370,7 @@ bool MainWindow::openTabFromLayout(const SessionNodeState &layout,
     QVector<LaunchSpec> specs;
     specs.reserve(requests.size());
     for (const SessionRequest &request : requests) {
-        const LaunchResult launch = SessionLauncher::create(
-            request, configRepository_, QStringLiteral(ZERMINAL_VERSION_STRING));
+        const LaunchResult launch = createLaunch(request);
         if (!launch.ok) {
             showError(errorTitle, launch.error);
             return false;

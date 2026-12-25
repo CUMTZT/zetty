@@ -23,6 +23,7 @@ struct SshPromptRequest {
         HostKeyUnknown = 2,
         KeyboardInteractive = 3,
         SocksPassword = 4,
+        ProxyPassword = 5,
     };
 
     Type type = Type::Password;

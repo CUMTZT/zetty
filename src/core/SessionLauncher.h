@@ -3,7 +3,10 @@
 #include "core/Models.h"
 #include "core/ProfileResolver.h"
 
+#include <QFile>
 #include <QString>
+
+#include <memory>
 
 namespace zerminal {
 
@@ -20,7 +23,9 @@ class SessionLauncher {
 public:
     static LaunchResult create(const SessionRequest &request,
                                const IProfileResolver &resolver,
-                               const QString &version);
+                               const QString &version,
+                               const QString &proxyAuthFile = QString(),
+                               const std::shared_ptr<QFile> &proxyAuthKeepAlive = {});
     static LaunchResult create(const SessionRequest &request,
                                const AppConfigData &config,
                                const QString &version);

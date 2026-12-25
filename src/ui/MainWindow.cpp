@@ -135,9 +135,7 @@ MainWindow::MainWindow(const QString &configDir, const AppConfigData &config,
             auto *pane = qobject_cast<Pane *>(target);
             if (!selfForCoords || !pane || !pane->view())
                 return true;
-            const LaunchResult launch = SessionLauncher::create(
-                pane->request(), selfForCoords->configRepository_,
-                QStringLiteral(ZERMINAL_VERSION_STRING));
+            const LaunchResult launch = selfForCoords->createLaunch(pane->request());
             if (!launch.ok || !pane->startSession(launch.spec))
                 return false;
             selfForCoords->scheduleSave();
