@@ -31,6 +31,7 @@
 #include "core/Socks5Protocol.h"
 #include "core/SplitTreeModel.h"
 #include "core/SshEndpointKey.h"
+#include "core/SshTunnelManager.h"
 #include "core/SshValidation.h"
 #include "core/TerminalCompactCell.h"
 #include "core/TerminalEmulator.h"
@@ -39,6 +40,8 @@
 
 #include <QFile>
 #include <QFileInfo>
+#include <QRegularExpression>
+#include <QScopeGuard>
 #include <QSignalSpy>
 #include <QTemporaryDir>
 #include <QtTest>
@@ -80,6 +83,7 @@ private slots:
     void applicationContextComposesServices();
     void autoReconnectCoordinatorBackoffAndLimits();
     void tunnelCoordinatorTrackingAndCleanup();
+    void sshTunnelProxyAuthPromptLifecycle();
     void sftpRetryPolicyAndTerminalTransport();
     void dnsResolverNumericAndCancellation();
     void credentialVaultKeyEncodeAndParse();
@@ -1390,6 +1394,167 @@ void TestArchitecture::tunnelCoordinatorTrackingAndCleanup()
     coordinator.stopRemovedTunnels();
     coordinator.startAutoStartTunnels();
     coordinator.clearTracking();
+}
+
+void TestArchitecture::sshTunnelProxyAuthPromptLifecycle()
+{
+    QTemporaryDir dir;
+    QVERIFY(dir.isValid());
+    const QString argsLog = dir.filePath(QStringLiteral("ssh-args.log"));
+    const QString fakeSsh = dir.filePath(QStringLiteral("ssh"));
+    {
+        QFile script(fakeSsh);
+        QVERIFY(script.open(QIODevice::WriteOnly | QIODevice::Truncate));
+        script.write(R"SCRIPT(#!/bin/sh
+if [ -n "$ZERMINAL_TEST_SSH_ARGS_FILE" ]; then
+    : > "$ZERMINAL_TEST_SSH_ARGS_FILE"
+    for arg in "$@"; do
+        printf '%s\n' "$arg" >> "$ZERMINAL_TEST_SSH_ARGS_FILE"
+    done
+fi
+sleep 10
+)SCRIPT");
+        script.close();
+        QVERIFY(QFile::setPermissions(
+            fakeSsh, QFileDevice::ReadOwner | QFileDevice::WriteOwner
+                         | QFileDevice::ExeOwner));
+    }
+
+    const bool hadPath = qEnvironmentVariableIsSet("PATH");
+    const QByteArray oldPath = qgetenv("PATH");
+    const bool hadArgsFile = qEnvironmentVariableIsSet("ZERMINAL_TEST_SSH_ARGS_FILE");
+    const QByteArray oldArgsFile = qgetenv("ZERMINAL_TEST_SSH_ARGS_FILE");
+    const auto restoreEnv = qScopeGuard([&]() {
+        if (hadPath)
+            qputenv("PATH", oldPath);
+        else
+            qunsetenv("PATH");
+        if (hadArgsFile)
+            qputenv("ZERMINAL_TEST_SSH_ARGS_FILE", oldArgsFile);
+        else
+            qunsetenv("ZERMINAL_TEST_SSH_ARGS_FILE");
+    });
+    qputenv("PATH", QFile::encodeName(dir.path()) + ':' + oldPath);
+    qputenv("ZERMINAL_TEST_SSH_ARGS_FILE", QFile::encodeName(argsLog));
+    QVERIFY(!QFileInfo::exists(argsLog));
+
+    SshProfile profile;
+    profile.id = QStringLiteral("proxy-tunnel-profile");
+    profile.name = QStringLiteral("Proxy Tunnel");
+    profile.host = QStringLiteral("127.0.0.1");
+    profile.user = QStringLiteral("alice");
+    profile.port = 22;
+    profile.backend = SshBackend::OpenSsh;
+    profile.proxy.type = ProxyType::Socks5;
+    profile.proxy.host = QStringLiteral("127.0.0.1");
+    profile.proxy.port = 1080;
+    profile.proxy.authEnabled = true;
+    profile.proxy.username = QStringLiteral("proxy-user");
+    SshSettings settings;
+    settings.connectTimeout = 5;
+    settings.keepAlive = false;
+
+    SshTunnel tunnel;
+    tunnel.id = QStringLiteral("proxy-tunnel");
+    tunnel.name = QStringLiteral("Proxy Tunnel");
+    tunnel.profileId = profile.id;
+    tunnel.type = TunnelType::Local;
+    tunnel.listenAddress = QStringLiteral("127.0.0.1");
+    tunnel.listenPort = 18080;
+    tunnel.targetHost = QStringLiteral("127.0.0.1");
+    tunnel.targetPort = 22;
+
+    SshTunnelManager manager;
+    manager.setPromptHandler([](const SshPromptRequest &request) {
+        Q_UNUSED(request);
+        return SshPromptResponse();
+    });
+    QString error;
+    QVERIFY(!manager.startTunnel(tunnel, profile, {}, settings, &error));
+    QVERIFY(!error.isEmpty());
+    QCOMPARE(manager.state(tunnel.id), SshTunnelManager::State::Failed);
+
+    SshPromptRequest seenPrompt;
+    SshPromptResponseCallback pendingCallback;
+    SshPromptCancelledCallback pendingCancelled;
+    manager.setPromptHandler([&](const SshPromptRequest &request,
+                                 SshPromptResponseCallback callback,
+                                 SshPromptCancelledCallback isCancelled) {
+        seenPrompt = request;
+        pendingCallback = std::move(callback);
+        pendingCancelled = std::move(isCancelled);
+    });
+
+    const QString cancelId = QStringLiteral("proxy-tunnel-cancel");
+    SshTunnel cancelTunnel = tunnel;
+    cancelTunnel.id = cancelId;
+    error.clear();
+    QVERIFY2(manager.startTunnel(cancelTunnel, profile, {}, settings, &error),
+             qPrintable(error));
+    QCOMPARE(manager.state(cancelId), SshTunnelManager::State::Starting);
+    QCOMPARE(seenPrompt.type, SshPromptRequest::Type::ProxyPassword);
+    QCOMPARE(seenPrompt.vaultKey,
+             CredentialVaultKey::profile(profile.id,
+                                         CredentialVaultKey::Kind::ProxyPassword));
+    QCOMPARE(seenPrompt.host, profile.proxy.host);
+    QCOMPARE(seenPrompt.port, profile.proxy.port);
+    QCOMPARE(seenPrompt.user, profile.proxy.username);
+    QVERIFY(pendingCallback);
+    QVERIFY(!pendingCancelled || !pendingCancelled());
+    SshPromptResponseCallback staleCallback = std::move(pendingCallback);
+
+    manager.stopTunnel(cancelId);
+    QCOMPARE(manager.state(cancelId), SshTunnelManager::State::Stopped);
+    QVERIFY2(manager.startTunnel(cancelTunnel, profile, {}, settings, &error),
+             qPrintable(error));
+    QCOMPARE(manager.state(cancelId), SshTunnelManager::State::Starting);
+    QVERIFY(pendingCallback);
+    SshPromptResponse staleResponse;
+    staleResponse.accepted = true;
+    staleResponse.secret = QStringLiteral("stale-secret");
+    staleCallback(std::move(staleResponse));
+    QTest::qWait(50);
+    QCOMPARE(manager.state(cancelId), SshTunnelManager::State::Starting);
+    QVERIFY(!QFileInfo::exists(argsLog));
+    manager.stopTunnel(cancelId);
+    QCOMPARE(manager.state(cancelId), SshTunnelManager::State::Stopped);
+
+    pendingCallback = {};
+    seenPrompt = SshPromptRequest();
+    const QString activeId = QStringLiteral("proxy-tunnel-active");
+    SshTunnel activeTunnel = tunnel;
+    activeTunnel.id = activeId;
+    error.clear();
+    QVERIFY2(manager.startTunnel(activeTunnel, profile, {}, settings, &error),
+             qPrintable(error));
+    QCOMPARE(manager.state(activeId), SshTunnelManager::State::Starting);
+    QVERIFY(pendingCallback);
+    SshPromptResponse response;
+    response.accepted = true;
+    response.secret = QStringLiteral("proxy-secret");
+    pendingCallback(std::move(response));
+    QTRY_VERIFY_WITH_TIMEOUT(
+        manager.state(activeId) == SshTunnelManager::State::Running, 5000);
+
+    QFile argsFile(argsLog);
+    QVERIFY(argsFile.open(QIODevice::ReadOnly));
+    const QString argsText = QString::fromUtf8(argsFile.readAll());
+    argsFile.close();
+    const QRegularExpression authRegex(QStringLiteral("--auth-file '([^']+)'"));
+    const QRegularExpressionMatch authMatch = authRegex.match(argsText);
+    QVERIFY2(authMatch.hasMatch(), qPrintable(argsText));
+    const QString authPath = authMatch.captured(1);
+    QVERIFY2(QFileInfo::exists(authPath), qPrintable(authPath));
+    const QFile::Permissions permissions = QFile::permissions(authPath);
+    QVERIFY(permissions.testFlag(QFileDevice::ReadOwner));
+    QVERIFY((permissions & (QFileDevice::ReadGroup | QFileDevice::WriteGroup
+                            | QFileDevice::ReadOther | QFileDevice::WriteOther
+                            | QFileDevice::ExeOwner | QFileDevice::ExeGroup
+                            | QFileDevice::ExeOther))
+            == QFile::Permissions());
+    manager.stopTunnel(activeId);
+    QCOMPARE(manager.state(activeId), SshTunnelManager::State::Stopped);
+    QTRY_VERIFY_WITH_TIMEOUT(!QFileInfo::exists(authPath), 2000);
 }
 
 void TestArchitecture::sftpRetryPolicyAndTerminalTransport()

@@ -22,6 +22,7 @@
 #include "ui/SettingsDialog.h"
 #include "ui/ShortcutUtils.h"
 #include "ui/Theme.h"
+#include "ui/TemporaryProxyDialog.h"
 #include "ui/TitleBar.h"
 #include "ui/TunnelDialogs.h"
 #include "ui/ZDialog.h"
@@ -315,127 +316,11 @@ void MainWindow::onReconnectWithProxyRequested(Pane *pane)
             : (initial.type == ProxyType::Http ? 17891 : 1080);
     }
 
-    ZDialog dialog(isLocal ? QStringLiteral("通过临时代理重新打开")
-                           : QStringLiteral("通过临时代理重新连接"));
+    TemporaryProxyDialog dialog(isLocal, initial);
     dialog.setCenterAnchor(this);
-    dialog.setFixedWidth(440);
-    auto *subtitle = new QLabel(
-        isLocal
-            ? QStringLiteral("仅对当前本地终端注入 http_proxy / https_proxy / all_proxy，不修改全局设置。")
-            : QStringLiteral("仅对当前 SSH 窗格及其 SFTP 侧栏生效，不修改已保存的主机配置。"),
-        &dialog);
-    subtitle->setProperty("role", "subtitle");
-    subtitle->setWordWrap(true);
-    dialog.bodyLayout()->addWidget(subtitle);
-
-    auto *errorLabel = new QLabel(&dialog);
-    errorLabel->setProperty("role", "error");
-    errorLabel->setWordWrap(true);
-    errorLabel->hide();
-    dialog.bodyLayout()->addWidget(errorLabel);
-
-    auto *grid = new QGridLayout();
-    grid->setHorizontalSpacing(12);
-    grid->setVerticalSpacing(10);
-    grid->setColumnStretch(1, 1);
-
-    auto *typeLabel = new QLabel(QStringLiteral("代理类型"), &dialog);
-    typeLabel->setProperty("role", "fieldLabel");
-    auto *typeCombo = new QComboBox(&dialog);
-    typeCombo->addItem(QStringLiteral("SOCKS5"), proxyTypeToString(ProxyType::Socks5));
-    typeCombo->addItem(QStringLiteral("HTTP（CONNECT）"), proxyTypeToString(ProxyType::Http));
-    typeCombo->setCurrentIndex(qMax(0, typeCombo->findData(proxyTypeToString(initial.type))));
-    grid->addWidget(typeLabel, 0, 0);
-    grid->addWidget(typeCombo, 0, 1);
-
-    auto *endpointLabel = new QLabel(QStringLiteral("代理地址"), &dialog);
-    endpointLabel->setProperty("role", "fieldLabel");
-    auto *endpointRow = new QHBoxLayout();
-    endpointRow->setSpacing(8);
-    auto *hostEdit = new QLineEdit(initial.host, &dialog);
-    hostEdit->setPlaceholderText(QStringLiteral("127.0.0.1"));
-    auto *portSpin = new QSpinBox(&dialog);
-    portSpin->setRange(1, 65535);
-    portSpin->setValue(qBound(1, initial.port > 0 ? initial.port : defaultProxyPort(initial.type), 65535));
-    endpointRow->addWidget(hostEdit, 1);
-    endpointRow->addWidget(portSpin);
-    grid->addWidget(endpointLabel, 1, 0);
-    grid->addLayout(endpointRow, 1, 1);
-
-    auto *authCheck = new QCheckBox(QStringLiteral("使用用户名/密码认证"), &dialog);
-    authCheck->setChecked(!isLocal && initial.authEnabled);
-    authCheck->setVisible(!isLocal);
-    grid->addWidget(authCheck, 2, 1);
-
-    auto *userLabel = new QLabel(QStringLiteral("代理用户名"), &dialog);
-    userLabel->setProperty("role", "fieldLabel");
-    auto *userEdit = new QLineEdit(initial.username, &dialog);
-    userEdit->setMaxLength(255);
-    grid->addWidget(userLabel, 3, 0);
-    grid->addWidget(userEdit, 3, 1);
-    dialog.bodyLayout()->addLayout(grid);
-
-    auto syncAuth = [isLocal, authCheck, userLabel, userEdit]() {
-        const bool show = !isLocal && authCheck->isChecked();
-        userLabel->setVisible(show);
-        userEdit->setVisible(show);
-        userEdit->setEnabled(show);
-    };
-    syncAuth();
-    QObject::connect(authCheck, &QCheckBox::toggled, &dialog, [syncAuth](bool) { syncAuth(); });
-    QObject::connect(typeCombo, QOverload<int>::of(&QComboBox::currentIndexChanged),
-                     &dialog, [isLocal, typeCombo, portSpin](int) {
-                         const ProxyType next =
-                             proxyTypeFromString(typeCombo->currentData().toString());
-                         const int httpDefault = isLocal ? 17891 : 8080;
-                         if (next == ProxyType::Http && portSpin->value() == 1080)
-                             portSpin->setValue(httpDefault);
-                         else if (next == ProxyType::Socks5
-                                  && (portSpin->value() == 8080 || portSpin->value() == 17891)) {
-                             portSpin->setValue(1080);
-                         }
-                     });
-
-    ProxyConfig chosen;
-    dialog.footerLayout()->addStretch(1);
-    auto *cancelButton = new QPushButton(QStringLiteral("取消"), &dialog);
-    auto *okButton = new QPushButton(isLocal ? QStringLiteral("重新打开")
-                                             : QStringLiteral("重新连接"),
-                                     &dialog);
-    okButton->setProperty("role", "primary");
-    okButton->setDefault(true);
-    dialog.footerLayout()->addWidget(cancelButton);
-    dialog.footerLayout()->addWidget(okButton);
-    QObject::connect(cancelButton, &QPushButton::clicked, &dialog, &QDialog::reject);
-    QObject::connect(okButton, &QPushButton::clicked, &dialog, [&]() {
-        ProxyConfig cfg;
-        cfg.type = proxyTypeFromString(typeCombo->currentData().toString());
-        cfg.host = normalizeProxyHost(hostEdit->text());
-        cfg.port = portSpin->value();
-        cfg.authEnabled = !isLocal && authCheck->isChecked();
-        cfg.username = userEdit->text().trimmed();
-        if (!isValidProxyHost(cfg.host)) {
-            errorLabel->setText(QStringLiteral("代理地址不能为空，不能包含空格或 @，且不能以 - 开头。"));
-            errorLabel->show();
-            hostEdit->setFocus();
-            return;
-        }
-        if (cfg.authEnabled && !isValidProxyUsername(cfg.username, cfg.type)) {
-            errorLabel->setText(cfg.type == ProxyType::Http
-                                    ? QStringLiteral("HTTP 代理用户名不能为空，且不能包含冒号或换行符。")
-                                    : QStringLiteral("SOCKS5 代理用户名长度必须为 1–255 字节。"));
-            errorLabel->show();
-            userEdit->setFocus();
-            return;
-        }
-        if (!cfg.authEnabled)
-            cfg.username.clear();
-        chosen = cfg;
-        dialog.accept();
-    });
-
     if (dialog.exec() != QDialog::Accepted || !self || !target)
         return;
+    const ProxyConfig chosen = dialog.proxy();
 
     if (!isLocal && target->hasPendingSftpEdits()
         && !ZDialog::confirm(
@@ -466,7 +351,9 @@ void MainWindow::onReconnectWithProxyRequested(Pane *pane)
         isLocal && target->view() ? target->view()->localWorkingDirectory() : QString();
     const LaunchResult launch = self->createLaunch(request, localDirectory);
     if (!launch.ok) {
-        self->showError(QStringLiteral("无法通过代理重连"), launch.error);
+        self->showError(isLocal ? QStringLiteral("无法通过代理重新打开")
+                                : QStringLiteral("无法通过代理重连"),
+                        launch.error);
         return;
     }
     target->startSession(launch.spec);
@@ -509,7 +396,9 @@ void MainWindow::onReconnectWithoutProxyRequested(Pane *pane)
         isLocal && target->view() ? target->view()->localWorkingDirectory() : QString();
     const LaunchResult launch = self->createLaunch(request, localDirectory);
     if (!launch.ok) {
-        self->showError(QStringLiteral("无法重新连接"), launch.error);
+        self->showError(isLocal ? QStringLiteral("无法重新打开")
+                                : QStringLiteral("无法重新连接"),
+                        launch.error);
         return;
     }
     target->startSession(launch.spec);

@@ -316,6 +316,8 @@ set(ZERMINAL_UI_SOURCES
     src/ui/CredentialPromptService.cpp
     src/ui/TunnelDialogs.h
     src/ui/TunnelDialogs.cpp
+    src/ui/TemporaryProxyDialog.h
+    src/ui/TemporaryProxyDialog.cpp
     src/ui/ProfileEditorForm.ui
     src/ui/JumpHostEditorForm.ui
     src/ui/SettingsAppearancePage.ui

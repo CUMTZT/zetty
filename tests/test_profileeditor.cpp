@@ -6,6 +6,7 @@
 #include "ui/Editors.h"
 #include "ui/ProfileSelectorDialog.h"
 #include "ui/SettingsDialog.h"
+#include "ui/TemporaryProxyDialog.h"
 #include "ui/TunnelDialogs.h"
 
 #include <QAbstractButton>
@@ -64,6 +65,7 @@ private slots:
     void tunnelEditorConfiguresSocksAuth();
     void socksAuthRequiresBuiltinProfile();
     void tunnelManagerDialogAddsTunnel();
+    void temporaryProxyDialogValidatesAndReturnsProxy();
     void settingsExposeRuntimeReconnectOptions();
     void builtinAuthMethodsIncludeKeyboardInteractive();
     void credentialPromptServiceUsesVaultAndBlocks();
@@ -1026,6 +1028,65 @@ void TestProfileEditor::tunnelManagerDialogAddsTunnel()
     QCOMPARE(tunnel.targetPort, 5432);
     QVERIFY(managerDialog.findChild<QPushButton *>(
         QStringLiteral("tunnelToggleButton")));
+}
+
+void TestProfileEditor::temporaryProxyDialogValidatesAndReturnsProxy()
+{
+    ProxyConfig initial;
+    initial.type = ProxyType::Socks5;
+    initial.host = QStringLiteral("127.0.0.1");
+    initial.port = 1080;
+    initial.authEnabled = true;
+    initial.username = QStringLiteral("alice");
+
+    TemporaryProxyDialog dialog(false, initial);
+    auto *typeCombo = dialog.findChild<QComboBox *>(
+        QStringLiteral("temporaryProxyTypeCombo"));
+    auto *hostEdit = dialog.findChild<QLineEdit *>(
+        QStringLiteral("temporaryProxyHostEdit"));
+    auto *portSpin = dialog.findChild<QSpinBox *>(
+        QStringLiteral("temporaryProxyPortSpin"));
+    auto *authCheck = dialog.findChild<QCheckBox *>(
+        QStringLiteral("temporaryProxyAuthCheck"));
+    auto *userEdit = dialog.findChild<QLineEdit *>(
+        QStringLiteral("temporaryProxyUsernameEdit"));
+    auto *accept = dialog.findChild<QPushButton *>(
+        QStringLiteral("temporaryProxyAcceptButton"));
+    auto *error = dialog.findChild<QLabel *>(QStringLiteral("temporaryProxyError"));
+    QVERIFY(typeCombo && hostEdit && portSpin && authCheck && userEdit
+            && accept && error);
+    QVERIFY(authCheck->isChecked());
+    QVERIFY(!userEdit->isHidden());
+
+    typeCombo->setCurrentIndex(typeCombo->findData(QStringLiteral("http")));
+    QCOMPARE(portSpin->value(), 8080);
+    userEdit->setText(QStringLiteral("bad:name"));
+    accept->click();
+    QVERIFY(dialog.result() != int(QDialog::Accepted));
+    QVERIFY(!error->isHidden());
+    QVERIFY(!error->text().isEmpty());
+
+    userEdit->setText(QStringLiteral("alice"));
+    accept->click();
+    QCOMPARE(dialog.result(), int(QDialog::Accepted));
+    QCOMPARE(dialog.proxy().type, ProxyType::Http);
+    QCOMPARE(dialog.proxy().host, QStringLiteral("127.0.0.1"));
+    QCOMPARE(dialog.proxy().port, 8080);
+    QVERIFY(dialog.proxy().authEnabled);
+    QCOMPARE(dialog.proxy().username, QStringLiteral("alice"));
+
+    TemporaryProxyDialog localDialog(true, initial);
+    auto *localAuth = localDialog.findChild<QCheckBox *>(
+        QStringLiteral("temporaryProxyAuthCheck"));
+    auto *localAccept = localDialog.findChild<QPushButton *>(
+        QStringLiteral("temporaryProxyAcceptButton"));
+    QVERIFY(localAuth && localAccept);
+    QVERIFY(localAuth->isHidden());
+    localAccept->click();
+    QCOMPARE(localDialog.result(), int(QDialog::Accepted));
+    QCOMPARE(localDialog.proxy().type, ProxyType::Socks5);
+    QVERIFY(!localDialog.proxy().authEnabled);
+    QVERIFY(localDialog.proxy().username.isEmpty());
 }
 
 void TestProfileEditor::settingsExposeRuntimeReconnectOptions()

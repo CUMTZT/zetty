@@ -106,6 +106,13 @@ void TestSessionLauncher::localSessionPreservesWorkingDirectoryOverride()
     QCOMPARE(result.spec.workingDirectory, expected);
     QCOMPARE(result.spec.environment.value(QStringLiteral("http_proxy")),
              QStringLiteral("http://127.0.0.1:7890"));
+
+    const QString missingDirectory =
+        QDir::cleanPath(directory.path() + QStringLiteral("/missing-current-dir"));
+    const LaunchResult fallback = SessionLauncher::create(
+        request, resolver, QStringLiteral("0.1.0"), QString(), {}, missingDirectory);
+    QVERIFY2(fallback.ok, qPrintable(fallback.error));
+    QCOMPARE(fallback.spec.workingDirectory, QDir::cleanPath(QDir::homePath()));
 }
 
 void TestSessionLauncher::sessionRequestProxyOverrideIsIsolated()

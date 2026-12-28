@@ -641,20 +641,19 @@ void ProfileEditorDialog::submit()
         proxy.port = ui_->proxyPortSpin->value();
         proxy.authEnabled = ui_->proxyAuthCheck->isChecked();
         proxy.username = ui_->proxyUsernameEdit->text().trimmed();
-        if (!isValidProxyHost(proxy.host)) {
-            setError(QStringLiteral("代理地址不能为空，不能包含空格或 @，且不能以 - 开头。"));
-            ui_->proxyHostEdit->setFocus();
-            return;
-        }
-        if (proxy.authEnabled && !isValidProxyUsername(proxy.username, proxy.type)) {
-            setError(proxy.type == ProxyType::Http
-                         ? QStringLiteral("HTTP 代理用户名不能为空，且不能包含冒号或换行符。")
-                         : QStringLiteral("SOCKS5 代理用户名长度必须为 1–255 字节。"));
-            ui_->proxyUsernameEdit->setFocus();
-            return;
-        }
         if (!proxy.authEnabled)
             proxy.username.clear();
+        const QString proxyError = proxyConfigValidationError(proxy);
+        if (!proxyError.isEmpty()) {
+            setError(proxyError);
+            if (!isValidProxyHost(proxy.host))
+                ui_->proxyHostEdit->setFocus();
+            else if (!isValidSshPort(proxy.port))
+                ui_->proxyPortSpin->setFocus();
+            else
+                ui_->proxyUsernameEdit->setFocus();
+            return;
+        }
     }
 
     result_.name = name;

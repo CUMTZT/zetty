@@ -280,11 +280,19 @@ LaunchResult SessionLauncher::create(const SessionRequest &request,
             result.error = error;
             return result;
         }
-        const QString configuredDirectory =
-            localWorkingDirectory.trimmed().isEmpty()
-            ? resolver.terminalSettings().workingDirectory
-            : localWorkingDirectory;
-        const QString workDir = resolveWorkingDirectory(configuredDirectory, &error);
+        QString workDir;
+        if (!localWorkingDirectory.trimmed().isEmpty()) {
+            workDir = resolveWorkingDirectory(localWorkingDirectory, &error);
+            if (workDir.isEmpty()) {
+                // The original cwd may have disappeared while a proxy dialog
+                // was open; fall back to home instead of failing to reopen.
+                error.clear();
+                workDir = resolveWorkingDirectory(QDir::homePath(), &error);
+            }
+        } else {
+            workDir = resolveWorkingDirectory(
+                resolver.terminalSettings().workingDirectory, &error);
+        }
         if (workDir.isEmpty()) {
             result.error = error;
             return result;

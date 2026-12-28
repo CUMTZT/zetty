@@ -306,22 +306,8 @@ QStringList SshCommandBuilder::splitArguments(const QString &text, bool *ok, QSt
 
 bool SshCommandBuilder::extraArgsConflictWithProxy(const QStringList &extraArgs)
 {
-    for (int i = 0; i < extraArgs.size(); ++i) {
-        const QString &token = extraArgs.at(i);
-        if (token == QLatin1String("--"))
-            break;
-        if (token == QLatin1String("-J")
-            || (token.startsWith(QLatin1String("-J")) && token.size() > 2)) {
-            return true;
-        }
-        QString optionValue;
-        if (token == QLatin1String("-o") && i + 1 < extraArgs.size()) {
-            optionValue = extraArgs.at(++i);
-        } else if (token.startsWith(QLatin1String("-o")) && token.size() > 2) {
-            optionValue = token.mid(2);
-        } else {
-            continue;
-        }
+    const QString optionsWithValue = QStringLiteral("BbcDEeFIiJLlmOoPpQRSWw");
+    const auto conflictsWithOption = [](const QString &optionValue) {
         const QString trimmed = optionValue.trimmed();
         int split = trimmed.indexOf(QLatin1Char('='));
         if (split < 0) {
@@ -333,9 +319,35 @@ bool SshCommandBuilder::extraArgsConflictWithProxy(const QStringList &extraArgs)
             }
         }
         const QString key = (split < 0 ? trimmed : trimmed.left(split)).trimmed();
-        if (key.compare(QStringLiteral("ProxyCommand"), Qt::CaseInsensitive) == 0
-            || key.compare(QStringLiteral("ProxyJump"), Qt::CaseInsensitive) == 0) {
-            return true;
+        return key.compare(QStringLiteral("ProxyCommand"), Qt::CaseInsensitive) == 0
+            || key.compare(QStringLiteral("ProxyJump"), Qt::CaseInsensitive) == 0;
+    };
+
+    for (int i = 0; i < extraArgs.size(); ++i) {
+        const QString &token = extraArgs.at(i);
+        if (token == QLatin1String("--"))
+            break;
+        if (token.size() < 2 || token.at(0) != QLatin1Char('-')
+            || token.startsWith(QStringLiteral("--"))) {
+            continue;
+        }
+        for (int pos = 1; pos < token.size(); ++pos) {
+            const QChar option = token.at(pos);
+            if (option == QLatin1Char('J'))
+                return true;
+            if (!optionsWithValue.contains(option))
+                continue;
+            const bool attachedValue = pos + 1 < token.size();
+            if (option == QLatin1Char('o')) {
+                const QString optionValue = attachedValue
+                    ? token.mid(pos + 1)
+                    : (i + 1 < extraArgs.size() ? extraArgs.at(++i) : QString());
+                if (conflictsWithOption(optionValue))
+                    return true;
+            } else if (!attachedValue && i + 1 < extraArgs.size()) {
+                ++i;
+            }
+            break;
         }
     }
     return false;

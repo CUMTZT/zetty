@@ -574,7 +574,15 @@ void TestSshCommandBuilder::extraArgsProxyConflictDetection()
         QStringList{QStringLiteral("-oProxyJump=bastion")}));
     QVERIFY(SshCommandBuilder::extraArgsConflictWithProxy(
         QStringList{QStringLiteral("-o"), QStringLiteral("proxycommand=nc")}));
+    QVERIFY(SshCommandBuilder::extraArgsConflictWithProxy(
+        QStringList{QStringLiteral("-4Jbastion")}));
+    QVERIFY(SshCommandBuilder::extraArgsConflictWithProxy(
+        QStringList{QStringLiteral("-4oProxyJump=bastion")}));
 
+    QVERIFY(!SshCommandBuilder::extraArgsConflictWithProxy(
+        QStringList{QStringLiteral("-p"), QStringLiteral("-J")}));
+    QVERIFY(!SshCommandBuilder::extraArgsConflictWithProxy(
+        QStringList{QStringLiteral("-i"), QStringLiteral("J-key")}));
     QVERIFY(!SshCommandBuilder::extraArgsConflictWithProxy(
         QStringList{QStringLiteral("-o"), QStringLiteral("ProxyCommandX=nc")}));
     QVERIFY(!SshCommandBuilder::extraArgsConflictWithProxy(

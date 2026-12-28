@@ -2,6 +2,7 @@
 
 #include "core/BuiltinSshBackend.h"
 #include "core/Models.h"
+#include "core/SshCommandBuilder.h"
 
 #include <QByteArray>
 #include <QHash>
@@ -64,6 +65,7 @@ private:
         QProcess *process = nullptr;
         BuiltinSshBackend *builtinBackend = nullptr;
         std::shared_ptr<QFile> configFile;
+        std::shared_ptr<QFile> proxyAuthKeepAlive;
         QByteArray output;
         State state = State::Stopped;
         QString error;
@@ -80,6 +82,11 @@ private:
     bool startTunnelInternal(const SshTunnel &tunnel, const SshProfile &profile,
                              const QVector<JumpHost> &jumps, const SshSettings &sshSettings,
                              const AppConfigData *config, QString *error);
+    bool launchOpenSshTunnel(const QString &id, const SshProfile &profile,
+                             const QVector<JumpHost> &jumps,
+                             const SshSettings &sshSettings, const SshBuildOptions &options,
+                             const QString &ssh, quint64 generation,
+                             bool emitStartingSignal, QString *error);
     QString friendlyError(const Runtime &runtime, int exitCode,
                           QProcess::ExitStatus status) const;
     bool requiresInteractiveTerminal(const Runtime &runtime) const;

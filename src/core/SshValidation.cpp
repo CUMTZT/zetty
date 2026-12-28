@@ -88,4 +88,20 @@ bool isValidProxyUsername(const QString &username, ProxyType type)
     return false;
 }
 
+QString proxyConfigValidationError(const ProxyConfig &proxy)
+{
+    if (!proxy.isEnabled())
+        return QString();
+    if (!isValidProxyHost(proxy.host))
+        return QStringLiteral("代理地址不能为空，不能包含空格或 @，且不能以 - 开头。");
+    if (!isValidSshPort(proxy.port))
+        return QStringLiteral("代理端口必须在 1-65535 之间。");
+    if (proxy.authEnabled && !isValidProxyUsername(proxy.username, proxy.type)) {
+        return proxy.type == ProxyType::Http
+            ? QStringLiteral("HTTP 代理用户名不能为空，且不能包含冒号或换行符。")
+            : QStringLiteral("SOCKS5 代理用户名长度必须为 1–255 字节。");
+    }
+    return QString();
+}
+
 } // namespace zerminal

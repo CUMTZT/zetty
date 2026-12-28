@@ -32,4 +32,9 @@ bool isValidProxyHost(const QString &host);
 /// Validates a proxy username for the given proxy protocol.
 bool isValidProxyUsername(const QString &username, ProxyType type);
 
+/// Returns a user-facing validation error for an enabled proxy config, or an
+/// empty string when the config is valid.  Shared by the profile editor and
+/// the temporary per-pane proxy dialog.
+QString proxyConfigValidationError(const ProxyConfig &proxy);
+
 } // namespace zerminal

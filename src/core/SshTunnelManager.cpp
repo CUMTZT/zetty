@@ -1,8 +1,12 @@
 #include "core/SshTunnelManager.h"
 
 #include "core/ConfigStore.h"
+#include "core/CredentialVaultKey.h"
 #include "core/Logging.h"
 #include "core/ProcessRunner.h"
+#include "core/ProxyBridge.h"
+#include "core/SecretBuffer.h"
+#include "core/SecureMemory.h"
 #include "core/SessionLauncher.h"
 #include "core/SshCommandBuilder.h"
 #include "core/SshValidation.h"
@@ -11,6 +15,7 @@
 #include <QDir>
 #include <QFile>
 #include <QFileInfo>
+#include <QPointer>
 #include <QProcess>
 #include <QTimer>
 
@@ -192,17 +197,20 @@ bool SshTunnelManager::startTunnelInternal(const SshTunnel &tunnel,
     if (runtime.tunnel.type != TunnelType::Dynamic)
         runtime.tunnel.socksUsername.clear();
     runtime.configFile.reset();
+    runtime.proxyAuthKeepAlive.reset();
     QByteArray().swap(runtime.output);
     runtime.error.clear();
     runtime.state = State::Stopped;
     runtime.reusedControlMaster = false;
     runtime.needsInteractiveAuth = false;
+    const quint64 generation = ++runtime.generation;
 
     auto fail = [&](const QString &message) {
         runtime.state = State::Failed;
         runtime.error = message;
         runtime.needsInteractiveAuth = false;
         runtime.configFile.reset();
+        runtime.proxyAuthKeepAlive.reset();
         qCWarning(lcTunnel) << "Tunnel start failed:" << id << message;
         emit tunnelStateChanged(id);
         if (error)
@@ -300,8 +308,185 @@ bool SshTunnelManager::startTunnelInternal(const SshTunnel &tunnel,
     }
 
     if (controlPath.isEmpty() && profile.proxy.isEnabled() && profile.proxy.authEnabled) {
-        return fail(QStringLiteral(
-            "OpenSSH 隧道通过带认证代理启动时，请先打开该主机终端以复用连接，或改用内置 SSH 后端"));
+        if (!promptHandler_) {
+            return fail(QStringLiteral(
+                "OpenSSH 隧道通过带认证代理启动时需要可用的代理密码提示"));
+        }
+        runtime.state = State::Starting;
+        runtime.error.clear();
+        runtime.needsInteractiveAuth = false;
+        QPointer<SshTunnelManager> self(this);
+        emit tunnelStateChanged(id);
+        if (!self)
+            return false;
+        {
+            auto current = runtimes_.find(id);
+            if (current == runtimes_.end() || current->generation != generation
+                || current->state != State::Starting) {
+                if (error)
+                    error->clear();
+                return true;
+            }
+        }
+
+        SshPromptRequest prompt;
+        prompt.type = SshPromptRequest::Type::ProxyPassword;
+        prompt.vaultKey = CredentialVaultKey::profile(
+            profile.id, CredentialVaultKey::Kind::ProxyPassword);
+        prompt.hopTitle = QStringLiteral("代理服务器");
+        prompt.host = profile.proxy.host;
+        prompt.port = profile.proxy.port;
+        prompt.user = profile.proxy.username;
+        const SshProfile profileCopy = profile;
+        const QVector<JumpHost> jumpsCopy = jumps;
+        const SshSettings sshSettingsCopy = sshSettings;
+        const SshBuildOptions optionsCopy = options;
+        const QString sshCopy = ssh;
+        promptHandler_(
+            prompt,
+            [self, id, generation, profileCopy, jumpsCopy, sshSettingsCopy,
+             optionsCopy, sshCopy](SshPromptResponse response) mutable {
+                if (!self) {
+                    cleanseString(&response.secret);
+                    return;
+                }
+                auto it = self->runtimes_.find(id);
+                if (it == self->runtimes_.end() || it->generation != generation
+                    || it->state != State::Starting || it->process
+                    || it->builtinBackend) {
+                    cleanseString(&response.secret);
+                    return;
+                }
+                if (!response.accepted) {
+                    cleanseString(&response.secret);
+                    it->state = State::Failed;
+                    it->error = QStringLiteral("已取消输入代理密码");
+                    it->needsInteractiveAuth = false;
+                    it->configFile.reset();
+                    it->proxyAuthKeepAlive.reset();
+                    qCWarning(lcTunnel) << "Tunnel start failed:" << id
+                                        << it->error;
+                    emit self->tunnelStateChanged(id);
+                    return;
+                }
+                QString secret = std::move(response.secret);
+                StringCleanser secretCleanser(&secret);
+                QByteArray utf8 = secret.toUtf8();
+                ByteArrayCleanser utf8Cleanser(&utf8);
+                SecretBuffer buffer;
+                buffer.assign(utf8.constData(), utf8.size());
+                QString authPath;
+                QString authError;
+                std::shared_ptr<QFile> authFile =
+                    materializeProxyAuthFile(buffer, &authPath, &authError);
+                if (!authFile) {
+                    auto failed = self->runtimes_.find(id);
+                    if (failed != self->runtimes_.end()
+                        && failed->generation == generation
+                        && failed->state == State::Starting) {
+                        failed->state = State::Failed;
+                        failed->error = authError.isEmpty()
+                            ? QStringLiteral("无法准备代理凭据") : authError;
+                        failed->needsInteractiveAuth = false;
+                        failed->configFile.reset();
+                        failed->proxyAuthKeepAlive.reset();
+                        qCWarning(lcTunnel) << "Tunnel start failed:" << id
+                                            << failed->error;
+                        emit self->tunnelStateChanged(id);
+                    }
+                    return;
+                }
+                auto ready = self->runtimes_.find(id);
+                if (ready == self->runtimes_.end() || ready->generation != generation
+                    || ready->state != State::Starting || ready->process
+                    || ready->builtinBackend) {
+                    return;
+                }
+                ready->proxyAuthKeepAlive = authFile;
+                SshBuildOptions buildOptions = optionsCopy;
+                buildOptions.proxyAuthFile = authPath;
+                QString launchError;
+                if (!self->launchOpenSshTunnel(id, profileCopy, jumpsCopy,
+                                               sshSettingsCopy, buildOptions, sshCopy,
+                                               generation, false, &launchError)) {
+                    qCWarning(lcTunnel) << "Tunnel start failed after proxy auth:"
+                                        << id << launchError;
+                }
+            },
+            [self, id, generation]() {
+                if (!self)
+                    return true;
+                const auto it = self->runtimes_.constFind(id);
+                return it == self->runtimes_.constEnd()
+                    || it->generation != generation
+                    || it->state != State::Starting || it->process
+                    || it->builtinBackend;
+            });
+        if (!self)
+            return false;
+        const auto current = runtimes_.find(id);
+        if (current != runtimes_.end() && current->generation == generation
+            && current->state == State::Failed) {
+            if (error)
+                *error = current->error;
+            return false;
+        }
+        if (current == runtimes_.end() || current->generation != generation
+            || current->state == State::Stopped) {
+            if (error)
+                *error = QStringLiteral("隧道启动已取消");
+            return false;
+        }
+        if (error)
+            error->clear();
+        return true;
+    }
+
+    if (!launchOpenSshTunnel(id, profile, jumps, sshSettings, options, ssh,
+                             generation, true, error)) {
+        return false;
+    }
+    return true;
+}
+
+bool SshTunnelManager::launchOpenSshTunnel(
+    const QString &id, const SshProfile &profile, const QVector<JumpHost> &jumps,
+    const SshSettings &sshSettings, const SshBuildOptions &options,
+    const QString &ssh, quint64 generation, bool emitStartingSignal,
+    QString *error)
+{
+    const auto fail = [&](const QString &message) {
+        auto it = runtimes_.find(id);
+        if (it != runtimes_.end() && it->generation == generation) {
+            it->state = State::Failed;
+            it->error = message;
+            it->needsInteractiveAuth = false;
+            it->configFile.reset();
+            it->proxyAuthKeepAlive.reset();
+            qCWarning(lcTunnel) << "Tunnel start failed:" << id << message;
+            emit tunnelStateChanged(id);
+        }
+        if (error)
+            *error = message;
+        return false;
+    };
+
+    auto it = runtimes_.find(id);
+    if (it == runtimes_.end() || it->generation != generation
+        || it->state == State::Stopped) {
+        const QString message = QStringLiteral("隧道启动已取消");
+        if (error)
+            *error = message;
+        return false;
+    }
+    Runtime &runtime = *it;
+
+    QString forwardFlag;
+    QString forwardArgument;
+    QString validationError;
+    if (!forwardOption(runtime.tunnel, &forwardFlag, &forwardArgument,
+                       &validationError)) {
+        return fail(validationError);
     }
 
     SshProfile tunnelProfile = profile;
@@ -342,13 +527,12 @@ bool SshTunnelManager::startTunnelInternal(const SshTunnel &tunnel,
     process->setStandardInputFile(QProcess::nullDevice());
     runtime.process = process;
     runtime.state = State::Starting;
-    const quint64 generation = ++runtime.generation;
 
     connect(process, &QProcess::readyReadStandardOutput, this, [this, id, process]() {
-        auto it = runtimes_.find(id);
-        if (it == runtimes_.end() || it->process != process)
+        auto current = runtimes_.find(id);
+        if (current == runtimes_.end() || current->process != process)
             return;
-        ProcessRunner::drainCurrentChannel(process, &it->output, 128 * 1024,
+        ProcessRunner::drainCurrentChannel(process, &current->output, 128 * 1024,
                                            ProcessRunner::BufferPolicy::KeepTail);
     });
     connect(process, QOverload<int, QProcess::ExitStatus>::of(&QProcess::finished), this,
@@ -367,15 +551,16 @@ bool SshTunnelManager::startTunnelInternal(const SshTunnel &tunnel,
     }
     qCInfo(lcTunnel) << "OpenSSH tunnel started:" << id
                      << tunnelTypeToString(runtime.tunnel.type);
-    emit tunnelStateChanged(id);
+    if (emitStartingSignal)
+        emit tunnelStateChanged(id);
     QTimer::singleShot(350, this, [this, id, generation]() {
-        auto it = runtimes_.find(id);
-        if (it == runtimes_.end() || it->generation != generation
-            || it->state != State::Starting || !it->process
-            || it->process->state() != QProcess::Running) {
+        auto current = runtimes_.find(id);
+        if (current == runtimes_.end() || current->generation != generation
+            || current->state != State::Starting || !current->process
+            || current->process->state() != QProcess::Running) {
             return;
         }
-        it->state = State::Running;
+        current->state = State::Running;
         emit tunnelStateChanged(id);
     });
     if (error)
@@ -395,10 +580,12 @@ void SshTunnelManager::stopTunnelInternal(const QString &tunnelId, bool emitSign
         return;
     Runtime &runtime = *it;
     if (!runtime.process && !runtime.builtinBackend && !runtime.configFile
+        && !runtime.proxyAuthKeepAlive
         && runtime.state == State::Stopped && runtime.error.isEmpty()
         && !runtime.needsInteractiveAuth) {
         return;
     }
+    ++runtime.generation;
     if (runtime.process) {
         runtime.process->disconnect(this);
         runtime.process->kill();
@@ -415,6 +602,7 @@ void SshTunnelManager::stopTunnelInternal(const QString &tunnelId, bool emitSign
         backend->deleteLater();
     }
     runtime.configFile.reset();
+    runtime.proxyAuthKeepAlive.reset();
     runtime.state = State::Stopped;
     runtime.error.clear();
     runtime.needsInteractiveAuth = false;
@@ -484,6 +672,7 @@ void SshTunnelManager::finishTunnel(const QString &tunnelId, QProcess *process, 
     process->deleteLater();
     runtime.process = nullptr;
     runtime.configFile.reset();
+    runtime.proxyAuthKeepAlive.reset();
     runtime.state = State::Failed;
     runtime.error = friendlyError(runtime, exitCode, status);
     runtime.needsInteractiveAuth = requiresInteractiveTerminal(runtime);
@@ -504,6 +693,7 @@ void SshTunnelManager::finishBuiltinTunnel(const QString &tunnelId,
     runtime.builtinBackend = nullptr;
     backend->disconnect(this);
     backend->deleteLater();
+    runtime.proxyAuthKeepAlive.reset();
     if (runtime.state == State::Stopped)
         return;
     runtime.state = State::Failed;
