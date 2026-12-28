@@ -13,6 +13,7 @@
 
 #include <cstdlib>
 #include <cstring>
+#include <utility>
 
 namespace zerminal {
 
@@ -177,8 +178,7 @@ BuiltinSshWorker::AuthResult BuiltinSshWorker::tryPublicKey(int index, LIBSSH2_S
             cleanseString(&response.secret);
             return {AuthStatus::Aborted, QStringLiteral("用户取消输入密钥口令")};
         }
-        passphrase = response.secret;
-        cleanseString(&response.secret);
+        passphrase = std::move(response.secret);
     }
 
     const QByteArray user = hop.user.toUtf8();

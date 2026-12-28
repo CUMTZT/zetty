@@ -96,43 +96,6 @@ QString posixShellQuote(const QString &value)
     return out;
 }
 
-bool extraArgsConflictWithProxy(const QStringList &extraArgs)
-{
-    for (int i = 0; i < extraArgs.size(); ++i) {
-        const QString &token = extraArgs.at(i);
-        if (token == QLatin1String("--"))
-            break;
-        if (token == QLatin1String("-J")
-            || (token.startsWith(QLatin1String("-J")) && token.size() > 2)) {
-            return true;
-        }
-        QString optionValue;
-        if (token == QLatin1String("-o") && i + 1 < extraArgs.size()) {
-            optionValue = extraArgs.at(++i);
-        } else if (token.startsWith(QLatin1String("-o")) && token.size() > 2) {
-            optionValue = token.mid(2);
-        } else {
-            continue;
-        }
-        const QString trimmed = optionValue.trimmed();
-        int split = trimmed.indexOf(QLatin1Char('='));
-        if (split < 0) {
-            for (int pos = 0; pos < trimmed.size(); ++pos) {
-                if (trimmed.at(pos).isSpace()) {
-                    split = pos;
-                    break;
-                }
-            }
-        }
-        const QString key = (split < 0 ? trimmed : trimmed.left(split)).trimmed();
-        if (key.compare(QStringLiteral("ProxyCommand"), Qt::CaseInsensitive) == 0
-            || key.compare(QStringLiteral("ProxyJump"), Qt::CaseInsensitive) == 0) {
-            return true;
-        }
-    }
-    return false;
-}
-
 QString buildProxyCommand(const ProxyConfig &proxy,
                           const SshSettings &sshSettings,
                           const SshBuildOptions &options,
@@ -339,6 +302,43 @@ QStringList SshCommandBuilder::splitArguments(const QString &text, bool *ok, QSt
         }
     }
     return result;
+}
+
+bool SshCommandBuilder::extraArgsConflictWithProxy(const QStringList &extraArgs)
+{
+    for (int i = 0; i < extraArgs.size(); ++i) {
+        const QString &token = extraArgs.at(i);
+        if (token == QLatin1String("--"))
+            break;
+        if (token == QLatin1String("-J")
+            || (token.startsWith(QLatin1String("-J")) && token.size() > 2)) {
+            return true;
+        }
+        QString optionValue;
+        if (token == QLatin1String("-o") && i + 1 < extraArgs.size()) {
+            optionValue = extraArgs.at(++i);
+        } else if (token.startsWith(QLatin1String("-o")) && token.size() > 2) {
+            optionValue = token.mid(2);
+        } else {
+            continue;
+        }
+        const QString trimmed = optionValue.trimmed();
+        int split = trimmed.indexOf(QLatin1Char('='));
+        if (split < 0) {
+            for (int pos = 0; pos < trimmed.size(); ++pos) {
+                if (trimmed.at(pos).isSpace()) {
+                    split = pos;
+                    break;
+                }
+            }
+        }
+        const QString key = (split < 0 ? trimmed : trimmed.left(split)).trimmed();
+        if (key.compare(QStringLiteral("ProxyCommand"), Qt::CaseInsensitive) == 0
+            || key.compare(QStringLiteral("ProxyJump"), Qt::CaseInsensitive) == 0) {
+            return true;
+        }
+    }
+    return false;
 }
 
 SshBuildResult SshCommandBuilder::build(const SshProfile &profile,

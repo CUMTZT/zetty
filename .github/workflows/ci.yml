@@ -131,4 +131,4 @@ jobs:
           sudo sysctl -w vm.mmap_rnd_bits=28 || true
           cd build-tsan
           ctest --output-on-failure \
-            -R '^(test_configstore|test_sshcommandbuilder|test_sshconfigimport|test_sshkeyboardinteractive|test_terminalemulator|test_ptyprocess|test_credentialvault|test_sessionlauncher|test_sftpclient|test_architecture)$'
+            -R '^(test_configstore|test_proxyclient|test_sshcommandbuilder|test_sshconfigimport|test_sshkeyboardinteractive|test_terminalemulator|test_ptyprocess|test_credentialvault|test_sessionlauncher|test_sftpclient|test_architecture)$'

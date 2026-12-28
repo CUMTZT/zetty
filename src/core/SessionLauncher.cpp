@@ -263,7 +263,8 @@ LaunchResult SessionLauncher::create(const SessionRequest &request,
                                      const IProfileResolver &resolver,
                                      const QString &version,
                                      const QString &proxyAuthFile,
-                                     const std::shared_ptr<QFile> &proxyAuthKeepAlive)
+                                     const std::shared_ptr<QFile> &proxyAuthKeepAlive,
+                                     const QString &localWorkingDirectory)
 {
     LaunchResult result;
     LaunchSpec spec;
@@ -279,8 +280,11 @@ LaunchResult SessionLauncher::create(const SessionRequest &request,
             result.error = error;
             return result;
         }
-        const QString workDir =
-            resolveWorkingDirectory(resolver.terminalSettings().workingDirectory, &error);
+        const QString configuredDirectory =
+            localWorkingDirectory.trimmed().isEmpty()
+            ? resolver.terminalSettings().workingDirectory
+            : localWorkingDirectory;
+        const QString workDir = resolveWorkingDirectory(configuredDirectory, &error);
         if (workDir.isEmpty()) {
             result.error = error;
             return result;

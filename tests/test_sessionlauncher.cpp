@@ -4,6 +4,7 @@
 
 #include <QDir>
 #include <QStandardPaths>
+#include <QTemporaryDir>
 #include <QtTest>
 
 using namespace zerminal;
@@ -14,6 +15,7 @@ class TestSessionLauncher : public QObject {
 private slots:
     void localSessionUsesConfiguredShell();
     void localSessionInjectsProxyEnvironment();
+    void localSessionPreservesWorkingDirectoryOverride();
     void sessionRequestProxyOverrideIsIsolated();
     void missingProfileIsRejected();
     void builtinRequiresUsername();
@@ -75,6 +77,34 @@ void TestSessionLauncher::localSessionInjectsProxyEnvironment()
     QCOMPARE(http.spec.environment.value(QStringLiteral("http_proxy")),
              QStringLiteral("http://127.0.0.1:7890"));
     QCOMPARE(http.spec.environment.value(QStringLiteral("HTTPS_PROXY")),
+             QStringLiteral("http://127.0.0.1:7890"));
+}
+
+void TestSessionLauncher::localSessionPreservesWorkingDirectoryOverride()
+{
+    QTemporaryDir directory;
+    QVERIFY(directory.isValid());
+    const QString expected = QDir::cleanPath(directory.path());
+
+    AppConfigData config;
+    config.terminal.shell = QStringLiteral("/bin/sh");
+    config.terminal.workingDirectory = QDir::tempPath();
+    config.terminal.localProxyEnabled = false;
+    ConfigStore::normalize(&config);
+    ConfigDataProfileResolver resolver(config);
+
+    SessionRequest request = SessionRequest::local();
+    request.hasProxyOverride = true;
+    request.proxyOverride.type = ProxyType::Http;
+    request.proxyOverride.host = QStringLiteral("127.0.0.1");
+    request.proxyOverride.port = 7890;
+
+    const LaunchResult result = SessionLauncher::create(
+        request, resolver, QStringLiteral("0.1.0"), QString(), {}, expected);
+    QVERIFY2(result.ok, qPrintable(result.error));
+    QVERIFY(result.spec.isLocal);
+    QCOMPARE(result.spec.workingDirectory, expected);
+    QCOMPARE(result.spec.environment.value(QStringLiteral("http_proxy")),
              QStringLiteral("http://127.0.0.1:7890"));
 }
 

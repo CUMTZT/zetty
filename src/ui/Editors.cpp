@@ -625,33 +625,12 @@ void ProfileEditorDialog::submit()
         }
         const ProxyType selectedProxy =
             proxyTypeFromString(ui_->proxyTypeCombo->currentData().toString());
-        if (selectedProxy != ProxyType::None) {
-            for (int i = 0; i < parsedExtra.size(); ++i) {
-                const QString &tok = parsedExtra.at(i);
-                if (tok == QLatin1String("--"))
-                    break;
-                if (tok == QLatin1String("-J")
-                    || (tok.startsWith(QLatin1String("-J")) && tok.size() > 2)) {
-                    setError(QStringLiteral("已启用原生代理，请移除附加 SSH 参数中的 -J。"));
-                    ui_->extraArgsEdit->setFocus();
-                    return;
-                }
-                QString opt;
-                if (tok == QLatin1String("-o") && i + 1 < parsedExtra.size())
-                    opt = parsedExtra.at(++i);
-                else if (tok.startsWith(QLatin1String("-o")) && tok.size() > 2)
-                    opt = tok.mid(2);
-                else
-                    continue;
-                const QString trimmed = opt.trimmed();
-                if (trimmed.startsWith(QLatin1String("ProxyCommand"), Qt::CaseInsensitive)
-                    || trimmed.startsWith(QLatin1String("ProxyJump"), Qt::CaseInsensitive)) {
-                    setError(QStringLiteral(
-                        "已启用原生代理，请移除附加 SSH 参数中的 ProxyCommand / ProxyJump。"));
-                    ui_->extraArgsEdit->setFocus();
-                    return;
-                }
-            }
+        if (selectedProxy != ProxyType::None
+            && SshCommandBuilder::extraArgsConflictWithProxy(parsedExtra)) {
+            setError(QStringLiteral(
+                "已启用原生代理，请移除附加 SSH 参数中的 ProxyCommand / ProxyJump / -J"));
+            ui_->extraArgsEdit->setFocus();
+            return;
         }
     }
 

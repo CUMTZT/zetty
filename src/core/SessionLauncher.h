@@ -25,7 +25,8 @@ public:
                                const IProfileResolver &resolver,
                                const QString &version,
                                const QString &proxyAuthFile = QString(),
-                               const std::shared_ptr<QFile> &proxyAuthKeepAlive = {});
+                               const std::shared_ptr<QFile> &proxyAuthKeepAlive = {},
+                               const QString &localWorkingDirectory = QString());
     static LaunchResult create(const SessionRequest &request,
                                const AppConfigData &config,
                                const QString &version);

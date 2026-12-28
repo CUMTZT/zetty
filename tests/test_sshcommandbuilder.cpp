@@ -27,6 +27,7 @@ private slots:
     void sshCanParseGeneratedConfig();
     void jumpAliasProbeUsesGeneratedConfig();
     void effectiveControlSharingPrecedence();
+    void extraArgsProxyConflictDetection();
     void nativeProxyCommandAndJumpPlacement();
     void endpointKeyIncludesProxy();
 };
@@ -559,6 +560,28 @@ void TestSshCommandBuilder::effectiveControlSharingPrecedence()
         p, {}, SshSettings(), QStringLiteral("sftp"), sftpOptions);
     QVERIFY2(sftpSubsystemValue.ok, qPrintable(sftpSubsystemValue.error));
     QCOMPARE(sftpSubsystemValue.args.last(), QStringLiteral("target.example.com"));
+}
+
+void TestSshCommandBuilder::extraArgsProxyConflictDetection()
+{
+    QVERIFY(SshCommandBuilder::extraArgsConflictWithProxy(
+        QStringList{QStringLiteral("-J"), QStringLiteral("bastion")}));
+    QVERIFY(SshCommandBuilder::extraArgsConflictWithProxy(
+        QStringList{QStringLiteral("-Jbastion")}));
+    QVERIFY(SshCommandBuilder::extraArgsConflictWithProxy(
+        QStringList{QStringLiteral("-o"), QStringLiteral("ProxyCommand nc %h %p")}));
+    QVERIFY(SshCommandBuilder::extraArgsConflictWithProxy(
+        QStringList{QStringLiteral("-oProxyJump=bastion")}));
+    QVERIFY(SshCommandBuilder::extraArgsConflictWithProxy(
+        QStringList{QStringLiteral("-o"), QStringLiteral("proxycommand=nc")}));
+
+    QVERIFY(!SshCommandBuilder::extraArgsConflictWithProxy(
+        QStringList{QStringLiteral("-o"), QStringLiteral("ProxyCommandX=nc")}));
+    QVERIFY(!SshCommandBuilder::extraArgsConflictWithProxy(
+        QStringList{QStringLiteral("-o"), QStringLiteral("ServerAliveInterval=30")}));
+    QVERIFY(!SshCommandBuilder::extraArgsConflictWithProxy(
+        QStringList{QStringLiteral("--"), QStringLiteral("-J"), QStringLiteral("target")}));
+    QVERIFY(!SshCommandBuilder::extraArgsConflictWithProxy({}));
 }
 
 void TestSshCommandBuilder::nativeProxyCommandAndJumpPlacement()

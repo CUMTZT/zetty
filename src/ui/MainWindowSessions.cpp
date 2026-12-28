@@ -101,7 +101,8 @@ Pane *MainWindow::createBlankPane(const SessionRequest &request)
     return pane;
 }
 
-LaunchResult MainWindow::createLaunch(const SessionRequest &request)
+LaunchResult MainWindow::createLaunch(const SessionRequest &request,
+                                      const QString &localWorkingDirectory)
 {
     QString proxyAuthPath;
     std::shared_ptr<QFile> proxyAuthKeepAlive;
@@ -146,7 +147,8 @@ LaunchResult MainWindow::createLaunch(const SessionRequest &request)
     }
     return SessionLauncher::create(request, configRepository_,
                                    QStringLiteral(ZERMINAL_VERSION_STRING),
-                                   proxyAuthPath, proxyAuthKeepAlive);
+                                   proxyAuthPath, proxyAuthKeepAlive,
+                                   localWorkingDirectory);
 }
 
 bool MainWindow::openNewTab(const SessionRequest &request, QString *errorOut,
@@ -460,7 +462,9 @@ void MainWindow::onReconnectWithProxyRequested(Pane *pane)
     SessionRequest request = target->request();
     request.hasProxyOverride = true;
     request.proxyOverride = chosen;
-    const LaunchResult launch = self->createLaunch(request);
+    const QString localDirectory =
+        isLocal && target->view() ? target->view()->localWorkingDirectory() : QString();
+    const LaunchResult launch = self->createLaunch(request, localDirectory);
     if (!launch.ok) {
         self->showError(QStringLiteral("无法通过代理重连"), launch.error);
         return;
@@ -501,7 +505,9 @@ void MainWindow::onReconnectWithoutProxyRequested(Pane *pane)
     SessionRequest request = target->request();
     request.hasProxyOverride = false;
     request.proxyOverride = ProxyConfig{};
-    const LaunchResult launch = self->createLaunch(request);
+    const QString localDirectory =
+        isLocal && target->view() ? target->view()->localWorkingDirectory() : QString();
+    const LaunchResult launch = self->createLaunch(request, localDirectory);
     if (!launch.ok) {
         self->showError(QStringLiteral("无法重新连接"), launch.error);
         return;

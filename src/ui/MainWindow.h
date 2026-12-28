@@ -67,7 +67,8 @@ private:
     Pane *createBlankPane(const SessionRequest &request);
     bool openNewTab(const SessionRequest &request, QString *errorOut = nullptr,
                     const QString &sftpInitialDirectory = QString());
-    LaunchResult createLaunch(const SessionRequest &request);
+    LaunchResult createLaunch(const SessionRequest &request,
+                              const QString &localWorkingDirectory = QString());
     void addTabPage(TabPage *page, bool select);
     void connectTab(TabPage *page);
     void setCurrentTab(int index);

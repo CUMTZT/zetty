@@ -1333,7 +1333,7 @@ void TestProfileEditor::profileEditorConfiguresProxy()
     profile.name = QStringLiteral("代理测试");
     profile.host = QStringLiteral("target.example");
     profile.backend = SshBackend::OpenSsh;
-    profile.extraArgs = QStringLiteral("-o ProxyCommand=nc");
+    profile.extraArgs = QStringLiteral("-o ProxyCommand nc");
 
     ProfileEditorDialog dialog(profile, {}, {});
     auto *typeCombo = dialog.findChild<QComboBox *>(QStringLiteral("proxyTypeCombo"));

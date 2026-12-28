@@ -100,6 +100,12 @@ public:
     static QStringList splitArguments(const QString &text, bool *ok = nullptr,
                                       QString *error = nullptr);
 
+    /// True when parsed extra ssh arguments already specify -J, ProxyJump or
+    /// ProxyCommand (including -o name value and -oName=value forms).  Used by
+    /// both the profile editor and command builder so native proxy conflicts
+    /// are validated consistently.
+    static bool extraArgsConflictWithProxy(const QStringList &extraArgs);
+
     /// Control socket path used by OpenSSH connection sharing so the SFTP
     /// browser can reuse the terminal's authenticated session (and modern SSH
     /// algorithms). Callers should pass a fresh token per terminal session so
