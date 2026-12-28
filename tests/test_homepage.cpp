@@ -1,8 +1,9 @@
+#include "app/ConfigRepository.h"
 #include "ui/HomePage.h"
+#include "ui/HostTreeSidebar.h"
 #include "ui/IconButton.h"
 #include "ui/MainWindow.h"
 #include "ui/Editors.h"
-#include "ui/ProfileSelectorDialog.h"
 #include "ui/TabPage.h"
 #include "ui/TunnelDialogs.h"
 #include "core/ConfigStore.h"
@@ -13,10 +14,14 @@
 #include <QLineEdit>
 #include <QPushButton>
 #include <QScopeGuard>
+#include <QSplitter>
 #include <QStandardPaths>
 #include <QTemporaryDir>
 #include <QTimer>
+#include <QTreeWidget>
 #include <QtTest>
+
+#include <functional>
 
 using namespace zerminal;
 
@@ -30,6 +35,8 @@ private slots:
     void autoStartsTunnelsAtLaunch();
     void opensTerminalAndRetriesTunnel();
     void tunnelManagerOpensModeless();
+    void hostTreeSidebarGroupsSearchAndCollapse();
+    void hostTreeSidebarStaysHiddenInNarrowWindow();
 };
 
 void TestHomePage::emptyStateAndCloseLastTab()
@@ -115,25 +122,25 @@ void TestHomePage::quickConnectCreatesEphemeralTab()
     QVERIFY(connections);
     QCOMPARE(connections->iconType(), IconType::Connections);
 
+    auto *sidebar = window.findChild<HostTreeSidebar *>();
+    QVERIFY(sidebar);
+    QVERIFY(!sidebar->isVisible());
+    connections->click();
+    QTRY_VERIFY_WITH_TIMEOUT(sidebar->isVisible(), 2000);
+    QVERIFY(connections->isActive());
+    auto *quickConnect =
+        sidebar->findChild<QPushButton *>(QStringLiteral("hostTreeQuickConnect"));
+    QVERIFY(quickConnect);
+    QVERIFY(quickConnect->isVisible());
+
     QTimer poll;
     poll.setInterval(20);
-    bool handledSelector = false;
     bool handledQuickConnect = false;
     QObject::connect(&poll, &QTimer::timeout, [&]() {
         QWidget *modal = QApplication::activeModalWidget();
         if (!modal)
             return;
-        if (auto *selector = qobject_cast<ProfileSelectorDialog *>(modal)) {
-            if (handledSelector)
-                return;
-            handledSelector = true;
-            auto *search = selector->findChild<QLineEdit *>(
-                QStringLiteral("profileSelectorSearch"));
-            if (!search)
-                return;
-            search->setText(QStringLiteral("快速连接"));
-            QTest::keyClick(search, Qt::Key_Return);
-        } else if (auto *quick = qobject_cast<QuickConnectDialog *>(modal)) {
+        if (auto *quick = qobject_cast<QuickConnectDialog *>(modal)) {
             if (handledQuickConnect)
                 return;
             handledQuickConnect = true;
@@ -147,10 +154,9 @@ void TestHomePage::quickConnectCreatesEphemeralTab()
         }
     });
     poll.start();
-    connections->click();
+    quickConnect->click();
     poll.stop();
 
-    QVERIFY(handledSelector);
     QVERIFY(handledQuickConnect);
     QTRY_VERIFY_WITH_TIMEOUT(window.findChild<TabPage *>(), 5000);
     window.close();
@@ -361,27 +367,15 @@ void TestHomePage::tunnelManagerOpensModeless()
     auto *connections =
         window.findChild<IconButton *>(QStringLiteral("connections"));
     QVERIFY(connections);
-
-    QTimer poll;
-    poll.setInterval(20);
-    bool handledSelector = false;
-    QObject::connect(&poll, &QTimer::timeout, [&]() {
-        auto *selector = qobject_cast<ProfileSelectorDialog *>(
-            QApplication::activeModalWidget());
-        if (!selector || handledSelector)
-            return;
-        auto *search =
-            selector->findChild<QLineEdit *>(QStringLiteral("profileSelectorSearch"));
-        if (!search)
-            return;
-        handledSelector = true;
-        search->setText(QStringLiteral("SSH 隧道"));
-        QTest::keyClick(search, Qt::Key_Return);
-    });
-    poll.start();
+    auto *sidebar = window.findChild<HostTreeSidebar *>();
+    QVERIFY(sidebar);
     connections->click();
-    poll.stop();
-    QVERIFY(handledSelector);
+    QTRY_VERIFY_WITH_TIMEOUT(sidebar->isVisible(), 2000);
+    auto *tunnels =
+        sidebar->findChild<QPushButton *>(QStringLiteral("hostTreeTunnels"));
+    QVERIFY(tunnels);
+    QTRY_VERIFY(tunnels->isVisible());
+    tunnels->click();
 
     TunnelManagerDialog *dialog = nullptr;
     QTRY_VERIFY_WITH_TIMEOUT(
@@ -391,6 +385,156 @@ void TestHomePage::tunnelManagerOpensModeless()
     QVERIFY(!QApplication::activeModalWidget());
     dialog->close();
     QTRY_VERIFY_WITH_TIMEOUT(window.findChild<TunnelManagerDialog *>() == nullptr, 5000);
+    window.close();
+}
+
+void TestHomePage::hostTreeSidebarGroupsSearchAndCollapse()
+{
+    QTemporaryDir dir;
+    QVERIFY(dir.isValid());
+    AppConfigData config;
+    config.terminal.shell = QStringLiteral("/bin/sh");
+    auto addProfile = [&config](const QString &id, const QString &name,
+                                const QString &group, const QString &host) {
+        SshProfile profile;
+        profile.id = id;
+        profile.name = name;
+        profile.group = group;
+        profile.host = host;
+        profile.user = QStringLiteral("ops");
+        profile.port = 2222;
+        config.profiles.append(profile);
+    };
+    addProfile(QStringLiteral("prod-web"), QStringLiteral("prod-web"),
+               QStringLiteral("公司/生产"), QStringLiteral("prod.example.com"));
+    addProfile(QStringLiteral("prod-db"), QStringLiteral("prod-db"),
+               QStringLiteral("公司/生产/数据库"), QStringLiteral("db.example.com"));
+    addProfile(QStringLiteral("dev-box"), QStringLiteral("dev-box"),
+               QStringLiteral("公司/开发"), QStringLiteral("dev.example.com"));
+    addProfile(QStringLiteral("local-host"), QStringLiteral("local-host"),
+               QString(), QStringLiteral("local.example.com"));
+    config.recentProfileIds = QStringList{QStringLiteral("prod-web")};
+
+    MainWindow window(dir.path(), config, {}, false);
+    window.resize(1100, 700);
+    window.show();
+    auto *connections =
+        window.findChild<IconButton *>(QStringLiteral("connections"));
+    auto *sidebar = window.findChild<HostTreeSidebar *>();
+    auto *splitter =
+        window.findChild<QSplitter *>(QStringLiteral("mainBodySplitter"));
+    QVERIFY(connections);
+    QVERIFY(sidebar);
+    QVERIFY(splitter);
+    QVERIFY(!sidebar->isVisible());
+
+    connections->click();
+    QTRY_VERIFY_WITH_TIMEOUT(sidebar->isVisible(), 2000);
+    QVERIFY(connections->isActive());
+    QTRY_VERIFY_WITH_TIMEOUT(splitter->sizes().value(0) >= 200, 3000);
+
+    QTreeWidget *tree = sidebar->treeWidget();
+    QVERIFY(tree);
+    auto findItem = [&tree](const QString &text) {
+        std::function<QTreeWidgetItem *(QTreeWidgetItem *)> visit =
+            [&](QTreeWidgetItem *item) -> QTreeWidgetItem * {
+            if (item->text(0) == text)
+                return item;
+            for (int i = 0; i < item->childCount(); ++i) {
+                if (QTreeWidgetItem *found = visit(item->child(i)))
+                    return found;
+            }
+            return nullptr;
+        };
+        for (int i = 0; i < tree->topLevelItemCount(); ++i) {
+            if (QTreeWidgetItem *found = visit(tree->topLevelItem(i)))
+                return found;
+        }
+        return static_cast<QTreeWidgetItem *>(nullptr);
+    };
+
+    QTRY_VERIFY(findItem(QStringLiteral("prod-web")) != nullptr);
+    QCOMPARE(tree->topLevelItemCount(), 3);
+    QTreeWidgetItem *recent = findItem(QStringLiteral("最近连接"));
+    QVERIFY(recent);
+    QCOMPARE(recent->text(1), QStringLiteral("1"));
+    QCOMPARE(recent->childCount(), 1);
+    QCOMPARE(recent->child(0)->text(0), QStringLiteral("prod-web"));
+    QTreeWidgetItem *company = findItem(QStringLiteral("公司"));
+    QVERIFY(company);
+    QCOMPARE(company->text(1), QStringLiteral("3"));
+    QVERIFY(company->isExpanded());
+    QCOMPARE(findItem(QStringLiteral("生产"))->text(1), QStringLiteral("2"));
+    QCOMPARE(findItem(QStringLiteral("数据库"))->text(1), QStringLiteral("1"));
+    QCOMPARE(findItem(QStringLiteral("开发"))->text(1), QStringLiteral("1"));
+    QCOMPARE(findItem(QStringLiteral("未分组"))->text(1), QStringLiteral("1"));
+
+    sidebar->searchEdit()->setText(QStringLiteral("db.example"));
+    QTRY_VERIFY(findItem(QStringLiteral("prod-db")) != nullptr);
+    QVERIFY(findItem(QStringLiteral("prod-web")) == nullptr);
+    QVERIFY(findItem(QStringLiteral("最近连接")) == nullptr);
+    QVERIFY(findItem(QStringLiteral("公司"))->isExpanded());
+    QVERIFY(findItem(QStringLiteral("生产"))->isExpanded());
+    QVERIFY(findItem(QStringLiteral("数据库"))->isExpanded());
+
+    sidebar->searchEdit()->setText(QStringLiteral("开发"));
+    QTRY_VERIFY(findItem(QStringLiteral("dev-box")) != nullptr);
+    QVERIFY(findItem(QStringLiteral("prod-db")) == nullptr);
+    sidebar->clearSearch();
+    QTRY_VERIFY(findItem(QStringLiteral("prod-web")) != nullptr);
+
+    company = findItem(QStringLiteral("公司"));
+    QVERIFY(company);
+    QTest::mouseClick(tree->viewport(), Qt::LeftButton, Qt::NoModifier,
+                      tree->visualItemRect(company).center());
+    QTRY_VERIFY(!findItem(QStringLiteral("公司"))->isExpanded());
+
+    auto *repository = window.findChild<ConfigRepository *>();
+    QVERIFY(repository);
+    SshProfile extra;
+    extra.id = QStringLiteral("extra");
+    extra.name = QStringLiteral("extra-host");
+    extra.group = QStringLiteral("公司/测试");
+    extra.host = QStringLiteral("extra.example.com");
+    QVERIFY(repository->addProfile(extra));
+    QTRY_VERIFY(findItem(QStringLiteral("extra-host")) != nullptr);
+    QVERIFY(!findItem(QStringLiteral("公司"))->isExpanded());
+    QCOMPARE(findItem(QStringLiteral("公司"))->text(1), QStringLiteral("4"));
+
+    company = findItem(QStringLiteral("公司"));
+    QTest::mouseClick(tree->viewport(), Qt::LeftButton, Qt::NoModifier,
+                      tree->visualItemRect(company).center());
+    QTRY_VERIFY(findItem(QStringLiteral("公司"))->isExpanded());
+    QVERIFY(findItem(QStringLiteral("测试")) != nullptr);
+
+    sidebar->focusSearch();
+    QTest::keyClick(sidebar->searchEdit(), Qt::Key_Escape);
+    QTRY_VERIFY_WITH_TIMEOUT(!sidebar->isVisible(), 3000);
+    QVERIFY(!connections->isActive());
+    window.close();
+}
+
+void TestHomePage::hostTreeSidebarStaysHiddenInNarrowWindow()
+{
+    QTemporaryDir dir;
+    QVERIFY(dir.isValid());
+    AppConfigData config;
+    config.terminal.shell = QStringLiteral("/bin/sh");
+    MainWindow window(dir.path(), config, {}, false);
+    window.setMinimumSize(0, 0);
+    window.resize(560, 420);
+    window.show();
+    QVERIFY(QTest::qWaitForWindowExposed(&window));
+
+    auto *connections =
+        window.findChild<IconButton *>(QStringLiteral("connections"));
+    auto *sidebar = window.findChild<HostTreeSidebar *>();
+    QVERIFY(connections);
+    QVERIFY(sidebar);
+    connections->click();
+    QTest::qWait(120);
+    QVERIFY(!sidebar->isVisible());
+    QVERIFY(!connections->isActive());
     window.close();
 }
 

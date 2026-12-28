@@ -22,6 +22,19 @@ TitleBar::TitleBar(QWidget *parent)
     layout->setContentsMargins(0, 0, 0, 0);
     layout->setSpacing(0);
 
+#ifdef Q_OS_MACOS
+    // Leave room for the native traffic lights above the custom tab strip.
+    layout->addSpacing(72);
+#endif
+
+    profilesButton_ = new IconButton(IconType::Connections, IconButton::Variant::TitleBar,
+                                     QSize(30, 30), this);
+    profilesButton_->setObjectName(QStringLiteral("connections"));
+    profilesButton_->setToolTip(QStringLiteral("配置与连接"));
+    profilesButton_->setAccessibleName(QStringLiteral("配置与连接"));
+    connect(profilesButton_, &QAbstractButton::clicked, this, &TitleBar::profilesRequested);
+    layout->addWidget(profilesButton_);
+
     tabBar_ = new ZTabBar(this);
     layout->addWidget(tabBar_);
 
@@ -32,14 +45,6 @@ TitleBar::TitleBar(QWidget *parent)
     addTabButton_->setAccessibleName(QStringLiteral("新建终端"));
     connect(addTabButton_, &QAbstractButton::clicked, this, &TitleBar::newTabRequested);
     layout->addWidget(addTabButton_);
-
-    profilesButton_ = new IconButton(IconType::Connections, IconButton::Variant::TitleBar,
-                                     QSize(30, 30), this);
-    profilesButton_->setObjectName(QStringLiteral("connections"));
-    profilesButton_->setToolTip(QStringLiteral("配置与连接"));
-    profilesButton_->setAccessibleName(QStringLiteral("配置与连接"));
-    connect(profilesButton_, &QAbstractButton::clicked, this, &TitleBar::profilesRequested);
-    layout->addWidget(profilesButton_);
 
 
     // A dedicated (but invisible) drag region guarantees the frameless window
@@ -87,6 +92,12 @@ TitleBar::TitleBar(QWidget *parent)
             [this]() {
                 update();
             });
+}
+
+void TitleBar::setHostTreeOpen(bool open)
+{
+    if (profilesButton_)
+        profilesButton_->setActive(open);
 }
 
 void TitleBar::setShortcutConfig(const QMap<QString, ShortcutState> &shortcuts)

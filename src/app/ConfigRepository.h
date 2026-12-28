@@ -33,6 +33,16 @@ public:
     const JumpHost *findJumpHost(const QString &id) const override;
     const SshTunnel *findTunnel(const QString &id) const;
 
+    /// Profile mutations are scoped here so the host sidebar and selector can
+    /// observe changes through profilesChanged()/recentProfilesChanged().
+    bool addProfile(const SshProfile &profile);
+    bool updateProfile(const QString &profileId, const SshProfile &updated);
+    bool removeProfile(const QString &profileId);
+    bool renameProfileGroup(const QString &group, const QString &newGroup,
+                            QString *error = nullptr);
+    void rememberRecentProfile(const QString &profileId);
+    void clearRecentProfiles();
+
     /// Tunnel mutations are scoped here so non-modal editors never hold or
     /// mutate a raw AppConfigData pointer.  Each method normalizes and emits
     /// tunnelsChanged().
@@ -58,6 +68,7 @@ signals:
     void sessionSettingsChanged(const SessionSettings &session);
     void shortcutsChanged(const QMap<QString, ShortcutState> &shortcuts);
     void profilesChanged();
+    void recentProfilesChanged();
     void tunnelsChanged();
 
 private:

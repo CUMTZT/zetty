@@ -28,6 +28,8 @@ public:
 
     void setIconType(IconType icon);
     IconType iconType() const { return icon_; }
+    void setActive(bool active) { active_ = active; update(); }
+    bool isActive() const { return active_; }
     void setIconColorOverride(const QColor &color) { colorOverride_ = color; hasColorOverride_ = true; update(); }
     QSize sizeHint() const override { return size_; }
 
@@ -45,6 +47,7 @@ private:
     Variant variant_;
     QSize size_;
     bool hovered_ = false;
+    bool active_ = false;
     bool hasColorOverride_ = false;
     QColor colorOverride_;
 };

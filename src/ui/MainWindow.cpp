@@ -12,6 +12,8 @@
 #include "ui/Editors.h"
 #include "ui/FramedWindow.h"
 #include "ui/HomePage.h"
+#include "ui/HostTreeDrawer.h"
+#include "ui/HostTreeSidebar.h"
 #include "ui/IconPainter.h"
 #include "ui/ProfileSelectorDialog.h"
 #include "ui/SettingsDialog.h"
@@ -41,6 +43,7 @@
 #include <QPushButton>
 #include <QScreen>
 #include <QShortcut>
+#include <QSplitter>
 #include <QStackedWidget>
 #include <QTextEdit>
 #include <QTimer>
@@ -168,6 +171,7 @@ MainWindow::~MainWindow()
     closing_ = true;
     exitPromptsBlocked_ = true;
     promptService_.setBlocked(true);
+    stopHostTreeAnimation();
     if (settingsDialog_) {
         QWidget *dialog = settingsDialog_.data();
         settingsDialog_.clear();
@@ -212,9 +216,26 @@ void MainWindow::buildUi()
     titleBar_ = new TitleBar(content);
     contentLayout->addWidget(titleBar_);
 
-    stack_ = new QStackedWidget(content);
+    bodySplitter_ = new QSplitter(Qt::Horizontal, content);
+    bodySplitter_->setObjectName(QStringLiteral("mainBodySplitter"));
+    bodySplitter_->setChildrenCollapsible(false);
+    bodySplitter_->setHandleWidth(4);
+    bodySplitter_->setOpaqueResize(true);
+
+    hostTreeDrawer_ = new HostTreeDrawer(bodySplitter_);
+    hostTreeSidebar_ = new HostTreeSidebar(&configRepository_, hostTreeDrawer_);
+    hostTreeDrawer_->setPanel(hostTreeSidebar_);
+    hostTreeDrawer_->setAnimating(false, 0);
+    hostTreeDrawer_->hide();
+    bodySplitter_->addWidget(hostTreeDrawer_);
+
+    stack_ = new QStackedWidget(bodySplitter_);
     stack_->setAutoFillBackground(false);
-    contentLayout->addWidget(stack_, 1);
+    stack_->setMinimumWidth(420);
+    bodySplitter_->addWidget(stack_);
+    bodySplitter_->setStretchFactor(0, 0);
+    bodySplitter_->setStretchFactor(1, 1);
+    contentLayout->addWidget(bodySplitter_, 1);
 
     homePage_ = new HomePage(stack_);
     stack_->addWidget(homePage_);
@@ -222,8 +243,45 @@ void MainWindow::buildUi()
 
     frame_->setContent(content);
 
+    connect(bodySplitter_, &QSplitter::splitterMoved, this,
+            [this](int, int) {
+                if (hostTreeAnimationMode_ != HostTreeAnimationMode::None
+                    || !hostTreeOpen_ || !bodySplitter_) {
+                    return;
+                }
+                const QList<int> sizes = bodySplitter_->sizes();
+                if (sizes.size() >= 2 && sizes.at(0) > 0)
+                    hostTreeWidth_ = sizes.at(0);
+            });
+    connect(hostTreeSidebar_, &HostTreeSidebar::closeRequested, this,
+            [this]() {
+                closeHostTreeSidebar(true);
+                focusCurrentPane();
+            });
+    connect(hostTreeSidebar_, &HostTreeSidebar::profileActivated, this,
+            &MainWindow::openProfileTab);
+    connect(hostTreeSidebar_, &HostTreeSidebar::profileProxyRequested, this,
+            &MainWindow::openProfileTabWithProxy);
+    connect(hostTreeSidebar_, &HostTreeSidebar::editProfileRequested, this,
+            &MainWindow::editProfile);
+    connect(hostTreeSidebar_, &HostTreeSidebar::duplicateProfileRequested, this,
+            &MainWindow::duplicateProfile);
+    connect(hostTreeSidebar_, &HostTreeSidebar::deleteProfileRequested, this,
+            &MainWindow::deleteProfile);
+    connect(hostTreeSidebar_, &HostTreeSidebar::createProfileRequested, this,
+            [this](const QString &group) { createProfile(group); });
+    connect(hostTreeSidebar_, &HostTreeSidebar::renameGroupRequested, this,
+            &MainWindow::renameProfileGroup);
+    connect(hostTreeSidebar_, &HostTreeSidebar::quickConnectRequested, this,
+            &MainWindow::quickConnect);
+    connect(hostTreeSidebar_, &HostTreeSidebar::tunnelManagerRequested, this,
+            &MainWindow::showTunnelManager);
+    connect(hostTreeSidebar_, &HostTreeSidebar::manageHostsRequested, this,
+            [this]() { showSettings(QStringLiteral("hosts")); });
+
     connect(titleBar_, &TitleBar::newTabRequested, this, &MainWindow::newLocalTab);
-    connect(titleBar_, &TitleBar::profilesRequested, this, &MainWindow::showProfilesMenu);
+    connect(titleBar_, &TitleBar::profilesRequested, this,
+            &MainWindow::toggleHostTreeSidebar);
     connect(titleBar_, &TitleBar::settingsRequested, this,
             [this]() { showSettings(QStringLiteral("appearance")); });
     connect(titleBar_, &TitleBar::minimizeRequested, this, &QWidget::showMinimized);
@@ -237,7 +295,8 @@ void MainWindow::buildUi()
             &MainWindow::showTabContextMenu);
 
     connect(homePage_, &HomePage::newTerminalRequested, this, &MainWindow::newLocalTab);
-    connect(homePage_, &HomePage::profilesRequested, this, &MainWindow::showProfilesMenu);
+    connect(homePage_, &HomePage::profilesRequested, this,
+            [this]() { showHostTreeSidebar(true); });
     connect(homePage_, &HomePage::settingsRequested, this,
             [this]() { showSettings(QStringLiteral("appearance")); });
     connect(homePage_, &HomePage::shortcutsRequested, this,
@@ -583,6 +642,7 @@ void MainWindow::closeEvent(QCloseEvent *event)
         closing_ = true;
         exitPromptsBlocked_ = true;
         promptService_.setBlocked(true);
+        stopHostTreeAnimation();
         if (settingsDialog_)
             settingsDialog_->close();
         if (saveTimer_)
@@ -596,6 +656,7 @@ void MainWindow::closeEvent(QCloseEvent *event)
         if (tunnelManager_)
             tunnelManager_->stopAll(false);
     }
+    stopHostTreeAnimation();
     event->accept();
 }
 

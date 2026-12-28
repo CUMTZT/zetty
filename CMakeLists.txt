@@ -160,6 +160,8 @@ set(ZERMINAL_CORE_SOURCES
     src/core/SecretBuffer.h
     src/core/SecretBuffer.cpp
     src/core/SftpTypes.h
+    src/core/ProfileGroupTree.h
+    src/core/ProfileGroupTree.cpp
     src/core/SftpTreeScanner.h
     src/core/SftpError.h
     src/core/SftpRetryPolicy.h
@@ -265,6 +267,10 @@ set(ZERMINAL_UI_SOURCES
     src/ui/ZTabBar.cpp
     src/ui/TitleBar.h
     src/ui/TitleBar.cpp
+    src/ui/HostTreeDrawer.h
+    src/ui/HostTreeDrawer.cpp
+    src/ui/HostTreeSidebar.h
+    src/ui/HostTreeSidebar.cpp
     src/ui/WindowDragHelper.h
     src/ui/WindowDragHelper.cpp
     src/ui/TerminalView.h
@@ -318,6 +324,7 @@ set(ZERMINAL_UI_SOURCES
     src/ui/SettingsWidgets.cpp
     src/ui/VaultTransactionController.h
     src/ui/VaultTransactionController.cpp
+    src/ui/ProfileGroupState.h
     src/ui/ProfileSelectorDialog.h
     src/ui/ProfileSelectorDialog.cpp
     src/ui/Editors.h
@@ -337,6 +344,7 @@ set(ZERMINAL_UI_SOURCES
     src/ui/MainWindowTabs.cpp
     src/ui/MainWindowSessions.cpp
     src/ui/MainWindowPrompts.cpp
+    src/ui/MainWindowHostTree.cpp
 )
 
 if(APPLE)

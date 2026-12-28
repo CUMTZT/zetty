@@ -78,6 +78,7 @@ private slots:
     void knownHostsStoreCreatesPrivateFile();
     void socks5ProtocolHandshakeAndAuth();
     void configRepositoryDomainSignalsAndEphemeral();
+    void configRepositoryProfileMutations();
     void configRepositoryTunnelMutations();
     void sshPromptBrokerSerializesAndCancels();
     void applicationContextComposesServices();
@@ -1189,6 +1190,111 @@ void TestArchitecture::configRepositoryDomainSignalsAndEphemeral()
     QCOMPARE(appearanceSpy.count(), 1);
     QCOMPARE(profilesSpy.count(), 1);
     QCOMPARE(repo.data().appearance.themeId, QStringLiteral("nord"));
+}
+
+void TestArchitecture::configRepositoryProfileMutations()
+{
+    QTemporaryDir dir;
+    QVERIFY(dir.isValid());
+    AppConfigData initial;
+    SshProfile deep;
+    deep.id = QStringLiteral("deep");
+    deep.name = QStringLiteral("Deep");
+    deep.host = QStringLiteral("deep.example");
+    deep.user = QStringLiteral("ops");
+    deep.group = QStringLiteral("A/B/C/D/E/F/G/H");
+    initial.profiles.append(deep);
+    SshProfile longTail;
+    longTail.id = QStringLiteral("tail");
+    longTail.name = QStringLiteral("Tail");
+    longTail.host = QStringLiteral("tail.example");
+    longTail.user = QStringLiteral("ops");
+    longTail.group = QStringLiteral("A/") + QString(40, QLatin1Char('x'))
+        + QLatin1Char('/') + QString(40, QLatin1Char('y'))
+        + QLatin1Char('/') + QString(40, QLatin1Char('z'));
+    initial.profiles.append(longTail);
+    SshProfile caseProfile;
+    caseProfile.id = QStringLiteral("case");
+    caseProfile.name = QStringLiteral("Case");
+    caseProfile.host = QStringLiteral("case.example");
+    caseProfile.user = QStringLiteral("ops");
+    caseProfile.group = QStringLiteral("prod/region");
+    initial.profiles.append(caseProfile);
+
+    ConfigRepository repo(dir.path(), initial);
+    QSignalSpy profilesSpy(&repo, &ConfigRepository::profilesChanged);
+    QSignalSpy recentSpy(&repo, &ConfigRepository::recentProfilesChanged);
+
+    SshProfile duplicateId = caseProfile;
+    duplicateId.host = QStringLiteral("other.example");
+    QVERIFY(!repo.addProfile(duplicateId));
+    QCOMPARE(profilesSpy.count(), 0);
+
+    SshProfile added;
+    added.id = QStringLiteral("added");
+    added.name = QStringLiteral("Added");
+    added.host = QStringLiteral("added.example");
+    added.user = QStringLiteral("ops");
+    added.group = QStringLiteral("prod/region");
+    QVERIFY(repo.addProfile(added));
+    QCOMPARE(profilesSpy.count(), 1);
+    QVERIFY(repo.findProfile(QStringLiteral("added")) != nullptr);
+
+    SshProfile updated = *repo.findProfile(QStringLiteral("added"));
+    updated.name = QStringLiteral("Added 2");
+    updated.group = QStringLiteral("prod/region");
+    QVERIFY(repo.updateProfile(QStringLiteral("added"), updated));
+    QCOMPARE(profilesSpy.count(), 2);
+    QCOMPARE(repo.findProfile(QStringLiteral("added"))->name, QStringLiteral("Added 2"));
+
+    QString error;
+    QVERIFY(!repo.renameProfileGroup(
+        QStringLiteral("A"),
+        QStringLiteral("1/2/3/4/5/6/7/8"), &error));
+    QVERIFY(error.contains(QStringLiteral("8 层")));
+    QCOMPARE(repo.findProfile(QStringLiteral("deep"))->group,
+             QStringLiteral("A/B/C/D/E/F/G/H"));
+    QCOMPARE(repo.findProfile(QStringLiteral("tail"))->group, longTail.group);
+    QCOMPARE(profilesSpy.count(), 2);
+
+    error.clear();
+    QVERIFY(!repo.renameProfileGroup(
+        QStringLiteral("A"),
+        QString(6, QLatin1Char('T')), &error));
+    QVERIFY(error.contains(QStringLiteral("128")));
+    QCOMPARE(repo.findProfile(QStringLiteral("deep"))->group,
+             QStringLiteral("A/B/C/D/E/F/G/H"));
+    QCOMPARE(profilesSpy.count(), 2);
+
+    QVERIFY(repo.renameProfileGroup(QStringLiteral("prod"), QStringLiteral("Prod")));
+    QCOMPARE(repo.findProfile(QStringLiteral("case"))->group,
+             QStringLiteral("Prod/region"));
+    QCOMPARE(repo.findProfile(QStringLiteral("added"))->group,
+             QStringLiteral("Prod/region"));
+    QCOMPARE(profilesSpy.count(), 3);
+
+    repo.rememberRecentProfile(QStringLiteral("added"));
+    QCOMPARE(recentSpy.count(), 1);
+    QCOMPARE(repo.data().recentProfileIds.first(), QStringLiteral("added"));
+    repo.rememberRecentProfile(QStringLiteral("added"));
+    QCOMPARE(recentSpy.count(), 1);
+    repo.clearRecentProfiles();
+    QCOMPARE(recentSpy.count(), 2);
+    QVERIFY(repo.data().recentProfileIds.isEmpty());
+
+    SshTunnel tunnel;
+    tunnel.id = QStringLiteral("t-ref");
+    tunnel.name = QStringLiteral("Ref");
+    tunnel.profileId = QStringLiteral("added");
+    tunnel.type = TunnelType::Local;
+    tunnel.listenAddress = QStringLiteral("127.0.0.1");
+    tunnel.listenPort = 15432;
+    tunnel.targetHost = QStringLiteral("db.internal");
+    tunnel.targetPort = 5432;
+    QVERIFY(repo.addTunnel(tunnel));
+    QVERIFY(repo.removeProfile(QStringLiteral("added")));
+    QVERIFY(repo.findProfile(QStringLiteral("added")) == nullptr);
+    QVERIFY(repo.findTunnel(QStringLiteral("t-ref")) == nullptr);
 }
 
 void TestArchitecture::configRepositoryTunnelMutations()

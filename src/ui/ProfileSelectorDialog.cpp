@@ -2,7 +2,9 @@
 #include "core/QtCompat.h"
 
 #include "core/ConfigStore.h"
+#include "core/ProfileGroupTree.h"
 #include "ui/IconPainter.h"
+#include "ui/ProfileGroupState.h"
 #include "ui/Theme.h"
 
 #include <QFrame>
@@ -35,12 +37,6 @@ constexpr qreal kSelectorRevealOffset = 50.0;
 constexpr int kFolderIndentPx = 18;
 const QString kUngroupedFolderKey = QStringLiteral("__ungrouped__");
 
-QSet<QString> &persistedCollapsedFolders()
-{
-    static QSet<QString> collapsed;
-    return collapsed;
-}
-
 enum Role {
     KindRole = Qt::UserRole,
     ProfileIdRole,
@@ -51,22 +47,6 @@ enum Role {
     FolderPathRole,
     ExpandedRole,
     ChildCountRole,
-};
-
-struct FolderTreeNode {
-    QString name;
-    QString key;
-    std::map<QString, std::unique_ptr<FolderTreeNode>> children;
-    QVector<SshProfile> profiles;
-    int totalCount = 0;
-
-    int computeCounts()
-    {
-        totalCount = profiles.size();
-        for (auto it = children.begin(); it != children.end(); ++it)
-            totalCount += it->second->computeCounts();
-        return totalCount;
-    }
 };
 
 QString parentFolderKeyOf(const QString &key)
@@ -284,7 +264,7 @@ ProfileSelectorDialog::ProfileSelectorDialog(const QVector<SshProfile> &profiles
     , profiles_(profiles)
     , recentProfileIds_(recentProfileIds)
     , groups_(ConfigStore::profileGroupNames(profiles))
-    , collapsedFolders_(persistedCollapsedFolders())
+    , collapsedFolders_(sessionCollapsedProfileGroups())
 {
     setObjectName(QStringLiteral("profileSelectorDialog"));
     setWindowTitle(QStringLiteral("配置与连接"));
@@ -585,7 +565,7 @@ void ProfileSelectorDialog::setFolderExpanded(const QString &folderKey, bool exp
         collapsedFolders_.remove(folderKey);
     else
         collapsedFolders_.insert(folderKey);
-    persistedCollapsedFolders() = collapsedFolders_;
+    sessionCollapsedProfileGroups() = collapsedFolders_;
     rebuild(search_->text().trimmed(), folderKey);
 }
 
@@ -640,32 +620,12 @@ void ProfileSelectorDialog::rebuild(const QString &filter,
     if (groups_.isEmpty()) {
         addMatches(QString(), profiles_);
     } else {
-        FolderTreeNode root;
-        QVector<SshProfile> ungrouped;
-        for (const SshProfile &profile : profiles_) {
-            if (!profileMatches(profile, needle))
-                continue;
-            const QStringList segments = ConfigStore::profileGroupSegments(profile.group);
-            if (segments.isEmpty()) {
-                ungrouped.append(profile);
-                continue;
-            }
-            FolderTreeNode *node = &root;
-            QString keyPrefix;
-            for (const QString &segment : segments) {
-                const QString lower = segment.toCaseFolded();
-                keyPrefix = keyPrefix.isEmpty() ? lower : keyPrefix + QLatin1Char('/') + lower;
-                auto &child = node->children[lower];
-                if (!child) {
-                    child = std::make_unique<FolderTreeNode>();
-                    child->name = segment;
-                    child->key = keyPrefix;
-                }
-                node = child.get();
-            }
-            node->profiles.append(profile);
-        }
-        root.computeCounts();
+        const ProfileGroupTree root = buildProfileGroupTree(
+            profiles_,
+            [&needle](const SshProfile &profile) {
+                return profileMatches(profile, needle);
+            });
+        const QVector<SshProfile> &ungrouped = root.ungrouped;
 
         if (!root.children.empty() || !ungrouped.isEmpty()) {
             auto *section = new QListWidgetItem(QStringLiteral("主机目录"), list_);
@@ -674,8 +634,8 @@ void ProfileSelectorDialog::rebuild(const QString &filter,
             section->setSizeHint(QSize(0, 32));
         }
 
-        std::function<void(const FolderTreeNode &, int)> emitNode;
-        emitNode = [&](const FolderTreeNode &node, int depth) {
+        std::function<void(const ProfileGroupNode &, int)> emitNode;
+        emitNode = [&](const ProfileGroupNode &node, int depth) {
             const bool expanded = searching || !collapsedFolders_.contains(node.key);
             addFolderRow(node.name, node.key, depth, expanded, node.totalCount);
             if (!expanded)

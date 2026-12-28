@@ -26,13 +26,17 @@ class QCloseEvent;
 class QEvent;
 class QShortcut;
 class QMenuBar;
+class QSplitter;
 class QStackedWidget;
 class QTimer;
+class QVariantAnimation;
 
 namespace zerminal {
 
 class FramedWindow;
 class HomePage;
+class HostTreeDrawer;
+class HostTreeSidebar;
 struct LaunchResult;
 class SshTunnelManager;
 class TitleBar;
@@ -120,8 +124,16 @@ private:
     void toggleFullScreen();
     void showSettings(const QString &page);
     void showProfilesMenu();
+    void toggleHostTreeSidebar();
+    void showHostTreeSidebar(bool focusSearch = true);
+    void closeHostTreeSidebar(bool animate = true);
     void quickConnect();
     void showTunnelManager();
+    void editProfile(const QString &profileId);
+    void duplicateProfile(const QString &profileId);
+    void deleteProfile(const QString &profileId);
+    void renameProfileGroup(const QString &group);
+    void openProfileTabWithProxy(const QString &profileId);
     void startAutoStartTunnels();
     void onTunnelStateChanged(const QString &tunnelId);
     void retryPendingTunnelsForProfile(const QString &profileId);
@@ -139,7 +151,22 @@ private:
     LaunchSpec fallbackLaunchSpec(const SessionRequest &request, const QString &reason) const;
     void collectLeafRequests(const SessionNodeState &node, QVector<SessionRequest> *out) const;
 
-    void createProfile();
+    void createProfile(const QString &initialGroup = QString());
+    void focusCurrentPane();
+
+    enum class HostTreeAnimationMode {
+        None,
+        Opening,
+        Closing,
+    };
+    int hostTreeTargetWidth() const;
+    void ensureHostTreeAnimation();
+    void startHostTreeOpenAnimation(int startWidth, int targetWidth);
+    void startHostTreeCloseAnimation(int startWidth);
+    void finishHostTreeAnimation();
+    void stopHostTreeAnimation();
+    void setHostTreeLayoutFrozen(bool frozen);
+    void unfreezeAllTerminalViews();
 
     void applyInitialGeometry();
     void refreshSavedSession();
@@ -167,6 +194,14 @@ private:
 #ifdef Q_OS_MACOS
     QMenuBar *macMenuBar_ = nullptr;
 #endif
+    QSplitter *bodySplitter_ = nullptr;
+    HostTreeDrawer *hostTreeDrawer_ = nullptr;
+    HostTreeSidebar *hostTreeSidebar_ = nullptr;
+    QVariantAnimation *hostTreeAnimation_ = nullptr;
+    HostTreeAnimationMode hostTreeAnimationMode_ = HostTreeAnimationMode::None;
+    int hostTreeAnimStartWidth_ = 0;
+    int hostTreeWidth_ = 0;
+    bool hostTreeOpen_ = false;
     QStackedWidget *stack_ = nullptr;
     QVector<TabPage *> tabs_;
     int currentTab_ = -1;

@@ -2,6 +2,7 @@
 
 #include "core/ConfigStore.h"
 #include "core/Logging.h"
+#include "core/QtCompat.h"
 
 #include <QDir>
 
@@ -18,6 +19,7 @@ ConfigRepository::ConfigRepository(const QString &configDir, const AppConfigData
 
 void ConfigRepository::applySettings(const AppConfigData &updated)
 {
+    const QStringList previousRecent = data_.recentProfileIds;
     data_.appearance = updated.appearance;
     data_.terminal = updated.terminal;
     data_.sftp = updated.sftp;
@@ -36,6 +38,8 @@ void ConfigRepository::applySettings(const AppConfigData &updated)
     emit sessionSettingsChanged(data_.session);
     emit shortcutsChanged(data_.shortcuts);
     emit profilesChanged();
+    if (data_.recentProfileIds != previousRecent)
+        emit recentProfilesChanged();
     emit tunnelsChanged();
 }
 
@@ -94,6 +98,198 @@ const JumpHost *ConfigRepository::findJumpHost(const QString &id) const
             return &jump;
     }
     return nullptr;
+}
+
+bool ConfigRepository::addProfile(const SshProfile &profile)
+{
+    SshProfile prepared = profile;
+    prepared.id = prepared.id.trimmed();
+    if (prepared.id.isEmpty())
+        prepared.id = ConfigStore::newId();
+    for (const SshProfile &existing : data_.profiles) {
+        if (existing.id == prepared.id)
+            return false;
+    }
+    const AppConfigData previous = data_;
+    data_.profiles.append(prepared);
+    ConfigStore::normalize(&data_);
+    bool found = false;
+    for (const SshProfile &saved : data_.profiles) {
+        if (saved.id == prepared.id) {
+            found = true;
+            break;
+        }
+    }
+    if (!found) {
+        data_ = previous;
+        return false;
+    }
+    emit profilesChanged();
+    if (data_.recentProfileIds != previous.recentProfileIds)
+        emit recentProfilesChanged();
+    return true;
+}
+
+bool ConfigRepository::updateProfile(const QString &profileId,
+                                     const SshProfile &updated)
+{
+    int index = -1;
+    for (int i = 0; i < data_.profiles.size(); ++i) {
+        if (data_.profiles.at(i).id == profileId) {
+            index = i;
+            break;
+        }
+    }
+    if (index < 0)
+        return false;
+    SshProfile prepared = updated;
+    prepared.id = profileId;
+    const AppConfigData previous = data_;
+    data_.profiles[index] = prepared;
+    ConfigStore::normalize(&data_);
+    bool found = false;
+    for (const SshProfile &saved : data_.profiles) {
+        if (saved.id == profileId) {
+            found = true;
+            break;
+        }
+    }
+    if (!found) {
+        data_ = previous;
+        return false;
+    }
+    emit profilesChanged();
+    if (data_.recentProfileIds != previous.recentProfileIds)
+        emit recentProfilesChanged();
+    return true;
+}
+
+bool ConfigRepository::removeProfile(const QString &profileId)
+{
+    const AppConfigData previous = data_;
+    bool removedProfile = false;
+    for (int i = data_.profiles.size() - 1; i >= 0; --i) {
+        if (data_.profiles.at(i).id == profileId) {
+            data_.profiles.removeAt(i);
+            removedProfile = true;
+        }
+    }
+    if (!removedProfile)
+        return false;
+    bool removedTunnels = false;
+    for (int i = data_.tunnels.size() - 1; i >= 0; --i) {
+        if (data_.tunnels.at(i).profileId == profileId) {
+            data_.tunnels.removeAt(i);
+            removedTunnels = true;
+        }
+    }
+    ConfigStore::normalize(&data_);
+    emit profilesChanged();
+    if (removedTunnels)
+        emit tunnelsChanged();
+    if (data_.recentProfileIds != previous.recentProfileIds)
+        emit recentProfilesChanged();
+    return true;
+}
+
+bool ConfigRepository::renameProfileGroup(const QString &group,
+                                          const QString &newGroup,
+                                          QString *error)
+{
+    const auto setError = [error](const QString &message) {
+        if (error)
+            *error = message;
+        return false;
+    };
+    if (error)
+        error->clear();
+    const QStringList fromSegments = ConfigStore::profileGroupSegments(group);
+    if (fromSegments.isEmpty())
+        return setError(QStringLiteral("原分组路径无效。"));
+
+    // Validate the target path before ConfigStore::normalize() can silently
+    // truncate it or descendants to the 8-level / 128-character limits.
+    QString rawTarget = newGroup.trimmed();
+    rawTarget.replace(QLatin1Char('\\'), QLatin1Char('/'));
+    QStringList toSegments;
+    const QStringList rawParts =
+        rawTarget.split(QLatin1Char('/'), ZERMINAL_SKIP_EMPTY_PARTS);
+    for (const QString &rawPart : rawParts) {
+        QString part = rawPart.trimmed();
+        if (part.isEmpty() || part == QLatin1String(".") || part == QLatin1String(".."))
+            continue;
+        if (part.compare(QStringLiteral("未分组"), Qt::CaseInsensitive) == 0)
+            continue;
+        if (part.size() > 48)
+            return setError(QStringLiteral("分组名称不能超过 48 个字符。"));
+        toSegments.append(part);
+        if (toSegments.size() > 8)
+            return setError(QStringLiteral("分组路径最多支持 8 层。"));
+    }
+    if (toSegments.isEmpty())
+        return setError(QStringLiteral("目标分组路径无效。"));
+    if (toSegments.join(QLatin1Char('/')).size() > 128)
+        return setError(QStringLiteral("分组路径不能超过 128 个字符。"));
+    bool samePath = fromSegments == toSegments;
+    if (samePath)
+        return setError(QStringLiteral("分组名称未变化。"));
+
+    QVector<QPair<int, QString>> updates;
+    for (int index = 0; index < data_.profiles.size(); ++index) {
+        const SshProfile &profile = data_.profiles.at(index);
+        const QStringList segments = ConfigStore::profileGroupSegments(profile.group);
+        if (segments.size() < fromSegments.size())
+            continue;
+        bool matchesPrefix = true;
+        for (int i = 0; i < fromSegments.size(); ++i) {
+            if (segments.at(i).compare(fromSegments.at(i), Qt::CaseInsensitive) != 0) {
+                matchesPrefix = false;
+                break;
+            }
+        }
+        if (!matchesPrefix)
+            continue;
+        QStringList replaced = toSegments;
+        for (int i = fromSegments.size(); i < segments.size(); ++i)
+            replaced.append(segments.at(i));
+        if (replaced.size() > 8) {
+            return setError(
+                QStringLiteral("重命名后的子分组路径超过 8 层，请缩短目标分组名称。"));
+        }
+        const QString candidate = replaced.join(QLatin1Char('/'));
+        if (candidate.size() > 128) {
+            return setError(
+                QStringLiteral("重命名后的子分组路径超过 128 个字符，请缩短目标分组名称。"));
+        }
+        updates.append(qMakePair(index, candidate));
+    }
+    if (updates.isEmpty())
+        return setError(QStringLiteral("找不到要重命名的分组。"));
+
+    const AppConfigData previous = data_;
+    for (const auto &update : updates)
+        data_.profiles[update.first].group = update.second;
+    ConfigStore::normalize(&data_);
+    emit profilesChanged();
+    if (data_.recentProfileIds != previous.recentProfileIds)
+        emit recentProfilesChanged();
+    return true;
+}
+
+void ConfigRepository::rememberRecentProfile(const QString &profileId)
+{
+    const QStringList previous = data_.recentProfileIds;
+    ConfigStore::rememberRecentProfile(&data_, profileId);
+    if (data_.recentProfileIds != previous)
+        emit recentProfilesChanged();
+}
+
+void ConfigRepository::clearRecentProfiles()
+{
+    if (data_.recentProfileIds.isEmpty())
+        return;
+    data_.recentProfileIds.clear();
+    emit recentProfilesChanged();
 }
 
 const SshTunnel *ConfigRepository::findTunnel(const QString &id) const

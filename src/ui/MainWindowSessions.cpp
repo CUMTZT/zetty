@@ -194,7 +194,7 @@ void MainWindow::openProfileTab(const QString &profileId)
     }
     if (!found) {
         showError(QStringLiteral("无法打开 SSH 主机"),
-                  QStringLiteral("该 SSH 主机配置已不存在，请从“配置与连接”中重新选择。"));
+                  QStringLiteral("该 SSH 主机配置已不存在，请从主机侧栏中重新选择。"));
         return;
     }
     QString error;
@@ -202,7 +202,7 @@ void MainWindow::openProfileTab(const QString &profileId)
         showError(QStringLiteral("无法打开 SSH 主机"), error);
         return;
     }
-    ConfigStore::rememberRecentProfile(&data_, profileId);
+    configRepository_.rememberRecentProfile(profileId);
     scheduleSave();
 }
 

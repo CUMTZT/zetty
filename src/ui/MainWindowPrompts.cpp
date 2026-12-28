@@ -113,7 +113,7 @@ void MainWindow::showProfilesMenu()
         self->showSettings(QStringLiteral("hosts"));
         break;
     case ProfileSelectorDialog::Choice::ClearRecent:
-        self->data_.recentProfileIds.clear();
+        self->configRepository_.clearRecentProfiles();
         self->scheduleSave();
         break;
     case ProfileSelectorDialog::Choice::None:
@@ -269,23 +269,6 @@ void MainWindow::applySettingsData(const AppConfigData &data)
     }
     refreshShortcutBindings();
     saveNow(true);
-}
-
-void MainWindow::createProfile()
-{
-    SshProfile fresh;
-    QPointer<MainWindow> self(this);
-    ProfileEditorDialog dialog(fresh, data_.jumpHosts,
-                               ConfigStore::profileGroupNames(data_.profiles));
-    dialog.setCenterAnchor(this);
-    if (dialog.exec() != QDialog::Accepted || !self)
-        return;
-    SshProfile profile = dialog.profile();
-    if (profile.id.isEmpty())
-        profile.id = ConfigStore::newId();
-    data_.profiles.append(profile);
-    ConfigStore::normalize(&data_);
-    scheduleSave();
 }
 
 void MainWindow::pruneEphemeralProfiles()

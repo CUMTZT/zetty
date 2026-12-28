@@ -102,7 +102,7 @@ void IconButton::paintEvent(QPaintEvent *)
 
     QColor iconColor = t.textSecondary;
     QColor bg = Qt::transparent;
-    const bool checked = isChecked();
+    const bool checked = isChecked() || active_;
     const bool enabled = isEnabled();
     const bool down = isDown();
 

@@ -22,6 +22,7 @@ public:
 
     ZTabBar *tabBar() const { return tabBar_; }
     void setMaximized(bool maximized);
+    void setHostTreeOpen(bool open);
     void setShortcutConfig(const QMap<QString, ShortcutState> &shortcuts);
 
 signals:

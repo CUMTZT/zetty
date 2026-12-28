@@ -24,6 +24,10 @@ class CredentialVault;
 /// "restore the terminal's default title".
 bool requestTabTitle(const QString &currentTitle, QString *title,
                      QWidget *parent = nullptr);
+bool requestProfileGroupName(const QString &title, const QString &initialGroup,
+                             const QStringList &existingGroups,
+                             const QString &ignoredGroup, QString *groupName,
+                             QWidget *parent = nullptr);
 
 /// Editor for an SSH host profile (name, host, identity, backend, jump chain).
 class ProfileEditorDialog : public ZDialog {

@@ -141,9 +141,14 @@ QString choosePrivateKeyFile(QWidget *parent, const QString &currentText)
 /// overloading the group combo box with free-text editing.
 class GroupNameDialog : public ZDialog {
 public:
-    explicit GroupNameDialog(const QStringList &existingGroups, QWidget *parent = nullptr)
-        : ZDialog(QStringLiteral("新建分组"), parent)
+    explicit GroupNameDialog(const QStringList &existingGroups, QWidget *parent = nullptr,
+                             const QString &title = QStringLiteral("新建分组"),
+                             const QString &initialGroup = QString(),
+                             const QString &ignoredGroup = QString(),
+                             const QString &acceptText = QStringLiteral("创建"))
+        : ZDialog(title, parent)
         , existingGroups_(existingGroups)
+        , ignoredGroup_(ConfigStore::normalizedProfileGroup(ignoredGroup))
     {
         setFixedWidth(400);
         auto *form = new QWidget(this);
@@ -153,8 +158,11 @@ public:
         QLabel *label = fieldLabel(QStringLiteral("分组路径（支持 / 多级目录）"), form);
         layout->addWidget(label);
         edit_ = new QLineEdit(form);
+        edit_->setObjectName(QStringLiteral("profileGroupNameEdit"));
         edit_->setMaxLength(128);
         edit_->setPlaceholderText(QStringLiteral("例如 公司/生产/华北"));
+        edit_->setText(initialGroup);
+        edit_->selectAll();
         label->setBuddy(edit_);
         layout->addWidget(edit_);
         error_ = new QLabel(form);
@@ -162,8 +170,9 @@ public:
         layout->addWidget(error_);
         bodyLayout()->addWidget(form);
 
-        QPushButton *create = addFooterButtons(this, QStringLiteral("创建"));
-        connect(create, &QPushButton::clicked, this, &GroupNameDialog::submit);
+        QPushButton *confirm = addFooterButtons(this, acceptText);
+        connect(confirm, &QPushButton::clicked, this, &GroupNameDialog::submit);
+        connect(edit_, &QLineEdit::returnPressed, this, &GroupNameDialog::submit);
         connect(edit_, &QLineEdit::textChanged, this, [this](const QString &) {
             error_->hide();
         });
@@ -195,7 +204,9 @@ private:
             edit_->setFocus();
             return;
         }
-        if (existingGroups_.contains(name, Qt::CaseInsensitive)) {
+        const bool ignoredSame = !ignoredGroup_.isEmpty()
+            && name.compare(ignoredGroup_, Qt::CaseInsensitive) == 0;
+        if (!ignoredSame && existingGroups_.contains(name, Qt::CaseInsensitive)) {
             error_->setText(QStringLiteral("分组“%1”已存在，请直接在下拉列表中选择。").arg(name));
             error_->show();
             edit_->setFocus();
@@ -206,6 +217,7 @@ private:
     }
 
     QStringList existingGroups_;
+    QString ignoredGroup_;
     QLineEdit *edit_ = nullptr;
     QLabel *error_ = nullptr;
     QString groupName_;
@@ -262,6 +274,21 @@ bool requestTabTitle(const QString &currentTitle, QString *title, QWidget *paren
         return false;
     if (title)
         *title = dialog.title();
+    return true;
+}
+
+bool requestProfileGroupName(const QString &title, const QString &initialGroup,
+                             const QStringList &existingGroups,
+                             const QString &ignoredGroup, QString *groupName,
+                             QWidget *parent)
+{
+    GroupNameDialog dialog(existingGroups, parent, title, initialGroup,
+                           ignoredGroup, QStringLiteral("确定"));
+    dialog.setCenterAnchor(parent);
+    if (dialog.exec() != QDialog::Accepted)
+        return false;
+    if (groupName)
+        *groupName = dialog.groupName();
     return true;
 }
 
