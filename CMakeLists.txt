@@ -177,6 +177,8 @@ set(ZERMINAL_CORE_SOURCES
     src/core/SftpClient.cpp
     src/core/Libssh2SftpClient.cpp
     src/core/SystemSftpClient.cpp
+    src/core/SystemSftpSupport.h
+    src/core/SystemSftpSupport.cpp
     src/core/SftpCopyJob.h
     src/core/SftpCopyJob.cpp
     src/core/SftpDeleteScan.h
@@ -283,6 +285,10 @@ set(ZERMINAL_UI_SOURCES
     src/ui/TerminalSearchBar.cpp
     src/ui/Pane.h
     src/ui/Pane.cpp
+    src/ui/PaneStatusBar.h
+    src/ui/PaneStatusBar.cpp
+    src/ui/PaneBanner.h
+    src/ui/PaneBanner.cpp
     src/ui/SftpEditManager.h
     src/ui/SftpEditManager.cpp
     src/ui/SftpEntryViewProxy.h
@@ -290,6 +296,8 @@ set(ZERMINAL_UI_SOURCES
     src/ui/SftpPanel.h
     src/ui/SftpPanelInternal.h
     src/ui/SftpPanel.cpp
+    src/ui/SftpPanelNavigation.cpp
+    src/ui/SftpPanelView.cpp
     src/ui/SftpPanelUi.cpp
     src/ui/SftpPanelSearch.cpp
     src/ui/SftpPanelTransfers.cpp
@@ -300,6 +308,8 @@ set(ZERMINAL_UI_SOURCES
     src/ui/SftpTransferQueueDialog.cpp
     src/ui/TabPage.h
     src/ui/TabPage.cpp
+    src/ui/PaneDropOverlay.h
+    src/ui/PaneDropOverlay.cpp
     src/ui/SettingsDialog.h
     src/ui/SettingsDialog.cpp
     src/ui/SettingsHostsPages.cpp

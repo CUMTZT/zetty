@@ -3,8 +3,8 @@
 #include "core/SshPrompt.h"
 
 #include <QObject>
-#include <QVector>
 
+#include <deque>
 #include <functional>
 
 namespace zerminal {
@@ -27,7 +27,7 @@ public:
     void setBlocked(bool blocked);
     bool isBlocked() const { return blocked_; }
     bool isProcessing() const { return processing_; }
-    int pendingCount() const { return pending_.size(); }
+    int pendingCount() const { return static_cast<int>(pending_.size()); }
 
     SshPromptResponse handleSync(const SshPromptRequest &request);
     void handleAsync(const SshPromptRequest &request,
@@ -46,7 +46,7 @@ private:
     void scheduleNext();
 
     Presenter presenter_;
-    QVector<PendingPrompt> pending_;
+    std::deque<PendingPrompt> pending_;
     bool blocked_ = false;
     bool processing_ = false;
 };

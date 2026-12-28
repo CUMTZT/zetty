@@ -173,7 +173,7 @@ void SftpPanel::submitTransferBatch(const QVector<TransferTask> &tasks,
     transferQueue_.submitBatch(tasks, clearFailed);
     transferWork->batchKind = batchKind;
     transferWork->skipped = skipped;
-    transferWork->uploads = transferQueue_.pending().first().upload;
+    transferWork->uploads = transferQueue_.pending().front().upload;
     transferWork->remaining = transferQueue_.pendingCount();
     transferWork->total = transferQueue_.pendingCount();
     transferWork->succeeded = 0;
@@ -198,7 +198,7 @@ void SftpPanel::startNextTransferTask()
 {
     SftpTransferWork *transferWork = operation_.workAs<SftpTransferWork>();
     if (!client_ || !transferWork || transferQueue_.hasCurrent()
-        || transferQueue_.pending().isEmpty()
+        || transferQueue_.pending().empty()
         || transferWork->cancelRequested || transferWork->paused
         || !operation_.isConnected() || closedByUser_ || shutdownRequested_) {
         return;
@@ -1153,16 +1153,16 @@ void SftpPanel::uploadLocalFilesToDirectory(const QStringList &paths, const QStr
                       .arg(items));
         return;
     }
-    if (!pendingUploads_.isEmpty()
-        && pendingUploads_.last().directory == requestedDirectory) {
-        pendingUploads_.last().files.append(files);
-        pendingUploads_.last().directories.append(directories);
+    if (!pendingUploads_.empty()
+        && pendingUploads_.back().directory == requestedDirectory) {
+        pendingUploads_.back().files.append(files);
+        pendingUploads_.back().directories.append(directories);
     } else {
         PendingUpload pending;
         pending.files = files;
         pending.directories = directories;
         pending.directory = requestedDirectory;
-        pendingUploads_.append(pending);
+        pendingUploads_.push_back(std::move(pending));
     }
     maybeStartPendingUpload();
 }
@@ -1189,23 +1189,23 @@ void SftpPanel::removePendingUploadsForTarget(const QString &target, int *batche
     if (items)
         *items = 0;
     const QString normalizedTarget = normalizedRemotePath(target);
-    for (int i = 0; i < pendingUploads_.size();) {
-        const PendingUpload &pending = pendingUploads_.at(i);
+    for (auto it = pendingUploads_.begin(); it != pendingUploads_.end();) {
+        const PendingUpload &pending = *it;
         if (pendingUploadTarget(pending) == normalizedTarget) {
             if (batches)
                 ++*batches;
             if (items)
                 *items += pending.files.size() + pending.directories.size();
-            pendingUploads_.removeAt(i);
+            it = pendingUploads_.erase(it);
         } else {
-            ++i;
+            ++it;
         }
     }
 }
 
 void SftpPanel::maybeStartPendingUpload()
 {
-    if (pendingUploads_.isEmpty() || closedByUser_ || shutdownRequested_
+    if (pendingUploads_.empty() || closedByUser_ || shutdownRequested_
         || searchEngine_.isRunning()) {
         return;
     }
@@ -1221,10 +1221,11 @@ void SftpPanel::maybeStartPendingUpload()
     const bool hadSearch = searchEngine_.isActive();
     if (hadSearch)
         resetSearchState();
-    const PendingUpload &pending = pendingUploads_.first();
+    const PendingUpload &pending = pendingUploads_.front();
     const QString target = pendingUploadTarget(pending);
     if (target.isEmpty()) {
-        const PendingUpload failed = pendingUploads_.takeFirst();
+        const PendingUpload failed = std::move(pendingUploads_.front());
+        pendingUploads_.pop_front();
         Q_UNUSED(failed)
         setStatus(QStringLiteral("上传目标不可用"), true);
         QPointer<SftpPanel> guard(this);
@@ -1244,7 +1245,8 @@ void SftpPanel::maybeStartPendingUpload()
             setStatus(QStringLiteral("正在打开上传目标目录…"));
         return;
     }
-    const PendingUpload request = pendingUploads_.takeFirst();
+    const PendingUpload request = std::move(pendingUploads_.front());
+    pendingUploads_.pop_front();
     startLocalUploads(request.files, request.directories);
 }
 

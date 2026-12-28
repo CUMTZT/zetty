@@ -394,13 +394,13 @@ bool MainWindow::openTabFromLayout(const SessionNodeState &layout,
     const int newIndex = tabs_.size() - 1;
     for (int i = 0; i < panes.size(); ++i) {
         if (specs.at(i).backend == LaunchBackend::BuiltinSsh) {
-            pendingBuiltinStarts_.append(
+            pendingBuiltinStarts_.push_back(
                 qMakePair(QPointer<Pane>(panes.at(i)), specs.at(i)));
         } else {
             panes.at(i)->startSession(specs.at(i));
         }
     }
-    if (!pendingBuiltinStarts_.isEmpty())
+    if (!pendingBuiltinStarts_.empty())
         startNextPendingBuiltin();
     if (insertAfter >= 0) {
         const int target = qBound(0, insertAfter + 1, tabs_.size() - 1);

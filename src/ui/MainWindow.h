@@ -19,6 +19,8 @@
 #include <QWidget>
 #include <QtGlobal>
 
+#include <deque>
+
 class QAction;
 class QCloseEvent;
 class QEvent;
@@ -172,7 +174,7 @@ private:
     QMap<QString, std::function<void()>> shortcutActions_;
     QMap<QString, QAction *> shortcutMenuActions_;
     QVector<QShortcut *> shortcutObjects_;
-    QVector<QPair<QPointer<Pane>, LaunchSpec>> pendingBuiltinStarts_;
+    std::deque<QPair<QPointer<Pane>, LaunchSpec>> pendingBuiltinStarts_;
     QVector<QPair<QPointer<Pane>, QString>> pendingSftpOpens_;
     struct ClosedTab {
         SessionNodeState layout;

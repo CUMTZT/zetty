@@ -106,7 +106,7 @@ void SftpEditManager::editFile(const QString &remotePath, quint64 size, quint32 
     session->baselineMtime = mtime;
     session->openQueued = true;
     sessions_.append(session);
-    openQueue_.append(session);
+    openQueue_.push_back(session);
     QPointer<SftpEditManager> self(this);
     emit self->statusChanged(QStringLiteral("正在准备远程编辑：%1").arg(fileName));
     if (!self || self->shuttingDown_)
@@ -279,7 +279,7 @@ void SftpEditManager::processNext()
             break;
         }
     }
-    if (openQueue_.isEmpty() && !hasUpload)
+    if (openQueue_.empty() && !hasUpload)
         return;
 
     if (!clientReady_) {
@@ -287,8 +287,9 @@ void SftpEditManager::processNext()
         return;
     }
 
-    while (!openQueue_.isEmpty()) {
-        EditSession *session = openQueue_.takeFirst();
+    while (!openQueue_.empty()) {
+        EditSession *session = openQueue_.front();
+        openQueue_.pop_front();
         if (!sessions_.contains(session))
             continue;
         startDownload(session);
@@ -716,7 +717,12 @@ void SftpEditManager::removeSession(EditSession *session)
     if (!session)
         return;
     sessions_.removeAll(session);
-    openQueue_.removeAll(session);
+    for (auto it = openQueue_.begin(); it != openQueue_.end();) {
+        if (*it == session)
+            it = openQueue_.erase(it);
+        else
+            ++it;
+    }
     if (current_ == session) {
         current_ = nullptr;
         phase_ = Phase::Idle;
@@ -733,8 +739,9 @@ void SftpEditManager::removeSession(EditSession *session)
 
 void SftpEditManager::discardQueuedOpens()
 {
-    while (!openQueue_.isEmpty()) {
-        EditSession *pending = openQueue_.takeFirst();
+    while (!openQueue_.empty()) {
+        EditSession *pending = openQueue_.front();
+        openQueue_.pop_front();
         if (sessions_.contains(pending))
             removeSession(pending);
     }

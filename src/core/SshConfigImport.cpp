@@ -9,6 +9,8 @@
 #include <QFileInfo>
 #include <QSet>
 
+#include <deque>
+
 namespace zerminal {
 
 namespace {
@@ -162,7 +164,7 @@ void parseConfigFile(const QString &path, int depth, SshConfigImportResult *resu
 
         bool tokensOk = false;
         QString tokenError;
-        QStringList tokens = SshCommandBuilder::splitArguments(
+        const QStringList parsedTokens = SshCommandBuilder::splitArguments(
             withoutComment, &tokensOk, &tokenError);
         if (!tokensOk) {
             appendImportWarning(
@@ -170,15 +172,17 @@ void parseConfigFile(const QString &path, int depth, SshConfigImportResult *resu
                 QStringLiteral("已忽略无法解析的 SSH 配置行：%1").arg(tokenError));
             continue;
         }
-        if (tokens.isEmpty())
+        if (parsedTokens.isEmpty())
             continue;
-        QString keyword = tokens.takeFirst().trimmed();
+        std::deque<QString> tokens(parsedTokens.cbegin(), parsedTokens.cend());
+        QString keyword = tokens.front().trimmed();
+        tokens.pop_front();
         const int equals = keyword.indexOf(QLatin1Char('='));
         if (equals >= 0) {
             const QString attached = keyword.mid(equals + 1).trimmed();
             keyword = keyword.left(equals);
             if (!attached.isEmpty())
-                tokens.prepend(attached);
+                tokens.push_front(attached);
         }
         keyword = keyword.toLower();
 

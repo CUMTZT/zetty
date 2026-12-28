@@ -1,26 +1,29 @@
 #include "core/SftpTransferQueue.h"
 
+#include <utility>
+
 namespace zerminal {
 
 int SftpTransferQueue::pendingIndex(quint64 id) const
 {
     if (id == 0)
         return -1;
-    for (int i = 0; i < pending_.size(); ++i) {
+    for (size_t i = 0; i < pending_.size(); ++i) {
         if (pending_.at(i).id == id)
-            return i;
+            return static_cast<int>(i);
     }
     return -1;
 }
 
 void SftpTransferQueue::submitBatch(const QVector<SftpTransferTask> &tasks, bool clearFailed)
 {
-    pending_ = tasks;
-    for (SftpTransferTask &task : pending_) {
+    pending_.clear();
+    for (SftpTransferTask task : tasks) {
         if (task.id == 0)
             task.id = nextId_++;
         task.state = SftpTransferTask::State::Pending;
         task.error.clear();
+        pending_.push_back(std::move(task));
     }
     current_.reset();
     finished_.clear();
@@ -30,9 +33,10 @@ void SftpTransferQueue::submitBatch(const QVector<SftpTransferTask> &tasks, bool
 
 std::optional<SftpTransferTask> SftpTransferQueue::takeNextPending()
 {
-    if (current_ || pending_.isEmpty())
+    if (current_ || pending_.empty())
         return std::nullopt;
-    SftpTransferTask task = pending_.takeFirst();
+    SftpTransferTask task = std::move(pending_.front());
+    pending_.pop_front();
     task.state = SftpTransferTask::State::Active;
     current_ = task;
     return current_;
@@ -86,7 +90,7 @@ void SftpTransferQueue::removeFailedMatching(const QVector<SftpTransferTask> &ta
 
 int SftpTransferQueue::cancelAllPending()
 {
-    const int count = pending_.size();
+    const int count = static_cast<int>(pending_.size());
     for (SftpTransferTask &task : pending_) {
         task.state = SftpTransferTask::State::Canceled;
         task.error.clear();
@@ -102,10 +106,11 @@ bool SftpTransferQueue::movePending(quint64 id, int delta)
     if (index < 0)
         return false;
     const int target = index + delta;
-    if (target < 0 || target >= pending_.size())
+    if (target < 0 || target >= static_cast<int>(pending_.size()))
         return false;
-    const SftpTransferTask task = pending_.takeAt(index);
-    pending_.insert(target, task);
+    SftpTransferTask task = std::move(pending_.at(static_cast<size_t>(index)));
+    pending_.erase(pending_.begin() + index);
+    pending_.insert(pending_.begin() + target, std::move(task));
     return true;
 }
 
@@ -114,7 +119,8 @@ std::optional<SftpTransferTask> SftpTransferQueue::removePending(quint64 id)
     const int index = pendingIndex(id);
     if (index < 0)
         return std::nullopt;
-    SftpTransferTask task = pending_.takeAt(index);
+    SftpTransferTask task = std::move(pending_.at(static_cast<size_t>(index)));
+    pending_.erase(pending_.begin() + index);
     task.state = SftpTransferTask::State::Canceled;
     task.error.clear();
     appendFinished(task);

@@ -6,11 +6,11 @@ bool RemoteTempTracker::add(const QString &path)
 {
     if (path.isEmpty() || pathsSet_.contains(path))
         return false;
-    if (paths_.size() >= kMaxEntries) {
-        const QString oldest = paths_.takeFirst();
-        pathsSet_.remove(oldest);
+    if (static_cast<int>(paths_.size()) >= kMaxEntries) {
+        pathsSet_.remove(paths_.front());
+        paths_.pop_front();
     }
-    paths_.append(path);
+    paths_.push_back(path);
     pathsSet_.insert(path);
     return true;
 }
@@ -29,7 +29,12 @@ bool RemoteTempTracker::remove(const QString &path)
 {
     if (!pathsSet_.remove(path))
         return false;
-    paths_.removeAll(path);
+    for (auto it = paths_.begin(); it != paths_.end(); ++it) {
+        if (*it == path) {
+            paths_.erase(it);
+            break;
+        }
+    }
     return true;
 }
 
@@ -43,9 +48,18 @@ int RemoteTempTracker::removeAll(const QStringList &paths)
     return removed;
 }
 
+QStringList RemoteTempTracker::paths() const
+{
+    QStringList result;
+    result.reserve(static_cast<int>(paths_.size()));
+    for (const QString &path : paths_)
+        result.append(path);
+    return result;
+}
+
 QStringList RemoteTempTracker::takeAll()
 {
-    QStringList result = paths_;
+    QStringList result = paths();
     clear();
     return result;
 }

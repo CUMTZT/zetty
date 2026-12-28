@@ -6,6 +6,7 @@
 #include <QObject>
 #include <QString>
 
+#include <deque>
 #include <functional>
 
 class QWidget;
@@ -77,7 +78,7 @@ private:
     EditSession *current_ = nullptr;
     SftpRequestId activeRequestId_ = kInvalidSftpRequestId;
     QList<EditSession *> sessions_;
-    QList<EditSession *> openQueue_;
+    std::deque<EditSession *> openQueue_;
 };
 
 } // namespace zerminal

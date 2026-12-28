@@ -19,6 +19,7 @@
 #include <QWidget>
 
 #include <atomic>
+#include <deque>
 #include <memory>
 #include <optional>
 
@@ -349,8 +350,8 @@ private:
     int navigationIndex_ = -1;
     int pendingHistoryIndex_ = -1;
     QString homePath_;
-    QStringList initialListingFallbacks_;
-    QList<PendingUpload> pendingUploads_;
+    std::deque<QString> initialListingFallbacks_;
+    std::deque<PendingUpload> pendingUploads_;
     QFutureWatcher<UploadScanResult> *uploadScanWatcher_ = nullptr;
     std::shared_ptr<std::atomic<bool>> uploadScanCancel_;
     quint64 uploadScanGeneration_ = 0;

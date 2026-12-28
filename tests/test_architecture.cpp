@@ -1474,6 +1474,24 @@ sleep 10
     QVERIFY(!error.isEmpty());
     QCOMPARE(manager.state(tunnel.id), SshTunnelManager::State::Failed);
 
+    const QString emitCancelId = QStringLiteral("proxy-tunnel-emit-cancel");
+    SshTunnel emitCancelTunnel = tunnel;
+    emitCancelTunnel.id = emitCancelId;
+    const QMetaObject::Connection stopOnStart =
+        QObject::connect(&manager, &SshTunnelManager::tunnelStateChanged, &manager,
+                         [&](const QString &changedId) {
+                             if (changedId == emitCancelId
+                                 && manager.state(emitCancelId)
+                                     == SshTunnelManager::State::Starting) {
+                                 manager.stopTunnel(emitCancelId);
+                             }
+                         });
+    error.clear();
+    QVERIFY(!manager.startTunnel(emitCancelTunnel, profile, {}, settings, &error));
+    QObject::disconnect(stopOnStart);
+    QVERIFY(!error.isEmpty());
+    QCOMPARE(manager.state(emitCancelId), SshTunnelManager::State::Stopped);
+
     SshPromptRequest seenPrompt;
     SshPromptResponseCallback pendingCallback;
     SshPromptCancelledCallback pendingCancelled;

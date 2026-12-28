@@ -1,4 +1,5 @@
 #include "core/SftpClient.h"
+#include "core/SftpEntryModel.h"
 #include "ui/IconButton.h"
 #include "ui/SftpPanel.h"
 #include "ui/SftpTransferQueueModel.h"
@@ -11,6 +12,7 @@
 #include <QDialog>
 #include <QFile>
 #include <QFileInfo>
+#include <QItemSelectionModel>
 #include <QLabel>
 #include <QLineEdit>
 #include <QListView>
@@ -76,6 +78,9 @@ private slots:
     void editActionVisibility();
     void cancelCopyJob();
     void cancelFileUploadBatch();
+    void largeDirectoryFilterAndSort();
+    void inlineRenameUpdatesModelView();
+    void batchOperationsUpdateModelView();
 };
 
 static QString writeFakeSftp(const QString &dir, const QString &failChmodPath = QString())
@@ -231,11 +236,19 @@ while IFS= read -r command; do
             cp "$first" "$second" || exit 1
             ;;
         chmod\ *)
+            mode=$(printf '%s\n' "$command" | awk '{print $2}')
+            path=$(printf '%s\n' "$command" | sed -E 's/^[^"]*"([^"]*)"$/\1/')
+            chmod "$mode" "$path" || exit 1
             ;;
         ln\ *)
             first=$(printf '%s\n' "$command" | sed -E 's/^[^"]*"([^"]*)" "([^"]*)"$/\1/')
             second=$(printf '%s\n' "$command" | sed -E 's/^[^"]*"([^"]*)" "([^"]*)"$/\2/')
             ln "$first" "$second" || exit 1
+            ;;
+        rename\ *)
+            first=$(printf '%s\n' "$command" | sed -E 's/^[^"]*"([^"]*)" "([^"]*)"$/\1/')
+            second=$(printf '%s\n' "$command" | sed -E 's/^[^"]*"([^"]*)" "([^"]*)"$/\2/')
+            mv "$first" "$second" || exit 1
             ;;
         rm\ *)
             path=$(printf '%s\n' "$command" | sed -E 's/^[^"]*"([^"]*)"$/\1/')
@@ -3271,6 +3284,221 @@ void TestSftpSearch::cancelFileUploadBatch()
     QCOMPARE(putCount, 1);
     panel->shutdown();
     QTest::qWait(100);
+    panel->close();
+}
+
+void TestSftpSearch::largeDirectoryFilterAndSort()
+{
+    QTemporaryDir dir;
+    QVERIFY(dir.isValid());
+    const QString program = writeManyFakeSftp(dir.path(), 650);
+    QVERIFY(!program.isEmpty());
+
+    auto panel = createPanel(program);
+    QVERIFY(QTest::qWaitForWindowExposed(panel.get()));
+    auto *tree = panel->findChild<QTreeView *>(QStringLiteral("sftpList"));
+    auto *loadMore =
+        panel->findChild<QPushButton *>(QStringLiteral("sftpLoadMoreButton"));
+    auto *filterEdit = panel->findChild<QLineEdit *>(QStringLiteral("sftpFilter"));
+    QVERIFY(tree);
+    QVERIFY(loadMore);
+    QVERIFY(filterEdit);
+    QTRY_COMPARE_WITH_TIMEOUT(treeRowCount(tree), 501, 15000);
+    QCOMPARE(treeRowText(tree, 0), QStringLiteral("上一级"));
+    QCOMPARE(treeRowText(tree, 1), QStringLiteral("entry-000.txt"));
+    QVERIFY(loadMore->isVisible());
+    QVERIFY(loadMore->text().contains(QStringLiteral("150")));
+
+    filterEdit->setText(QStringLiteral("entry-6"));
+    QTRY_COMPARE_WITH_TIMEOUT(treeRowCount(tree), 50, 5000);
+    QCOMPARE(treeRowText(tree, 0), QStringLiteral("entry-600.txt"));
+    QCOMPARE(treeRowText(tree, 49), QStringLiteral("entry-649.txt"));
+    QVERIFY(!loadMore->isVisible());
+
+    QVERIFY(triggerSortAction(*panel, QStringLiteral("降序")));
+    QTRY_COMPARE_WITH_TIMEOUT(treeRowText(tree, 0), QStringLiteral("entry-649.txt"), 5000);
+    QCOMPARE(treeRowText(tree, 49), QStringLiteral("entry-600.txt"));
+    QCOMPARE(treeRowCount(tree), 50);
+    QVERIFY(!loadMore->isVisible());
+    QVERIFY(triggerSortAction(*panel, QStringLiteral("升序")));
+    QTRY_COMPARE_WITH_TIMEOUT(treeRowText(tree, 0), QStringLiteral("entry-600.txt"), 5000);
+    QCOMPARE(treeRowText(tree, 49), QStringLiteral("entry-649.txt"));
+
+    if (QItemSelectionModel *selection = tree->selectionModel()) {
+        selection->clearSelection();
+        selection->clearCurrentIndex();
+    }
+    filterEdit->clear();
+    QTRY_COMPARE_WITH_TIMEOUT(treeRowCount(tree), 501, 5000);
+    QCOMPARE(treeRowText(tree, 1), QStringLiteral("entry-000.txt"));
+    QVERIFY(loadMore->isVisible());
+    QVERIFY(loadMore->text().contains(QStringLiteral("150")));
+    loadMore->click();
+    QTRY_COMPARE_WITH_TIMEOUT(treeRowCount(tree), 651, 5000);
+    const QModelIndex last = tree->model()->index(treeRowCount(tree) - 1, 0);
+    QCOMPARE(last.data(sftp_entry_model::RemotePathRole).toString(),
+             QStringLiteral("/manyroot/entry-649.txt"));
+    QVERIFY(!loadMore->isVisible());
+    panel->close();
+}
+
+void TestSftpSearch::inlineRenameUpdatesModelView()
+{
+    QTemporaryDir dir;
+    QVERIFY(dir.isValid());
+    const QString remoteRoot = dir.filePath(QStringLiteral("remote"));
+    QVERIFY(QDir().mkpath(remoteRoot));
+    QVERIFY(writeTestFile(remoteRoot + QStringLiteral("/alpha.txt"), "alpha"));
+    QVERIFY(writeTestFile(remoteRoot + QStringLiteral("/beta.txt"), "beta"));
+    const QString program = writeCopyFakeSftp(dir.path(), remoteRoot);
+    QVERIFY(!program.isEmpty());
+
+    auto panel = createPanel(program);
+    QVERIFY(QTest::qWaitForWindowExposed(panel.get()));
+    auto *tree = panel->findChild<QTreeView *>(QStringLiteral("sftpList"));
+    QVERIFY(tree);
+    QTRY_VERIFY_WITH_TIMEOUT(resultNames(*panel).contains(QStringLiteral("alpha.txt")),
+                             10000);
+    QModelIndex alpha = treeIndexNamed(tree, QStringLiteral("alpha.txt"));
+    QVERIFY(alpha.isValid());
+    QCOMPARE(alpha.data(sftp_entry_model::RemotePathRole).toString(),
+             remoteRoot + QStringLiteral("/alpha.txt"));
+    QVERIFY(alpha.data(sftp_entry_model::IsRegularFileRole).toBool());
+
+    bool triggered = false;
+    scheduleTreeMenuAction(tree, alpha, QStringLiteral("重命名"), &triggered);
+    QTRY_VERIFY(triggered);
+    QTRY_VERIFY(tree->findChild<QLineEdit *>() != nullptr);
+    auto *editor = tree->findChild<QLineEdit *>();
+    QVERIFY(editor);
+    QTRY_COMPARE(editor->text(), QStringLiteral("alpha.txt"));
+    editor->setText(QStringLiteral("renamed.txt"));
+    QTest::keyClick(editor, Qt::Key_Return);
+
+    const QString renamedPath = remoteRoot + QStringLiteral("/renamed.txt");
+    QTRY_VERIFY_WITH_TIMEOUT(QFileInfo::exists(renamedPath), 10000);
+    QVERIFY(!QFileInfo::exists(remoteRoot + QStringLiteral("/alpha.txt")));
+    QTRY_VERIFY_WITH_TIMEOUT(resultNames(*panel).contains(QStringLiteral("renamed.txt")),
+                             10000);
+    QVERIFY(!resultNames(*panel).contains(QStringLiteral("alpha.txt")));
+    QCOMPARE(tree->findChild<QLineEdit *>(), nullptr);
+    QTRY_COMPARE_WITH_TIMEOUT(
+        treeIndexNamed(tree, QStringLiteral("renamed.txt"))
+            .data(sftp_entry_model::RemotePathRole).toString(),
+        renamedPath, 10000);
+    const QModelIndex renamed = treeIndexNamed(tree, QStringLiteral("renamed.txt"));
+    QVERIFY(renamed.isValid());
+    QCOMPARE(renamed.data(sftp_entry_model::RemotePathRole).toString(), renamedPath);
+    QVERIFY(renamed.data(sftp_entry_model::IsRegularFileRole).toBool());
+    panel->close();
+}
+
+void TestSftpSearch::batchOperationsUpdateModelView()
+{
+    QTemporaryDir dir;
+    QVERIFY(dir.isValid());
+    const QString remoteRoot = dir.filePath(QStringLiteral("remote"));
+    QVERIFY(QDir().mkpath(remoteRoot));
+    QVERIFY(writeTestFile(remoteRoot + QStringLiteral("/alpha.txt"), "alpha"));
+    QVERIFY(writeTestFile(remoteRoot + QStringLiteral("/beta.txt"), "beta"));
+    QVERIFY(writeTestFile(remoteRoot + QStringLiteral("/gamma.txt"), "gamma"));
+    QVERIFY(writeTestFile(remoteRoot + QStringLiteral("/delta.txt"), "delta"));
+    const QString program = writeCopyFakeSftp(dir.path(), remoteRoot);
+    QVERIFY(!program.isEmpty());
+
+    auto panel = createPanel(program);
+    QVERIFY(QTest::qWaitForWindowExposed(panel.get()));
+    auto *tree = panel->findChild<QTreeView *>(QStringLiteral("sftpList"));
+    auto *status = panel->findChild<QLabel *>(QStringLiteral("sftpStatus"));
+    QVERIFY(tree);
+    QVERIFY(status);
+    QTRY_VERIFY_WITH_TIMEOUT(resultNames(*panel).contains(QStringLiteral("alpha.txt")),
+                             10000);
+    QModelIndex alpha = treeIndexNamed(tree, QStringLiteral("alpha.txt"));
+    QModelIndex beta = treeIndexNamed(tree, QStringLiteral("beta.txt"));
+    QVERIFY(alpha.isValid());
+    QVERIFY(beta.isValid());
+    tree->clearSelection();
+    setTreeIndexSelected(tree, alpha, true);
+    setTreeIndexSelected(tree, beta, true);
+    QCOMPARE(treeSelectedRows(tree).size(), 2);
+
+    QString dialogText;
+    QTimer confirmTimer;
+    armDialogButtonClick(confirmTimer, QStringLiteral("删除"), &dialogText);
+    tree->setFocus();
+    QTest::keyClick(tree, Qt::Key_Delete);
+    QTRY_VERIFY_WITH_TIMEOUT(!dialogText.isEmpty(), 5000);
+    QVERIFY2(dialogText.contains(QStringLiteral("2 个项目")), qPrintable(dialogText));
+    QTRY_VERIFY_WITH_TIMEOUT(
+        !QFileInfo::exists(remoteRoot + QStringLiteral("/alpha.txt"))
+            && !QFileInfo::exists(remoteRoot + QStringLiteral("/beta.txt")),
+        10000);
+    QTRY_VERIFY_WITH_TIMEOUT(
+        !resultNames(*panel).contains(QStringLiteral("alpha.txt"))
+            && !resultNames(*panel).contains(QStringLiteral("beta.txt")),
+        10000);
+    QCOMPARE(treeRowCount(tree), 3);
+    QVERIFY(resultNames(*panel).contains(QStringLiteral("gamma.txt")));
+    QVERIFY(resultNames(*panel).contains(QStringLiteral("delta.txt")));
+
+    const QModelIndex gamma = treeIndexNamed(tree, QStringLiteral("gamma.txt"));
+    const QModelIndex delta = treeIndexNamed(tree, QStringLiteral("delta.txt"));
+    QVERIFY(gamma.isValid());
+    QVERIFY(delta.isValid());
+    tree->clearSelection();
+    setTreeIndexSelected(tree, gamma, true);
+    setTreeIndexSelected(tree, delta, true);
+    tree->selectionModel()->setCurrentIndex(gamma, QItemSelectionModel::NoUpdate);
+    QCOMPARE(treeSelectedRows(tree).size(), 2);
+
+    QTimer permissionsTimer;
+    permissionsTimer.setInterval(10);
+    QObject::connect(&permissionsTimer, &QTimer::timeout, &permissionsTimer, [&]() {
+        auto *dialog = qobject_cast<QDialog *>(QApplication::activeModalWidget());
+        if (!dialog)
+            return;
+        auto *edit =
+            dialog->findChild<QLineEdit *>(QStringLiteral("sftpPermissionsEdit"));
+        if (!edit)
+            return;
+        edit->setText(QStringLiteral("0700"));
+        for (QPushButton *button : dialog->findChildren<QPushButton *>()) {
+            if (button->text() != QStringLiteral("修改"))
+                continue;
+            permissionsTimer.stop();
+            button->click();
+            return;
+        }
+    });
+    permissionsTimer.start();
+    bool triggered = false;
+    scheduleTreeMenuAction(tree, gamma, QStringLiteral("修改权限… (2)"), &triggered,
+                           false);
+    QTRY_VERIFY(triggered);
+    auto hasPrivateOwnerPermissions = [](const QString &path) {
+        const QFileDevice::Permissions permissions = QFileInfo(path).permissions();
+        return permissions.testFlag(QFileDevice::ReadOwner)
+            && permissions.testFlag(QFileDevice::WriteOwner)
+            && permissions.testFlag(QFileDevice::ExeOwner)
+            && !permissions.testFlag(QFileDevice::ReadGroup)
+            && !permissions.testFlag(QFileDevice::WriteGroup)
+            && !permissions.testFlag(QFileDevice::ExeGroup)
+            && !permissions.testFlag(QFileDevice::ReadOther)
+            && !permissions.testFlag(QFileDevice::WriteOther)
+            && !permissions.testFlag(QFileDevice::ExeOther);
+    };
+    QTRY_VERIFY_WITH_TIMEOUT(
+        hasPrivateOwnerPermissions(remoteRoot + QStringLiteral("/gamma.txt")), 10000);
+    QTRY_VERIFY_WITH_TIMEOUT(
+        hasPrivateOwnerPermissions(remoteRoot + QStringLiteral("/delta.txt")), 10000);
+    QTRY_VERIFY_WITH_TIMEOUT(
+        status->text().contains(QStringLiteral("已修改 2 项权限")), 10000);
+    QTRY_VERIFY_WITH_TIMEOUT(
+        resultNames(*panel).contains(QStringLiteral("gamma.txt"))
+            && resultNames(*panel).contains(QStringLiteral("delta.txt")),
+        10000);
+    QCOMPARE(treeRowCount(tree), 3);
     panel->close();
 }
 

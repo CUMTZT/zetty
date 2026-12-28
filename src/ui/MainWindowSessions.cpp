@@ -584,7 +584,7 @@ void MainWindow::performStartup()
         restoreSavedSession();
         if (tabs_.isEmpty())
             showHomePage();
-        if (!pendingBuiltinStarts_.isEmpty())
+        if (!pendingBuiltinStarts_.empty())
             startNextPendingBuiltin();
         return;
     }
@@ -644,7 +644,8 @@ void MainWindow::restoreSavedSession()
                 continue;
             }
             if (launch.spec.backend == LaunchBackend::BuiltinSsh) {
-                pendingBuiltinStarts_.append(qMakePair(QPointer<Pane>(launch.pane), launch.spec));
+                pendingBuiltinStarts_.push_back(
+                    qMakePair(QPointer<Pane>(launch.pane), launch.spec));
                 continue;
             }
             launch.pane->startSession(launch.spec);
@@ -664,8 +665,9 @@ void MainWindow::startNextPendingBuiltin()
 {
     if (startingBuiltin_ || closing_ || exitPromptsBlocked_)
         return;
-    while (!pendingBuiltinStarts_.isEmpty()) {
-        const auto item = pendingBuiltinStarts_.takeFirst();
+    while (!pendingBuiltinStarts_.empty()) {
+        const auto item = pendingBuiltinStarts_.front();
+        pendingBuiltinStarts_.pop_front();
         Pane *pane = item.first.data();
         if (!pane)
             continue;

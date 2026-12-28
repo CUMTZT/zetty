@@ -10,6 +10,7 @@
 #include "core/SftpRetryPolicy.h"
 #include "core/SftpTransfer.h"
 #include "core/SshCommandBuilder.h"
+#include "core/SystemSftpSupport.h"
 #include "core/TempConfigFile.h"
 
 #include <QDateTime>
@@ -42,9 +43,6 @@
 #include <memory>
 #include <sys/stat.h>
 #include <unistd.h>
-#if defined(Q_OS_LINUX)
-#include <dirent.h>
-#endif
 
 #include "core/SftpClientInternal.h"
 
@@ -54,110 +52,18 @@ namespace {
 
 using namespace sftpInternal;
 
-#if defined(Q_OS_LINUX)
-// Returns the highest open-file offset for `sourcePath` in a child process.
-// -2 means /proc is unavailable for that pid; -1 means the source file is not
-// currently open yet.
-qint64 childUploadedOffset(qint64 pid, const QString &sourcePath)
-{
-    struct stat sourceStat {};
-    if (::stat(QFile::encodeName(sourcePath).constData(), &sourceStat) != 0)
-        return -2;
-
-    const QByteArray fdDirNative =
-        QFile::encodeName(QStringLiteral("/proc/%1/fd").arg(pid));
-    DIR *dir = ::opendir(fdDirNative.constData());
-    if (!dir)
-        return -2;
-    qint64 best = -1;
-    for (;;) {
-        errno = 0;
-        const struct dirent *entry = ::readdir(dir);
-        if (!entry) {
-            if (errno != 0) {
-                best = -2;
-                break;
-            }
-            break;
-        }
-        bool numeric = false;
-        const QString name = QString::fromLocal8Bit(entry->d_name);
-        name.toInt(&numeric);
-        if (!numeric)
-            continue;
-        const QByteArray linkPath = fdDirNative + '/' + QByteArray(entry->d_name);
-        char target[4096];
-        const ssize_t length = ::readlink(linkPath.constData(), target,
-                                          sizeof(target) - 1);
-        if (length < 0) {
-            if (errno == ENOENT)
-                continue;
-            best = -2;
-            break;
-        }
-        target[length] = '\0';
-        struct stat targetStat {};
-        if (::stat(target, &targetStat) != 0) {
-            if (errno == ENOENT)
-                continue;
-            best = -2;
-            break;
-        }
-        if (targetStat.st_dev != sourceStat.st_dev
-            || targetStat.st_ino != sourceStat.st_ino) {
-            continue;
-        }
-        const QByteArray fdinfoPath = QFile::encodeName(
-            QStringLiteral("/proc/%1/fdinfo/%2").arg(pid).arg(name));
-        const int infoFd = ::open(fdinfoPath.constData(), O_RDONLY | O_CLOEXEC);
-        if (infoFd < 0) {
-            if (errno == ENOENT)
-                continue;
-            best = -2;
-            break;
-        }
-        char buffer[4096];
-        const ssize_t readLength = ::read(infoFd, buffer, sizeof(buffer) - 1);
-        const int readError = errno;
-        ::close(infoFd);
-        if (readLength < 0) {
-            if (readError == ENOENT)
-                continue;
-            best = -2;
-            break;
-        }
-        const QByteArray content(buffer, static_cast<int>(readLength));
-        int offset = 0;
-        while (offset < content.size()) {
-            int lineEnd = content.indexOf('\n', offset);
-            if (lineEnd < 0)
-                lineEnd = content.size();
-            if (content.mid(offset, lineEnd - offset).startsWith("pos:")) {
-                bool posOk = false;
-                const qint64 pos =
-                    content.mid(offset + 4, lineEnd - offset - 4).trimmed().toLongLong(&posOk);
-                if (posOk && pos > best)
-                    best = pos;
-                break;
-            }
-            offset = lineEnd + 1;
-        }
-    }
-    ::closedir(dir);
-    return best;
-}
-#endif
-
 class SystemSftpClient : public SftpClient {
 public:
     explicit SystemSftpClient(const SftpLaunchSpec &spec, QObject *parent = nullptr)
         : SftpClient(parent)
         , spec_(spec)
     {
-        transferTimer_ = new QTimer(this);
-        transferTimer_->setInterval(300);
-        connect(transferTimer_, &QTimer::timeout, this,
-                [this]() { pollTransferProgress(); });
+        transferMonitor_ = new SystemSftpTransferMonitor(this);
+        connect(transferMonitor_, &SystemSftpTransferMonitor::progress, this,
+                [this](const QString &localPath, const QString &remotePath,
+                       qint64 done, qint64 total, SftpRequestId requestId) {
+                    emit transferProgress(localPath, remotePath, done, total, requestId);
+                });
         reconnectTimer_ = new QTimer(this);
         reconnectTimer_->setSingleShot(true);
         connect(reconnectTimer_, &QTimer::timeout, this, [this]() {
@@ -318,8 +224,8 @@ public:
         queue_.clear();
         processStdout_.clear();
         processStderr_.clear();
-        pollOutput_.clear();
-        stopTransferMonitor();
+        if (transferMonitor_)
+            transferMonitor_->stop();
         if (currentJob_.type == JobType::UploadStage && stageState_) {
             int phase = stageState_->phase.load();
             if (phase == static_cast<int>(LocalStagePhase::Running)) {
@@ -648,50 +554,8 @@ public:
     }
 
 private:
-    enum class JobType {
-        Pwd,
-        List,
-        ResolveSymlinks,
-        ResolveSymlink,
-        UploadStage,
-        UploadPut,
-        UploadCheck,
-        UploadRename,
-        Download,
-        Mkdir,
-        MkdirCheck,
-        Unlink,
-        Rmdir,
-        Chmod,
-        RenameCheck,
-        Rename,
-        CleanupTemp,
-    };
-    struct Job {
-        JobType type = JobType::Pwd;
-        QString path;
-        QString localPath;
-        QString remotePath;
-        qint64 totalSize = -1;
-        QString tempLocalPath;
-        QString tempRemotePath;
-        bool allowOverwrite = false;
-        bool resolveSymlinks = true;
-        bool downloadCommandSent = false;
-        bool resumeTransfer = false;
-        QString sourceMode;
-        QString stagedLocalPath;
-        QString targetMode;
-        SftpEntryList listEntries;
-        QStringList symlinkPaths;
-        QVector<int> symlinkEntryIndexes;
-        int symlinkIndex = 0;
-        SftpRequestId requestId = kInvalidSftpRequestId;
-        quint64 transferId = 0;
-        int transferRetry = 0;
-        bool reconnectProbe = false;
-        bool reportTransferAfterCleanup = false;
-    };
+    using JobType = SystemSftpJobType;
+    using Job = SystemSftpJob;
 
     void enqueue(const Job &job)
     {
@@ -755,82 +619,6 @@ private:
         }
     }
 
-    QString batchCommand(const Job &job) const
-    {
-        switch (job.type) {
-        case JobType::Pwd:
-            return QStringLiteral("pwd\n");
-        case JobType::List:
-            return QStringLiteral("ls -la %1\n").arg(quoteSftpArgument(job.path));
-        case JobType::ResolveSymlinks:
-            return QStringLiteral("ls -la %1\n")
-                .arg(quoteSftpArgument(job.symlinkPaths.at(job.symlinkIndex)));
-        case JobType::ResolveSymlink:
-            return QStringLiteral("ls -la %1\n").arg(quoteSftpArgument(job.path));
-        case JobType::UploadStage:
-            return QString();
-        case JobType::UploadPut:
-            return QStringLiteral("put -p%1 %2 %3\n")
-                .arg(job.resumeTransfer ? QStringLiteral(" -a") : QString(),
-                     quoteSftpArgument(job.stagedLocalPath.isEmpty()
-                                           ? job.localPath : job.stagedLocalPath),
-                     quoteSftpArgument(job.tempRemotePath));
-        case JobType::UploadCheck:
-            return QStringLiteral("ls -la %1\n")
-                .arg(quoteSftpArgument(remoteParentPath(job.remotePath)));
-        case JobType::UploadRename: {
-            QString commands;
-            if (!job.targetMode.isEmpty()) {
-                commands += QStringLiteral("chmod %1 %2\n")
-                                .arg(job.targetMode,
-                                     quoteSftpArgument(job.tempRemotePath));
-            }
-            if (job.allowOverwrite) {
-                commands += QStringLiteral("rename %1 %2\n")
-                                .arg(quoteSftpArgument(job.tempRemotePath),
-                                     quoteSftpArgument(job.remotePath));
-            } else {
-                // Use the server-side hard-link operation for a commit that
-                // cannot replace an existing target.  Ordinary sftp rename
-                // overwrites on OpenSSH, so it is only allowed after an
-                // explicit overwrite confirmation.
-                commands += QStringLiteral("ln %1 %2\n")
-                                .arg(quoteSftpArgument(job.tempRemotePath),
-                                     quoteSftpArgument(job.remotePath));
-            }
-            return commands;
-        }
-        case JobType::Download:
-            return QStringLiteral("get%1 %2 %3\n")
-                .arg(job.resumeTransfer ? QStringLiteral(" -a") : QString(),
-                     quoteSftpArgument(job.remotePath),
-                     quoteSftpArgument(job.tempLocalPath.isEmpty()
-                                           ? job.localPath : job.tempLocalPath));
-        case JobType::Mkdir:
-            return QStringLiteral("mkdir %1\n").arg(quoteSftpArgument(job.path));
-        case JobType::MkdirCheck:
-            return QStringLiteral("ls -la %1\n")
-                .arg(quoteSftpArgument(remoteParentPath(job.path)));
-        case JobType::Unlink:
-            return QStringLiteral("rm %1\n").arg(quoteSftpArgument(job.path));
-        case JobType::Rmdir:
-            return QStringLiteral("rmdir %1\n").arg(quoteSftpArgument(job.path));
-        case JobType::Chmod:
-            return QStringLiteral("chmod %1 %2\n")
-                .arg(job.targetMode, quoteSftpArgument(job.path));
-        case JobType::RenameCheck:
-            return QStringLiteral("ls -la %1\n")
-                .arg(quoteSftpArgument(remoteParentPath(job.remotePath)));
-        case JobType::Rename:
-            return QStringLiteral("rename %1 %2\n")
-                .arg(quoteSftpArgument(job.path),
-                     quoteSftpArgument(job.remotePath));
-        case JobType::CleanupTemp:
-            return QStringLiteral("rm %1\n").arg(quoteSftpArgument(job.path));
-        }
-        return QString();
-    }
-
     void runNext()
     {
         if (stopping_ || process_ || jobActive_ || stageInProgress_ || reconnectPending_
@@ -838,26 +626,32 @@ private:
             return;
         currentJob_ = queue_.dequeue();
         jobActive_ = true;
-        const bool isTransfer = currentJob_.type == JobType::UploadPut
-            || currentJob_.type == JobType::Download;
-        transferJob_ = isTransfer ? currentJob_ : Job();
-        transferTotal_ = 0;
-        transferDone_ = 0;
+        const bool isUpload = currentJob_.type == JobType::UploadPut;
+        const bool isTransfer = isUpload || currentJob_.type == JobType::Download;
         if (isTransfer) {
-            if (currentJob_.type == JobType::UploadPut) {
-                const QString source = currentJob_.stagedLocalPath.isEmpty()
+            qint64 total = 0;
+            qint64 initialDone = 0;
+            QString watchPath;
+            if (isUpload) {
+                watchPath = currentJob_.stagedLocalPath.isEmpty()
                     ? currentJob_.localPath : currentJob_.stagedLocalPath;
-                transferTotal_ = qMax<qint64>(0, QFileInfo(source).size());
+                total = qMax<qint64>(0, QFileInfo(watchPath).size());
             } else {
-                transferTotal_ = qMax<qint64>(0, currentJob_.totalSize);
-                if (currentJob_.resumeTransfer && !currentJob_.tempLocalPath.isEmpty())
-                    transferDone_ = qMax<qint64>(
-                        0, QFileInfo(currentJob_.tempLocalPath).size());
-                if (transferTotal_ > 0)
-                    transferDone_ = qBound<qint64>(0, transferDone_, transferTotal_);
+                total = qMax<qint64>(0, currentJob_.totalSize);
+                watchPath = currentJob_.tempLocalPath.isEmpty()
+                    ? currentJob_.localPath : currentJob_.tempLocalPath;
+                if (currentJob_.resumeTransfer)
+                    initialDone = qMax<qint64>(0, QFileInfo(watchPath).size());
+                if (total > 0)
+                    initialDone = qBound<qint64>(0, initialDone, total);
             }
+            transferMonitor_->beginTransfer(
+                isUpload, currentJob_.localPath, currentJob_.remotePath, total,
+                initialDone, watchPath, currentJob_.tempRemotePath,
+                currentJob_.resumeTransfer, currentJob_.requestId);
             emit transferProgress(currentJob_.localPath, currentJob_.remotePath,
-                                  transferDone_, transferTotal_, currentJob_.requestId);
+                                  transferMonitor_->done(), transferMonitor_->total(),
+                                  currentJob_.requestId);
         }
         if (stopping_)
             return;
@@ -893,7 +687,7 @@ private:
         }
         QString program = program_;
         QStringList args = args_;
-        QByteArray batch = batchCommand(currentJob_).toUtf8();
+        QByteArray batch = systemSftpBatchCommand(currentJob_).toUtf8();
 
         process_ = new QProcess(this);
         processStdout_.clear();
@@ -924,7 +718,7 @@ private:
             process_->write(batch);
             process_->closeWriteChannel();
             if (currentJob_.type == JobType::UploadPut || currentJob_.type == JobType::Download)
-                transferTimer_->start();
+                transferMonitor_->startPolling(program_, args_, process_);
         });
         connect(process_, QOverload<int, QProcess::ExitStatus>::of(&QProcess::finished), this,
                 [this](int exitCode, QProcess::ExitStatus status) {
@@ -958,11 +752,8 @@ private:
         const bool ok = !transferCanceled
             && (status == QProcess::NormalExit && exitCode == 0);
         if (currentJob_.type == JobType::UploadPut || currentJob_.type == JobType::Download) {
-            if (ok)
-                emit transferProgress(currentJob_.localPath, currentJob_.remotePath,
-                                      transferTotal_, transferTotal_,
-                                      currentJob_.requestId);
-            stopTransferMonitor();
+            if (transferMonitor_)
+                transferMonitor_->finish(ok);
         }
         if (stopping_)
             return;
@@ -982,135 +773,12 @@ private:
         proc->deleteLater();
         if (stopping_)
             return;
-        if (currentJob_.type == JobType::UploadPut || currentJob_.type == JobType::Download)
-            stopTransferMonitor();
+        if (currentJob_.type == JobType::UploadPut || currentJob_.type == JobType::Download) {
+            if (transferMonitor_)
+                transferMonitor_->finish(false);
+        }
         finishJob(false, QByteArray(), message.toLocal8Bit(), -1);
         runNext();
-    }
-
-    void pollTransferProgress()
-    {
-        if (stopping_ || !transferTimer_ || !transferTimer_->isActive())
-            return;
-        if (transferJob_.type == JobType::Download) {
-            if (transferTotal_ <= 0)
-                return;
-            const QString localPath = transferJob_.tempLocalPath.isEmpty()
-                ? transferJob_.localPath : transferJob_.tempLocalPath;
-            const qint64 done = qMin<qint64>(transferTotal_,
-                                             QFileInfo(localPath).size());
-            if (done > transferDone_) {
-                transferDone_ = done;
-                emit transferProgress(transferJob_.localPath, transferJob_.remotePath,
-                                      transferDone_, transferTotal_,
-                                      transferJob_.requestId);
-            }
-            return;
-        }
-        if (transferJob_.type == JobType::UploadPut && transferTotal_ > 0) {
-#if defined(Q_OS_LINUX)
-            const qint64 pid = process_ ? process_->processId() : 0;
-            if (!transferJob_.resumeTransfer && pid > 0) {
-                const QString source = transferJob_.stagedLocalPath.isEmpty()
-                    ? transferJob_.localPath : transferJob_.stagedLocalPath;
-                const qint64 offset = childUploadedOffset(pid, source);
-                if (offset != -2) {
-                    if (offset >= 0) {
-                        const qint64 cap = transferTotal_ > 1
-                            ? transferTotal_ - 1 : transferTotal_;
-                        const qint64 done = qBound<qint64>(0, offset, cap);
-                        if (done > transferDone_) {
-                            transferDone_ = done;
-                            emit transferProgress(transferJob_.localPath,
-                                                  transferJob_.remotePath,
-                                                  transferDone_, transferTotal_,
-                                                  transferJob_.requestId);
-                        }
-                    }
-                    return;
-                }
-            }
-#endif
-            if (!pollProcess_)
-                startUploadSizePoll();
-        }
-    }
-
-    void startUploadSizePoll()
-    {
-        auto *proc = new QProcess(this);
-        pollProcess_ = proc;
-        pollOutput_.clear();
-        proc->setProcessChannelMode(QProcess::SeparateChannels);
-        proc->setStandardErrorFile(QProcess::nullDevice());
-        proc->setProcessEnvironment(sftpProcessEnvironment());
-        const QString pollRemote = transferJob_.tempRemotePath.isEmpty()
-            ? transferJob_.remotePath : transferJob_.tempRemotePath;
-        const QByteArray batch = QStringLiteral("ls -l %1\n")
-                                     .arg(quoteSftpArgument(pollRemote))
-                                     .toUtf8();
-        connect(proc, &QProcess::started, this, [proc, batch]() {
-            proc->write(batch);
-            proc->closeWriteChannel();
-        });
-        connect(proc, &QProcess::readyReadStandardOutput, this, [this, proc]() {
-            if (pollProcess_ != proc)
-                return;
-            ProcessRunner::drainChannel(proc, QProcess::StandardOutput, &pollOutput_, 256 * 1024, ProcessRunner::BufferPolicy::KeepHead);
-        });
-        connect(proc, QOverload<int, QProcess::ExitStatus>::of(&QProcess::finished), this,
-                [this, proc, pollRemote](int exitCode, QProcess::ExitStatus status) {
-                    ProcessRunner::drainChannel(proc, QProcess::StandardOutput, &pollOutput_, 256 * 1024, ProcessRunner::BufferPolicy::KeepHead);
-                    const QByteArray output = pollOutput_;
-                    pollOutput_.clear();
-                    proc->deleteLater();
-                    if (pollProcess_ == proc)
-                        pollProcess_ = nullptr;
-                    if (stopping_ || status != QProcess::NormalExit || exitCode != 0)
-                        return;
-                    const SftpEntryList entries = parseListing(output);
-                    const QString remote = pollRemote;
-                    const QString name = remote.section(QLatin1Char('/'), -1);
-                    for (const SftpEntry &entry : entries) {
-                        if (entry.name != name && entry.name != remote)
-                            continue;
-                        const qint64 done = qMin<qint64>(
-                            transferTotal_, static_cast<qint64>(entry.size));
-                        if (done > transferDone_) {
-                            transferDone_ = done;
-                            emit transferProgress(transferJob_.localPath,
-                                                  transferJob_.remotePath,
-                                                  transferDone_, transferTotal_,
-                                                  transferJob_.requestId);
-                        }
-                        break;
-                    }
-                });
-        connect(proc, &QProcess::errorOccurred, this,
-                [this, proc](QProcess::ProcessError error) {
-                    if (error == QProcess::FailedToStart) {
-                        proc->deleteLater();
-                        if (pollProcess_ == proc)
-                            pollProcess_ = nullptr;
-                    }
-                });
-        proc->start(program_, args_);
-    }
-
-    void stopTransferMonitor()
-    {
-        if (transferTimer_)
-            transferTimer_->stop();
-        if (pollProcess_) {
-            QProcess *proc = pollProcess_;
-            pollProcess_ = nullptr;
-            QObject::disconnect(proc, nullptr, this, nullptr);
-            ProcessRunner::finishKilledProcess(proc, shutdownStopWaitMs(300));
-        }
-        pollOutput_.clear();
-        transferJob_ = Job();
-        transferTotal_ = 0;
-        transferDone_ = 0;
     }
 
     void deliverListedEntries(const Job &job, SftpEntryList entries)
@@ -1652,12 +1320,7 @@ private:
     bool everReady_ = false;
     QString homePath_;
     Job currentJob_;
-    QTimer *transferTimer_ = nullptr;
-    QProcess *pollProcess_ = nullptr;
-    QByteArray pollOutput_;
-    Job transferJob_;
-    qint64 transferTotal_ = 0;
-    qint64 transferDone_ = 0;
+    SystemSftpTransferMonitor *transferMonitor_ = nullptr;
     bool started_ = false;
     bool stopping_ = false;
     bool jobActive_ = false;

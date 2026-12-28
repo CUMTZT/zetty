@@ -1,5 +1,6 @@
 #include "core/QtCompat.h"
 #include "core/BuiltinSshBackend.h"
+#include "core/CredentialVaultKey.h"
 #include "core/SftpClient.h"
 #include "core/SshCommandBuilder.h"
 #include "core/SshConnectionTester.h"
@@ -17,14 +18,21 @@
 #include <QtTest>
 
 #include <arpa/inet.h>
+#include <fcntl.h>
 #include <netinet/in.h>
+#include <poll.h>
 #include <sys/socket.h>
 #include <sys/stat.h>
 #include <sys/time.h>
 #include <unistd.h>
 
+#include <atomic>
+#include <cerrno>
 #include <cstring>
 #include <memory>
+#include <mutex>
+#include <thread>
+#include <vector>
 
 using namespace zerminal;
 
@@ -477,6 +485,570 @@ bool socksAuthRequiresUserPass(int socksPort)
     return rejected;
 }
 
+
+class MockAuthProxy {
+public:
+    enum class Mode {
+        Socks5Auth,
+        HttpConnectAuth,
+    };
+
+    MockAuthProxy(Mode mode, const QByteArray &username, const QByteArray &password)
+        : mode_(mode)
+        , username_(username)
+        , password_(password)
+    {
+    }
+
+    ~MockAuthProxy()
+    {
+        stop();
+    }
+
+    bool start()
+    {
+        listener_ = ::socket(AF_INET, SOCK_STREAM, 0);
+        if (listener_ < 0)
+            return false;
+        int one = 1;
+        ::setsockopt(listener_, SOL_SOCKET, SO_REUSEADDR, &one, sizeof(one));
+        struct sockaddr_in addr {};
+        addr.sin_family = AF_INET;
+        addr.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+        addr.sin_port = 0;
+        if (::bind(listener_, reinterpret_cast<struct sockaddr *>(&addr), sizeof(addr)) != 0
+            || ::listen(listener_, 16) != 0) {
+            ::close(listener_);
+            listener_ = -1;
+            return false;
+        }
+        socklen_t length = sizeof(addr);
+        if (::getsockname(listener_, reinterpret_cast<struct sockaddr *>(&addr), &length) != 0) {
+            ::close(listener_);
+            listener_ = -1;
+            return false;
+        }
+        port_ = ntohs(addr.sin_port);
+        acceptThread_ = std::thread([this]() { acceptLoop(); });
+        return true;
+    }
+
+    int port() const { return port_; }
+    int successfulAuths() const { return successfulAuths_.load(); }
+    int forwardedConnections() const { return forwardedConnections_.load(); }
+
+    void stop()
+    {
+        if (stopped_.exchange(true))
+            return;
+        if (acceptThread_.joinable())
+            acceptThread_.join();
+        if (listener_ >= 0) {
+            ::close(listener_);
+            listener_ = -1;
+        }
+        std::vector<std::thread> workers;
+        {
+            std::lock_guard<std::mutex> lock(workersMutex_);
+            workers.swap(workers_);
+        }
+        for (std::thread &worker : workers) {
+            if (worker.joinable())
+                worker.join();
+        }
+    }
+
+private:
+    bool waitReadable(int fd)
+    {
+        while (!stopped_.load()) {
+            struct pollfd pfd { fd, POLLIN, 0 };
+            const int result = ::poll(&pfd, 1, 100);
+            if (result > 0)
+                return true;
+            if (result < 0 && errno != EINTR)
+                return false;
+        }
+        return false;
+    }
+
+    bool waitWritable(int fd)
+    {
+        while (!stopped_.load()) {
+            struct pollfd pfd { fd, POLLOUT, 0 };
+            const int result = ::poll(&pfd, 1, 100);
+            if (result > 0)
+                return true;
+            if (result < 0 && errno != EINTR)
+                return false;
+        }
+        return false;
+    }
+
+    bool readBytes(int fd, char *data, size_t count)
+    {
+        size_t read = 0;
+        while (read < count) {
+            if (!waitReadable(fd))
+                return false;
+            const ssize_t n = ::recv(fd, data + read, count - read, 0);
+            if (n > 0) {
+                read += static_cast<size_t>(n);
+            } else if (n < 0 && (errno == EINTR || errno == EAGAIN || errno == EWOULDBLOCK)) {
+                continue;
+            } else {
+                return false;
+            }
+        }
+        return true;
+    }
+
+    bool writeBytes(int fd, const char *data, size_t count)
+    {
+        size_t written = 0;
+        while (written < count) {
+            if (!waitWritable(fd))
+                return false;
+            const ssize_t n = ::send(fd, data + written, count - written,
+                                     MSG_NOSIGNAL);
+            if (n > 0) {
+                written += static_cast<size_t>(n);
+            } else if (n < 0 && (errno == EINTR || errno == EAGAIN || errno == EWOULDBLOCK)) {
+                continue;
+            } else {
+                return false;
+            }
+        }
+        return true;
+    }
+
+    bool readHttpHeaders(int fd, QByteArray *headers)
+    {
+        headers->clear();
+        while (!headers->contains("\r\n\r\n")) {
+            if (headers->size() > 16 * 1024 || !waitReadable(fd))
+                return false;
+            char buffer[1024];
+            const ssize_t n = ::recv(fd, buffer, sizeof(buffer), 0);
+            if (n > 0) {
+                headers->append(buffer, static_cast<int>(n));
+            } else if (n < 0 && (errno == EINTR || errno == EAGAIN || errno == EWOULDBLOCK)) {
+                continue;
+            } else {
+                return false;
+            }
+        }
+        return true;
+    }
+
+    int connectUpstream(const QByteArray &host, int port)
+    {
+        struct in_addr address {};
+        if (::inet_pton(AF_INET, host.constData(), &address) != 1)
+            return -1;
+        const int fd = ::socket(AF_INET, SOCK_STREAM, 0);
+        if (fd < 0)
+            return -1;
+        struct sockaddr_in target {};
+        target.sin_family = AF_INET;
+        target.sin_addr = address;
+        target.sin_port = htons(static_cast<quint16>(port));
+        if (::connect(fd, reinterpret_cast<struct sockaddr *>(&target), sizeof(target)) != 0) {
+            ::close(fd);
+            return -1;
+        }
+        return fd;
+    }
+
+    void relay(int clientFd, int upstreamFd)
+    {
+        bool clientOpen = true;
+        bool upstreamOpen = true;
+        while (!stopped_.load() && (clientOpen || upstreamOpen)) {
+            struct pollfd fds[2] = {};
+            fds[0].fd = clientOpen ? clientFd : -1;
+            fds[0].events = POLLIN;
+            fds[1].fd = upstreamOpen ? upstreamFd : -1;
+            fds[1].events = POLLIN;
+            const int result = ::poll(fds, 2, 100);
+            if (result < 0) {
+                if (errno == EINTR)
+                    continue;
+                break;
+            }
+            if (result == 0)
+                continue;
+            if (clientOpen && (fds[0].revents & (POLLIN | POLLHUP | POLLERR))) {
+                char buffer[16384];
+                const ssize_t n = ::recv(clientFd, buffer, sizeof(buffer), 0);
+                if (n > 0) {
+                    if (!writeBytes(upstreamFd, buffer, static_cast<size_t>(n)))
+                        break;
+                } else if (n == 0 || (errno != EINTR && errno != EAGAIN
+                                      && errno != EWOULDBLOCK)) {
+                    clientOpen = false;
+                    ::shutdown(upstreamFd, SHUT_WR);
+                }
+            }
+            if (upstreamOpen && (fds[1].revents & (POLLIN | POLLHUP | POLLERR))) {
+                char buffer[16384];
+                const ssize_t n = ::recv(upstreamFd, buffer, sizeof(buffer), 0);
+                if (n > 0) {
+                    if (!writeBytes(clientFd, buffer, static_cast<size_t>(n)))
+                        break;
+                } else if (n == 0 || (errno != EINTR && errno != EAGAIN
+                                      && errno != EWOULDBLOCK)) {
+                    upstreamOpen = false;
+                    ::shutdown(clientFd, SHUT_WR);
+                }
+            }
+        }
+    }
+
+    void handleSocks5(int fd)
+    {
+        char greeting[2] = {};
+        if (!readBytes(fd, greeting, sizeof(greeting))
+            || static_cast<unsigned char>(greeting[0]) != 0x05) {
+            return;
+        }
+        const int methodCount = static_cast<unsigned char>(greeting[1]);
+        QByteArray methods(methodCount, Qt::Uninitialized);
+        if (!readBytes(fd, methods.data(), static_cast<size_t>(methodCount)))
+            return;
+        if (!methods.contains(static_cast<char>(0x02))) {
+            const char rejected[2] = {0x05, static_cast<char>(0xff)};
+            writeBytes(fd, rejected, sizeof(rejected));
+            return;
+        }
+        const char selected[2] = {0x05, 0x02};
+        if (!writeBytes(fd, selected, sizeof(selected)))
+            return;
+
+        char authHeader[2] = {};
+        if (!readBytes(fd, authHeader, sizeof(authHeader))
+            || static_cast<unsigned char>(authHeader[0]) != 0x01) {
+            return;
+        }
+        const int userLength = static_cast<unsigned char>(authHeader[1]);
+        QByteArray user(userLength, Qt::Uninitialized);
+        if (!readBytes(fd, user.data(), static_cast<size_t>(userLength)))
+            return;
+        char passwordLengthByte = 0;
+        if (!readBytes(fd, &passwordLengthByte, 1))
+            return;
+        const int passwordLength = static_cast<unsigned char>(passwordLengthByte);
+        QByteArray password(passwordLength, Qt::Uninitialized);
+        if (!readBytes(fd, password.data(), static_cast<size_t>(passwordLength)))
+            return;
+        if (user != username_ || password != password_) {
+            const char denied[2] = {0x01, 0x01};
+            writeBytes(fd, denied, sizeof(denied));
+            return;
+        }
+        const char accepted[2] = {0x01, 0x00};
+        if (!writeBytes(fd, accepted, sizeof(accepted)))
+            return;
+        successfulAuths_.fetch_add(1);
+
+        char request[4] = {};
+        if (!readBytes(fd, request, sizeof(request))
+            || static_cast<unsigned char>(request[0]) != 0x05
+            || static_cast<unsigned char>(request[1]) != 0x01) {
+            return;
+        }
+        const int addressType = static_cast<unsigned char>(request[3]);
+        QByteArray host;
+        if (addressType == 0x01) {
+            char address[4] = {};
+            if (!readBytes(fd, address, sizeof(address)))
+                return;
+            char text[INET_ADDRSTRLEN] = {};
+            if (!::inet_ntop(AF_INET, address, text, sizeof(text)))
+                return;
+            host = QByteArray(text);
+        } else if (addressType == 0x03) {
+            char lengthByte = 0;
+            if (!readBytes(fd, &lengthByte, 1))
+                return;
+            host.resize(static_cast<int>(static_cast<unsigned char>(lengthByte)));
+            if (!readBytes(fd, host.data(), static_cast<size_t>(host.size())))
+                return;
+        } else if (addressType == 0x04) {
+            char address[16] = {};
+            if (!readBytes(fd, address, sizeof(address)))
+                return;
+            char text[INET6_ADDRSTRLEN] = {};
+            if (!::inet_ntop(AF_INET6, address, text, sizeof(text)))
+                return;
+            host = QByteArray(text);
+        } else {
+            return;
+        }
+        char portBytes[2] = {};
+        if (!readBytes(fd, portBytes, sizeof(portBytes)))
+            return;
+        const int targetPort = (static_cast<unsigned char>(portBytes[0]) << 8)
+            | static_cast<unsigned char>(portBytes[1]);
+        const int upstream = connectUpstream(host, targetPort);
+        if (upstream < 0) {
+            const char failed[10] = {0x05, 0x05, 0x00, 0x01, 0, 0, 0, 0, 0, 0};
+            writeBytes(fd, failed, sizeof(failed));
+            return;
+        }
+        const char reply[10] = {0x05, 0x00, 0x00, 0x01, 127, 0, 0, 1, 0, 0};
+        if (!writeBytes(fd, reply, sizeof(reply))) {
+            ::close(upstream);
+            return;
+        }
+        forwardedConnections_.fetch_add(1);
+        relay(fd, upstream);
+        ::close(upstream);
+    }
+
+    void handleHttpConnect(int fd)
+    {
+        QByteArray request;
+        if (!readHttpHeaders(fd, &request))
+            return;
+        const int headerEnd = request.indexOf("\r\n\r\n");
+        const QByteArray headers = request.left(headerEnd);
+        const QByteArray extra = request.mid(headerEnd + 4);
+        const QList<QByteArray> lines = headers.split('\n');
+        if (lines.isEmpty()) {
+            return;
+        }
+        QByteArray requestLine = lines.first();
+        if (requestLine.endsWith('\r'))
+            requestLine.chop(1);
+        const QList<QByteArray> parts = requestLine.split(' ');
+        if (parts.size() < 3 || parts.at(0) != "CONNECT") {
+            const QByteArray reply =
+                "HTTP/1.1 405 Method Not Allowed\r\nContent-Length: 0\r\n"
+                "Connection: close\r\n\r\n";
+            writeBytes(fd, reply.constData(), static_cast<size_t>(reply.size()));
+            return;
+        }
+        const QByteArray authority = parts.at(1);
+        QByteArray host;
+        int targetPort = 0;
+        if (authority.startsWith('[')) {
+            const int closeBracket = authority.indexOf(']');
+            if (closeBracket < 0)
+                return;
+            host = authority.mid(1, closeBracket - 1);
+            const int colon = authority.indexOf(':', closeBracket);
+            if (colon < 0)
+                return;
+            targetPort = authority.mid(colon + 1).toInt();
+        } else {
+            const int colon = authority.lastIndexOf(':');
+            if (colon <= 0)
+                return;
+            host = authority.left(colon);
+            targetPort = authority.mid(colon + 1).toInt();
+        }
+        const QByteArray expectedAuth =
+            QByteArray("Basic ") + (username_ + ':' + password_).toBase64();
+        bool authenticated = false;
+        for (int i = 1; i < lines.size(); ++i) {
+            QByteArray line = lines.at(i);
+            if (line.endsWith('\r'))
+                line.chop(1);
+            const int colon = line.indexOf(':');
+            if (colon <= 0)
+                continue;
+            if (line.left(colon).trimmed().toLower() == "proxy-authorization") {
+                authenticated = line.mid(colon + 1).trimmed() == expectedAuth;
+                break;
+            }
+        }
+        if (!authenticated) {
+            const QByteArray reply =
+                "HTTP/1.1 407 Proxy Authentication Required\r\n"
+                "Proxy-Authenticate: Basic realm=\"zerminal-test\"\r\n"
+                "Content-Length: 0\r\nConnection: close\r\n\r\n";
+            writeBytes(fd, reply.constData(), static_cast<size_t>(reply.size()));
+            return;
+        }
+        successfulAuths_.fetch_add(1);
+        const int upstream = connectUpstream(host, targetPort);
+        if (upstream < 0) {
+            const QByteArray reply =
+                "HTTP/1.1 502 Bad Gateway\r\nContent-Length: 0\r\n"
+                "Connection: close\r\n\r\n";
+            writeBytes(fd, reply.constData(), static_cast<size_t>(reply.size()));
+            return;
+        }
+        const QByteArray established =
+            "HTTP/1.1 200 Connection Established\r\n\r\n";
+        if (!writeBytes(fd, established.constData(),
+                        static_cast<size_t>(established.size()))) {
+            ::close(upstream);
+            return;
+        }
+        if (!extra.isEmpty()
+            && !writeBytes(upstream, extra.constData(), static_cast<size_t>(extra.size()))) {
+            ::close(upstream);
+            return;
+        }
+        forwardedConnections_.fetch_add(1);
+        relay(fd, upstream);
+        ::close(upstream);
+    }
+
+    void handleClient(int fd)
+    {
+        if (mode_ == Mode::Socks5Auth)
+            handleSocks5(fd);
+        else
+            handleHttpConnect(fd);
+        ::close(fd);
+    }
+
+    void acceptLoop()
+    {
+        while (!stopped_.load()) {
+            struct pollfd pfd { listener_, POLLIN, 0 };
+            const int result = ::poll(&pfd, 1, 100);
+            if (result <= 0)
+                continue;
+            const int client = ::accept(listener_, nullptr, nullptr);
+            if (client < 0)
+                continue;
+            std::lock_guard<std::mutex> lock(workersMutex_);
+            workers_.emplace_back([this, client]() { handleClient(client); });
+        }
+    }
+
+    Mode mode_ = Mode::Socks5Auth;
+    QByteArray username_;
+    QByteArray password_;
+    int listener_ = -1;
+    int port_ = 0;
+    std::atomic<bool> stopped_{false};
+    std::atomic<int> successfulAuths_{0};
+    std::atomic<int> forwardedConnections_{0};
+    std::thread acceptThread_;
+    std::mutex workersMutex_;
+    std::vector<std::thread> workers_;
+};
+
+bool waitForSignal(QSignalSpy &spy, int expected, int timeoutMs)
+{
+    QElapsedTimer timer;
+    timer.start();
+    while (spy.count() < expected && timer.elapsed() < timeoutMs)
+        QTest::qWait(50);
+    return spy.count() >= expected;
+}
+
+bool exerciseBuiltinProxyTerminalAndSftp(const BuiltinSshPlan &plan,
+                                         const QString &proxyUser,
+                                         const QString &proxyPassword,
+                                         MockAuthProxy &proxy, QString *error)
+{
+    const auto fail = [error](const QString &message) {
+        if (error)
+            *error = message;
+        return false;
+    };
+    int proxyPrompts = 0;
+    bool promptMismatch = false;
+    const auto promptHandler = [&](const SshPromptRequest &request) {
+        SshPromptResponse response;
+        if (request.type == SshPromptRequest::Type::HostKeyUnknown) {
+            response.accepted = true;
+            response.remember = true;
+        } else if (request.type == SshPromptRequest::Type::ProxyPassword) {
+            ++proxyPrompts;
+            if (request.vaultKey != CredentialVaultKey::profile(
+                                        plan.target.id,
+                                        CredentialVaultKey::Kind::ProxyPassword)
+                || request.host != plan.proxy.host
+                || request.port != plan.proxy.port
+                || request.user != proxyUser) {
+                promptMismatch = true;
+                return response;
+            }
+            response.accepted = true;
+            response.secret = proxyPassword;
+        }
+        return response;
+    };
+
+    BuiltinSshBackend terminal;
+    terminal.setPromptHandler(promptHandler);
+    QByteArray output;
+    QObject::connect(&terminal, &BuiltinSshBackend::dataReceived, &terminal,
+                     [&output](const QByteArray &data) { output.append(data); });
+    QSignalSpy finishedSpy(&terminal, &BuiltinSshBackend::finished);
+    QString startError;
+    if (!terminal.start(plan, 100, 30, &startError))
+        return fail(QStringLiteral("终端经代理启动失败：%1").arg(startError));
+    terminal.write(QByteArrayLiteral("printf 'BUILTIN_PROXY_TERMINAL_OK\\n'; exit\n"));
+    if (!waitForSignal(finishedSpy, 1, 30000))
+        return fail(QStringLiteral("终端经代理执行超时"));
+    if (!output.contains("BUILTIN_PROXY_TERMINAL_OK"))
+        return fail(QStringLiteral("终端经代理未收到命令输出：%1")
+                        .arg(QString::fromUtf8(output)));
+    if (proxyPrompts != 1 || promptMismatch)
+        return fail(QStringLiteral("终端代理密码提示次数或参数不正确"));
+
+    BuiltinSshBackend sftp;
+    sftp.setPromptHandler(promptHandler);
+    QSignalSpy readySpy(&sftp, &BuiltinSshBackend::sftpReady);
+    QSignalSpy transferSpy(&sftp, &BuiltinSshBackend::sftpTransferFinished);
+    QString sftpError;
+    if (!sftp.startSftp(plan))
+        return fail(QStringLiteral("SFTP 经代理启动失败"));
+    if (!waitForSignal(readySpy, 1, 30000))
+        return fail(QStringLiteral("SFTP 经代理连接超时"));
+    const QString home = readySpy.at(0).at(0).toString();
+    if (!home.startsWith(QLatin1Char('/')))
+        return fail(QStringLiteral("SFTP 经代理返回了无效主目录：%1").arg(home));
+
+    QTemporaryDir transferDir;
+    if (!transferDir.isValid())
+        return fail(QStringLiteral("无法创建 SFTP 传输临时目录"));
+    const QString localSource = transferDir.filePath(QStringLiteral("source.txt"));
+    const QByteArray content = QByteArrayLiteral("builtin proxy sftp content\n");
+    {
+        QFile file(localSource);
+        if (!file.open(QIODevice::WriteOnly | QIODevice::Truncate)
+            || file.write(content) != content.size()) {
+            return fail(QStringLiteral("无法写入 SFTP 上传源文件"));
+        }
+    }
+    const QString remoteFile = transferDir.filePath(
+        QStringLiteral("zerminal-proxy-%1.txt").arg(plan.target.id));
+    sftp.uploadSftpFile(localSource, remoteFile);
+    if (!waitForSignal(transferSpy, 1, 30000))
+        return fail(QStringLiteral("SFTP 经代理上传超时"));
+    if (!transferSpy.at(0).at(0).toBool()) {
+        return fail(QStringLiteral("SFTP 经代理上传失败：%1")
+                        .arg(transferSpy.at(0).at(3).toString()));
+    }
+    const QString localTarget = transferDir.filePath(QStringLiteral("download.txt"));
+    sftp.downloadSftpFile(remoteFile, localTarget);
+    if (!waitForSignal(transferSpy, 2, 30000))
+        return fail(QStringLiteral("SFTP 经代理下载超时"));
+    if (!transferSpy.at(1).at(0).toBool()) {
+        return fail(QStringLiteral("SFTP 经代理下载失败：%1")
+                        .arg(transferSpy.at(1).at(3).toString()));
+    }
+    if (fileContents(localTarget) != content)
+        return fail(QStringLiteral("SFTP 经代理下载内容不一致"));
+    sftp.stop();
+    terminal.stop();
+    if (proxyPrompts != 2 || promptMismatch)
+        return fail(QStringLiteral("SFTP 代理密码提示次数或参数不正确"));
+    if (proxy.successfulAuths() < 2 || proxy.forwardedConnections() < 2) {
+        return fail(QStringLiteral("代理没有验证到终端和 SFTP 两条认证连接"));
+    }
+    return true;
+}
+
 } // namespace
 
 /// Optional integration test for the built-in libssh2 backend and jump relay.
@@ -490,6 +1062,8 @@ private slots:
     void directConnection();
     void inputBufferFeedback();
     void knownHostsIsReused();
+    void builtinSocks5ProxyTerminalAndSftp();
+    void builtinHttpConnectProxyTerminalAndSftp();
     void twoJumpHosts();
     void forwardOnlyJumpConnectionTest();
     void tunnelManagerForwardsToTarget();
@@ -854,6 +1428,64 @@ void TestBuiltinSshIntegration::knownHostsIsReused()
     QTRY_VERIFY_WITH_TIMEOUT(finishedSpy.count() == 1, 30000);
     QCOMPARE(finishedSpy.at(0).at(0).toInt(), 0);
     QVERIFY2(prompts.isEmpty(), "known_hosts 已包含主机密钥，不应再次询问");
+}
+
+void TestBuiltinSshIntegration::builtinSocks5ProxyTerminalAndSftp()
+{
+    if (!ready_)
+        QSKIP("sshd 未就绪");
+    MockAuthProxy proxy(MockAuthProxy::Mode::Socks5Auth,
+                        QByteArrayLiteral("proxy-user"),
+                        QByteArrayLiteral("proxy-pass"));
+    QVERIFY(proxy.start());
+    QVERIFY(proxy.port() > 0);
+
+    BuiltinSshPlan plan = makePlan(
+        dir_.filePath(QStringLiteral("known_hosts_proxy_socks5")), {},
+        BuiltinSshHop{QStringLiteral("profile-proxy-socks5"),
+                      QStringLiteral("代理目标"),
+                      QStringLiteral("127.0.0.1"), user_, identityFile_,
+                      SshAuthMethod::PublicKey, targetPort_});
+    plan.proxy.type = ProxyType::Socks5;
+    plan.proxy.host = QStringLiteral("127.0.0.1");
+    plan.proxy.port = proxy.port();
+    plan.proxy.authEnabled = true;
+    plan.proxy.username = QStringLiteral("proxy-user");
+
+    QString error;
+    QVERIFY2(exerciseBuiltinProxyTerminalAndSftp(
+                 plan, QStringLiteral("proxy-user"), QStringLiteral("proxy-pass"),
+                 proxy, &error),
+             qPrintable(error));
+}
+
+void TestBuiltinSshIntegration::builtinHttpConnectProxyTerminalAndSftp()
+{
+    if (!ready_)
+        QSKIP("sshd 未就绪");
+    MockAuthProxy proxy(MockAuthProxy::Mode::HttpConnectAuth,
+                        QByteArrayLiteral("http-user"),
+                        QByteArrayLiteral("http-pass"));
+    QVERIFY(proxy.start());
+    QVERIFY(proxy.port() > 0);
+
+    BuiltinSshPlan plan = makePlan(
+        dir_.filePath(QStringLiteral("known_hosts_proxy_http")), {},
+        BuiltinSshHop{QStringLiteral("profile-proxy-http"),
+                      QStringLiteral("HTTP 代理目标"),
+                      QStringLiteral("127.0.0.1"), user_, identityFile_,
+                      SshAuthMethod::PublicKey, targetPort_});
+    plan.proxy.type = ProxyType::Http;
+    plan.proxy.host = QStringLiteral("127.0.0.1");
+    plan.proxy.port = proxy.port();
+    plan.proxy.authEnabled = true;
+    plan.proxy.username = QStringLiteral("http-user");
+
+    QString error;
+    QVERIFY2(exerciseBuiltinProxyTerminalAndSftp(
+                 plan, QStringLiteral("http-user"), QStringLiteral("http-pass"),
+                 proxy, &error),
+             qPrintable(error));
 }
 
 void TestBuiltinSshIntegration::twoJumpHosts()

@@ -469,8 +469,11 @@ void SftpPanel::buildUi(const QString &host)
             if (!searchEngine_.isActive() && !multipleSelected) {
                 QAction *rename = menu->addAction(makeIcon(IconType::Edit, t.textSecondary, 16),
                                                  QStringLiteral("重命名"));
-                connect(rename, &QAction::triggered, this,
-                        [this, entry]() { renameItem(entry); });
+                connect(rename, &QAction::triggered, this, [this, entry]() {
+                    QTimer::singleShot(0, this, [this, entry]() {
+                        renameItem(entry);
+                    });
+                });
                 QAction *move = menu->addAction(makeIcon(IconType::Folder, t.textSecondary, 16),
                                                 QStringLiteral("移动到…"));
                 connect(move, &QAction::triggered, this, [this, entry]() {

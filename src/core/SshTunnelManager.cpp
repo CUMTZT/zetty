@@ -323,9 +323,16 @@ bool SshTunnelManager::startTunnelInternal(const SshTunnel &tunnel,
             auto current = runtimes_.find(id);
             if (current == runtimes_.end() || current->generation != generation
                 || current->state != State::Starting) {
-                if (error)
-                    error->clear();
-                return true;
+                if (error) {
+                    if (current != runtimes_.end()
+                        && current->generation == generation
+                        && current->state == State::Failed) {
+                        *error = current->error;
+                    } else {
+                        *error = QStringLiteral("隧道启动已取消");
+                    }
+                }
+                return false;
             }
         }
 
@@ -442,6 +449,7 @@ bool SshTunnelManager::startTunnelInternal(const SshTunnel &tunnel,
         return true;
     }
 
+    runtime.state = State::Starting;
     if (!launchOpenSshTunnel(id, profile, jumps, sshSettings, options, ssh,
                              generation, true, error)) {
         return false;

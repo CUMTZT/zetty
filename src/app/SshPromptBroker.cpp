@@ -51,7 +51,7 @@ SshPromptResponse SshPromptBroker::handleSync(const SshPromptRequest &request)
             self->cancelPending();
             return;
         }
-        if (!self->pending_.isEmpty()) {
+        if (!self->pending_.empty()) {
             self->scheduleNext();
             return;
         }
@@ -69,7 +69,7 @@ void SshPromptBroker::handleAsync(const SshPromptRequest &request,
             callback(SshPromptResponse());
         return;
     }
-    pending_.append(PendingPrompt{request, std::move(callback), std::move(isCancelled)});
+    pending_.push_back(PendingPrompt{request, std::move(callback), std::move(isCancelled)});
     qCDebug(lcSsh) << "Queued SSH prompt type=" << static_cast<int>(request.type)
                    << "pending=" << pending_.size();
     if (!processing_) {
@@ -80,11 +80,11 @@ void SshPromptBroker::handleAsync(const SshPromptRequest &request,
 
 void SshPromptBroker::cancelPending()
 {
-    QVector<PendingPrompt> pending = std::move(pending_);
+    const std::deque<PendingPrompt> pending = std::move(pending_);
     pending_.clear();
-    if (!pending.isEmpty())
+    if (!pending.empty())
         qCDebug(lcSsh) << "Cancelling pending SSH prompts:" << pending.size();
-    for (PendingPrompt &task : pending) {
+    for (const PendingPrompt &task : pending) {
         if (task.callback)
             task.callback(SshPromptResponse());
     }
@@ -105,17 +105,18 @@ void SshPromptBroker::processNext()
         cancelPending();
         return;
     }
-    if (pending_.isEmpty()) {
+    if (pending_.empty()) {
         processing_ = false;
         return;
     }
-    PendingPrompt task = pending_.takeFirst();
+    PendingPrompt task = std::move(pending_.front());
+    pending_.pop_front();
     if (task.isCancelled && task.isCancelled()) {
         if (task.callback)
             task.callback(SshPromptResponse());
         if (!self)
             return;
-        if (pending_.isEmpty() || blocked_) {
+        if (pending_.empty() || blocked_) {
             const bool aborting = blocked_;
             processing_ = false;
             if (aborting)
@@ -147,7 +148,7 @@ void SshPromptBroker::processNext()
         cleanseString(&response.secret);
     if (!self)
         return;
-    if (pending_.isEmpty() || blocked_) {
+    if (pending_.empty() || blocked_) {
         const bool aborting = blocked_;
         processing_ = false;
         if (aborting)

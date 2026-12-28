@@ -4,6 +4,8 @@
 #include <QString>
 #include <QStringList>
 
+#include <deque>
+
 namespace zerminal {
 
 /// Ordered, duplicate-free tracker of staging paths that still need cleanup.
@@ -18,14 +20,14 @@ public:
     bool remove(const QString &path);
     int removeAll(const QStringList &paths);
     bool contains(const QString &path) const { return pathsSet_.contains(path); }
-    bool isEmpty() const { return paths_.isEmpty(); }
-    int size() const { return paths_.size(); }
-    const QStringList &paths() const { return paths_; }
+    bool isEmpty() const { return paths_.empty(); }
+    int size() const { return static_cast<int>(paths_.size()); }
+    QStringList paths() const;
     QStringList takeAll();
     void clear();
 
 private:
-    QStringList paths_;
+    std::deque<QString> paths_;
     QSet<QString> pathsSet_;
 };
 
