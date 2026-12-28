@@ -5,6 +5,7 @@
 #include <QDialog>
 #include <QPointer>
 #include <QPixmap>
+#include <QSet>
 
 class QFrame;
 class QLineEdit;
@@ -64,12 +65,19 @@ private:
         TunnelRow,
         RecentProfileRow,
         ClearRecentRow,
+        FolderRow,
     };
 
-    void rebuild(const QString &filter);
+    void rebuild(const QString &filter, const QString &selectFolderKey = QString(),
+                 const QString &selectProfileId = QString());
     void addGroup(const QString &title, const QVector<SshProfile> &profiles,
-                  const QString &filter, ItemKind rowKind = ProfileRow);
+                  const QString &filter, ItemKind rowKind = ProfileRow, int depth = 0);
+    void addFolderRow(const QString &title, const QString &folderKey,
+                      int depth, bool expanded, int childCount);
     void addAction(ItemKind kind, const QString &title, const QString &searchText);
+    void toggleFolder(const QString &folderKey);
+    void setFolderExpanded(const QString &folderKey, bool expanded);
+    int findFolderRow(const QString &folderKey) const;
     void activateRow(int row);
     void activateCurrent();
     void moveSelection(int delta);
@@ -80,6 +88,7 @@ private:
     QVector<SshProfile> profiles_;
     QStringList recentProfileIds_;
     QStringList groups_;
+    QSet<QString> collapsedFolders_;
     QPointer<QWidget> anchor_;
     QFrame *panel_ = nullptr;
     QLineEdit *search_ = nullptr;

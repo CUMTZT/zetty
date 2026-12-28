@@ -187,11 +187,7 @@ void normalize(AppConfigData *data)
     for (SshProfile p : data->profiles) {
         p.id = p.id.trimmed();
         p.name = p.name.trimmed();
-        p.group = p.group.trimmed();
-        if (p.group == QStringLiteral("未分组"))
-            p.group.clear();
-        if (p.group.size() > 48)
-            p.group = p.group.left(48);
+        p.group = normalizedProfileGroup(p.group);
         p.host = p.host.trimmed();
         p.user = p.user.trimmed();
         p.identityFile = p.identityFile.trimmed();
@@ -279,17 +275,27 @@ void normalize(AppConfigData *data)
     }
     data->tunnels = tunnels;
 
-    // Group names are identifiers in the sidebar, so merge case variants.
-    QHash<QString, QString> canonicalGroups;
+    // Group path segments are folder identifiers in the tree, so merge case
+    // variants consistently at every depth.
+    QHash<QString, QString> canonicalSegments;
     for (SshProfile &p : data->profiles) {
         if (p.group.isEmpty())
             continue;
-        const QString key = p.group.toCaseFolded();
-        const auto it = canonicalGroups.constFind(key);
-        if (it != canonicalGroups.constEnd())
-            p.group = it.value();
-        else
-            canonicalGroups.insert(key, p.group);
+        QStringList segments = profileGroupSegments(p.group);
+        QStringList canonical;
+        QString keyPrefix;
+        for (const QString &segment : segments) {
+            const QString lower = segment.toCaseFolded();
+            keyPrefix = keyPrefix.isEmpty() ? lower : keyPrefix + QLatin1Char('/') + lower;
+            const auto it = canonicalSegments.constFind(keyPrefix);
+            if (it != canonicalSegments.constEnd())
+                canonical.append(it.value());
+            else {
+                canonicalSegments.insert(keyPrefix, segment);
+                canonical.append(segment);
+            }
+        }
+        p.group = canonical.join(QLatin1Char('/'));
     }
 
     QStringList recentProfiles;

@@ -1,6 +1,7 @@
 #include "core/ConfigStore.h"
 #include "core/BoundedIo.h"
 #include "core/Logging.h"
+#include "core/QtCompat.h"
 
 #include <QDir>
 #include <QFile>
@@ -50,11 +51,47 @@ QString newId()
     return QUuid::createUuid().toString(QUuid::WithoutBraces);
 }
 
+QString normalizedProfileGroup(const QString &value)
+{
+    QString normalized = value.trimmed();
+    normalized.replace(QLatin1Char('\\'), QLatin1Char('/'));
+    const QStringList rawParts = normalized.split(QLatin1Char('/'), ZERMINAL_SKIP_EMPTY_PARTS);
+    QStringList parts;
+    for (const QString &rawPart : rawParts) {
+        QString part = rawPart.trimmed();
+        if (part.isEmpty() || part == QLatin1String(".") || part == QLatin1String(".."))
+            continue;
+        if (part.compare(QStringLiteral("未分组"), Qt::CaseInsensitive) == 0)
+            continue;
+        if (part.size() > 48)
+            part = part.left(48);
+        parts.append(part);
+        if (parts.size() >= 8)
+            break;
+    }
+    QString joined = parts.join(QLatin1Char('/'));
+    while (joined.size() > 128 && parts.size() > 1) {
+        parts.removeLast();
+        joined = parts.join(QLatin1Char('/'));
+    }
+    if (joined.size() > 128)
+        joined = joined.left(128);
+    return joined;
+}
+
+QStringList profileGroupSegments(const QString &value)
+{
+    const QString normalized = normalizedProfileGroup(value);
+    if (normalized.isEmpty())
+        return QStringList();
+    return normalized.split(QLatin1Char('/'), ZERMINAL_SKIP_EMPTY_PARTS);
+}
+
 QStringList profileGroupNames(const QVector<SshProfile> &profiles)
 {
     QStringList groups;
     for (const SshProfile &profile : profiles) {
-        const QString group = profile.group.trimmed();
+        const QString group = normalizedProfileGroup(profile.group);
         if (group.isEmpty() || groups.contains(group, Qt::CaseInsensitive))
             continue;
         groups.append(group);

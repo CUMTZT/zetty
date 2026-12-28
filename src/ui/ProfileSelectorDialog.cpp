@@ -12,6 +12,7 @@
 #include <QLabel>
 #include <QLineEdit>
 #include <QListWidget>
+#include <QMap>
 #include <QMouseEvent>
 #include <QPainter>
 #include <QEasingCurve>
@@ -22,12 +23,23 @@
 #include <QVBoxLayout>
 
 #include <algorithm>
+#include <functional>
+#include <map>
+#include <memory>
 
 namespace zerminal {
 
 namespace {
 
 constexpr qreal kSelectorRevealOffset = 50.0;
+constexpr int kFolderIndentPx = 18;
+const QString kUngroupedFolderKey = QStringLiteral("__ungrouped__");
+
+QSet<QString> &persistedCollapsedFolders()
+{
+    static QSet<QString> collapsed;
+    return collapsed;
+}
 
 enum Role {
     KindRole = Qt::UserRole,
@@ -35,7 +47,35 @@ enum Role {
     GroupRole,
     DescriptionRole,
     SearchTextRole,
+    DepthRole,
+    FolderPathRole,
+    ExpandedRole,
+    ChildCountRole,
 };
+
+struct FolderTreeNode {
+    QString name;
+    QString key;
+    std::map<QString, std::unique_ptr<FolderTreeNode>> children;
+    QVector<SshProfile> profiles;
+    int totalCount = 0;
+
+    int computeCounts()
+    {
+        totalCount = profiles.size();
+        for (auto it = children.begin(); it != children.end(); ++it)
+            totalCount += it->second->computeCounts();
+        return totalCount;
+    }
+};
+
+QString parentFolderKeyOf(const QString &key)
+{
+    if (key.isEmpty() || key == kUngroupedFolderKey)
+        return QString();
+    const int slash = key.lastIndexOf(QLatin1Char('/'));
+    return slash > 0 ? key.left(slash) : QString();
+}
 
 QString profileDescription(const SshProfile &profile)
 {
@@ -80,6 +120,7 @@ public:
         case 7: return QSize(0, 42);
         case 8: return QSize(0, 56);
         case 9: return QSize(0, 42);
+        case 10: return QSize(0, 36);
         default: return QSize(0, 40);
         }
     }
@@ -93,6 +134,8 @@ public:
         const bool hovered = option.state & QStyle::State_MouseOver;
         const bool enabled = option.state & QStyle::State_Enabled;
         const QRectF row = option.rect.adjusted(4, 2, -4, -2);
+        const int depth = qMax(0, index.data(Role::DepthRole).toInt());
+        const int indent = depth * kFolderIndentPx;
 
         painter->save();
         painter->setRenderHint(QPainter::Antialiasing, true);
@@ -137,6 +180,58 @@ public:
             painter->drawRoundedRect(row, 7.0, 7.0);
         }
 
+        if (kind == 10) {
+            const bool expanded = index.data(Role::ExpandedRole).toBool();
+            const int childCount = index.data(Role::ChildCountRole).toInt();
+            const QString title = index.data(Qt::DisplayRole).toString();
+            const qreal center = row.center().y();
+            const qreal chevronX = row.left() + 12 + indent;
+
+            painter->setPen(QPen(selected ? t.accent : t.textMuted, 1.5,
+                                 Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin));
+            if (expanded) {
+                painter->drawPolyline(QPolygonF({
+                    QPointF(chevronX, center - 2.0),
+                    QPointF(chevronX + 4.0, center + 2.5),
+                    QPointF(chevronX + 8.0, center - 2.0)}));
+            } else {
+                painter->drawPolyline(QPolygonF({
+                    QPointF(chevronX + 2.0, center - 4.0),
+                    QPointF(chevronX + 6.5, center),
+                    QPointF(chevronX + 2.0, center + 4.0)}));
+            }
+
+            const qreal iconX = chevronX + 15;
+            paintIcon(*painter, QRectF(iconX, center - 9, 18, 18),
+                      expanded ? IconType::FolderOpen : IconType::Folder,
+                      selected ? t.accent : t.textSecondary);
+
+            const QString countText = QString::number(childCount);
+            const QFont countFont = uiFont(11, QFont::Medium);
+            const int countWidth = QFontMetrics(countFont).horizontalAdvance(countText) + 12;
+            const QRectF badgeRect(row.right() - countWidth - 10, center - 9, countWidth, 18);
+            QColor badgeBg = t.hoverBg;
+            badgeBg.setAlpha(selected ? 220 : 170);
+            painter->setPen(Qt::NoPen);
+            painter->setBrush(badgeBg);
+            painter->drawRoundedRect(badgeRect, 9.0, 9.0);
+            painter->setFont(countFont);
+            painter->setPen(selected ? t.accent : t.textMuted);
+            painter->drawText(badgeRect, Qt::AlignCenter, countText);
+
+            const int left = int(iconX) + 26;
+            const int available = qMax(0, int(badgeRect.left()) - left - 8);
+            const QFont titleFont = uiFont(13, QFont::DemiBold);
+            painter->setFont(titleFont);
+            painter->setPen(t.textPrimary);
+            painter->drawText(
+                QRectF(left, center - 10, available, 20),
+                Qt::AlignLeft | Qt::AlignVCenter,
+                QFontMetrics(titleFont).elidedText(title, Qt::ElideRight, available));
+            painter->restore();
+            return;
+        }
+
         const QString title = index.data(Qt::DisplayRole).toString();
         const QString description = index.data(Role::DescriptionRole).toString();
         IconType icon = IconType::Settings;
@@ -149,9 +244,10 @@ public:
         case 9: icon = IconType::Trash; break;
         default: break;
         }
-        paintIcon(*painter, QRectF(row.left() + 12, row.center().y() - 10, 20, 20),
+        const int rowIndent = (kind == 1) ? indent : 0;
+        paintIcon(*painter, QRectF(row.left() + 12 + rowIndent, row.center().y() - 10, 20, 20),
                   icon, selected ? t.accent : t.textSecondary);
-        const int left = int(row.left()) + 44;
+        const int left = int(row.left()) + 44 + rowIndent;
         const int available = qMax(0, int(row.right()) - left - (selected ? 56 : 14));
         const qreal center = row.center().y();
         const QFont titleFont = uiFont(13, QFont::Medium);
@@ -188,6 +284,7 @@ ProfileSelectorDialog::ProfileSelectorDialog(const QVector<SshProfile> &profiles
     , profiles_(profiles)
     , recentProfileIds_(recentProfileIds)
     , groups_(ConfigStore::profileGroupNames(profiles))
+    , collapsedFolders_(persistedCollapsedFolders())
 {
     setObjectName(QStringLiteral("profileSelectorDialog"));
     setWindowTitle(QStringLiteral("配置与连接"));
@@ -216,7 +313,7 @@ ProfileSelectorDialog::ProfileSelectorDialog(const QVector<SshProfile> &profiles
     row->addWidget(lens);
     search_ = new QLineEdit(bar);
     search_->setObjectName(QStringLiteral("profileSelectorSearch"));
-    search_->setPlaceholderText(QStringLiteral("搜索主机、分组或地址"));
+    search_->setPlaceholderText(QStringLiteral("搜索主机、文件夹或地址"));
     search_->setClearButtonEnabled(false);
     row->addWidget(search_, 1);
     auto *escape = new QLabel(QStringLiteral("Esc"), bar);
@@ -351,6 +448,47 @@ bool ProfileSelectorDialog::eventFilter(QObject *watched, QEvent *event)
         case Qt::Key_Enter:
             activateCurrent();
             return true;
+        case Qt::Key_Space:
+            if (search_->text().isEmpty()) {
+                const QListWidgetItem *item = list_->currentItem();
+                if (item && item->data(Role::KindRole).toInt() == FolderRow) {
+                    toggleFolder(item->data(Role::FolderPathRole).toString());
+                    return true;
+                }
+            }
+            break;
+        case Qt::Key_Right: {
+            const QListWidgetItem *item = list_->currentItem();
+            if (item && item->data(Role::KindRole).toInt() == FolderRow
+                && !item->data(Role::ExpandedRole).toBool()
+                && search_->text().trimmed().isEmpty()) {
+                setFolderExpanded(item->data(Role::FolderPathRole).toString(), true);
+                return true;
+            }
+            break;
+        }
+        case Qt::Key_Left: {
+            const QListWidgetItem *item = list_->currentItem();
+            if (item && search_->text().trimmed().isEmpty()) {
+                const int kind = item->data(Role::KindRole).toInt();
+                const QString folderKey = item->data(Role::FolderPathRole).toString();
+                if (kind == FolderRow && item->data(Role::ExpandedRole).toBool()) {
+                    setFolderExpanded(folderKey, false);
+                    return true;
+                }
+                const QString parentKey =
+                    (kind == FolderRow) ? parentFolderKeyOf(folderKey) : folderKey;
+                if (!parentKey.isEmpty()) {
+                    const int parentRow = findFolderRow(parentKey);
+                    if (parentRow >= 0) {
+                        list_->setCurrentRow(parentRow);
+                        list_->scrollToItem(list_->currentItem());
+                        return true;
+                    }
+                }
+            }
+            break;
+        }
         case Qt::Key_Escape:
             reject();
             return true;
@@ -385,7 +523,7 @@ int ProfileSelectorDialog::firstSelectableRow(int start, int step) const
 }
 
 void ProfileSelectorDialog::addGroup(const QString &title, const QVector<SshProfile> &profiles,
-                                     const QString &filter, ItemKind rowKind)
+                                     const QString &filter, ItemKind rowKind, int depth)
 {
     if (profiles.isEmpty())
         return;
@@ -405,9 +543,55 @@ void ProfileSelectorDialog::addGroup(const QString &title, const QVector<SshProf
         item->setData(Role::SearchTextRole,
                       profile.name + QLatin1Char(' ') + profile.group + QLatin1Char(' ')
                           + profileDescription(profile));
+        item->setData(Role::DepthRole, depth);
+        const QString normalized = ConfigStore::normalizedProfileGroup(profile.group);
+        item->setData(Role::FolderPathRole,
+                      normalized.isEmpty() ? kUngroupedFolderKey : normalized.toCaseFolded());
         item->setToolTip(profileDescription(profile));
         item->setSizeHint(QSize(0, 56));
     }
+}
+
+void ProfileSelectorDialog::addFolderRow(const QString &title, const QString &folderKey,
+                                         int depth, bool expanded, int childCount)
+{
+    auto *item = new QListWidgetItem(title, list_);
+    item->setData(Role::KindRole, FolderRow);
+    item->setData(Role::FolderPathRole, folderKey);
+    item->setData(Role::DepthRole, depth);
+    item->setData(Role::ExpandedRole, expanded);
+    item->setData(Role::ChildCountRole, childCount);
+    item->setFlags(Qt::ItemIsEnabled | Qt::ItemIsSelectable);
+    item->setSizeHint(QSize(0, 36));
+}
+
+int ProfileSelectorDialog::findFolderRow(const QString &folderKey) const
+{
+    for (int i = 0; i < list_->count(); ++i) {
+        const QListWidgetItem *item = list_->item(i);
+        if (item && item->data(Role::KindRole).toInt() == FolderRow
+            && item->data(Role::FolderPathRole).toString() == folderKey) {
+            return i;
+        }
+    }
+    return -1;
+}
+
+void ProfileSelectorDialog::setFolderExpanded(const QString &folderKey, bool expanded)
+{
+    if (folderKey.isEmpty())
+        return;
+    if (expanded)
+        collapsedFolders_.remove(folderKey);
+    else
+        collapsedFolders_.insert(folderKey);
+    persistedCollapsedFolders() = collapsedFolders_;
+    rebuild(search_->text().trimmed(), folderKey);
+}
+
+void ProfileSelectorDialog::toggleFolder(const QString &folderKey)
+{
+    setFolderExpanded(folderKey, collapsedFolders_.contains(folderKey));
 }
 
 void ProfileSelectorDialog::addAction(ItemKind kind, const QString &title,
@@ -419,18 +603,22 @@ void ProfileSelectorDialog::addAction(ItemKind kind, const QString &title,
     item->setSizeHint(QSize(0, 42));
 }
 
-void ProfileSelectorDialog::rebuild(const QString &filter)
+void ProfileSelectorDialog::rebuild(const QString &filter,
+                                    const QString &selectFolderKey,
+                                    const QString &selectProfileId)
 {
     list_->clear();
     const QString needle = filter.trimmed();
+    const bool searching = !needle.isEmpty();
 
-    auto addMatches = [this, &needle](const QString &title, const QVector<SshProfile> &profiles) {
+    auto addMatches = [this, &needle](const QString &title, const QVector<SshProfile> &profiles,
+                                      int depth = 0) {
         QVector<SshProfile> matches;
         for (const SshProfile &profile : profiles) {
             if (profileMatches(profile, needle))
                 matches.append(profile);
         }
-        addGroup(title, matches, needle);
+        addGroup(title, matches, needle, ProfileRow, depth);
     };
 
     QVector<SshProfile> recentMatches;
@@ -452,27 +640,66 @@ void ProfileSelectorDialog::rebuild(const QString &filter)
     if (groups_.isEmpty()) {
         addMatches(QString(), profiles_);
     } else {
-        for (const QString &group : groups_) {
-            QVector<SshProfile> groupProfiles;
-            for (const SshProfile &profile : profiles_) {
-                if (profile.group.compare(group, Qt::CaseInsensitive) == 0)
-                    groupProfiles.append(profile);
-            }
-            addMatches(group, groupProfiles);
-        }
+        FolderTreeNode root;
         QVector<SshProfile> ungrouped;
         for (const SshProfile &profile : profiles_) {
-            if (profile.group.trimmed().isEmpty())
+            if (!profileMatches(profile, needle))
+                continue;
+            const QStringList segments = ConfigStore::profileGroupSegments(profile.group);
+            if (segments.isEmpty()) {
                 ungrouped.append(profile);
+                continue;
+            }
+            FolderTreeNode *node = &root;
+            QString keyPrefix;
+            for (const QString &segment : segments) {
+                const QString lower = segment.toCaseFolded();
+                keyPrefix = keyPrefix.isEmpty() ? lower : keyPrefix + QLatin1Char('/') + lower;
+                auto &child = node->children[lower];
+                if (!child) {
+                    child = std::make_unique<FolderTreeNode>();
+                    child->name = segment;
+                    child->key = keyPrefix;
+                }
+                node = child.get();
+            }
+            node->profiles.append(profile);
         }
-        if (!ungrouped.isEmpty())
-            addMatches(QStringLiteral("未分组"), ungrouped);
+        root.computeCounts();
+
+        if (!root.children.empty() || !ungrouped.isEmpty()) {
+            auto *section = new QListWidgetItem(QStringLiteral("主机目录"), list_);
+            section->setData(Role::KindRole, GroupHeader);
+            section->setFlags(Qt::ItemIsEnabled);
+            section->setSizeHint(QSize(0, 32));
+        }
+
+        std::function<void(const FolderTreeNode &, int)> emitNode;
+        emitNode = [&](const FolderTreeNode &node, int depth) {
+            const bool expanded = searching || !collapsedFolders_.contains(node.key);
+            addFolderRow(node.name, node.key, depth, expanded, node.totalCount);
+            if (!expanded)
+                return;
+            for (auto it = node.children.cbegin(); it != node.children.cend(); ++it)
+                emitNode(*it->second, depth + 1);
+            addGroup(QString(), node.profiles, needle, ProfileRow, depth + 1);
+        };
+        for (auto it = root.children.cbegin(); it != root.children.cend(); ++it)
+            emitNode(*it->second, 0);
+
+        if (!ungrouped.isEmpty()) {
+            const bool expanded = searching || !collapsedFolders_.contains(kUngroupedFolderKey);
+            addFolderRow(QStringLiteral("未分组"), kUngroupedFolderKey, 0,
+                         expanded, ungrouped.size());
+            if (expanded)
+                addGroup(QString(), ungrouped, needle, ProfileRow, 1);
+        }
     }
 
     int profileRows = 0;
     for (int i = 0; i < list_->count(); ++i) {
         const int kind = list_->item(i)->data(Role::KindRole).toInt();
-        if (kind == ProfileRow || kind == RecentProfileRow)
+        if (kind == ProfileRow || kind == RecentProfileRow || kind == FolderRow)
             ++profileRows;
     }
 
@@ -523,9 +750,23 @@ void ProfileSelectorDialog::rebuild(const QString &filter)
         empty->setSizeHint(QSize(0, 48));
     }
 
-    const int first = firstSelectableRow(0, 1);
-    if (first >= 0)
-        list_->setCurrentRow(first);
+    int restoreRow = -1;
+    if (!selectFolderKey.isEmpty()) {
+        restoreRow = findFolderRow(selectFolderKey);
+    } else if (!selectProfileId.isEmpty()) {
+        for (int i = 0; i < list_->count(); ++i) {
+            const auto *item = list_->item(i);
+            if (item && item->data(Role::ProfileIdRole).toString() == selectProfileId) {
+                restoreRow = i;
+                break;
+            }
+        }
+    }
+    const int targetRow = restoreRow >= 0 ? restoreRow : firstSelectableRow(0, 1);
+    if (targetRow >= 0) {
+        list_->setCurrentRow(targetRow);
+        list_->scrollToItem(list_->currentItem());
+    }
     updatePanelSize();
 }
 
@@ -590,6 +831,11 @@ void ProfileSelectorDialog::activateRow(int row)
     if (!item || !(item->flags() & Qt::ItemIsSelectable))
         return;
     const int kind = item->data(Role::KindRole).toInt();
+    if (kind == FolderRow) {
+        if (search_->text().trimmed().isEmpty())
+            toggleFolder(item->data(Role::FolderPathRole).toString());
+        return;
+    }
     if (kind == ProfileRow || kind == RecentProfileRow) {
         choice_ = Choice::Profile;
         profileId_ = item->data(Role::ProfileIdRole).toString();

@@ -41,6 +41,8 @@ AppConfigData fromJson(const QJsonObject &object, QStringList *warnings = nullpt
                        int *omittedWarnings = nullptr);
 
 QString newId();
+QString normalizedProfileGroup(const QString &value);
+QStringList profileGroupSegments(const QString &value);
 QStringList profileGroupNames(const QVector<SshProfile> &profiles);
 QString expandHome(const QString &path);
 QString cursorStyleToString(CursorStyle style);

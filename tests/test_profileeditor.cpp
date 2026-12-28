@@ -50,6 +50,7 @@ private slots:
     void sshConfigImportDialogChecksAliases();
     void profileSelectorOffersQuickConnect();
     void profileSelectorOffersTunnels();
+    void profileSelectorShowsFolderTreeAndCollapses();
     void profileSelectorShowsRecentConnections();
     void profileSelectorClearsRecentConnections();
     void profileSelectorPanelSettlesCentered();
@@ -333,6 +334,63 @@ void TestProfileEditor::profileSelectorOffersTunnels()
              static_cast<int>(ProfileSelectorDialog::Choice::Tunnels));
 }
 
+void TestProfileEditor::profileSelectorShowsFolderTreeAndCollapses()
+{
+    SshProfile p1 = selectorProfile(QStringLiteral("p1"), QStringLiteral("核心节点"),
+                                    QStringLiteral("树测试/生产/华北"));
+    SshProfile p2 = selectorProfile(QStringLiteral("p2"), QStringLiteral("测试机"),
+                                    QStringLiteral("树测试/测试"));
+    SshProfile p3 = selectorProfile(QStringLiteral("p3"), QStringLiteral("独立主机"),
+                                    QString());
+    ProfileSelectorDialog dialog({p1, p2, p3});
+    dialog.show();
+    QVERIFY(QTest::qWaitForWindowExposed(&dialog));
+    auto *list = dialog.findChild<QListWidget *>(QStringLiteral("profileSelectorList"));
+    auto *search = dialog.findChild<QLineEdit *>(QStringLiteral("profileSelectorSearch"));
+    QVERIFY(list && search);
+
+    auto findRow = [list](const QString &text) {
+        for (int i = 0; i < list->count(); ++i) {
+            if (list->item(i)->text() == text)
+                return i;
+        }
+        return -1;
+    };
+
+    // Nested folders and hosts are visible when expanded by default.
+    const int rootRow = findRow(QStringLiteral("树测试"));
+    QVERIFY(rootRow >= 0);
+    QVERIFY(findRow(QStringLiteral("生产")) > rootRow);
+    QVERIFY(findRow(QStringLiteral("华北")) > findRow(QStringLiteral("生产")));
+    QVERIFY(findRow(QStringLiteral("核心节点")) > findRow(QStringLiteral("华北")));
+    QVERIFY(findRow(QStringLiteral("测试机")) >= 0);
+    QVERIFY(findRow(QStringLiteral("未分组")) >= 0);
+    QVERIFY(findRow(QStringLiteral("独立主机")) >= 0);
+
+    // Collapsing the root folder via Left hides descendants.
+    list->setCurrentRow(rootRow);
+    QTest::keyClick(search, Qt::Key_Left);
+    QVERIFY(findRow(QStringLiteral("树测试")) >= 0);
+    QCOMPARE(findRow(QStringLiteral("生产")), -1);
+    QCOMPARE(findRow(QStringLiteral("核心节点")), -1);
+    QCOMPARE(findRow(QStringLiteral("测试机")), -1);
+
+    // Searching auto-expands matching hosts even inside collapsed folders.
+    search->setText(QStringLiteral("核心"));
+    QTRY_VERIFY(findRow(QStringLiteral("核心节点")) >= 0);
+    QCOMPARE(findRow(QStringLiteral("测试机")), -1);
+
+    // Clearing search restores the collapsed folder state.
+    search->clear();
+    QTRY_COMPARE(findRow(QStringLiteral("核心节点")), -1);
+
+    // Expanding again with Right restores descendants.
+    list->setCurrentRow(findRow(QStringLiteral("树测试")));
+    QTest::keyClick(search, Qt::Key_Right);
+    QVERIFY(findRow(QStringLiteral("生产")) >= 0);
+    QVERIFY(findRow(QStringLiteral("核心节点")) >= 0);
+}
+
 void TestProfileEditor::profileSelectorShowsRecentConnections()
 {
     const SshProfile one = selectorProfile(QStringLiteral("p1"), QStringLiteral("One"),
@@ -349,15 +407,16 @@ void TestProfileEditor::profileSelectorShowsRecentConnections()
 
     auto *list = dialog.findChild<QListWidget *>(QStringLiteral("profileSelectorList"));
     QVERIFY(list);
-    QVERIFY(list->count() >= 8);
+    QVERIFY(list->count() >= 9);
     QCOMPARE(list->item(0)->text(), QStringLiteral("最近连接"));
     QCOMPARE(list->item(1)->text(), QStringLiteral("Three"));
     QCOMPARE(list->item(2)->text(), QStringLiteral("One"));
     QCOMPARE(list->item(3)->text(), QStringLiteral("清除最近连接"));
-    QCOMPARE(list->item(4)->text(), QStringLiteral("Home"));
-    QCOMPARE(list->item(5)->text(), QStringLiteral("One"));
-    QCOMPARE(list->item(6)->text(), QStringLiteral("Two"));
-    QCOMPARE(list->item(7)->text(), QStringLiteral("Three"));
+    QCOMPARE(list->item(4)->text(), QStringLiteral("主机目录"));
+    QCOMPARE(list->item(5)->text(), QStringLiteral("Home"));
+    QCOMPARE(list->item(6)->text(), QStringLiteral("One"));
+    QCOMPARE(list->item(7)->text(), QStringLiteral("Two"));
+    QCOMPARE(list->item(8)->text(), QStringLiteral("Three"));
     QCOMPARE(list->currentRow(), 1);
 
     const QRect itemRect = list->visualItemRect(list->item(1));

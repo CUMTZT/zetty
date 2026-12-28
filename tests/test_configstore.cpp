@@ -495,6 +495,9 @@ void TestConfigStore::hostGroupNormalization()
     addProfile(QStringLiteral("p4"), QString());
     addProfile(QStringLiteral("p5"), QStringLiteral("staging"));
     addProfile(QStringLiteral("p6"), QStringLiteral("未分组"));
+    addProfile(QStringLiteral("p7"), QStringLiteral(" 公司 // 生产 / 华北 "));
+    addProfile(QStringLiteral("p8"), QStringLiteral("公司\\PROD\\华东"));
+    addProfile(QStringLiteral("p9"), QStringLiteral("公司/prod/华南"));
 
     ConfigStore::normalize(&data);
     QCOMPARE(data.profiles.at(0).group, QStringLiteral("Prod"));
@@ -503,8 +506,17 @@ void TestConfigStore::hostGroupNormalization()
     QVERIFY(data.profiles.at(3).group.isEmpty());
     QCOMPARE(data.profiles.at(4).group, QStringLiteral("Staging"));
     QVERIFY(data.profiles.at(5).group.isEmpty());
+    QCOMPARE(data.profiles.at(6).group, QStringLiteral("公司/生产/华北"));
+    QCOMPARE(data.profiles.at(7).group, QStringLiteral("公司/PROD/华东"));
+    QCOMPARE(data.profiles.at(8).group, QStringLiteral("公司/PROD/华南"));
+    QCOMPARE(ConfigStore::profileGroupSegments(data.profiles.at(6).group),
+             QStringList({QStringLiteral("公司"), QStringLiteral("生产"),
+                          QStringLiteral("华北")}));
     QCOMPARE(ConfigStore::profileGroupNames(data.profiles),
-             QStringList({QStringLiteral("Prod"), QStringLiteral("Staging")}));
+             QStringList({QStringLiteral("Prod"), QStringLiteral("Staging"),
+                          QStringLiteral("公司/PROD/华东"),
+                          QStringLiteral("公司/PROD/华南"),
+                          QStringLiteral("公司/生产/华北")}));
 
     // Missing group fields in older configs read as "ungrouped".
     const AppConfigData legacy = ConfigStore::fromJson(QJsonObject{

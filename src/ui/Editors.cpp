@@ -150,11 +150,11 @@ public:
         auto *layout = new QVBoxLayout(form);
         layout->setContentsMargins(0, 0, 0, 0);
         layout->setSpacing(8);
-        QLabel *label = fieldLabel(QStringLiteral("分组名称"), form);
+        QLabel *label = fieldLabel(QStringLiteral("分组路径（支持 / 多级目录）"), form);
         layout->addWidget(label);
         edit_ = new QLineEdit(form);
-        edit_->setMaxLength(48);
-        edit_->setPlaceholderText(QStringLiteral("例如 生产环境"));
+        edit_->setMaxLength(128);
+        edit_->setPlaceholderText(QStringLiteral("例如 公司/生产/华北"));
         label->setBuddy(edit_);
         layout->addWidget(edit_);
         error_ = new QLabel(form);
@@ -175,15 +175,22 @@ public:
 private:
     void submit()
     {
-        const QString name = edit_->text().trimmed();
-        if (name.isEmpty()) {
+        const QString rawName = edit_->text().trimmed();
+        if (rawName.isEmpty()) {
             error_->setText(QStringLiteral("请输入分组名称。"));
             error_->show();
             edit_->setFocus();
             return;
         }
-        if (name.compare(QStringLiteral("未分组"), Qt::CaseInsensitive) == 0) {
+        if (rawName.compare(QStringLiteral("未分组"), Qt::CaseInsensitive) == 0) {
             error_->setText(QStringLiteral("“未分组”是保留名称，请使用其他名称。"));
+            error_->show();
+            edit_->setFocus();
+            return;
+        }
+        const QString name = ConfigStore::normalizedProfileGroup(rawName);
+        if (name.isEmpty()) {
+            error_->setText(QStringLiteral("分组路径无效，请使用类似“公司/生产”的名称。"));
             error_->show();
             edit_->setFocus();
             return;
