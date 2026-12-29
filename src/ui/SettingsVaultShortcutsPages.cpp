@@ -6,6 +6,7 @@
 #include "core/SecretBuffer.h"
 #include "core/SecureMemory.h"
 #include "core/ShortcutModel.h"
+#include "core/VaultCrypto.h"
 #include "ui/Editors.h"
 #include "ui/IconButton.h"
 #include "ui/IconPainter.h"
@@ -17,6 +18,9 @@
 #include <QComboBox>
 #include <QCoreApplication>
 #include <QCryptographicHash>
+#include <QDate>
+#include <QFileDialog>
+#include <QFileInfo>
 #include <QFrame>
 #include <QGridLayout>
 #include <QGuiApplication>
@@ -24,11 +28,14 @@
 #include <QKeySequenceEdit>
 #include <QLabel>
 #include <QLineEdit>
+#include <QProgressBar>
 #include <QPushButton>
 #include <QStyle>
 #include <QTimer>
 #include <QVBoxLayout>
 #include <QVariant>
+
+#include <functional>
 
 namespace zerminal {
 
@@ -283,6 +290,287 @@ void populateDurationCombo(QComboBox *combo,
     combo->setCurrentIndex(idx >= 0 ? idx : 0);
 }
 
+void updateBackupStrengthBar(const QString &text, QProgressBar *bar, QLabel *label)
+{
+    if (!bar || !label)
+        return;
+    if (text.isEmpty()) {
+        bar->setValue(0);
+        label->setText(QStringLiteral("未输入"));
+        bar->setStyleSheet(QString());
+        return;
+    }
+    const int score = qBound(0, vault_crypto::estimatePasswordStrength(text), 4);
+    bar->setValue(score == 0 ? 1 : score);
+    QString labelText;
+    QString chunkColor;
+    switch (score) {
+    case 0:
+    case 1:
+        labelText = score == 0 ? QStringLiteral("过短") : QStringLiteral("弱");
+        chunkColor = QStringLiteral("#d9534f");
+        break;
+    case 2:
+        labelText = QStringLiteral("一般");
+        chunkColor = QStringLiteral("#f0ad4e");
+        break;
+    case 3:
+        labelText = QStringLiteral("良好");
+        chunkColor = QStringLiteral("#5bc0de");
+        break;
+    default:
+        labelText = QStringLiteral("强");
+        chunkColor = QStringLiteral("#5cb85c");
+        break;
+    }
+    label->setText(labelText);
+    bar->setStyleSheet(
+        QStringLiteral("QProgressBar { border: none; border-radius: 3px;"
+                       " background: rgba(128,128,128,0.22); }"
+                       "QProgressBar::chunk { border-radius: 3px; background: %1; }")
+            .arg(chunkColor));
+}
+
+bool promptExportEncryptedBackup(CredentialVault *vault,
+                                 const QString &exportPath,
+                                 int *exportedCount,
+                                 QWidget *anchor)
+{
+    if (!vault || exportPath.isEmpty())
+        return false;
+    ZDialog dialog(QStringLiteral("导出加密备份"), nullptr);
+    dialog.setCenterAnchor(anchor);
+
+    auto *errorLabel = new QLabel(&dialog);
+    errorLabel->setWordWrap(true);
+    errorLabel->setVisible(false);
+    errorLabel->setStyleSheet(QStringLiteral("color: #d9534f;"));
+    dialog.bodyLayout()->addWidget(errorLabel);
+
+    auto *heading = new QLabel(QStringLiteral("设置备份文件加密密码"), &dialog);
+    heading->setFont(uiFont(16, QFont::DemiBold));
+    dialog.bodyLayout()->addWidget(heading);
+    dialog.bodyLayout()->addWidget(hintLabel(
+        QStringLiteral("备份将使用独立 v3 信封加密（scrypt + 逐条目 AES-256-GCM）保存到：\n%1")
+            .arg(exportPath),
+        &dialog));
+
+    auto *formWidget = new QWidget(&dialog);
+    auto *form = new QGridLayout(formWidget);
+    form->setContentsMargins(0, 6, 0, 0);
+    form->setHorizontalSpacing(14);
+    form->setVerticalSpacing(10);
+    form->setColumnStretch(1, 1);
+
+    auto *currentEdit = new QLineEdit(formWidget);
+    currentEdit->setEchoMode(QLineEdit::Password);
+    currentEdit->setMaxLength(1024);
+    currentEdit->setPlaceholderText(QStringLiteral("验证当前主密码"));
+    auto *exportEdit = new QLineEdit(formWidget);
+    exportEdit->setEchoMode(QLineEdit::Password);
+    exportEdit->setMaxLength(1024);
+    exportEdit->setPlaceholderText(QStringLiteral("至少 8 个字符（可与主密码不同）"));
+    auto *confirmEdit = new QLineEdit(formWidget);
+    confirmEdit->setEchoMode(QLineEdit::Password);
+    confirmEdit->setMaxLength(1024);
+    confirmEdit->setPlaceholderText(QStringLiteral("再次输入备份密码"));
+
+    auto *strengthRow = new QWidget(formWidget);
+    auto *strengthLayout = new QHBoxLayout(strengthRow);
+    strengthLayout->setContentsMargins(0, 0, 0, 0);
+    strengthLayout->setSpacing(8);
+    auto *strengthBar = new QProgressBar(strengthRow);
+    strengthBar->setRange(0, 4);
+    strengthBar->setValue(0);
+    strengthBar->setTextVisible(false);
+    strengthBar->setFixedHeight(6);
+    auto *strengthLabel = new QLabel(QStringLiteral("未输入"), strengthRow);
+    strengthLabel->setProperty("role", "hint");
+    strengthLabel->setMinimumWidth(48);
+    strengthLabel->setAlignment(Qt::AlignRight | Qt::AlignVCenter);
+    strengthLayout->addWidget(strengthBar, 1);
+    strengthLayout->addWidget(strengthLabel);
+    QObject::connect(exportEdit, &QLineEdit::textChanged, &dialog,
+                     [strengthBar, strengthLabel](const QString &text) {
+                         updateBackupStrengthBar(text, strengthBar, strengthLabel);
+                     });
+
+    form->addWidget(new QLabel(QStringLiteral("当前主密码"), formWidget), 0, 0);
+    form->addWidget(currentEdit, 0, 1);
+    form->addWidget(new QLabel(QStringLiteral("备份密码"), formWidget), 1, 0);
+    form->addWidget(exportEdit, 1, 1);
+    form->addWidget(strengthRow, 2, 1);
+    form->addWidget(new QLabel(QStringLiteral("确认备份密码"), formWidget), 3, 0);
+    form->addWidget(confirmEdit, 3, 1);
+    dialog.bodyLayout()->addWidget(formWidget);
+    dialog.bodyLayout()->addStretch(1);
+
+    auto *footer = new QHBoxLayout;
+    footer->addStretch(1);
+    auto *cancelBtn = new QPushButton(QStringLiteral("取消"), &dialog);
+    cancelBtn->setProperty("role", "small");
+    cancelBtn->setAutoDefault(false);
+    auto *okBtn = new QPushButton(QStringLiteral("加密并导出"), &dialog);
+    okBtn->setProperty("role", "primarySmall");
+    okBtn->setDefault(true);
+    footer->addWidget(cancelBtn);
+    footer->addWidget(okBtn);
+    dialog.bodyLayout()->addLayout(footer);
+    dialog.setFixedWidth(520);
+
+    QObject::connect(cancelBtn, &QPushButton::clicked, &dialog, &QDialog::reject);
+    QObject::connect(okBtn, &QPushButton::clicked, &dialog,
+                     [&dialog, vault, exportPath, exportedCount, currentEdit,
+                      exportEdit, confirmEdit, errorLabel]() {
+                         QString currentPw = currentEdit->text();
+                         StringCleanser currentCleanser(&currentPw);
+                         QString exportPw = exportEdit->text();
+                         StringCleanser exportCleanser(&exportPw);
+                         QString confirmPw = confirmEdit->text();
+                         StringCleanser confirmCleanser(&confirmPw);
+                         if (currentPw.isEmpty()) {
+                             errorLabel->setText(QStringLiteral("请输入当前主密码。"));
+                             errorLabel->setVisible(true);
+                             currentEdit->setFocus();
+                             return;
+                         }
+                         if (exportPw.size() < CredentialVault::minimumMasterPasswordLength()) {
+                             errorLabel->setText(QStringLiteral("备份密码至少需要 %1 个字符。")
+                                                     .arg(CredentialVault::minimumMasterPasswordLength()));
+                             errorLabel->setVisible(true);
+                             exportEdit->setFocus();
+                             return;
+                         }
+                         if (exportPw != confirmPw) {
+                             errorLabel->setText(QStringLiteral("两次输入的备份密码不一致。"));
+                             errorLabel->setVisible(true);
+                             confirmEdit->selectAll();
+                             confirmEdit->setFocus();
+                             return;
+                         }
+                         QString error;
+                         if (!vault->exportEncrypted(currentPw, exportPw, exportPath,
+                                                     exportedCount, &error)) {
+                             errorLabel->setText(error.isEmpty() ? QStringLiteral("导出失败。") : error);
+                             errorLabel->setVisible(true);
+                             return;
+                         }
+                         currentEdit->clear();
+                         exportEdit->clear();
+                         confirmEdit->clear();
+                         dialog.accept();
+                     });
+    currentEdit->setFocus();
+    const bool accepted = dialog.exec() == QDialog::Accepted;
+    currentEdit->clear();
+    exportEdit->clear();
+    confirmEdit->clear();
+    return accepted;
+}
+
+bool promptImportEncryptedBackup(CredentialVault *vault,
+                                 const QString &importPath,
+                                 std::function<bool(QString *)> prepareMutation,
+                                 CredentialVault::ImportResult *resultOut,
+                                 QWidget *anchor)
+{
+    if (!vault || importPath.isEmpty())
+        return false;
+    ZDialog dialog(QStringLiteral("导入加密备份"), nullptr);
+    dialog.setCenterAnchor(anchor);
+
+    auto *errorLabel = new QLabel(&dialog);
+    errorLabel->setWordWrap(true);
+    errorLabel->setVisible(false);
+    errorLabel->setStyleSheet(QStringLiteral("color: #d9534f;"));
+    dialog.bodyLayout()->addWidget(errorLabel);
+
+    auto *heading = new QLabel(QStringLiteral("验证并合并备份凭据"), &dialog);
+    heading->setFont(uiFont(16, QFont::DemiBold));
+    dialog.bodyLayout()->addWidget(heading);
+    dialog.bodyLayout()->addWidget(hintLabel(
+        QStringLiteral("将在内存中完整解密并校验备份文件后再原子写入当前保险库：\n%1")
+            .arg(importPath),
+        &dialog));
+
+    auto *formWidget = new QWidget(&dialog);
+    auto *form = new QGridLayout(formWidget);
+    form->setContentsMargins(0, 6, 0, 0);
+    form->setHorizontalSpacing(14);
+    form->setVerticalSpacing(10);
+    form->setColumnStretch(1, 1);
+
+    auto *passwordEdit = new QLineEdit(formWidget);
+    passwordEdit->setEchoMode(QLineEdit::Password);
+    passwordEdit->setMaxLength(1024);
+    passwordEdit->setPlaceholderText(QStringLiteral("备份文件加密密码"));
+    auto *policyCombo = new QComboBox(formWidget);
+    policyCombo->addItem(QStringLiteral("跳过已有条目（推荐）"),
+                         static_cast<int>(CredentialVault::ImportMergePolicy::SkipExisting));
+    policyCombo->addItem(QStringLiteral("覆盖已有条目"),
+                         static_cast<int>(CredentialVault::ImportMergePolicy::OverwriteExisting));
+
+    form->addWidget(new QLabel(QStringLiteral("备份密码"), formWidget), 0, 0);
+    form->addWidget(passwordEdit, 0, 1);
+    form->addWidget(new QLabel(QStringLiteral("冲突策略"), formWidget), 1, 0);
+    form->addWidget(policyCombo, 1, 1);
+    dialog.bodyLayout()->addWidget(formWidget);
+    dialog.bodyLayout()->addStretch(1);
+
+    auto *footer = new QHBoxLayout;
+    footer->addStretch(1);
+    auto *cancelBtn = new QPushButton(QStringLiteral("取消"), &dialog);
+    cancelBtn->setProperty("role", "small");
+    cancelBtn->setAutoDefault(false);
+    auto *okBtn = new QPushButton(QStringLiteral("解密并导入"), &dialog);
+    okBtn->setProperty("role", "primarySmall");
+    okBtn->setDefault(true);
+    footer->addWidget(cancelBtn);
+    footer->addWidget(okBtn);
+    dialog.bodyLayout()->addLayout(footer);
+    dialog.setFixedWidth(520);
+
+    QObject::connect(cancelBtn, &QPushButton::clicked, &dialog, &QDialog::reject);
+    QObject::connect(okBtn, &QPushButton::clicked, &dialog,
+                     [&dialog, vault, importPath, prepareMutation, resultOut,
+                      passwordEdit, policyCombo, errorLabel]() {
+                         QString importPw = passwordEdit->text();
+                         StringCleanser pwCleanser(&importPw);
+                         if (importPw.isEmpty()) {
+                             errorLabel->setText(QStringLiteral("请输入备份密码。"));
+                             errorLabel->setVisible(true);
+                             passwordEdit->setFocus();
+                             return;
+                         }
+                         QString error;
+                         if (prepareMutation && !prepareMutation(&error)) {
+                             errorLabel->setText(error.isEmpty()
+                                                     ? QStringLiteral("保险库已发生变化，请重试。")
+                                                     : error);
+                             errorLabel->setVisible(true);
+                             return;
+                         }
+                         const auto policy = static_cast<CredentialVault::ImportMergePolicy>(
+                             policyCombo->currentData().toInt());
+                         if (!vault->importEncrypted(importPath, importPw, policy,
+                                                     resultOut, &error)) {
+                             errorLabel->setText(error.isEmpty()
+                                                     ? QStringLiteral("备份密码错误或文件已损坏。")
+                                                     : error);
+                             errorLabel->setVisible(true);
+                             passwordEdit->selectAll();
+                             passwordEdit->setFocus();
+                             return;
+                         }
+                         passwordEdit->clear();
+                         dialog.accept();
+                     });
+    passwordEdit->setFocus();
+    const bool accepted = dialog.exec() == QDialog::Accepted;
+    passwordEdit->clear();
+    return accepted;
+}
+
 } // namespace
 
 void SettingsDialog::rebuildVault()
@@ -489,6 +777,85 @@ void SettingsDialog::rebuildVault()
         data_.vault.showStatusBarIndicator = checked;
     });
     policyGrid->addWidget(indicatorCheck, 2, 0, 1, 2);
+
+    if (exists && unlocked) {
+        auto *backupRow = new QWidget(policyCard);
+        auto *backupLayout = new QHBoxLayout(backupRow);
+        backupLayout->setContentsMargins(0, 6, 0, 0);
+        backupLayout->setSpacing(8);
+        auto *backupHint = hintLabel(
+            QStringLiteral("独立加密备份（.zvault）可用于换机迁移或防误删。"),
+            backupRow);
+        backupLayout->addWidget(backupHint, 1);
+        auto *exportBtn = new QPushButton(QStringLiteral("导出加密备份…"), backupRow);
+        exportBtn->setObjectName(QStringLiteral("vaultExportButton"));
+        exportBtn->setProperty("role", "small");
+        exportBtn->setAutoDefault(false);
+        connect(exportBtn, &QPushButton::clicked, this, [this]() {
+            QPointer<SettingsDialog> self(this);
+            if (!self || !self->vault_ || !self->vault_->isUnlocked())
+                return;
+            const QString defaultName = QStringLiteral("zerminal-vault-%1.zvault")
+                .arg(QDate::currentDate().toString(QStringLiteral("yyyyMMdd")));
+            const QString path = QFileDialog::getSaveFileName(
+                self.data(),
+                QStringLiteral("导出加密保险库备份"),
+                defaultName,
+                QStringLiteral("Zerminal 加密备份 (*.zvault);;所有文件 (*)"));
+            if (path.isEmpty() || !self)
+                return;
+            int exportedCount = 0;
+            if (promptExportEncryptedBackup(self->vault_, path, &exportedCount,
+                                            self.data())
+                && self) {
+                ZDialog::information(
+                    self.data(),
+                    QStringLiteral("导出成功"),
+                    QStringLiteral("已加密导出 %1 条凭据到：\n%2")
+                        .arg(exportedCount)
+                        .arg(path));
+            }
+        });
+        auto *importBtn = new QPushButton(QStringLiteral("导入加密备份…"), backupRow);
+        importBtn->setObjectName(QStringLiteral("vaultImportButton"));
+        importBtn->setProperty("role", "small");
+        importBtn->setAutoDefault(false);
+        connect(importBtn, &QPushButton::clicked, this, [this]() {
+            QPointer<SettingsDialog> self(this);
+            if (!self || !self->vault_ || !self->vault_->isUnlocked())
+                return;
+            const QString path = QFileDialog::getOpenFileName(
+                self.data(),
+                QStringLiteral("导入加密保险库备份"),
+                QString(),
+                QStringLiteral("Zerminal 加密备份 (*.zvault *.json);;所有文件 (*)"));
+            if (path.isEmpty() || !self)
+                return;
+            CredentialVault::ImportResult result;
+            const bool ok = promptImportEncryptedBackup(
+                self->vault_, path,
+                [self](QString *err) {
+                    return self && self->prepareVaultMutation(err);
+                },
+                &result, self.data());
+            if (ok && self) {
+                if (result.added > 0 || result.overwritten > 0)
+                    self->finishVaultMutation();
+                self->rebuildVault();
+                ZDialog::information(
+                    self.data(),
+                    QStringLiteral("导入完成"),
+                    QStringLiteral("新增 %1 条，覆盖 %2 条，跳过 %3 条。")
+                        .arg(result.added)
+                        .arg(result.overwritten)
+                        .arg(result.skipped));
+            }
+        });
+        backupLayout->addWidget(exportBtn);
+        backupLayout->addWidget(importBtn);
+        policyGrid->addWidget(backupRow, 3, 0, 1, 2);
+    }
+
     vaultLayout_->addWidget(policyCard);
 
     if (exists && unlocked) {

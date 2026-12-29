@@ -69,9 +69,34 @@ public:
     /// Generates a new random DEK and re-encrypts every entry atomically after
     /// verifying currentPassword.
     bool rotateDataKey(const QString &currentPassword, QString *error = nullptr);
+    enum class ImportMergePolicy {
+        SkipExisting,
+        OverwriteExisting,
+    };
+
+    struct ImportResult {
+        int added = 0;
+        int overwritten = 0;
+        int skipped = 0;
+    };
+
     /// Upgrades an unlocked legacy v1/v2 vault to v3 after verifying
     /// currentPassword, writing a 0600 backup copy before atomic replacement.
     bool upgradeToV3(const QString &currentPassword, QString *error = nullptr);
+    /// Exports all active entries into an independent v3 .zvault backup file
+    /// encrypted under exportPassword (0600 permissions).
+    bool exportEncrypted(const QString &currentPassword,
+                         const QString &exportPassword,
+                         const QString &exportFilePath,
+                         int *exportedCount = nullptr,
+                         QString *error = nullptr) const;
+    /// Validates and decrypts an encrypted .zvault (or v1/v2) backup file in
+    /// memory before atomically merging entries into the unlocked live vault.
+    bool importEncrypted(const QString &importFilePath,
+                         const QString &importPassword,
+                         ImportMergePolicy policy,
+                         ImportResult *result = nullptr,
+                         QString *error = nullptr);
 
     QStringList keys() const;
     bool contains(const QString &key) const;
@@ -126,6 +151,10 @@ private:
                    const UnlockSlot &slot, SecretBuffer *dekOut,
                    QString *error) const;
     bool writeAtomic(const QByteArray &bytes, QString *error);
+    QByteArray serializeV3(const QString &vaultId, quint64 revision,
+                           const UnlockSlot &slot,
+                           const QMap<QString, EncryptedEntry> &entries,
+                           const QString &formatTag = QString()) const;
     bool writeV3(const QString &vaultId, quint64 revision,
                  const UnlockSlot &slot,
                  const QMap<QString, EncryptedEntry> &entries,
@@ -133,11 +162,28 @@ private:
     bool writeLegacyV2(const QMap<QString, EncryptedEntry> &entries,
                        const SecretBuffer &dek, const SecretBuffer &legacyKey,
                        const QByteArray &salt, int iterations, QString *error);
+    bool decryptV3Object(const QJsonObject &root, const QString &password,
+                         QString *vaultIdOut, quint64 *revisionOut,
+                         SecretBuffer *dekOut, UnlockSlot *slotOut,
+                         QMap<QString, EncryptedEntry> *entriesOut,
+                         QHash<QString, QString> *keyIndexOut,
+                         QString *error) const;
+    bool decryptLegacyObject(const QJsonObject &root, int version,
+                             const QString &password,
+                             QString *ephemeralVaultIdOut,
+                             SecretBuffer *ephemeralDekOut,
+                             SecretBuffer *legacyKeyOut,
+                             QByteArray *legacySaltOut,
+                             int *legacyIterationsOut,
+                             QMap<QString, EncryptedEntry> *entriesOut,
+                             QHash<QString, QString> *keyIndexOut,
+                             QString *error) const;
     bool unlockV3(const QJsonObject &root, const QString &masterPassword,
                   QString *error);
     bool unlockLegacy(const QJsonObject &root, int version,
                       const QString &masterPassword, QString *error);
     bool writeBackupFile(const QString &backupPath, QString *error) const;
+    bool writeRollingBackup(QString *error) const;
 
     QString filePath_;
     bool unlocked_ = false;

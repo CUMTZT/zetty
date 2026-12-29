@@ -346,10 +346,10 @@ bool CredentialVault::writeAtomic(const QByteArray &bytes, QString *error)
     return true;
 }
 
-bool CredentialVault::writeV3(const QString &vaultId, quint64 revision,
-                              const UnlockSlot &slot,
-                              const QMap<QString, EncryptedEntry> &entries,
-                              QString *error)
+QByteArray CredentialVault::serializeV3(
+    const QString &vaultId, quint64 revision, const UnlockSlot &slot,
+    const QMap<QString, EncryptedEntry> &entries,
+    const QString &formatTag) const
 {
     QJsonObject slotObj;
     slotObj.insert(QStringLiteral("id"), slot.id);
@@ -380,6 +380,8 @@ bool CredentialVault::writeV3(const QString &vaultId, quint64 revision,
 
     QJsonObject root;
     root.insert(QStringLiteral("version"), 3);
+    if (!formatTag.isEmpty())
+        root.insert(QStringLiteral("format"), formatTag);
     root.insert(QStringLiteral("vaultId"), vaultId);
     root.insert(QStringLiteral("cipher"), QStringLiteral("aes-256-gcm"));
     root.insert(QStringLiteral("revision"), static_cast<double>(revision));
@@ -387,8 +389,15 @@ bool CredentialVault::writeV3(const QString &vaultId, quint64 revision,
     root.insert(QStringLiteral("unlockSlots"), slotArray);
     root.insert(QStringLiteral("entries"), entriesObj);
 
-    const QByteArray bytes = QJsonDocument(root).toJson(QJsonDocument::Indented);
-    return writeAtomic(bytes, error);
+    return QJsonDocument(root).toJson(QJsonDocument::Indented);
+}
+
+bool CredentialVault::writeV3(const QString &vaultId, quint64 revision,
+                              const UnlockSlot &slot,
+                              const QMap<QString, EncryptedEntry> &entries,
+                              QString *error)
+{
+    return writeAtomic(serializeV3(vaultId, revision, slot, entries), error);
 }
 
 bool CredentialVault::writeLegacyV2(
@@ -471,6 +480,30 @@ bool CredentialVault::writeBackupFile(const QString &backupPath,
     return true;
 }
 
+bool CredentialVault::writeRollingBackup(QString *error) const
+{
+    if (!QFileInfo::exists(filePath_))
+        return true;
+    const QString bak0 = filePath_ + QStringLiteral(".bak");
+    const QString bak1 = filePath_ + QStringLiteral(".bak.1");
+    if (QFileInfo::exists(bak0) && !QFileInfo(bak0).isSymLink()) {
+        QByteArray previous;
+        QString readError;
+        if (readRegularFileBounded(bak0, kMaxVaultSize, &previous, &readError)) {
+            QSaveFile prevFile(bak1);
+            if (prevFile.open(QIODevice::WriteOnly)) {
+                if (prevFile.setPermissions(QFileDevice::ReadOwner | QFileDevice::WriteOwner)
+                    && prevFile.write(previous) == previous.size()) {
+                    prevFile.commit();
+                } else {
+                    prevFile.cancelWriting();
+                }
+            }
+        }
+    }
+    return writeBackupFile(bak0, error);
+}
+
 bool CredentialVault::create(const QString &masterPassword, QString *error)
 {
     if (exists()) {
@@ -526,8 +559,11 @@ bool CredentialVault::create(const QString &masterPassword, QString *error)
     return true;
 }
 
-bool CredentialVault::unlockV3(const QJsonObject &root,
-                               const QString &masterPassword, QString *error)
+bool CredentialVault::decryptV3Object(
+    const QJsonObject &root, const QString &password, QString *vaultIdOut,
+    quint64 *revisionOut, SecretBuffer *dekOut, UnlockSlot *slotOut,
+    QMap<QString, EncryptedEntry> *entriesOut,
+    QHash<QString, QString> *keyIndexOut, QString *error) const
 {
     const QString cipher = root.value(QStringLiteral("cipher")).toString();
     const QString vaultId = root.value(QStringLiteral("vaultId")).toString().trimmed();
@@ -560,6 +596,8 @@ bool CredentialVault::unlockV3(const QJsonObject &root,
         ScryptParams params;
         if (!parseScryptParamsJson(s.value(QStringLiteral("params")).toObject(),
                                    &params, &lastSlotError)) {
+            if (error)
+                *error = lastSlotError;
             return false;
         }
         UnlockSlot candidate;
@@ -581,7 +619,7 @@ bool CredentialVault::unlockV3(const QJsonObject &root,
         }
         foundPasswordSlot = true;
         SecretBuffer kek;
-        if (!deriveKeyScrypt(masterPassword, candidate.salt, candidate.scryptParams,
+        if (!deriveKeyScrypt(password, candidate.salt, candidate.scryptParams,
                              &kek, error)) {
             return false;
         }
@@ -647,26 +685,29 @@ bool CredentialVault::unlockV3(const QJsonObject &root,
         parsedEntries.insert(entry.entryId, entry);
     }
 
-    unlocked_ = true;
-    formatVersion_ = 3;
-    kdfName_ = QStringLiteral("scrypt");
-    vaultId_ = vaultId;
-    revision_ = static_cast<quint64>(
-        qMax(1.0, root.value(QStringLiteral("revision")).toDouble(1.0)));
-    dek_ = std::move(dek);
-    slot_ = selectedSlot;
-    legacyKey_.clear();
-    cleanseByteArray(&legacySalt_);
-    legacyIterations_ = 0;
-    entries_ = parsedEntries;
-    keyToEntryId_ = keyIndex;
-    resetUnlockBackoff();
+    if (vaultIdOut)
+        *vaultIdOut = vaultId;
+    if (revisionOut) {
+        *revisionOut = static_cast<quint64>(
+            qMax(1.0, root.value(QStringLiteral("revision")).toDouble(1.0)));
+    }
+    if (dekOut)
+        *dekOut = std::move(dek);
+    if (slotOut)
+        *slotOut = selectedSlot;
+    if (entriesOut)
+        *entriesOut = parsedEntries;
+    if (keyIndexOut)
+        *keyIndexOut = keyIndex;
     return true;
 }
 
-bool CredentialVault::unlockLegacy(const QJsonObject &root, int version,
-                                   const QString &masterPassword,
-                                   QString *error)
+bool CredentialVault::decryptLegacyObject(
+    const QJsonObject &root, int version, const QString &password,
+    QString *ephemeralVaultIdOut, SecretBuffer *ephemeralDekOut,
+    SecretBuffer *legacyKeyOut, QByteArray *legacySaltOut,
+    int *legacyIterationsOut, QMap<QString, EncryptedEntry> *entriesOut,
+    QHash<QString, QString> *keyIndexOut, QString *error) const
 {
     if (root.value(QStringLiteral("kdf")).toString() != QLatin1String("pbkdf2-sha256")
         || root.value(QStringLiteral("cipher")).toString() != QLatin1String("aes-256-gcm")) {
@@ -692,7 +733,7 @@ bool CredentialVault::unlockLegacy(const QJsonObject &root, int version,
         return false;
     }
     SecretBuffer derived;
-    if (!deriveKeyPbkdf2(masterPassword, salt, iterations, &derived, error))
+    if (!deriveKeyPbkdf2(password, salt, iterations, &derived, error))
         return false;
     const QByteArray aad =
         version >= 2 ? legacyVaultAad(version, iterations, salt, iv) : QByteArray();
@@ -709,8 +750,6 @@ bool CredentialVault::unlockLegacy(const QJsonObject &root, int version,
         return false;
     }
 
-    // Wrap legacy entries under an ephemeral in-memory DEK so plaintext
-    // secrets never linger in QMap<QString, QString> even before v3 upgrade.
     QByteArray rawDek = randomBytes(kKeyLen);
     if (rawDek.isEmpty()) {
         if (error)
@@ -738,6 +777,70 @@ bool CredentialVault::unlockLegacy(const QJsonObject &root, int version,
         }
         parsedEntries.insert(entryId, entry);
         keyIndex.insert(it.key(), entryId);
+    }
+
+    if (ephemeralVaultIdOut)
+        *ephemeralVaultIdOut = ephemeralVaultId;
+    if (ephemeralDekOut)
+        *ephemeralDekOut = std::move(ephemeralDek);
+    if (legacyKeyOut)
+        *legacyKeyOut = std::move(derived);
+    if (legacySaltOut)
+        *legacySaltOut = salt;
+    if (legacyIterationsOut)
+        *legacyIterationsOut = iterations;
+    if (entriesOut)
+        *entriesOut = parsedEntries;
+    if (keyIndexOut)
+        *keyIndexOut = keyIndex;
+    return true;
+}
+
+bool CredentialVault::unlockV3(const QJsonObject &root,
+                               const QString &masterPassword, QString *error)
+{
+    QString vaultId;
+    quint64 revision = 1;
+    SecretBuffer dek;
+    UnlockSlot selectedSlot;
+    QMap<QString, EncryptedEntry> parsedEntries;
+    QHash<QString, QString> keyIndex;
+    if (!decryptV3Object(root, masterPassword, &vaultId, &revision, &dek,
+                         &selectedSlot, &parsedEntries, &keyIndex, error)) {
+        return false;
+    }
+
+    unlocked_ = true;
+    formatVersion_ = 3;
+    kdfName_ = QStringLiteral("scrypt");
+    vaultId_ = vaultId;
+    revision_ = revision;
+    dek_ = std::move(dek);
+    slot_ = selectedSlot;
+    legacyKey_.clear();
+    cleanseByteArray(&legacySalt_);
+    legacyIterations_ = 0;
+    entries_ = parsedEntries;
+    keyToEntryId_ = keyIndex;
+    resetUnlockBackoff();
+    return true;
+}
+
+bool CredentialVault::unlockLegacy(const QJsonObject &root, int version,
+                                   const QString &masterPassword,
+                                   QString *error)
+{
+    QString ephemeralVaultId;
+    SecretBuffer ephemeralDek;
+    SecretBuffer derived;
+    QByteArray salt;
+    int iterations = 0;
+    QMap<QString, EncryptedEntry> parsedEntries;
+    QHash<QString, QString> keyIndex;
+    if (!decryptLegacyObject(root, version, masterPassword, &ephemeralVaultId,
+                             &ephemeralDek, &derived, &salt, &iterations,
+                             &parsedEntries, &keyIndex, error)) {
+        return false;
     }
 
     unlocked_ = true;
@@ -885,6 +988,8 @@ bool CredentialVault::changeMasterPassword(const QString &currentPassword,
                      &newSlot, error)) {
             return false;
         }
+        if (!writeRollingBackup(error))
+            return false;
         const quint64 nextRev = revision_ + 1;
         if (!writeV3(vaultId_, nextRev, newSlot, entries_, error))
             return false;
@@ -904,6 +1009,8 @@ bool CredentialVault::changeMasterPassword(const QString &currentPassword,
                          &newKey, error)) {
         return false;
     }
+    if (!writeRollingBackup(error))
+        return false;
     if (!writeLegacyV2(entries_, dek_, newKey, newSalt, kdfIterations(), error))
         return false;
     legacyKey_ = std::move(newKey);
@@ -970,6 +1077,8 @@ bool CredentialVault::rotateDataKey(const QString &currentPassword,
                  &newSlot, error)) {
         return false;
     }
+    if (!writeRollingBackup(error))
+        return false;
     if (!writeV3(vaultId_, nextRev, newSlot, reencrypted, error))
         return false;
     dek_ = std::move(newDek);
@@ -1051,6 +1160,241 @@ bool CredentialVault::upgradeToV3(const QString &currentPassword,
     legacyIterations_ = 0;
     entries_ = upgradedEntries;
     keyToEntryId_ = upgradedIndex;
+    return true;
+}
+
+bool CredentialVault::exportEncrypted(const QString &currentPassword,
+                                      const QString &exportPassword,
+                                      const QString &exportFilePath,
+                                      int *exportedCount,
+                                      QString *error) const
+{
+    if (exportedCount)
+        *exportedCount = 0;
+    if (!verifyCurrentPassword(currentPassword, nullptr, error))
+        return false;
+    if (exportPassword.size() < minimumMasterPasswordLength()) {
+        if (error) {
+            *error = QStringLiteral("备份密码至少需要 %1 个字符")
+                         .arg(minimumMasterPasswordLength());
+        }
+        return false;
+    }
+    if (exportFilePath.trimmed().isEmpty()) {
+        if (error)
+            *error = QStringLiteral("导出路径不能为空");
+        return false;
+    }
+    const QFileInfo targetInfo(exportFilePath);
+    if (targetInfo.isSymLink()) {
+        if (error)
+            *error = QStringLiteral("拒绝覆盖符号链接目标");
+        return false;
+    }
+    const QString targetDir = targetInfo.absolutePath();
+    if (!QDir().mkpath(targetDir)) {
+        if (error)
+            *error = QStringLiteral("无法创建导出目录 %1").arg(targetDir);
+        return false;
+    }
+
+    const QString backupVaultId = newVaultId();
+    QByteArray rawDek = randomBytes(kKeyLen);
+    const QByteArray salt = randomBytes(kV3SaltLen);
+    if (rawDek.isEmpty() || salt.isEmpty()) {
+        if (error)
+            *error = opensslGenericError();
+        return false;
+    }
+    ByteArrayCleanser dekCleanser(&rawDek);
+    SecretBuffer backupDek(rawDek);
+
+    QMap<QString, EncryptedEntry> backupEntries;
+    int count = 0;
+    for (auto it = entries_.constBegin(); it != entries_.constEnd(); ++it) {
+        if (it.value().deleted)
+            continue;
+        QString key;
+        SecretBuffer secretBuf;
+        if (!decryptEntryRecord(dek_, vaultId_, it.value(), &key, &secretBuf,
+                                error)) {
+            return false;
+        }
+        QString secretText =
+            QString::fromUtf8(secretBuf.constData(), secretBuf.size());
+        StringCleanser textCleanser(&secretText);
+        const QString newId = newEntryId();
+        EncryptedEntry entry;
+        if (!encryptEntryRecord(backupDek, backupVaultId, newId, key,
+                                secretText, 1, &entry, error)) {
+            return false;
+        }
+        backupEntries.insert(newId, entry);
+        ++count;
+    }
+
+    ScryptParams params;
+    SecretBuffer kek;
+    if (!deriveKeyScrypt(exportPassword, salt, params, &kek, error))
+        return false;
+    UnlockSlot slot;
+    if (!wrapDek(kek, backupDek, backupVaultId, QStringLiteral("backup-default"),
+                 params, salt, &slot, error)) {
+        return false;
+    }
+
+    const QByteArray bytes = serializeV3(
+        backupVaultId, 1, slot, backupEntries,
+        QStringLiteral("zerminal-vault-backup"));
+    if (bytes.size() > kMaxVaultSize) {
+        if (error)
+            *error = QStringLiteral("导出的备份文件过大");
+        return false;
+    }
+    QSaveFile file(exportFilePath);
+    if (!file.open(QIODevice::WriteOnly)) {
+        if (error)
+            *error = QStringLiteral("无法写入备份文件：%1").arg(file.errorString());
+        return false;
+    }
+    if (!file.setPermissions(QFileDevice::ReadOwner | QFileDevice::WriteOwner)) {
+        if (error)
+            *error = QStringLiteral("无法设置备份文件权限：%1").arg(file.errorString());
+        file.cancelWriting();
+        return false;
+    }
+    if (file.write(bytes) != bytes.size() || !file.commit()) {
+        if (error)
+            *error = QStringLiteral("无法保存备份文件：%1").arg(file.errorString());
+        return false;
+    }
+    if (exportedCount)
+        *exportedCount = count;
+    return true;
+}
+
+bool CredentialVault::importEncrypted(const QString &importFilePath,
+                                      const QString &importPassword,
+                                      ImportMergePolicy policy,
+                                      ImportResult *result,
+                                      QString *error)
+{
+    if (result)
+        *result = ImportResult();
+    if (!unlocked_) {
+        if (error)
+            *error = QStringLiteral("请先解锁密码保险库");
+        return false;
+    }
+    if (importPassword.isEmpty()) {
+        if (error)
+            *error = QStringLiteral("请输入备份密码");
+        return false;
+    }
+    QByteArray raw;
+    QString readError;
+    if (!readRegularFileBounded(importFilePath, kMaxVaultSize, &raw, &readError)) {
+        if (error)
+            *error = QStringLiteral("无法读取备份文件：%1").arg(readError);
+        return false;
+    }
+    QJsonParseError parseError;
+    const QJsonDocument doc = QJsonDocument::fromJson(raw, &parseError);
+    if (parseError.error != QJsonParseError::NoError || !doc.isObject()) {
+        if (error)
+            *error = QStringLiteral("备份文件格式无效");
+        return false;
+    }
+    const QJsonObject root = doc.object();
+    const int version = root.value(QStringLiteral("version")).toInt();
+
+    QString srcVaultId;
+    SecretBuffer srcDek;
+    QMap<QString, EncryptedEntry> srcEntries;
+    QHash<QString, QString> srcIndex;
+    bool decrypted = false;
+    if (version == 3) {
+        decrypted = decryptV3Object(root, importPassword, &srcVaultId, nullptr,
+                                    &srcDek, nullptr, &srcEntries, &srcIndex,
+                                    error);
+    } else if (version == 1 || version == 2) {
+        decrypted = decryptLegacyObject(root, version, importPassword,
+                                        &srcVaultId, &srcDek, nullptr, nullptr,
+                                        nullptr, &srcEntries, &srcIndex, error);
+    } else {
+        if (error)
+            *error = QStringLiteral("备份文件使用了不支持的格式版本");
+        return false;
+    }
+    if (!decrypted)
+        return false;
+
+    QMap<QString, EncryptedEntry> updatedEntries = entries_;
+    QHash<QString, QString> updatedIndex = keyToEntryId_;
+    const quint64 nextRev = revision_ + 1;
+    ImportResult stats;
+
+    for (auto it = srcIndex.constBegin(); it != srcIndex.constEnd(); ++it) {
+        const QString &logicalKey = it.key();
+        const QString &srcEntryId = it.value();
+        if (!srcEntries.contains(srcEntryId))
+            continue;
+        const EncryptedEntry &srcEntry = srcEntries.value(srcEntryId);
+        if (srcEntry.deleted)
+            continue;
+
+        const QString existingId = updatedIndex.value(logicalKey);
+        if (!existingId.isEmpty() && policy == ImportMergePolicy::SkipExisting) {
+            ++stats.skipped;
+            continue;
+        }
+
+        SecretBuffer secretBuf;
+        if (!decryptEntryRecord(srcDek, srcVaultId, srcEntry, nullptr,
+                                &secretBuf, error)) {
+            return false;
+        }
+        QString secretText =
+            QString::fromUtf8(secretBuf.constData(), secretBuf.size());
+        StringCleanser textCleanser(&secretText);
+        if (secretText.trimmed().isEmpty()) {
+            ++stats.skipped;
+            continue;
+        }
+
+        const QString targetId = existingId.isEmpty() ? newEntryId() : existingId;
+        EncryptedEntry reencrypted;
+        if (!encryptEntryRecord(dek_, vaultId_, targetId, logicalKey,
+                                secretText, nextRev, &reencrypted, error)) {
+            return false;
+        }
+        updatedEntries.insert(targetId, reencrypted);
+        updatedIndex.insert(logicalKey, targetId);
+        if (existingId.isEmpty())
+            ++stats.added;
+        else
+            ++stats.overwritten;
+    }
+
+    if (stats.added > 0 || stats.overwritten > 0) {
+        if (!writeRollingBackup(error))
+            return false;
+        if (formatVersion_ >= 3) {
+            if (!writeV3(vaultId_, nextRev, slot_, updatedEntries, error))
+                return false;
+            revision_ = nextRev;
+        } else {
+            if (!writeLegacyV2(updatedEntries, dek_, legacyKey_, legacySalt_,
+                               legacyIterations_, error)) {
+                return false;
+            }
+            formatVersion_ = 2;
+        }
+        entries_ = updatedEntries;
+        keyToEntryId_ = updatedIndex;
+    }
+    if (result)
+        *result = stats;
     return true;
 }
 

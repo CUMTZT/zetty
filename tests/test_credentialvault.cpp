@@ -28,6 +28,8 @@ private slots:
     void filePermissionsAndPlaintext();
     void whitespaceSecretsPreserved();
     void unlockBackoffAndPasswordStrength();
+    void exportAndImportEncryptedBackup();
+    void changeMasterPasswordWritesRollingBackup();
 };
 
 void TestCredentialVault::createAndPersist()
@@ -475,6 +477,147 @@ void TestCredentialVault::unlockBackoffAndPasswordStrength()
     QCOMPARE(vault.failedUnlockAttempts(), 0);
     QCOMPARE(vault.unlockCooldownSecondsRemaining(), 0);
     QVERIFY2(vault.unlock(QStringLiteral("correct-master-123"), &error), qPrintable(error));
+}
+
+void TestCredentialVault::exportAndImportEncryptedBackup()
+{
+    QTemporaryDir dir;
+    QVERIFY(dir.isValid());
+    const QString srcPath = dir.filePath(QStringLiteral("src-vault.json"));
+    const QString backupPath = dir.filePath(QStringLiteral("export.zvault"));
+    const QString dstPath = dir.filePath(QStringLiteral("dst-vault.json"));
+
+    CredentialVault src(srcPath);
+    QString error;
+    QVERIFY2(src.create(QStringLiteral("src-master-pass"), &error), qPrintable(error));
+    QVERIFY2(src.setSecret(QStringLiteral("profile:a:password"),
+                           QStringLiteral("SECRET_ALPHA_771"), &error),
+             qPrintable(error));
+    QVERIFY2(src.setSecret(QStringLiteral("profile:b:password"),
+                           QStringLiteral("SECRET_BETA_882"), &error),
+             qPrintable(error));
+
+    int exported = 0;
+    // Wrong current password and short export password are rejected.
+    QVERIFY(!src.exportEncrypted(QStringLiteral("wrong-current"),
+                                 QStringLiteral("backup-pass-123"),
+                                 backupPath, &exported, &error));
+    QVERIFY(!src.exportEncrypted(QStringLiteral("src-master-pass"),
+                                 QStringLiteral("short"),
+                                 backupPath, &exported, &error));
+    QVERIFY(!QFile::exists(backupPath));
+
+    QVERIFY2(src.exportEncrypted(QStringLiteral("src-master-pass"),
+                                 QStringLiteral("backup-pass-123"),
+                                 backupPath, &exported, &error),
+             qPrintable(error));
+    QCOMPARE(exported, 2);
+
+    QFile backupFile(backupPath);
+    QVERIFY(backupFile.open(QIODevice::ReadOnly));
+    const QByteArray backupRaw = backupFile.readAll();
+    backupFile.close();
+    QVERIFY(!backupRaw.contains("SECRET_ALPHA_771"));
+    QVERIFY(!backupRaw.contains("profile:a:password"));
+    QVERIFY(backupRaw.contains("scrypt"));
+    QVERIFY(backupRaw.contains("zerminal-vault-backup"));
+    const QFileDevice::Permissions perms = QFile::permissions(backupPath);
+    QVERIFY(perms.testFlag(QFileDevice::ReadOwner));
+    QVERIFY(perms.testFlag(QFileDevice::WriteOwner));
+    QVERIFY(!perms.testFlag(QFileDevice::ReadGroup));
+    QVERIFY(!perms.testFlag(QFileDevice::ReadOther));
+
+    CredentialVault dst(dstPath);
+    QVERIFY2(dst.create(QStringLiteral("dst-master-pass"), &error), qPrintable(error));
+    QVERIFY2(dst.setSecret(QStringLiteral("profile:a:password"),
+                           QStringLiteral("EXISTING_ALPHA"), &error),
+             qPrintable(error));
+
+    // Wrong export password leaves destination vault untouched.
+    CredentialVault::ImportResult res;
+    QVERIFY(!dst.importEncrypted(backupPath, QStringLiteral("wrong-backup-pw"),
+                                 CredentialVault::ImportMergePolicy::SkipExisting,
+                                 &res, &error));
+    QCOMPARE(dst.keys().size(), 1);
+    QCOMPARE(dst.secret(QStringLiteral("profile:a:password")),
+             QStringLiteral("EXISTING_ALPHA"));
+
+    // SkipExisting keeps existing value and adds missing key.
+    QVERIFY2(dst.importEncrypted(backupPath, QStringLiteral("backup-pass-123"),
+                                 CredentialVault::ImportMergePolicy::SkipExisting,
+                                 &res, &error),
+             qPrintable(error));
+    QCOMPARE(res.added, 1);
+    QCOMPARE(res.overwritten, 0);
+    QCOMPARE(res.skipped, 1);
+    QCOMPARE(dst.secret(QStringLiteral("profile:a:password")),
+             QStringLiteral("EXISTING_ALPHA"));
+    QCOMPARE(dst.secret(QStringLiteral("profile:b:password")),
+             QStringLiteral("SECRET_BETA_882"));
+
+    // OverwriteExisting updates existing key.
+    QVERIFY2(dst.importEncrypted(backupPath, QStringLiteral("backup-pass-123"),
+                                 CredentialVault::ImportMergePolicy::OverwriteExisting,
+                                 &res, &error),
+             qPrintable(error));
+    QCOMPARE(res.added, 0);
+    QCOMPARE(res.overwritten, 2);
+    QCOMPARE(res.skipped, 0);
+    QCOMPARE(dst.secret(QStringLiteral("profile:a:password")),
+             QStringLiteral("SECRET_ALPHA_771"));
+
+    // Tampered backup is rejected before mutating destination vault.
+    QJsonObject tamperedObj = QJsonDocument::fromJson(backupRaw).object();
+    tamperedObj.insert(QStringLiteral("vaultId"), QStringLiteral("tampered-id"));
+    const QString tamperedPath = dir.filePath(QStringLiteral("tampered.zvault"));
+    QFile tf(tamperedPath);
+    QVERIFY(tf.open(QIODevice::WriteOnly));
+    tf.write(QJsonDocument(tamperedObj).toJson());
+    tf.close();
+    QVERIFY(!dst.importEncrypted(tamperedPath, QStringLiteral("backup-pass-123"),
+                                 CredentialVault::ImportMergePolicy::OverwriteExisting,
+                                 &res, &error));
+}
+
+void TestCredentialVault::changeMasterPasswordWritesRollingBackup()
+{
+    QTemporaryDir dir;
+    QVERIFY(dir.isValid());
+    const QString path = CredentialVault::vaultFilePath(dir.path());
+    CredentialVault vault(path);
+    QString error;
+    QVERIFY2(vault.create(QStringLiteral("master-pass-v1"), &error), qPrintable(error));
+    QVERIFY2(vault.setSecret(QStringLiteral("profile:p1:password"),
+                             QStringLiteral("secret-v1"), &error),
+             qPrintable(error));
+
+    QVERIFY2(vault.changeMasterPassword(QStringLiteral("master-pass-v1"),
+                                        QStringLiteral("master-pass-v2"), &error),
+             qPrintable(error));
+    const QString bak0 = path + QStringLiteral(".bak");
+    const QString bak1 = path + QStringLiteral(".bak.1");
+    QVERIFY(QFile::exists(bak0));
+    QVERIFY(!QFile::exists(bak1));
+
+    QVERIFY2(vault.changeMasterPassword(QStringLiteral("master-pass-v2"),
+                                        QStringLiteral("master-pass-v3"), &error),
+             qPrintable(error));
+    QVERIFY(QFile::exists(bak0));
+    QVERIFY(QFile::exists(bak1));
+
+    const QFileDevice::Permissions p0 = QFile::permissions(bak0);
+    const QFileDevice::Permissions p1 = QFile::permissions(bak1);
+    QVERIFY(!p0.testFlag(QFileDevice::ReadGroup) && !p0.testFlag(QFileDevice::ReadOther));
+    QVERIFY(!p1.testFlag(QFileDevice::ReadGroup) && !p1.testFlag(QFileDevice::ReadOther));
+
+    CredentialVault oldBackup(bak1);
+    QVERIFY2(oldBackup.unlock(QStringLiteral("master-pass-v1"), &error), qPrintable(error));
+    QCOMPARE(oldBackup.secret(QStringLiteral("profile:p1:password")),
+             QStringLiteral("secret-v1"));
+    CredentialVault prevBackup(bak0);
+    QVERIFY2(prevBackup.unlock(QStringLiteral("master-pass-v2"), &error), qPrintable(error));
+    QCOMPARE(prevBackup.secret(QStringLiteral("profile:p1:password")),
+             QStringLiteral("secret-v1"));
 }
 
 QTEST_GUILESS_MAIN(TestCredentialVault)
