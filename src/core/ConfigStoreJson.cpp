@@ -292,6 +292,19 @@ QJsonObject toJson(const AppConfigData &data)
     vault.insert(QStringLiteral("showStatusBarIndicator"), data.vault.showStatusBarIndicator);
     root.insert(QStringLiteral("vault"), vault);
 
+    QJsonArray identitiesArray;
+    for (const CredentialIdentity &ci : data.credentialIdentities) {
+        QJsonObject o;
+        o.insert(QStringLiteral("id"), ci.id);
+        o.insert(QStringLiteral("name"), ci.name);
+        o.insert(QStringLiteral("username"), ci.username);
+        o.insert(QStringLiteral("authMethod"), sshAuthMethodToString(ci.authMethod));
+        o.insert(QStringLiteral("identityFile"), ci.identityFile);
+        identitiesArray.append(o);
+    }
+    if (!identitiesArray.isEmpty())
+        root.insert(QStringLiteral("credentialIdentities"), identitiesArray);
+
     QJsonArray jumpsArray;
     for (const JumpHost &j : data.jumpHosts) {
         QJsonObject o;
@@ -302,6 +315,8 @@ QJsonObject toJson(const AppConfigData &data)
         o.insert(QStringLiteral("port"), j.port);
         o.insert(QStringLiteral("identityFile"), j.identityFile);
         o.insert(QStringLiteral("authMethod"), sshAuthMethodToString(j.authMethod));
+        if (!j.credentialIdentityId.isEmpty())
+            o.insert(QStringLiteral("credentialIdentity"), j.credentialIdentityId);
         jumpsArray.append(o);
     }
     root.insert(QStringLiteral("jumpHosts"), jumpsArray);
@@ -319,6 +334,8 @@ QJsonObject toJson(const AppConfigData &data)
         o.insert(QStringLiteral("extraArgs"), p.extraArgs);
         o.insert(QStringLiteral("backend"), sshBackendToString(p.backend));
         o.insert(QStringLiteral("authMethod"), sshAuthMethodToString(p.authMethod));
+        if (!p.credentialIdentityId.isEmpty())
+            o.insert(QStringLiteral("credentialIdentity"), p.credentialIdentityId);
         o.insert(QStringLiteral("jumpHosts"), stringListToJson(p.jumpHostIds));
         if (p.proxy.isEnabled()) {
             QJsonObject proxyObj;
@@ -466,6 +483,27 @@ AppConfigData fromJson(const QJsonObject &object, QStringList *warnings,
     data.vault.clipboardClearSeconds = readInt(vault, "clipboardClearSeconds", 30);
     data.vault.showStatusBarIndicator = readBool(vault, "showStatusBarIndicator", true);
 
+    const QJsonValue identitiesValue =
+        object.value(QStringLiteral("credentialIdentities"));
+    if (identitiesValue.isArray()) {
+        for (const QJsonValue &value : identitiesValue.toArray()) {
+            if (!value.isObject()) {
+                appendConfigWarning(warnings, omittedWarnings,
+                                    QStringLiteral("已忽略一个格式不正确的凭据身份条目"));
+                continue;
+            }
+            const QJsonObject o = value.toObject();
+            CredentialIdentity ci;
+            ci.id = readString(o, "id");
+            ci.name = readString(o, "name");
+            ci.username = readString(o, "username");
+            ci.authMethod = sshAuthMethodFromString(
+                readString(o, "authMethod", QStringLiteral("auto")));
+            ci.identityFile = readString(o, "identityFile");
+            data.credentialIdentities.append(ci);
+        }
+    }
+
     const QJsonValue jumpsValue = object.value(QStringLiteral("jumpHosts"));
     if (jumpsValue.isArray()) {
         const QJsonArray array = jumpsValue.toArray();
@@ -484,6 +522,7 @@ AppConfigData fromJson(const QJsonObject &object, QStringList *warnings,
             j.identityFile = readString(o, "identityFile");
             j.authMethod = sshAuthMethodFromString(
                 readString(o, "authMethod", QStringLiteral("auto")));
+            j.credentialIdentityId = readString(o, "credentialIdentity");
             data.jumpHosts.append(j);
         }
     }
@@ -511,6 +550,7 @@ AppConfigData fromJson(const QJsonObject &object, QStringList *warnings,
                 readString(o, "backend", QStringLiteral("openssh")));
             p.authMethod = sshAuthMethodFromString(
                 readString(o, "authMethod", QStringLiteral("auto")));
+            p.credentialIdentityId = readString(o, "credentialIdentity");
             const QJsonValue proxyValue = o.value(QStringLiteral("proxy"));
             if (proxyValue.isObject()) {
                 const QJsonObject proxyObj = proxyValue.toObject();

@@ -36,6 +36,7 @@ private slots:
     void reconnectSettingsAreClamped();
     void windowHostTreeSettingsPersistAndValidate();
     void vaultSettingsPersistAndClamp();
+    void credentialIdentitiesPersistAndPruneDangling();
 };
 
 void TestConfigStore::defaultsOnFirstRun()
@@ -1033,6 +1034,55 @@ void TestConfigStore::vaultSettingsPersistAndClamp()
     QCOMPARE(legacy.vault.autoLockMinutes, 15);
     QCOMPARE(legacy.vault.clipboardClearSeconds, 30);
     QVERIFY(legacy.vault.showStatusBarIndicator);
+}
+
+void TestConfigStore::credentialIdentitiesPersistAndPruneDangling()
+{
+    QTemporaryDir dir;
+    QVERIFY(dir.isValid());
+
+    AppConfigData data;
+    CredentialIdentity id1;
+    id1.id = QStringLiteral("id-prod");
+    id1.name = QStringLiteral("公司生产");
+    id1.username = QStringLiteral("ops");
+    id1.authMethod = SshAuthMethod::Password;
+    data.credentialIdentities.append(id1);
+
+    JumpHost jump;
+    jump.id = QStringLiteral("j1");
+    jump.name = QStringLiteral("堡垒");
+    jump.host = QStringLiteral("jump.example");
+    jump.credentialIdentityId = QStringLiteral("id-prod");
+    data.jumpHosts.append(jump);
+
+    SshProfile p1;
+    p1.id = QStringLiteral("p1");
+    p1.name = QStringLiteral("应用 A");
+    p1.host = QStringLiteral("a.example");
+    p1.credentialIdentityId = QStringLiteral("id-prod");
+    data.profiles.append(p1);
+
+    SshProfile p2;
+    p2.id = QStringLiteral("p2");
+    p2.name = QStringLiteral("应用 B");
+    p2.host = QStringLiteral("b.example");
+    p2.credentialIdentityId = QStringLiteral("deleted-identity");
+    data.profiles.append(p2);
+
+    QString error;
+    QVERIFY2(ConfigStore::save(dir.path(), data, &error), qPrintable(error));
+
+    AppConfigData loaded;
+    bool firstRun = true;
+    QVERIFY2(ConfigStore::load(dir.path(), &loaded, &error, &firstRun),
+             qPrintable(error));
+    QCOMPARE(loaded.credentialIdentities.size(), 1);
+    QCOMPARE(loaded.credentialIdentities.at(0).id, QStringLiteral("id-prod"));
+    QCOMPARE(loaded.credentialIdentities.at(0).name, QStringLiteral("公司生产"));
+    QCOMPARE(loaded.jumpHosts.at(0).credentialIdentityId, QStringLiteral("id-prod"));
+    QCOMPARE(loaded.profiles.at(0).credentialIdentityId, QStringLiteral("id-prod"));
+    QVERIFY(loaded.profiles.at(1).credentialIdentityId.isEmpty());
 }
 
 QTEST_GUILESS_MAIN(TestConfigStore)

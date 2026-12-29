@@ -271,7 +271,8 @@ void SettingsDialog::addProfile()
     SshProfile fresh;
     QPointer<SettingsDialog> self(this);
     ProfileEditorDialog dialog(fresh, data_.jumpHosts,
-                               ConfigStore::profileGroupNames(data_.profiles));
+                               ConfigStore::profileGroupNames(data_.profiles),
+                               nullptr, data_.credentialIdentities);
     dialog.setCenterAnchor(this);
     if (dialog.exec() != QDialog::Accepted || !self)
         return;
@@ -350,7 +351,8 @@ void SettingsDialog::editProfile(int index)
     QPointer<SettingsDialog> self(this);
     const QString profileId = data_.profiles.at(index).id;
     ProfileEditorDialog dialog(data_.profiles.at(index), data_.jumpHosts,
-                               ConfigStore::profileGroupNames(data_.profiles));
+                               ConfigStore::profileGroupNames(data_.profiles),
+                               nullptr, data_.credentialIdentities);
     dialog.setCenterAnchor(this);
     if (dialog.exec() != QDialog::Accepted || !self)
         return;
@@ -429,7 +431,7 @@ void SettingsDialog::addJumpHost()
 {
     JumpHost fresh;
     QPointer<SettingsDialog> self(this);
-    JumpHostEditorDialog dialog(fresh);
+    JumpHostEditorDialog dialog(fresh, nullptr, data_.credentialIdentities);
     dialog.setCenterAnchor(this);
     if (dialog.exec() != QDialog::Accepted || !self)
         return;
@@ -449,7 +451,8 @@ void SettingsDialog::editJumpHost(int index)
         return;
     QPointer<SettingsDialog> self(this);
     const QString jumpId = data_.jumpHosts.at(index).id;
-    JumpHostEditorDialog dialog(data_.jumpHosts.at(index));
+    JumpHostEditorDialog dialog(data_.jumpHosts.at(index), nullptr,
+                                data_.credentialIdentities);
     dialog.setCenterAnchor(this);
     if (dialog.exec() != QDialog::Accepted || !self)
         return;

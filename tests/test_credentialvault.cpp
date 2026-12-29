@@ -1,4 +1,5 @@
 #include "core/CredentialVault.h"
+#include "core/CredentialVaultKey.h"
 #include "core/VaultCrypto.h"
 
 #include <QFile>
@@ -30,6 +31,7 @@ private slots:
     void unlockBackoffAndPasswordStrength();
     void exportAndImportEncryptedBackup();
     void changeMasterPasswordWritesRollingBackup();
+    void identityVaultKeyRoundTrip();
 };
 
 void TestCredentialVault::createAndPersist()
@@ -618,6 +620,27 @@ void TestCredentialVault::changeMasterPasswordWritesRollingBackup()
     QVERIFY2(prevBackup.unlock(QStringLiteral("master-pass-v2"), &error), qPrintable(error));
     QCOMPARE(prevBackup.secret(QStringLiteral("profile:p1:password")),
              QStringLiteral("secret-v1"));
+}
+
+void TestCredentialVault::identityVaultKeyRoundTrip()
+{
+    const QString pwKey = CredentialVaultKey::identity(
+        QStringLiteral("id-corp"), CredentialVaultKey::Kind::Password);
+    const QString ppKey = CredentialVaultKey::identity(
+        QStringLiteral("id-corp"), CredentialVaultKey::Kind::Passphrase);
+    QCOMPARE(pwKey, QStringLiteral("identity:id-corp:password"));
+    QCOMPARE(ppKey, QStringLiteral("identity:id-corp:passphrase"));
+
+    CredentialVaultKey::Parts parts;
+    QVERIFY(CredentialVaultKey::parse(pwKey, &parts));
+    QCOMPARE(parts.owner, CredentialVaultKey::Owner::Identity);
+    QCOMPARE(parts.id, QStringLiteral("id-corp"));
+    QCOMPARE(parts.kind, CredentialVaultKey::Kind::Password);
+
+    QVERIFY(CredentialVaultKey::parse(ppKey, &parts));
+    QCOMPARE(parts.owner, CredentialVaultKey::Owner::Identity);
+    QCOMPARE(parts.id, QStringLiteral("id-corp"));
+    QCOMPARE(parts.kind, CredentialVaultKey::Kind::Passphrase);
 }
 
 QTEST_GUILESS_MAIN(TestCredentialVault)

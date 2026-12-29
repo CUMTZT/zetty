@@ -237,6 +237,7 @@ private:
     const BuiltinSshHop &hopAt(int index) const;
     QString hopTitle(int index) const;
     QString hopVaultKey(int index, CredentialVaultKey::Kind kind) const;
+    QString hopFallbackVaultKey(int index, CredentialVaultKey::Kind kind) const;
 
     bool connectNode(int index, int relayFd, QString *error);
     bool connectAll(QString *error);

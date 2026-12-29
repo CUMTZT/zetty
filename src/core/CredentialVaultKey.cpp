@@ -13,6 +13,8 @@ QString ownerPrefix(CredentialVaultKey::Owner owner)
         return QStringLiteral("jump:");
     case CredentialVaultKey::Owner::Tunnel:
         return QStringLiteral("tunnel:");
+    case CredentialVaultKey::Owner::Identity:
+        return QStringLiteral("identity:");
     }
     return QString();
 }
@@ -31,6 +33,10 @@ bool parseOwner(const QString &key, CredentialVaultKey::Owner *owner)
     }
     if (key.startsWith(QLatin1String("tunnel:"))) {
         *owner = CredentialVaultKey::Owner::Tunnel;
+        return true;
+    }
+    if (key.startsWith(QLatin1String("identity:"))) {
+        *owner = CredentialVaultKey::Owner::Identity;
         return true;
     }
     return false;
@@ -120,6 +126,11 @@ QString CredentialVaultKey::jump(const QString &id, Kind kind)
 QString CredentialVaultKey::tunnel(const QString &id, Kind kind)
 {
     return make(Owner::Tunnel, id, kind);
+}
+
+QString CredentialVaultKey::identity(const QString &id, Kind kind)
+{
+    return make(Owner::Identity, id, kind);
 }
 
 } // namespace zerminal

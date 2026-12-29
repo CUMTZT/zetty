@@ -182,6 +182,25 @@ void normalize(AppConfigData *data)
 
     QSet<QString> ids;
 
+    QSet<QString> identityIds;
+    QVector<CredentialIdentity> identities;
+    identities.reserve(data->credentialIdentities.size());
+    for (CredentialIdentity ci : data->credentialIdentities) {
+        ci.id = ci.id.trimmed();
+        ci.name = ci.name.trimmed();
+        ci.username = ci.username.trimmed();
+        ci.identityFile = ci.identityFile.trimmed();
+        if (ci.name.isEmpty() && ci.username.isEmpty() && ci.identityFile.isEmpty())
+            continue;
+        if (ci.id.isEmpty() || identityIds.contains(ci.id))
+            ci.id = newId();
+        identityIds.insert(ci.id);
+        if (ci.name.isEmpty())
+            ci.name = ci.username.isEmpty() ? QStringLiteral("未命名身份") : ci.username;
+        identities.append(ci);
+    }
+    data->credentialIdentities = identities;
+
     QVector<JumpHost> jumpHosts;
     jumpHosts.reserve(data->jumpHosts.size());
     for (JumpHost j : data->jumpHosts) {
@@ -190,6 +209,9 @@ void normalize(AppConfigData *data)
         j.host = j.host.trimmed();
         j.user = j.user.trimmed();
         j.identityFile = j.identityFile.trimmed();
+        j.credentialIdentityId = j.credentialIdentityId.trimmed();
+        if (!identityIds.contains(j.credentialIdentityId))
+            j.credentialIdentityId.clear();
         if (j.host.isEmpty())
             continue;
         if (j.id.isEmpty() || ids.contains(j.id))
@@ -218,6 +240,9 @@ void normalize(AppConfigData *data)
         p.user = p.user.trimmed();
         p.identityFile = p.identityFile.trimmed();
         p.extraArgs = p.extraArgs.trimmed();
+        p.credentialIdentityId = p.credentialIdentityId.trimmed();
+        if (!identityIds.contains(p.credentialIdentityId))
+            p.credentialIdentityId.clear();
         if (p.host.isEmpty())
             continue;
         if (p.id.isEmpty() || profileIds.contains(p.id))

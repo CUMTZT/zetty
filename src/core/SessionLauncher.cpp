@@ -130,6 +130,7 @@ bool SessionLauncher::buildBuiltinPlan(const SshProfile &profile,
     plan->target.port = profile.port;
     plan->target.identityFile = profile.identityFile;
     plan->target.authMethod = profile.authMethod;
+    plan->target.credentialIdentityId = profile.credentialIdentityId;
     plan->proxy = profile.proxy;
     plan->proxy.host = normalizeProxyHost(plan->proxy.host);
     plan->proxy.username = plan->proxy.username.trimmed();
@@ -180,6 +181,7 @@ bool SessionLauncher::buildBuiltinPlan(const SshProfile &profile,
         hop.port = found->port;
         hop.identityFile = found->identityFile;
         hop.authMethod = found->authMethod;
+        hop.credentialIdentityId = found->credentialIdentityId;
         validation = builtinSshValidationError(
             QStringLiteral("跳板机“%1”").arg(hop.name), hop.host, hop.user,
             hop.port, hop.authMethod, hop.identityFile);

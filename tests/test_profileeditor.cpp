@@ -1,6 +1,7 @@
 #include "app/ConfigRepository.h"
 #include "core/Models.h"
 #include "core/CredentialVault.h"
+#include "core/CredentialVaultKey.h"
 #include "core/SshTunnelManager.h"
 #include "ui/CredentialPromptService.h"
 #include "ui/Editors.h"
@@ -70,6 +71,7 @@ private slots:
     void settingsExposeRuntimeReconnectOptions();
     void builtinAuthMethodsIncludeKeyboardInteractive();
     void credentialPromptServiceUsesVaultAndBlocks();
+    void credentialPromptServiceFallsBackToIdentity();
     void keyboardInteractivePromptAllowsEmptyResponse();
     void profileEditorResolvesSshConfigPreview();
     void socksPasswordPromptValidatesLength();
@@ -1493,6 +1495,41 @@ void TestProfileEditor::profileEditorConfiguresProxy()
     QCOMPARE(dialog.profile().proxy.port, 1080);
     QVERIFY(dialog.profile().proxy.authEnabled);
     QCOMPARE(dialog.profile().proxy.username, QStringLiteral("alice"));
+}
+
+void TestProfileEditor::credentialPromptServiceFallsBackToIdentity()
+{
+    QTemporaryDir dir;
+    QVERIFY(dir.isValid());
+    CredentialVault vault(CredentialVault::vaultFilePath(dir.path()));
+    QString error;
+    QVERIFY2(vault.create(QStringLiteral("master-pass-123"), &error), qPrintable(error));
+    const QString identityKey = CredentialVaultKey::identity(
+        QStringLiteral("id-shared"), CredentialVaultKey::Kind::Password);
+    const QString profileKey = CredentialVaultKey::profile(
+        QStringLiteral("p-override"), CredentialVaultKey::Kind::Password);
+    QVERIFY2(vault.setSecret(identityKey, QStringLiteral("shared-secret"), &error),
+             qPrintable(error));
+
+    CredentialPromptService service(vault, nullptr);
+    SshPromptRequest req;
+    req.type = SshPromptRequest::Type::Password;
+    req.vaultKey = profileKey;
+    req.fallbackVaultKey = identityKey;
+    req.host = QStringLiteral("host.example");
+    req.user = QStringLiteral("ops");
+
+    // Without a per-profile override, falls back to the shared identity secret.
+    SshPromptResponse fallbackResp = service.handleSync(req);
+    QVERIFY(fallbackResp.accepted);
+    QCOMPARE(fallbackResp.secret, QStringLiteral("shared-secret"));
+
+    // Per-profile secret overrides the shared identity secret.
+    QVERIFY2(vault.setSecret(profileKey, QStringLiteral("host-secret"), &error),
+             qPrintable(error));
+    SshPromptResponse overrideResp = service.handleSync(req);
+    QVERIFY(overrideResp.accepted);
+    QCOMPARE(overrideResp.secret, QStringLiteral("host-secret"));
 }
 
 QTEST_MAIN(TestProfileEditor)

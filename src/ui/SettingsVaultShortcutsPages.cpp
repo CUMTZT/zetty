@@ -1,6 +1,7 @@
 #include "ui/SettingsDialog.h"
 #include "ui/SettingsWidgets.h"
 
+#include "core/ConfigStore.h"
 #include "core/CredentialVault.h"
 #include "core/CredentialVaultKey.h"
 #include "core/SecretBuffer.h"
@@ -209,6 +210,12 @@ QString SettingsDialog::vaultEntryLabel(const QString &key) const
             }
         }
         return QStringLiteral("隧道 · （已删除的隧道）· %1").arg(kind);
+    case CredentialVaultKey::Owner::Identity:
+        for (const CredentialIdentity &identity : data_.credentialIdentities) {
+            if (identity.id == parts.id)
+                return QStringLiteral("共享身份 · %1 · %2").arg(identity.name, kind);
+        }
+        return QStringLiteral("共享身份 · （已删除的身份）· %1").arg(kind);
     }
     return key;
 }
@@ -236,6 +243,12 @@ bool vaultEntryOwnerExists(const AppConfigData &data,
     case CredentialVaultKey::Owner::Tunnel:
         for (const SshTunnel &tunnel : data.tunnels) {
             if (tunnel.id == parts.id)
+                return true;
+        }
+        return false;
+    case CredentialVaultKey::Owner::Identity:
+        for (const CredentialIdentity &identity : data.credentialIdentities) {
+            if (identity.id == parts.id)
                 return true;
         }
         return false;
@@ -571,6 +584,168 @@ bool promptImportEncryptedBackup(CredentialVault *vault,
     return accepted;
 }
 
+bool promptCredentialIdentityDialog(CredentialIdentity *identity,
+                                    CredentialVault *vault,
+                                    std::function<bool(QString *)> prepareMutation,
+                                    std::function<void()> finishMutation,
+                                    QWidget *anchor)
+{
+    if (!identity)
+        return false;
+    const bool isNew = identity->id.isEmpty();
+    ZDialog dialog(isNew ? QStringLiteral("新建共享凭据身份")
+                         : QStringLiteral("编辑共享凭据身份"),
+                   nullptr);
+    dialog.setCenterAnchor(anchor);
+
+    auto *errorLabel = new QLabel(&dialog);
+    errorLabel->setWordWrap(true);
+    errorLabel->setVisible(false);
+    errorLabel->setStyleSheet(QStringLiteral("color: #d9534f;"));
+    dialog.bodyLayout()->addWidget(errorLabel);
+
+    auto *formWidget = new QWidget(&dialog);
+    auto *form = new QGridLayout(formWidget);
+    form->setContentsMargins(0, 4, 0, 0);
+    form->setHorizontalSpacing(12);
+    form->setVerticalSpacing(10);
+    form->setColumnStretch(1, 1);
+
+    auto *nameEdit = new QLineEdit(identity->name, formWidget);
+    nameEdit->setObjectName(QStringLiteral("identityNameEdit"));
+    nameEdit->setPlaceholderText(QStringLiteral("例如 公司生产 SSH 账号"));
+    auto *userEdit = new QLineEdit(identity->username, formWidget);
+    userEdit->setObjectName(QStringLiteral("identityUsernameEdit"));
+    userEdit->setPlaceholderText(QStringLiteral("可选，仅作说明与展示"));
+    auto *passwordEdit = new QLineEdit(formWidget);
+    passwordEdit->setObjectName(QStringLiteral("identityPasswordEdit"));
+    passwordEdit->setEchoMode(QLineEdit::Password);
+    passwordEdit->setMaxLength(1024);
+    passwordEdit->setPlaceholderText(
+        vault && vault->isUnlocked()
+            ? QStringLiteral("留空保持不变（保存到保险库）")
+            : QStringLiteral("解锁保险库后可在此设置密码"));
+    auto *passphraseEdit = new QLineEdit(formWidget);
+    passphraseEdit->setObjectName(QStringLiteral("identityPassphraseEdit"));
+    passphraseEdit->setEchoMode(QLineEdit::Password);
+    passphraseEdit->setMaxLength(1024);
+    passphraseEdit->setPlaceholderText(
+        vault && vault->isUnlocked()
+            ? QStringLiteral("留空保持不变（保存到保险库）")
+            : QStringLiteral("解锁保险库后可在此设置密钥口令"));
+    const bool vaultReady = vault && vault->isUnlocked();
+    passwordEdit->setEnabled(vaultReady);
+    passphraseEdit->setEnabled(vaultReady);
+
+    form->addWidget(new QLabel(QStringLiteral("名称"), formWidget), 0, 0);
+    form->addWidget(nameEdit, 0, 1);
+    form->addWidget(new QLabel(QStringLiteral("用户名"), formWidget), 1, 0);
+    form->addWidget(userEdit, 1, 1);
+    form->addWidget(new QLabel(QStringLiteral("SSH 密码"), formWidget), 2, 0);
+    form->addWidget(passwordEdit, 2, 1);
+    form->addWidget(new QLabel(QStringLiteral("私钥口令"), formWidget), 3, 0);
+    form->addWidget(passphraseEdit, 3, 1);
+    dialog.bodyLayout()->addWidget(formWidget);
+    dialog.bodyLayout()->addWidget(hintLabel(
+        QStringLiteral("多个主机或跳板机可绑定同一身份；连接时若主机无独立凭据，将自动复用该身份的加密凭据。"),
+        &dialog));
+    dialog.bodyLayout()->addStretch(1);
+
+    auto *footer = new QHBoxLayout;
+    footer->addStretch(1);
+    auto *cancelBtn = new QPushButton(QStringLiteral("取消"), &dialog);
+    cancelBtn->setProperty("role", "small");
+    cancelBtn->setAutoDefault(false);
+    auto *saveBtn = new QPushButton(QStringLiteral("保存"), &dialog);
+    saveBtn->setProperty("role", "primarySmall");
+    saveBtn->setDefault(true);
+    footer->addWidget(cancelBtn);
+    footer->addWidget(saveBtn);
+    dialog.bodyLayout()->addLayout(footer);
+    dialog.setFixedWidth(500);
+
+    QObject::connect(cancelBtn, &QPushButton::clicked, &dialog, &QDialog::reject);
+    QObject::connect(saveBtn, &QPushButton::clicked, &dialog,
+                     [&dialog, identity, vault, vaultReady, prepareMutation,
+                      finishMutation, nameEdit, userEdit, passwordEdit,
+                      passphraseEdit, errorLabel]() {
+                         const QString name = nameEdit->text().trimmed();
+                         if (name.isEmpty()) {
+                             errorLabel->setText(QStringLiteral("请输入身份名称。"));
+                             errorLabel->setVisible(true);
+                             nameEdit->setFocus();
+                             return;
+                         }
+                         QString pw = passwordEdit->text();
+                         StringCleanser pwCleanser(&pw);
+                         QString pp = passphraseEdit->text();
+                         StringCleanser ppCleanser(&pp);
+                         const bool writeSecret =
+                             vaultReady && (!pw.trimmed().isEmpty() || !pp.trimmed().isEmpty());
+                         const QString targetId =
+                             identity->id.isEmpty() ? ConfigStore::newId() : identity->id;
+                         if (writeSecret) {
+                             QString error;
+                             if (prepareMutation && !prepareMutation(&error)) {
+                                 errorLabel->setText(error.isEmpty()
+                                                         ? QStringLiteral("保险库已发生变化，请重试。")
+                                                         : error);
+                                 errorLabel->setVisible(true);
+                                 return;
+                             }
+                             if (!pw.trimmed().isEmpty()
+                                 && !vault->setSecret(
+                                     CredentialVaultKey::identity(
+                                         targetId, CredentialVaultKey::Kind::Password),
+                                     pw, &error)) {
+                                 errorLabel->setText(error.isEmpty()
+                                                         ? QStringLiteral("保存密码失败。")
+                                                         : error);
+                                 errorLabel->setVisible(true);
+                                 return;
+                             }
+                             if (!pp.trimmed().isEmpty()
+                                 && !vault->setSecret(
+                                     CredentialVaultKey::identity(
+                                         targetId, CredentialVaultKey::Kind::Passphrase),
+                                     pp, &error)) {
+                                 errorLabel->setText(error.isEmpty()
+                                                         ? QStringLiteral("保存密钥口令失败。")
+                                                         : error);
+                                 errorLabel->setVisible(true);
+                                 return;
+                             }
+                             if (finishMutation)
+                                 finishMutation();
+                         }
+                         identity->id = targetId;
+                         identity->name = name;
+                         identity->username = userEdit->text().trimmed();
+                         passwordEdit->clear();
+                         passphraseEdit->clear();
+                         dialog.accept();
+                     });
+    nameEdit->setFocus();
+    const bool ok = dialog.exec() == QDialog::Accepted;
+    passwordEdit->clear();
+    passphraseEdit->clear();
+    return ok;
+}
+
+int countIdentityReferences(const AppConfigData &data, const QString &identityId)
+{
+    int count = 0;
+    for (const SshProfile &p : data.profiles) {
+        if (p.credentialIdentityId == identityId)
+            ++count;
+    }
+    for (const JumpHost &j : data.jumpHosts) {
+        if (j.credentialIdentityId == identityId)
+            ++count;
+    }
+    return count;
+}
+
 } // namespace
 
 void SettingsDialog::rebuildVault()
@@ -858,6 +1033,132 @@ void SettingsDialog::rebuildVault()
 
     vaultLayout_->addWidget(policyCard);
 
+    auto *identHeader = new QWidget(vaultContainer_);
+    auto *identHeaderLayout = new QHBoxLayout(identHeader);
+    identHeaderLayout->setContentsMargins(0, 6, 0, 0);
+    identHeaderLayout->setSpacing(8);
+    identHeaderLayout->addWidget(sectionLabel(QStringLiteral("共享凭据身份"), identHeader), 1);
+    auto *addIdentityBtn = new QPushButton(QStringLiteral("新建身份"), identHeader);
+    addIdentityBtn->setObjectName(QStringLiteral("vaultAddIdentityButton"));
+    addIdentityBtn->setProperty("role", "small");
+    addIdentityBtn->setAutoDefault(false);
+    connect(addIdentityBtn, &QPushButton::clicked, this, [this]() {
+        QPointer<SettingsDialog> self(this);
+        CredentialIdentity fresh;
+        const bool ok = promptCredentialIdentityDialog(
+            &fresh, self ? self->vault_ : nullptr,
+            [self](QString *err) { return self && self->prepareVaultMutation(err); },
+            [self]() {
+                if (self)
+                    self->finishVaultMutation();
+            },
+            self.data());
+        if (ok && self) {
+            self->data_.credentialIdentities.append(fresh);
+            ConfigStore::normalize(&self->data_);
+            self->rebuildVault();
+        }
+    });
+    identHeaderLayout->addWidget(addIdentityBtn);
+    vaultLayout_->addWidget(identHeader);
+
+    if (data_.credentialIdentities.isEmpty()) {
+        vaultLayout_->addWidget(hintLabel(
+            QStringLiteral("尚未创建共享凭据身份。创建后可在 SSH 主机或跳板机编辑页中绑定，多台主机共用同一份加密凭据。"),
+            vaultContainer_));
+    } else {
+        for (int i = 0; i < data_.credentialIdentities.size(); ++i) {
+            const CredentialIdentity &ci = data_.credentialIdentities.at(i);
+            const QString identityId = ci.id;
+            auto *row = new QFrame(vaultContainer_);
+            row->setProperty("role", "rowCard");
+            auto *rowLayout = new QHBoxLayout(row);
+            rowLayout->setContentsMargins(14, 8, 8, 8);
+            rowLayout->setSpacing(8);
+            const int refs = countIdentityReferences(data_, identityId);
+            QString summary = ci.name;
+            if (!ci.username.isEmpty())
+                summary += QStringLiteral(" · %1").arg(ci.username);
+            if (refs > 0)
+                summary += QStringLiteral("（%1 个引用）").arg(refs);
+            auto *label = new QLabel(summary, row);
+            label->setWordWrap(true);
+            rowLayout->addWidget(label, 1);
+
+            if (unlocked) {
+                const bool hasPw = vault_->contains(CredentialVaultKey::identity(
+                    identityId, CredentialVaultKey::Kind::Password));
+                const bool hasPp = vault_->contains(CredentialVaultKey::identity(
+                    identityId, CredentialVaultKey::Kind::Passphrase));
+                if (hasPw)
+                    rowLayout->addWidget(chipLabel(QStringLiteral("密码"), row), 0, Qt::AlignVCenter);
+                if (hasPp)
+                    rowLayout->addWidget(chipLabel(QStringLiteral("口令"), row), 0, Qt::AlignVCenter);
+            }
+
+            auto *editBtn = new QPushButton(QStringLiteral("编辑"), row);
+            editBtn->setProperty("role", "small");
+            editBtn->setAutoDefault(false);
+            connect(editBtn, &QPushButton::clicked, this, [this, identityId]() {
+                QPointer<SettingsDialog> self(this);
+                int idx = -1;
+                for (int k = 0; k < data_.credentialIdentities.size(); ++k) {
+                    if (data_.credentialIdentities.at(k).id == identityId) {
+                        idx = k;
+                        break;
+                    }
+                }
+                if (idx < 0)
+                    return;
+                CredentialIdentity edited = data_.credentialIdentities.at(idx);
+                const bool ok = promptCredentialIdentityDialog(
+                    &edited, self->vault_,
+                    [self](QString *err) { return self && self->prepareVaultMutation(err); },
+                    [self]() {
+                        if (self)
+                            self->finishVaultMutation();
+                    },
+                    self.data());
+                if (ok && self) {
+                    for (int k = 0; k < self->data_.credentialIdentities.size(); ++k) {
+                        if (self->data_.credentialIdentities.at(k).id == identityId) {
+                            self->data_.credentialIdentities[k] = edited;
+                            break;
+                        }
+                    }
+                    ConfigStore::normalize(&self->data_);
+                    self->rebuildVault();
+                }
+            });
+            rowLayout->addWidget(editBtn, 0, Qt::AlignVCenter);
+
+            auto *removeBtn = new IconButton(IconType::Trash, IconButton::Variant::Danger,
+                                             QSize(28, 28), row);
+            removeBtn->setToolTip(QStringLiteral("删除共享凭据身份"));
+            removeBtn->setAccessibleName(QStringLiteral("删除共享凭据身份"));
+            connect(removeBtn, &QAbstractButton::clicked, this, [this, identityId]() {
+                QPointer<SettingsDialog> self(this);
+                const int refCount = countIdentityReferences(data_, identityId);
+                const QString msg = refCount > 0
+                    ? QStringLiteral("有 %1 个主机/跳板机正在绑定此身份。删除后将解除绑定（可在下方孤儿条目中清理其旧凭据）。确定删除吗？")
+                          .arg(refCount)
+                    : QStringLiteral("确定删除此共享凭据身份吗？");
+                if (!confirm(this, QStringLiteral("删除共享凭据身份"), msg, QStringLiteral("删除"))
+                    || !self) {
+                    return;
+                }
+                for (int k = self->data_.credentialIdentities.size() - 1; k >= 0; --k) {
+                    if (self->data_.credentialIdentities.at(k).id == identityId)
+                        self->data_.credentialIdentities.removeAt(k);
+                }
+                ConfigStore::normalize(&self->data_);
+                self->rebuildVault();
+            });
+            rowLayout->addWidget(removeBtn, 0, Qt::AlignVCenter);
+            vaultLayout_->addWidget(row);
+        }
+    }
+
     if (exists && unlocked) {
         vaultLayout_->addWidget(sectionLabel(QStringLiteral("已保存的凭据"), vaultContainer_));
         const QStringList allKeys = vault_->keys();
@@ -950,8 +1251,9 @@ void SettingsDialog::rebuildVault()
             filterCombo->addItem(QStringLiteral("主机"), 1);
             filterCombo->addItem(QStringLiteral("跳板机"), 2);
             filterCombo->addItem(QStringLiteral("隧道"), 3);
-            filterCombo->addItem(QStringLiteral("孤儿条目 (%1)").arg(orphanKeys.size()), 4);
-            const int savedFilter = qBound(0, vaultFilterIndex_, 4);
+            filterCombo->addItem(QStringLiteral("共享身份"), 4);
+            filterCombo->addItem(QStringLiteral("孤儿条目 (%1)").arg(orphanKeys.size()), 5);
+            const int savedFilter = qBound(0, vaultFilterIndex_, 5);
             filterCombo->setCurrentIndex(savedFilter);
             filterLayout->addWidget(search, 1);
             filterLayout->addWidget(filterCombo, 0);
@@ -1009,7 +1311,9 @@ void SettingsDialog::rebuildVaultEntries()
             continue;
         if (vaultFilterIndex_ == 3 && (!parsed || parts.owner != CredentialVaultKey::Owner::Tunnel))
             continue;
-        if (vaultFilterIndex_ == 4 && !orphan)
+        if (vaultFilterIndex_ == 4 && (!parsed || parts.owner != CredentialVaultKey::Owner::Identity))
+            continue;
+        if (vaultFilterIndex_ == 5 && !orphan)
             continue;
 
         const QString displayLabel = vaultEntryLabel(key);

@@ -13,6 +13,7 @@ public:
         Profile,
         Jump,
         Tunnel,
+        Identity,
     };
 
     enum class Kind {
@@ -34,6 +35,7 @@ public:
     static QString profile(const QString &id, Kind kind);
     static QString jump(const QString &id, Kind kind);
     static QString tunnel(const QString &id, Kind kind);
+    static QString identity(const QString &id, Kind kind);
 };
 
 } // namespace zerminal

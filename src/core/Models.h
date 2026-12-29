@@ -214,6 +214,16 @@ inline SshAuthMethod sshAuthMethodFromString(const QString &value)
     return SshAuthMethod::Auto;
 }
 
+/// Reusable SSH credential identity metadata (secrets live strictly in
+/// CredentialVault under "identity:<id>:password" / "identity:<id>:passphrase").
+struct CredentialIdentity {
+    QString id;
+    QString name;
+    QString username;
+    SshAuthMethod authMethod = SshAuthMethod::Auto;
+    QString identityFile;
+};
+
 struct JumpHost {
     QString id;
     QString name;
@@ -223,6 +233,7 @@ struct JumpHost {
     QString identityFile;
     // Built-in libssh2 backend only.
     SshAuthMethod authMethod = SshAuthMethod::Auto;
+    QString credentialIdentityId;
 };
 
 enum class SshBackend {
@@ -268,6 +279,8 @@ struct SshProfile {
     SshAuthMethod authMethod = SshAuthMethod::Auto;
     // Optional SOCKS5 / HTTP CONNECT proxy applied to the first hop.
     ProxyConfig proxy;
+    // Optional reusable CredentialIdentity ID for built-in SSH vault lookup.
+    QString credentialIdentityId;
 };
 
 /// An OpenSSH forwarding configured independently of a terminal.  The type is
@@ -423,6 +436,7 @@ struct BuiltinSshHop {
     QString user;
     QString identityFile;
     SshAuthMethod authMethod = SshAuthMethod::Auto;
+    QString credentialIdentityId;
     int port = 22;
 };
 
@@ -453,6 +467,7 @@ struct AppConfigData {
     SessionSettings session;
     WindowSettings window;
     SessionLayoutState savedSession;
+    QVector<CredentialIdentity> credentialIdentities;
     QVector<JumpHost> jumpHosts;
     QVector<SshProfile> profiles;
     QStringList recentProfileIds;

@@ -27,8 +27,9 @@ struct SshPromptRequest {
     };
 
     Type type = Type::Password;
-    QString vaultKey;       // e.g. "profile:<id>:password" or "jump:<id>:passphrase"
-    QString hopTitle;       // e.g. "跳板机 1 · 堡垒机"
+    QString vaultKey;         // e.g. "profile:<id>:password" or "jump:<id>:passphrase"
+    QString fallbackVaultKey; // e.g. reusable "identity:<id>:password"
+    QString hopTitle;         // e.g. "跳板机 1 · 堡垒机"
     QString host;
     int port = 22;
     QString user;

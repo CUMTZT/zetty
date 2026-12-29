@@ -494,6 +494,15 @@ QString BuiltinSshWorker::hopVaultKey(int index, CredentialVaultKey::Kind kind) 
     return CredentialVaultKey::profile(hop.id, kind);
 }
 
+QString BuiltinSshWorker::hopFallbackVaultKey(int index,
+                                                CredentialVaultKey::Kind kind) const
+{
+    const BuiltinSshHop &hop = hopAt(index);
+    if (hop.credentialIdentityId.isEmpty())
+        return QString();
+    return CredentialVaultKey::identity(hop.credentialIdentityId, kind);
+}
+
 void BuiltinSshWorker::emitConnectionProgress(int index, SshConnectionStage stage,
                                               SshConnectionState state,
                                               const QString &detail)

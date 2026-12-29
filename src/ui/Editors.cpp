@@ -295,9 +295,10 @@ bool requestProfileGroupName(const QString &title, const QString &initialGroup,
     return true;
 }
 
-ProfileEditorDialog::ProfileEditorDialog(const SshProfile &profile,
-                                         const QVector<JumpHost> &jumpHosts,
-                                         const QStringList &existingGroups, QWidget *parent)
+ProfileEditorDialog::ProfileEditorDialog(
+    const SshProfile &profile, const QVector<JumpHost> &jumpHosts,
+    const QStringList &existingGroups, QWidget *parent,
+    const QVector<CredentialIdentity> &identities)
     : ZDialog(profile.id.isEmpty() ? QStringLiteral("新建 SSH 主机") : QStringLiteral("编辑 SSH 主机"),
               parent)
     , result_(profile)
@@ -428,6 +429,28 @@ ProfileEditorDialog::ProfileEditorDialog(const SshProfile &profile,
     connect(ui_->jumpDownButton, &QPushButton::clicked, this, [this]() { moveJump(1); });
     connect(ui_->jumpList, &QListWidget::currentRowChanged, this,
             [this](int) { updateJumpButtons(); });
+
+    if (!identities.isEmpty() || !profile.credentialIdentityId.isEmpty()) {
+        auto *idRow = new QWidget(this);
+        auto *idLayout = new QHBoxLayout(idRow);
+        idLayout->setContentsMargins(0, 6, 0, 0);
+        idLayout->setSpacing(10);
+        auto *idLabel = fieldLabel(QStringLiteral("共享凭据身份"), idRow);
+        identityCombo_ = new QComboBox(idRow);
+        identityCombo_->setObjectName(QStringLiteral("profileCredentialIdentityCombo"));
+        identityCombo_->addItem(QStringLiteral("不使用（使用主机独立凭据）"), QString());
+        for (const CredentialIdentity &ci : identities) {
+            const QString text = ci.username.isEmpty()
+                ? ci.name
+                : QStringLiteral("%1 (%2)").arg(ci.name, ci.username);
+            identityCombo_->addItem(text, ci.id);
+        }
+        const int idx = identityCombo_->findData(profile.credentialIdentityId);
+        identityCombo_->setCurrentIndex(idx >= 0 ? idx : 0);
+        idLayout->addWidget(idLabel);
+        idLayout->addWidget(identityCombo_, 1);
+        bodyLayout()->addWidget(idRow);
+    }
 
     QPushButton *save = addFooterButtons(this, QStringLiteral("保存"));
     connect(save, &QPushButton::clicked, this, &ProfileEditorDialog::submit);
@@ -703,6 +726,8 @@ void ProfileEditorDialog::submit()
     result_.backend = backend;
     result_.authMethod = auth;
     result_.proxy = proxy;
+    if (identityCombo_)
+        result_.credentialIdentityId = identityCombo_->currentData().toString();
     result_.jumpHostIds.clear();
     for (int i = 0; i < ui_->jumpList->count(); ++i) {
         const QListWidgetItem *item = ui_->jumpList->item(i);
@@ -712,7 +737,9 @@ void ProfileEditorDialog::submit()
     accept();
 }
 
-JumpHostEditorDialog::JumpHostEditorDialog(const JumpHost &jumpHost, QWidget *parent)
+JumpHostEditorDialog::JumpHostEditorDialog(
+    const JumpHost &jumpHost, QWidget *parent,
+    const QVector<CredentialIdentity> &identities)
     : ZDialog(jumpHost.id.isEmpty() ? QStringLiteral("新建跳板机") : QStringLiteral("编辑跳板机"),
               parent)
     , result_(jumpHost)
@@ -746,6 +773,27 @@ JumpHostEditorDialog::JumpHostEditorDialog(const JumpHost &jumpHost, QWidget *pa
 
     connect(ui_->browseIdentityButton, &QPushButton::clicked, this,
             &JumpHostEditorDialog::browseIdentity);
+    if (!identities.isEmpty() || !jumpHost.credentialIdentityId.isEmpty()) {
+        auto *idRow = new QWidget(this);
+        auto *idLayout = new QHBoxLayout(idRow);
+        idLayout->setContentsMargins(0, 6, 0, 0);
+        idLayout->setSpacing(10);
+        auto *idLabel = fieldLabel(QStringLiteral("共享凭据身份"), idRow);
+        identityCombo_ = new QComboBox(idRow);
+        identityCombo_->setObjectName(QStringLiteral("jumpCredentialIdentityCombo"));
+        identityCombo_->addItem(QStringLiteral("不使用（使用跳板机独立凭据）"), QString());
+        for (const CredentialIdentity &ci : identities) {
+            const QString text = ci.username.isEmpty()
+                ? ci.name
+                : QStringLiteral("%1 (%2)").arg(ci.name, ci.username);
+            identityCombo_->addItem(text, ci.id);
+        }
+        const int idx = identityCombo_->findData(jumpHost.credentialIdentityId);
+        identityCombo_->setCurrentIndex(idx >= 0 ? idx : 0);
+        idLayout->addWidget(idLabel);
+        idLayout->addWidget(identityCombo_, 1);
+        bodyLayout()->addWidget(idRow);
+    }
     QPushButton *save = addFooterButtons(this, QStringLiteral("保存"));
     connect(save, &QPushButton::clicked, this, &JumpHostEditorDialog::submit);
     ui_->nameEdit->setFocus();
@@ -803,6 +851,8 @@ void JumpHostEditorDialog::submit()
     result_.user = user;
     result_.identityFile = identity;
     result_.authMethod = auth;
+    if (identityCombo_)
+        result_.credentialIdentityId = identityCombo_->currentData().toString();
     accept();
 }
 
@@ -914,7 +964,8 @@ SecretPromptDialog::SecretPromptDialog(const SshPromptRequest &request, QWidget 
     bodyLayout()->addWidget(secret_);
 
     const bool canRemember =
-        !request.vaultKey.isEmpty() && (password || passphrase || socks || proxy);
+        (!request.vaultKey.isEmpty() || !request.fallbackVaultKey.isEmpty())
+        && (password || passphrase || socks || proxy);
     if (canRemember) {
         remember_ = new QCheckBox(QStringLiteral("保存到密码保险库（主密码加密）"), this);
         remember_->setChecked(false);

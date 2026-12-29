@@ -638,7 +638,8 @@ void MainWindow::createProfile(const QString &initialGroup)
     fresh.group = ConfigStore::normalizedProfileGroup(initialGroup);
     QPointer<MainWindow> self(this);
     ProfileEditorDialog dialog(fresh, data_.jumpHosts,
-                               ConfigStore::profileGroupNames(data_.profiles));
+                               ConfigStore::profileGroupNames(data_.profiles),
+                               nullptr, data_.credentialIdentities);
     dialog.setCenterAnchor(this);
     if (dialog.exec() != QDialog::Accepted || !self)
         return;
@@ -664,7 +665,8 @@ void MainWindow::editProfile(const QString &profileId)
     const SshProfile current = *found;
     QPointer<MainWindow> self(this);
     ProfileEditorDialog dialog(current, data_.jumpHosts,
-                               ConfigStore::profileGroupNames(data_.profiles));
+                               ConfigStore::profileGroupNames(data_.profiles),
+                               nullptr, data_.credentialIdentities);
     dialog.setCenterAnchor(this);
     if (dialog.exec() != QDialog::Accepted || !self)
         return;

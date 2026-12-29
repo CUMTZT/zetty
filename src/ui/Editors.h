@@ -6,6 +6,7 @@
 #include "ui/ZDialog.h"
 
 class QCheckBox;
+class QComboBox;
 class QLabel;
 class QLineEdit;
 class QListWidget;
@@ -36,7 +37,8 @@ class ProfileEditorDialog : public ZDialog {
 
 public:
     ProfileEditorDialog(const SshProfile &profile, const QVector<JumpHost> &jumpHosts,
-                        const QStringList &existingGroups, QWidget *parent = nullptr);
+                        const QStringList &existingGroups, QWidget *parent = nullptr,
+                        const QVector<CredentialIdentity> &identities = {});
     ~ProfileEditorDialog() override;
     SshProfile profile() const { return result_; }
 
@@ -56,6 +58,7 @@ private:
     QVector<JumpHost> jumpHosts_;
     QWidget *formWidget_ = nullptr;
     Ui::ProfileEditorForm *ui_ = nullptr;
+    QComboBox *identityCombo_ = nullptr;
 };
 
 /// Editor for a reusable jump host entry.
@@ -63,7 +66,8 @@ class JumpHostEditorDialog : public ZDialog {
     Q_OBJECT
 
 public:
-    JumpHostEditorDialog(const JumpHost &jumpHost, QWidget *parent = nullptr);
+    JumpHostEditorDialog(const JumpHost &jumpHost, QWidget *parent = nullptr,
+                         const QVector<CredentialIdentity> &identities = {});
     ~JumpHostEditorDialog() override;
     JumpHost jumpHost() const { return result_; }
 
@@ -75,6 +79,7 @@ private:
     JumpHost result_;
     QWidget *formWidget_ = nullptr;
     Ui::JumpHostEditorForm *ui_ = nullptr;
+    QComboBox *identityCombo_ = nullptr;
 };
 
 /// One-off SSH connection entry.  The parsed profile is kept only in memory.

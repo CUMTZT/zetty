@@ -85,7 +85,9 @@ SshPromptResponse CredentialPromptService::runPrompt(
         || request.type == SshPromptRequest::Type::Passphrase
         || request.type == SshPromptRequest::Type::SocksPassword
         || request.type == SshPromptRequest::Type::ProxyPassword;
-    if (!request.vaultKey.isEmpty()) {
+    const bool hasVaultKey =
+        !request.vaultKey.isEmpty() || !request.fallbackVaultKey.isEmpty();
+    if (hasVaultKey) {
         if (cancelled())
             return SshPromptResponse();
         if (vault_.exists() && !vault_.isUnlocked()) {
@@ -100,12 +102,20 @@ SshPromptResponse CredentialPromptService::runPrompt(
         }
         if (cancelled())
             return SshPromptResponse();
-        if (vault_.isUnlocked() && vault_.contains(request.vaultKey)
-            && passwordLike) {
-            SshPromptResponse response;
-            response.accepted = true;
-            response.secret = vault_.secret(request.vaultKey);
-            return response;
+        if (vault_.isUnlocked() && passwordLike) {
+            QString hitKey;
+            if (!request.vaultKey.isEmpty() && vault_.contains(request.vaultKey))
+                hitKey = request.vaultKey;
+            else if (!request.fallbackVaultKey.isEmpty()
+                     && vault_.contains(request.fallbackVaultKey)) {
+                hitKey = request.fallbackVaultKey;
+            }
+            if (!hitKey.isEmpty()) {
+                SshPromptResponse response;
+                response.accepted = true;
+                response.secret = vault_.secret(hitKey);
+                return response;
+            }
         }
     }
 
@@ -122,12 +132,20 @@ SshPromptResponse CredentialPromptService::runPrompt(
     if (!accepted)
         return SshPromptResponse();
     SshPromptResponse response = dialog.takeResponse();
-    if (response.remember && !request.vaultKey.isEmpty()) {
+    if (response.remember && hasVaultKey) {
         if (cancelled()) {
             cleanseString(&response.secret);
             return SshPromptResponse();
         }
-        saveVaultSecret(request.vaultKey, response.secret, isCancelled);
+        const bool hasSpecificOverride =
+            !request.vaultKey.isEmpty() && vault_.isUnlocked()
+            && vault_.contains(request.vaultKey);
+        const QString targetKey =
+            (!request.fallbackVaultKey.isEmpty() && !hasSpecificOverride)
+                ? request.fallbackVaultKey
+                : request.vaultKey;
+        if (!targetKey.isEmpty())
+            saveVaultSecret(targetKey, response.secret, isCancelled);
         if (cancelled()) {
             cleanseString(&response.secret);
             return SshPromptResponse();

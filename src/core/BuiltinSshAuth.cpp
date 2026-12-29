@@ -168,6 +168,8 @@ BuiltinSshWorker::AuthResult BuiltinSshWorker::tryPublicKey(int index, LIBSSH2_S
         SshPromptRequest request;
         request.type = SshPromptRequest::Type::Passphrase;
         request.vaultKey = hopVaultKey(index, CredentialVaultKey::Kind::Passphrase);
+        request.fallbackVaultKey =
+            hopFallbackVaultKey(index, CredentialVaultKey::Kind::Passphrase);
         request.hopTitle = hopTitle(index);
         request.host = hop.host;
         request.port = hop.port;
@@ -201,6 +203,8 @@ BuiltinSshWorker::AuthResult BuiltinSshWorker::tryPassword(int index, LIBSSH2_SE
     SshPromptRequest request;
     request.type = SshPromptRequest::Type::Password;
     request.vaultKey = hopVaultKey(index, CredentialVaultKey::Kind::Password);
+    request.fallbackVaultKey =
+        hopFallbackVaultKey(index, CredentialVaultKey::Kind::Password);
     request.hopTitle = hopTitle(index);
     request.host = hop.host;
     request.port = hop.port;
