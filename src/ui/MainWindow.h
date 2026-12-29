@@ -42,6 +42,7 @@ struct LaunchResult;
 class SshTunnelManager;
 class TitleBar;
 class WorkspaceStatusBar;
+class WorkspaceToolBar;
 class ZTabBar;
 
 /// Top-level zerminal window: frameless chrome, tabs, split panes,
@@ -57,6 +58,9 @@ public:
     void showWindow();
     void shutdownSftpForExit();
     SshPromptResponse handleSshPrompt(const SshPromptRequest &request);
+    /// Runtime terminal zoom for this window (does not modify saved font size).
+    int zoomPercent() const;
+    int zoomDelta() const { return zoomDelta_; }
 
 protected:
     void closeEvent(QCloseEvent *event) override;
@@ -174,6 +178,11 @@ private:
     void syncTitleBarTabOffset(int sidebarWidth);
 
     void refreshWorkspaceStatusBar();
+    void refreshWorkspaceToolBar();
+    void applyChromeVisibility();
+    AppearanceSettings displayAppearance() const;
+    int effectiveFontSize() const;
+    void applyDisplayAppearance();
     void initializeHostTreeState();
     void applyInitialHostTreeState();
     void persistHostTreeOpen(bool open);
@@ -222,7 +231,9 @@ private:
     QTimer *vaultAutoLockTimer_ = nullptr;
     qint64 vaultLastActivityMs_ = 0;
     QStackedWidget *stack_ = nullptr;
+    WorkspaceToolBar *workspaceToolBar_ = nullptr;
     WorkspaceStatusBar *workspaceStatusBar_ = nullptr;
+    int zoomDelta_ = 0;
     QVector<TabPage *> tabs_;
     int currentTab_ = -1;
     QTimer *saveTimer_ = nullptr;

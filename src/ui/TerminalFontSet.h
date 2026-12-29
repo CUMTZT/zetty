@@ -25,6 +25,8 @@ public:
     qreal ascent() const { return fontAscent_; }
     qreal descent() const { return fontDescent_; }
     qreal lineHeight() const { return fontLineHeight_; }
+    /// Incremented whenever configure() changes the font variants or metrics.
+    int generation() const { return generation_; }
 
 private:
     QFont baseFont_;
@@ -48,6 +50,7 @@ private:
     qreal fontAscent_ = 12.0;
     qreal fontDescent_ = 4.0;
     qreal fontLineHeight_ = 16.0;
+    int generation_ = 0;
 };
 
 } // namespace zerminal

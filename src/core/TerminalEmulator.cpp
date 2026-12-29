@@ -68,6 +68,14 @@ void TerminalEmulator::resetState(bool clearHistory)
     altReturnState_ = SavedState();
     lastGlyph_.clear();
     lastWidth_ = 0;
+    activeHyperlinkId_ = 0;
+    kittyMain_ = KeyboardProtocolState();
+    kittyAlt_ = KeyboardProtocolState();
+    if (clearHistory) {
+        hyperlinks_.clear();
+        hyperlinkIds_.clear();
+        hyperlinkClock_ = 0;
+    }
 
     tabStops_.fill(false, cols_);
     for (int i = 0; i < cols_; i += tabWidth_)
@@ -160,6 +168,11 @@ void TerminalEmulator::reset()
     emit contentChanged();
 }
 
+int TerminalEmulator::kittyKeyboardFlags() const
+{
+    return altActive_ ? kittyAlt_.flags : kittyMain_.flags;
+}
+
 void TerminalEmulator::softReset()
 {
     insertMode_ = false;
@@ -184,6 +197,11 @@ void TerminalEmulator::softReset()
     g0_ = CharsetAscii;
     g1_ = CharsetAscii;
     activeCharset_ = 0;
+    activeHyperlinkId_ = 0;
+    if (altActive_)
+        kittyAlt_ = KeyboardProtocolState();
+    else
+        kittyMain_ = KeyboardProtocolState();
     savedCursor_ = SavedState();
     scrollTop_ = 0;
     scrollBottom_ = rows_ - 1;
@@ -207,6 +225,7 @@ void TerminalEmulator::clearScrollback()
 {
     historyTrimmed_ += static_cast<int>(history_.size());
     history_.clear();
+    pruneHyperlinks(false);
     markFullDirty();
     emit contentChanged();
 }
@@ -315,6 +334,7 @@ CompactCell TerminalEmulator::makeContinuation() const
     cell.setForeground(fg_);
     cell.setBackground(bg_);
     cell.setAttributes(attrs_);
+    cell.setHyperlinkId(activeHyperlinkId_);
     cell.setWidth(0);
     return cell;
 }
@@ -571,6 +591,7 @@ void TerminalEmulator::printAscii(ushort ch)
     cell.setForeground(fg_);
     cell.setBackground(bg_);
     cell.setAttributes(attrs_);
+    cell.setHyperlinkId(activeHyperlinkId_);
     cell.setWidth(1);
     row.cells[cx_] = cell;
     lastGlyph_ = (ch >= 0x20 && ch < 0x100)
@@ -663,6 +684,7 @@ int TerminalEmulator::writeGlyph(const QString &glyph, int width, bool insert)
     lead.setForeground(fg_);
     lead.setBackground(bg_);
     lead.setAttributes(attrs_);
+    lead.setHyperlinkId(activeHyperlinkId_);
     lead.setWidth(width);
     row.cells[cx_] = lead;
     if (width == 2)

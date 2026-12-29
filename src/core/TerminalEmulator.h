@@ -5,6 +5,7 @@
 #include "core/TerminalCompactCell.h"
 
 #include <QByteArray>
+#include <QHash>
 #include <QObject>
 #include <QString>
 #if QT_VERSION >= QT_VERSION_CHECK(6, 0, 0)
@@ -96,6 +97,10 @@ public:
     bool autoWrap() const { return autoWrap_; }
     /// True while DEC private mode 2026 (synchronized output) is enabled.
     bool synchronizedOutput() const { return synchronizedOutput_; }
+    /// Current Kitty keyboard protocol progressive-enhancement flags.
+    int kittyKeyboardFlags() const;
+    /// URI for a cell hyperlink id installed by OSC 8, or an empty string.
+    QString hyperlinkUri(quint32 id) const;
 
     const TerminalGlyphPool &glyphPool() const { return glyphPool_; }
     QString cellGlyph(const CompactCell &cell) const { return cell.glyph(glyphPool_); }
@@ -109,6 +114,9 @@ signals:
     void currentDirectoryChanged(const QString &directory);
     void bell();
     void replyGenerated(const QByteArray &bytes);
+    /// OSC 52 clipboard write request.  Consumers enforce the user's security
+    /// preference before touching the system clipboard.
+    void clipboardWriteRequested(const QString &text);
 
 private:
     enum class ParseState {
@@ -143,6 +151,11 @@ private:
         int g0 = CharsetAscii;
         int g1 = CharsetAscii;
         int activeCharset = 0;
+    };
+
+    struct KeyboardProtocolState {
+        int flags = 0;
+        QVector<int> stack;
     };
 
     using RowList = std::deque<Row>;
@@ -227,6 +240,15 @@ private:
     void markFullDirty();
     void setTitle(const QString &title);
     void setCurrentDirectory(const QString &directory);
+    struct HyperlinkEntry {
+        QString key;
+        QString uri;
+        quint64 lastUsed = 0;
+    };
+    quint32 internHyperlinkUri(const QString &uri, const QString &linkId);
+    void pruneHyperlinks(bool ensureCapacity);
+    void scrubHyperlinkId(quint32 id);
+    bool handleKittyKeyboardCsi(QChar prefix, int cp);
 
     int csiArgCount() const;
     bool csiPlainRange(int index, int *begin, int *end) const;
@@ -294,6 +316,13 @@ private:
     QString oscPayload_;
     bool oscOverflow_ = false;
     QChar charsetSlotChar_;
+
+    QVector<HyperlinkEntry> hyperlinks_;
+    QHash<QString, quint32> hyperlinkIds_;
+    quint32 activeHyperlinkId_ = 0;
+    quint64 hyperlinkClock_ = 0;
+    KeyboardProtocolState kittyMain_;
+    KeyboardProtocolState kittyAlt_;
 
 #if QT_VERSION >= QT_VERSION_CHECK(6, 0, 0)
     std::unique_ptr<QStringDecoder> decoder_;

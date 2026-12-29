@@ -64,6 +64,8 @@ void TerminalView::paintEvent(QPaintEvent *event)
     state.theme = &t;
     state.fonts = &fonts_;
     state.pooledGlyphs = &emulator_->glyphPool().pooledGlyphs();
+    state.fontGeneration = fonts_.generation();
+    state.glyphGeneration = emulator_->glyphPool().generation();
     state.columns = cols_;
     state.rows = rows_;
     state.selection = &selection_;
@@ -94,6 +96,8 @@ void TerminalView::paintEvent(QPaintEvent *event)
         [this](int row) { return globalRowForViewportRow(row); };
     state.viewportRowForGlobalRow =
         [this](int row) { return viewportRowForGlobalRow(row); };
+    state.cache = &renderCache_;
+    state.devicePixelRatio = devicePixelRatioF();
 
     QPainter painter(this);
     TerminalRenderer::paint(painter, dirty, width(), height(), state);

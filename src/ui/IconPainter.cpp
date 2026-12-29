@@ -319,6 +319,14 @@ static void paintVectorIcon(QPainter &painter, const QRectF &rect, IconType type
         painter.drawLine(QPointF(6, 12), QPointF(18, 12));
         painter.drawLine(QPointF(10, 18), QPointF(14, 18));
         break;
+    case IconType::ZoomIn:
+    case IconType::ZoomOut:
+        painter.drawEllipse(QPointF(10.4, 10.4), 5.6, 5.6);
+        painter.drawLine(QPointF(14.6, 14.6), QPointF(20.0, 20.0));
+        painter.drawLine(QPointF(7.8, 10.4), QPointF(13.0, 10.4));
+        if (type == IconType::ZoomIn)
+            painter.drawLine(QPointF(10.4, 7.8), QPointF(10.4, 13.0));
+        break;
     case IconType::Folder:
     case IconType::FolderOpen: {
         QPainterPath folder;

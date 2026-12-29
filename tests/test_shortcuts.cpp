@@ -44,6 +44,12 @@ void TestShortcuts::defaultUsedWhenUnset()
                 .contains(QStringLiteral("Ctrl+Shift+M")));
     QVERIFY(effectiveShortcutKeys(QStringLiteral("rename-tab"), ShortcutState())
                 .contains(QStringLiteral("Ctrl+Shift+R")));
+    QVERIFY(effectiveShortcutKeys(QStringLiteral("zoom-in"), ShortcutState())
+                .contains(QStringLiteral("Ctrl+=")));
+    QVERIFY(effectiveShortcutKeys(QStringLiteral("zoom-out"), ShortcutState())
+                .contains(QStringLiteral("Ctrl+-")));
+    QVERIFY(effectiveShortcutKeys(QStringLiteral("zoom-reset"), ShortcutState())
+                .contains(QStringLiteral("Ctrl+0")));
     QVERIFY(effectiveShortcutKeys(QStringLiteral("no-such-action"), ShortcutState()).isEmpty());
 }
 

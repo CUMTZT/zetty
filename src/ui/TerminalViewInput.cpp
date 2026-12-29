@@ -321,7 +321,8 @@ void TerminalView::handleKeyPress(QKeyEvent *event)
         return;
     }
     const QByteArray encoded = TerminalInputEncoder::encodeKey(
-        event, emulator_->applicationCursorKeys());
+        event, emulator_->applicationCursorKeys(),
+        emulator_->kittyKeyboardFlags(), false, event->isAutoRepeat());
     if (encoded.isEmpty()) {
         event->ignore();
         return;
@@ -342,6 +343,28 @@ void TerminalView::keyPressEvent(QKeyEvent *event)
     if (handleClipboardShortcut(event))
         return;
     handleKeyPress(event);
+}
+
+void TerminalView::keyReleaseEvent(QKeyEvent *event)
+{
+    if (!emulator_ || !isSessionActive()) {
+        event->ignore();
+        return;
+    }
+    const int flags = emulator_->kittyKeyboardFlags();
+    if ((flags & TerminalInputEncoder::KittyReportEventTypes) == 0
+        || event->isAutoRepeat()) {
+        event->ignore();
+        return;
+    }
+    const QByteArray encoded = TerminalInputEncoder::encodeKey(
+        event, emulator_->applicationCursorKeys(), flags, true, false);
+    if (encoded.isEmpty()) {
+        event->ignore();
+        return;
+    }
+    writeRaw(encoded);
+    event->accept();
 }
 
 bool TerminalView::focusNextPrevChild(bool next)

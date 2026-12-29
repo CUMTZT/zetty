@@ -138,6 +138,13 @@ void WorkspaceStatusBar::buildUi()
                            QStringLiteral("终端网格尺寸"));
     layout->addWidget(gridLabel_);
 
+    zoomButton_ = makeButton(QStringLiteral("workspaceStatusZoom"),
+                             QStringLiteral("终端缩放"));
+    zoomButton_->setText(QStringLiteral("100%"));
+    connect(zoomButton_, &QPushButton::clicked, this,
+            &WorkspaceStatusBar::zoomResetRequested);
+    layout->addWidget(zoomButton_);
+
     segmentBaseVisible_ = {
         {stateButton_, true},
         {sessionLabel_, false},
@@ -148,6 +155,7 @@ void WorkspaceStatusBar::buildUi()
         {encodingLabel_, false},
         {termLabel_, false},
         {gridLabel_, false},
+        {zoomButton_, false},
     };
     hideOrder_ = {
         termLabel_,
@@ -158,6 +166,7 @@ void WorkspaceStatusBar::buildUi()
         tunnelButton_,
         sessionLabel_,
         proxyButton_,
+        zoomButton_,
     };
 }
 
@@ -298,6 +307,10 @@ void WorkspaceStatusBar::setReady(int profileCount, int activeTunnels,
     backendEditable_ = false;
     updateTunnelText(activeTunnels);
     updateVaultButton(vaultVisible, vaultExists, vaultUnlocked);
+    zoomButton_->setText(QStringLiteral("100%"));
+    zoomButton_->setToolTip(QStringLiteral("终端缩放：100%（点击重置）"));
+    zoomButton_->setAccessibleName(QStringLiteral("终端缩放：100%，点击重置"));
+    zoomButton_->setCursor(Qt::ArrowCursor);
 
     for (auto &segment : segmentBaseVisible_) {
         if (segment.first == stateButton_)
@@ -373,6 +386,12 @@ void WorkspaceStatusBar::setSession(const SessionInfo &info)
     gridLabel_->setAccessibleName(gridText.isEmpty()
                                       ? QStringLiteral("终端网格尺寸尚未就绪")
                                       : QStringLiteral("终端网格：%1").arg(gridText));
+    const int zoom = qMax(1, info.zoomPercent);
+    zoomButton_->setText(QStringLiteral("%1%").arg(zoom));
+    zoomButton_->setToolTip(QStringLiteral("终端缩放：%1%（点击重置为 100%）").arg(zoom));
+    zoomButton_->setAccessibleName(
+        QStringLiteral("终端缩放：%1%，点击重置").arg(zoom));
+    zoomButton_->setCursor(Qt::PointingHandCursor);
     updateTunnelText(info.activeTunnels);
     updateVaultButton(info.vaultVisible, info.vaultExists, info.vaultUnlocked);
 
@@ -389,6 +408,8 @@ void WorkspaceStatusBar::setSession(const SessionInfo &info)
             segment.second = info.vaultVisible && info.vaultExists;
         else if (segment.first == gridLabel_)
             segment.second = validGrid;
+        else if (segment.first == zoomButton_)
+            segment.second = true;
         else
             segment.second = true;
     }

@@ -31,6 +31,8 @@ struct AppearanceSettings {
     qreal lineHeight = 1.25;    // multiplier of the font line height
     CursorStyle cursorStyle = CursorStyle::Block;
     bool cursorBlink = true;
+    bool showToolBar = true;
+    bool showStatusBar = true;
 };
 
 enum class ProxyType {
@@ -88,6 +90,9 @@ struct TerminalSettings {
     bool copyOnSelect = false;  // legacy key: copy when clicking an existing selection
     bool rightClickPaste = false;
     bool stickyCommandHeader = true;
+    /// Allow remote programs to replace the local clipboard via OSC 52.
+    /// Disabled by default; queries never read local clipboard contents.
+    bool allowOsc52Clipboard = false;
     bool localProxyEnabled = false;
     ProxyType localProxyType = ProxyType::Http;
     QString localProxyHost = QStringLiteral("127.0.0.1");

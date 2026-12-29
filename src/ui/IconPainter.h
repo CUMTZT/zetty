@@ -52,6 +52,8 @@ enum class IconType {
     Link,
     Refresh,
     Filter,
+    ZoomIn,
+    ZoomOut,
 };
 
 /// Paints a 24x24 vector icon into rect using the current painter transform.

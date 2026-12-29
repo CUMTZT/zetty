@@ -55,6 +55,7 @@ void TerminalFontSet::configure(const QString &family, int fontSize, qreal lineH
     fontDescent_ = baseFontMetrics_.descent();
     const qreal boundedLineHeight = qBound<qreal>(1.0, lineHeight, 2.0);
     cellHeight_ = qMax(fontLineHeight_, std::ceil(fontLineHeight_ * boundedLineHeight));
+    ++generation_;
 }
 
 const QFont &TerminalFontSet::font(bool cjk, const CellAttributes &attrs) const

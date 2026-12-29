@@ -1,9 +1,51 @@
 #include "core/TerminalEmulator.h"
 #include "core/TerminalGlyphCache.h"
+#include "core/TerminalLink.h"
 
+#include <QSet>
 #include <QUrl>
 
 namespace zerminal {
+
+namespace {
+
+constexpr int kMaxOscPayloadChars = 128 * 1024;
+constexpr int kMaxOscTitleChars = 4096;
+constexpr int kMaxOscDirectoryChars = 4096;
+constexpr int kMaxHyperlinkParamsChars = 1024;
+constexpr int kMaxHyperlinkIdChars = 256;
+constexpr int kMaxHyperlinkUriChars = 2048;
+constexpr int kMaxHyperlinkEntries = 4096;
+
+QString parseHyperlinkIdParam(const QString &params)
+{
+    if (params.isEmpty() || params.size() > kMaxHyperlinkParamsChars)
+        return QString();
+    int start = 0;
+    while (start <= params.size()) {
+        int end = params.indexOf(QLatin1Char(':'), start);
+        if (end < 0)
+            end = params.size();
+        const QString token = params.mid(start, end - start);
+        const int equals = token.indexOf(QLatin1Char('='));
+        if (equals > 0 && token.left(equals) == QLatin1String("id")) {
+            const QString value = token.mid(equals + 1);
+            if (value.size() > kMaxHyperlinkIdChars)
+                return QString();
+            for (const QChar ch : value) {
+                if (ch.unicode() < 0x20 || ch.unicode() == 0x7f)
+                    return QString();
+            }
+            return value;
+        }
+        if (end >= params.size())
+            break;
+        start = end + 1;
+    }
+    return QString();
+}
+
+} // namespace
 
 void TerminalEmulator::executeControl(QChar ch)
 {
@@ -439,7 +481,7 @@ void TerminalEmulator::handleOscString(uint cp, const QString &raw)
     }
     if (cp < 0x20 || cp == 0x7f || (cp >= 0x80 && cp <= 0x9f))
         return;
-    if (oscPayload_.size() < 4096)
+    if (oscPayload_.size() < kMaxOscPayloadChars)
         oscPayload_.append(raw);
     else
         oscOverflow_ = true;
@@ -475,9 +517,12 @@ void TerminalEmulator::dispatchOsc()
     const int code = number.toInt(&ok);
     if (!ok)
         return;
-    if (code == 0 || code == 2)
-        setTitle(payload);
-    else if (code == 7) {
+    if (code == 0 || code == 2) {
+        if (payload.size() <= kMaxOscTitleChars)
+            setTitle(payload);
+    } else if (code == 7) {
+        if (payload.size() > kMaxOscDirectoryChars)
+            return;
         QString directory;
         if (payload.startsWith(QLatin1String("file://"))) {
             // OSC 7: file://<host>/<path>. The host part is informational;
@@ -494,6 +539,8 @@ void TerminalEmulator::dispatchOsc()
         if (!directory.isEmpty())
             setCurrentDirectory(directory);
     } else if (code == 1337) {
+        if (payload.size() > kMaxOscDirectoryChars)
+            return;
         // Tabby/iTerm2-style shell integration reports the shell's working
         // directory as OSC 1337;CurrentDir=<path>.
         static const QString prefix = QStringLiteral("CurrentDir=");
@@ -502,9 +549,240 @@ void TerminalEmulator::dispatchOsc()
             if (!directory.isEmpty())
                 setCurrentDirectory(directory);
         }
+    } else if (code == 8) {
+        const int paramsEnd = payload.indexOf(QLatin1Char(';'));
+        if (paramsEnd < 0) {
+            activeHyperlinkId_ = 0;
+            return;
+        }
+        const QString params = payload.left(paramsEnd);
+        const QString uri = payload.mid(paramsEnd + 1).trimmed();
+        if (params.size() > kMaxHyperlinkParamsChars
+            || uri.size() > kMaxHyperlinkUriChars || uri.isEmpty()) {
+            activeHyperlinkId_ = 0;
+            return;
+        }
+        const QString linkId = parseHyperlinkIdParam(params);
+        // Allow pruning to reclaim the previous active entry when nothing on
+        // screen or in scrollback references it.
+        activeHyperlinkId_ = 0;
+        activeHyperlinkId_ = internHyperlinkUri(uri, linkId);
+    } else if (code == 52) {
+        const int selectionEnd = payload.indexOf(QLatin1Char(';'));
+        const QString selection = (selectionEnd >= 0 ? payload.left(selectionEnd)
+                                                     : QString())
+                                      .trimmed();
+        const QString encodedText =
+            selectionEnd >= 0 ? payload.mid(selectionEnd + 1) : QString();
+        // Only clipboard-like selection names are accepted; reject unknown
+        // selectors and never answer clipboard read queries.
+        if (selection.size() > 16)
+            return;
+        for (const QChar ch : selection) {
+            const bool allowed = ch == QLatin1Char('c') || ch == QLatin1Char('p')
+                || ch == QLatin1Char('s')
+                || (ch >= QLatin1Char('0') && ch <= QLatin1Char('7'));
+            if (!allowed)
+                return;
+        }
+        if (encodedText == QLatin1String("?") || encodedText.contains(QLatin1Char('?')))
+            return;
+        constexpr int kMaxOsc52EncodedBytes = 96 * 1024;
+        constexpr int kMaxOsc52DecodedBytes = 64 * 1024;
+        if (encodedText.size() > kMaxOsc52EncodedBytes)
+            return;
+        const int paddingStart = encodedText.indexOf(QLatin1Char('='));
+        const QString body = paddingStart >= 0 ? encodedText.left(paddingStart)
+                                               : encodedText;
+        const int padding = paddingStart >= 0
+            ? encodedText.size() - paddingStart
+            : 0;
+        if (padding > 2)
+            return;
+        for (int i = paddingStart >= 0 ? paddingStart : encodedText.size();
+             i < encodedText.size(); ++i) {
+            if (encodedText.at(i) != QLatin1Char('='))
+                return;
+        }
+        for (const QChar ch : body) {
+            const bool alphaNum = (ch >= QLatin1Char('A') && ch <= QLatin1Char('Z'))
+                || (ch >= QLatin1Char('a') && ch <= QLatin1Char('z'))
+                || (ch >= QLatin1Char('0') && ch <= QLatin1Char('9'))
+                || ch == QLatin1Char('+') || ch == QLatin1Char('/');
+            if (!alphaNum)
+                return;
+        }
+        const int remainder = body.size() % 4;
+        if (remainder == 1)
+            return;
+        if (padding > 0 && (remainder == 0 || 4 - remainder != padding))
+            return;
+        QByteArray encoded = body.toLatin1();
+        if (remainder > 0 && padding == 0)
+            encoded.append(QByteArray(4 - remainder, '='));
+        else if (padding > 0)
+            encoded.append(QByteArray(padding, '='));
+        const QByteArray decoded = QByteArray::fromBase64(encoded);
+        if (decoded.size() > kMaxOsc52DecodedBytes)
+            return;
+        emit clipboardWriteRequested(QString::fromUtf8(decoded));
     }
 }
 
+quint32 TerminalEmulator::internHyperlinkUri(const QString &uri,
+                                              const QString &linkId)
+{
+    const QString trimmed = uri.trimmed();
+    if (trimmed.isEmpty() || trimmed.size() > kMaxHyperlinkUriChars)
+        return 0;
+    for (const QChar ch : trimmed) {
+        if (ch.unicode() < 0x20 || ch.unicode() == 0x7f)
+            return 0;
+    }
+    const QUrl url(trimmed, QUrl::TolerantMode);
+    if (!isAllowedTerminalLinkScheme(url))
+        return 0;
+    if (linkId.size() > kMaxHyperlinkIdChars)
+        return 0;
+    for (const QChar ch : linkId) {
+        if (ch.unicode() < 0x20 || ch.unicode() == 0x7f)
+            return 0;
+    }
+
+    const QString key = linkId + QChar(0x1f) + trimmed;
+    const auto existing = hyperlinkIds_.constFind(key);
+    if (existing != hyperlinkIds_.constEnd()) {
+        const quint32 existingId = existing.value();
+        if (existingId > 0
+            && existingId <= static_cast<quint32>(hyperlinks_.size())
+            && hyperlinks_.at(static_cast<int>(existingId - 1)).uri == trimmed) {
+            hyperlinks_[static_cast<int>(existingId - 1)].lastUsed =
+                ++hyperlinkClock_;
+            return existingId;
+        }
+        hyperlinkIds_.remove(key);
+    }
+
+    if (hyperlinks_.size() >= kMaxHyperlinkEntries)
+        pruneHyperlinks(true);
+    int slot = -1;
+    for (int i = 0; i < hyperlinks_.size(); ++i) {
+        if (hyperlinks_.at(i).uri.isEmpty()) {
+            slot = i;
+            break;
+        }
+    }
+    if (slot < 0) {
+        if (hyperlinks_.size() >= kMaxHyperlinkEntries)
+            return 0;
+        slot = hyperlinks_.size();
+        hyperlinks_.append(HyperlinkEntry());
+    }
+    const quint32 id = static_cast<quint32>(slot + 1);
+    HyperlinkEntry &entry = hyperlinks_[slot];
+    entry.key = key;
+    entry.uri = trimmed;
+    entry.lastUsed = ++hyperlinkClock_;
+    hyperlinkIds_.insert(key, id);
+    return id;
+}
+
+void TerminalEmulator::pruneHyperlinks(bool ensureCapacity)
+{
+    QSet<quint32> used;
+    const auto scan = [&used](const RowList &lines) {
+        for (const Row &row : lines) {
+            for (const CompactCell &cell : row.cells) {
+                const quint32 id = cell.hyperlinkId();
+                if (id != 0)
+                    used.insert(id);
+            }
+        }
+    };
+    scan(primaryLines_);
+    scan(altLines_);
+    scan(history_);
+    if (activeHyperlinkId_ != 0)
+        used.insert(activeHyperlinkId_);
+
+    QHash<QString, quint32> rebuilt;
+    for (int i = 0; i < hyperlinks_.size(); ++i) {
+        HyperlinkEntry &entry = hyperlinks_[i];
+        if (entry.uri.isEmpty())
+            continue;
+        const quint32 id = static_cast<quint32>(i + 1);
+        if (!used.contains(id)) {
+            entry = HyperlinkEntry();
+            continue;
+        }
+        if (!entry.key.isEmpty())
+            rebuilt.insert(entry.key, id);
+    }
+    hyperlinkIds_ = rebuilt;
+    while (!hyperlinks_.isEmpty() && hyperlinks_.last().uri.isEmpty())
+        hyperlinks_.removeLast();
+
+    bool hasFreeSlot = false;
+    for (const HyperlinkEntry &entry : hyperlinks_) {
+        if (entry.uri.isEmpty()) {
+            hasFreeSlot = true;
+            break;
+        }
+    }
+    if (ensureCapacity && !hasFreeSlot
+        && hyperlinks_.size() >= kMaxHyperlinkEntries) {
+        int victim = -1;
+        quint64 oldest = 0;
+        for (int i = 0; i < hyperlinks_.size(); ++i) {
+            const HyperlinkEntry &entry = hyperlinks_.at(i);
+            if (entry.uri.isEmpty())
+                continue;
+            if (victim < 0 || entry.lastUsed < oldest) {
+                victim = i;
+                oldest = entry.lastUsed;
+            }
+        }
+        if (victim >= 0) {
+            const quint32 victimId = static_cast<quint32>(victim + 1);
+            const QString victimKey = hyperlinks_.at(victim).key;
+            scrubHyperlinkId(victimId);
+            if (activeHyperlinkId_ == victimId)
+                activeHyperlinkId_ = 0;
+            if (!victimKey.isEmpty())
+                hyperlinkIds_.remove(victimKey);
+            hyperlinks_[victim] = HyperlinkEntry();
+            while (!hyperlinks_.isEmpty() && hyperlinks_.last().uri.isEmpty())
+                hyperlinks_.removeLast();
+        }
+    }
+}
+
+void TerminalEmulator::scrubHyperlinkId(quint32 id)
+{
+    bool changed = false;
+    const auto scrub = [&](RowList &lines) {
+        for (Row &row : lines) {
+            for (CompactCell &cell : row.cells) {
+                if (cell.hyperlinkId() == id) {
+                    cell.clearHyperlink();
+                    changed = true;
+                }
+            }
+        }
+    };
+    scrub(primaryLines_);
+    scrub(altLines_);
+    scrub(history_);
+    if (changed)
+        markFullDirty();
+}
+
+QString TerminalEmulator::hyperlinkUri(quint32 id) const
+{
+    if (id == 0 || id > static_cast<quint32>(hyperlinks_.size()))
+        return QString();
+    return hyperlinks_.at(static_cast<int>(id - 1)).uri;
+}
 void TerminalEmulator::setTitle(const QString &title)
 {
     QString cleaned;
@@ -545,6 +823,7 @@ void TerminalEmulator::dispatchEscape(uint cp)
                     cell.setForeground(fg_);
                     cell.setBackground(bg_);
                     cell.setAttributes(attrs_);
+                    cell.setHyperlinkId(0);
                     cell.setWidth(1);
                 }
             }

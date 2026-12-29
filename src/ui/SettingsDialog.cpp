@@ -271,6 +271,8 @@ QWidget *SettingsDialog::buildAppearancePage()
         0, ui.cursorStyleCombo->findData(
                ConfigStore::cursorStyleToString(data_.appearance.cursorStyle))));
     ui.cursorBlinkCheck->setChecked(data_.appearance.cursorBlink);
+    ui.showToolBarCheck->setChecked(data_.appearance.showToolBar);
+    ui.showStatusBarCheck->setChecked(data_.appearance.showStatusBar);
     ui.fontFamilyCombo->setSizeAdjustPolicy(QComboBox::AdjustToMinimumContentsLengthWithIcon);
     ui.fontGrid->setColumnMinimumWidth(0, 72);
     ui.fontGrid->setColumnMinimumWidth(2, 60);
@@ -308,6 +310,12 @@ QWidget *SettingsDialog::buildAppearancePage()
         data_.appearance.cursorBlink = checked;
         updateFontPreview();
     });
+    connect(ui.showToolBarCheck, &QCheckBox::toggled, this, [this](bool checked) {
+        data_.appearance.showToolBar = checked;
+    });
+    connect(ui.showStatusBarCheck, &QCheckBox::toggled, this, [this](bool checked) {
+        data_.appearance.showStatusBar = checked;
+    });
     return page;
 }
 
@@ -324,6 +332,7 @@ QWidget *SettingsDialog::buildTerminalPage()
     ui.copyOnSelectCheck->setChecked(data_.terminal.copyOnSelect);
     ui.rightClickPasteCheck->setChecked(data_.terminal.rightClickPaste);
     ui.stickyCommandHeaderCheck->setChecked(data_.terminal.stickyCommandHeader);
+    ui.allowOsc52ClipboardCheck->setChecked(data_.terminal.allowOsc52Clipboard);
     ui.restoreSessionCheck->setChecked(data_.session.restoreOnStartup);
     ui.autoReconnectCheck->setChecked(data_.session.autoReconnectSsh);
     ui.autoReconnectCheck->setEnabled(data_.session.restoreOnStartup);
@@ -347,6 +356,8 @@ QWidget *SettingsDialog::buildTerminalPage()
             [this](bool checked) { data_.terminal.rightClickPaste = checked; });
     connect(ui.stickyCommandHeaderCheck, &QCheckBox::toggled, this,
             [this](bool checked) { data_.terminal.stickyCommandHeader = checked; });
+    connect(ui.allowOsc52ClipboardCheck, &QCheckBox::toggled, this,
+            [this](bool checked) { data_.terminal.allowOsc52Clipboard = checked; });
     QCheckBox *autoReconnectCheck = ui.autoReconnectCheck;
     connect(ui.restoreSessionCheck, &QCheckBox::toggled, this,
             [this, autoReconnectCheck](bool checked) {

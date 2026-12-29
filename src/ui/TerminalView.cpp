@@ -130,8 +130,18 @@ TerminalView::TerminalView(QWidget *parent)
         QApplication::beep();
         emit bell();
     });
+    connect(emulator_, &TerminalEmulator::clipboardWriteRequested, this,
+            [this](const QString &text) {
+                if (!terminalSettings_.allowOsc52Clipboard)
+                    return;
+                if (QClipboard *clipboard = QApplication::clipboard())
+                    clipboard->setText(text, QClipboard::Clipboard);
+            });
     connect(&ThemeManager::instance(), &ThemeManager::themeChanged, this,
-            [this]() { update(); });
+            [this]() {
+                renderCache_.invalidate();
+                update();
+            });
 }
 
 TerminalView::~TerminalView()
@@ -159,6 +169,7 @@ void TerminalView::updateFontMetrics()
 {
     fonts_.configure(appearance_.fontFamily, appearance_.fontSize,
                      appearance_.lineHeight);
+    renderCache_.invalidate();
     setFont(fonts_.baseFont());
 }
 

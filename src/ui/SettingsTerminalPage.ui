@@ -201,6 +201,23 @@
           </property>
          </widget>
         </item>
+        <item row="6" column="0">
+         <widget class="QLabel" name="allowOsc52ClipboardLabel">
+          <property name="text">
+           <string>远端剪贴板</string>
+          </property>
+          <property name="role" stdset="0">
+           <string>fieldLabel</string>
+          </property>
+         </widget>
+        </item>
+        <item row="6" column="1">
+         <widget class="QCheckBox" name="allowOsc52ClipboardCheck">
+          <property name="text">
+           <string>允许远端程序通过 OSC 52 写入剪贴板</string>
+          </property>
+         </widget>
+        </item>
        </layout>
       </item>
       <item>

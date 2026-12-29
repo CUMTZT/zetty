@@ -172,6 +172,7 @@ void MainWindow::persistCollapsedProfileGroups()
 
 void MainWindow::refreshWorkspaceStatusBar()
 {
+    refreshWorkspaceToolBar();
     if (!workspaceStatusBar_)
         return;
     const int activeTunnels =
@@ -195,6 +196,7 @@ void MainWindow::refreshWorkspaceStatusBar()
     info.vaultUnlocked = vaultUnlocked;
     info.columns = view->columns();
     info.rows = view->rows();
+    info.zoomPercent = zoomPercent();
     switch (view->state()) {
     case TerminalView::State::Running:
         info.stateText = QStringLiteral("已连接");

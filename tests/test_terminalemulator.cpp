@@ -80,6 +80,10 @@ private slots:
     void synchronizedOutputMode();
     void searchSnapshotAndCancellation();
     void inputEncoderKeyAndMouse();
+    void osc8Hyperlinks();
+    void osc52ClipboardWrites();
+    void kittyKeyboardProtocol();
+    void kittyKeyboardEncoding();
     void stickyCommandHistoryTracksTrimAndFilters();
 };
 
@@ -1004,6 +1008,410 @@ void TestTerminalEmulator::inputEncoderKeyAndMouse()
                                               true, 80, 0).isEmpty());
     QVERIFY(TerminalInputEncoder::encodeMouse(0, 250, 0, true, false, Qt::NoModifier,
                                               false, 300, 300).isEmpty());
+}
+
+
+void TestTerminalEmulator::osc8Hyperlinks()
+{
+    TerminalEmulator emu;
+    emu.resize(60, 4);
+    emu.feed("\x1b]8;;https://example.com/docs\x07" "Docs\x1b]8;;\x07 "
+             "plain https://auto.example/path");
+    const TerminalLinkMatch explicitLink = terminalLinkAt(emu, 0, 1);
+    QCOMPARE(explicitLink.url.toString(),
+             QStringLiteral("https://example.com/docs"));
+    QCOMPARE(explicitLink.startRow, 0);
+    QCOMPARE(explicitLink.startColumn, 0);
+    QCOMPARE(explicitLink.endRow, 0);
+    QCOMPARE(explicitLink.endColumn, 4);
+    QVERIFY(terminalUrlAt(emu, 0, 4).isEmpty());
+    QCOMPARE(terminalUrlAt(emu, 0, 12).toString(),
+             QStringLiteral("https://auto.example/path"));
+
+    // ST-terminated OSC 8 link spanning a soft-wrapped logical line.
+    TerminalEmulator wrapped;
+    wrapped.resize(5, 4);
+    wrapped.feed("\x1b]8;;https://example.org/wrap\x1b\\abcdefghij\x1b]8;;\x1b\\");
+    const TerminalLinkLine wrappedLine = terminalLinksInLine(wrapped, 0);
+    QCOMPARE(wrappedLine.links.size(), 1);
+    const TerminalLinkMatch wrappedLink = wrappedLine.links.first();
+    QCOMPARE(wrappedLink.url.toString(), QStringLiteral("https://example.org/wrap"));
+    QCOMPARE(wrappedLink.startRow, 0);
+    QCOMPARE(wrappedLink.startColumn, 0);
+    QCOMPARE(wrappedLink.endRow, 1);
+    QCOMPARE(wrappedLink.endColumn, 5);
+    QVERIFY(terminalLinkContains(terminalLinkAt(wrapped, 1, 2), 1, 2));
+    QCOMPARE(terminalLinkAt(wrapped, 1, 2).url.toString(),
+             QStringLiteral("https://example.org/wrap"));
+
+    // An explicit OSC 8 target overrides the visible URL text.
+    TerminalEmulator override;
+    override.resize(60, 2);
+    override.feed("\x1b]8;;https://target.example/secret\x07"
+                  "https://display.example\x1b]8;;\x07");
+    QCOMPARE(terminalUrlAt(override, 0, 3).toString(),
+             QStringLiteral("https://target.example/secret"));
+
+    // Link state does not leak across erase or screen switches.
+    TerminalEmulator alt;
+    alt.resize(30, 2);
+    alt.feed("\x1b]8;;https://main.example\x07" "A");
+    QCOMPARE(terminalUrlAt(alt, 0, 0).toString(),
+             QStringLiteral("https://main.example"));
+    alt.feed("\x1b[2K");
+    QVERIFY(terminalUrlAt(alt, 0, 0).isEmpty());
+    alt.feed("\x1b[1;1H\x1b]8;;https://main.example\x07" "A\x1b[?1049h" "B");
+    QVERIFY(terminalUrlAt(alt, 0, 0).isEmpty());
+
+    // Only safe URL schemes are accepted; other schemes are rejected.
+    const auto linkForUri = [](const QByteArray &uri) {
+        TerminalEmulator e;
+        e.resize(40, 2);
+        e.feed(QByteArrayLiteral("\x1b]8;;") + uri
+               + QByteArrayLiteral("\x07") + "x" + QByteArrayLiteral("\x1b]8;;\x07"));
+        return terminalUrlAt(e, 0, 0);
+    };
+    QCOMPARE(linkForUri("http://example.com/a").toString(),
+             QStringLiteral("http://example.com/a"));
+    QCOMPARE(linkForUri("https://example.com/a").toString(),
+             QStringLiteral("https://example.com/a"));
+    QCOMPARE(linkForUri("ftp://example.com/a").toString(),
+             QStringLiteral("ftp://example.com/a"));
+    QCOMPARE(linkForUri("mailto:user@example.com").toString(),
+             QStringLiteral("mailto:user@example.com"));
+    QVERIFY(linkForUri("file:///etc/passwd").isEmpty());
+    QVERIFY(linkForUri("smb://server/share").isEmpty());
+    QVERIFY(linkForUri("x-scheme-handler/evil").isEmpty());
+    QVERIFY(linkForUri("javascript:alert(1)").isEmpty());
+    QVERIFY(isAllowedTerminalLinkScheme(QUrl(QStringLiteral("https://example.com"))));
+    QVERIFY(!isAllowedTerminalLinkScheme(QUrl(QStringLiteral("file:///tmp/x"))));
+
+    // The OSC 8 id= parameter keeps same-URI links distinct.
+    TerminalEmulator ids;
+    ids.resize(20, 2);
+    ids.feed(QByteArrayLiteral("\x1b]8;id=first;https://same.example\x07") + "A"
+             + QByteArrayLiteral("\x1b]8;id=second;https://same.example\x07") + "B"
+             + QByteArrayLiteral("\x1b]8;;\x07"));
+    const TerminalLinkLine idLine = terminalLinksInLine(ids, 0);
+    QCOMPARE(idLine.links.size(), 2);
+    QCOMPARE(idLine.links.at(0).startColumn, 0);
+    QCOMPARE(idLine.links.at(0).endColumn, 1);
+    QCOMPARE(idLine.links.at(1).startColumn, 1);
+    QCOMPARE(idLine.links.at(1).endColumn, 2);
+    QVERIFY(idLine.links.at(0).hyperlinkId != 0);
+    QVERIFY(idLine.links.at(0).hyperlinkId != idLine.links.at(1).hyperlinkId);
+
+    TerminalEmulator splitIds;
+    splitIds.resize(4, 3);
+    splitIds.feed(QByteArrayLiteral("\x1b]8;id=a;https://same.example\x07") + "abcd"
+                  + QByteArrayLiteral("\x1b]8;id=b;https://same.example\x07") + "ef"
+                  + QByteArrayLiteral("\x1b]8;;\x07"));
+    const TerminalLinkLine splitLine = terminalLinksInLine(splitIds, 0);
+    QCOMPARE(splitLine.links.size(), 2);
+    QCOMPARE(splitLine.links.at(0).endRow, 0);
+    QCOMPARE(splitLine.links.at(0).endColumn, 4);
+    QCOMPARE(splitLine.links.at(1).startRow, 1);
+    QCOMPARE(splitLine.links.at(1).startColumn, 0);
+
+    // Same link id across a wide-character wrap stays one logical link.
+    TerminalEmulator wide;
+    wide.resize(5, 3);
+    wide.feed(QByteArrayLiteral("\x1b]8;;https://wide.example\x07")
+              + QStringLiteral("abcd中").toUtf8()
+              + QByteArrayLiteral("\x1b]8;;\x07"));
+    QVERIFY(wide.screenRow(0).wrapped);
+    const TerminalLinkLine wideLine = terminalLinksInLine(wide, 0);
+    QCOMPARE(wideLine.links.size(), 1);
+    QCOMPARE(wideLine.links.first().startRow, 0);
+    QCOMPARE(wideLine.links.first().startColumn, 0);
+    QCOMPARE(wideLine.links.first().endRow, 1);
+    QCOMPARE(wideLine.links.first().endColumn, 2);
+    QCOMPARE(terminalLinkAt(wide, 1, 0).url.toString(),
+             QStringLiteral("https://wide.example"));
+
+    // Hyperlinks survive scrolling into history.
+    TerminalEmulator history;
+    history.resize(12, 2);
+    history.feed(QByteArrayLiteral("\x1b]8;;https://scroll.example\x07") + "old"
+                 + QByteArrayLiteral("\x1b]8;;\x07") + "\r\nline2\r\nline3");
+    QVERIFY(history.historySize() >= 1);
+    QCOMPARE(terminalUrlAt(history, 0, 0).toString(),
+             QStringLiteral("https://scroll.example"));
+
+    // Exceeding the hyperlink table cap recycles unreferenced entries.
+    TerminalEmulator recycled;
+    recycled.resize(10, 2);
+    recycled.setScrollbackLimit(2);
+    for (int i = 0; i < 4300; ++i) {
+        recycled.feed(QByteArrayLiteral("\x1b]8;;https://recycle.example/")
+                      + QByteArray::number(i) + QByteArrayLiteral("\x07") + "x");
+    }
+    recycled.feed(QByteArrayLiteral("\x1b]8;;\x07"));
+    const int bottomGlobalRow = recycled.historySize() + recycled.rows() - 1;
+    QCOMPARE(terminalLinkAt(recycled, bottomGlobalRow, 9).url.toString(),
+             QStringLiteral("https://recycle.example/4299"));
+
+    // Long title/directory payloads are ignored while valid ones still apply.
+    TerminalEmulator bounded;
+    bounded.feed("\x1b]2;Small\x07");
+    bounded.feed("\x1b]7;/small\x07");
+    QCOMPARE(bounded.title(), QStringLiteral("Small"));
+    QCOMPARE(bounded.currentDirectory(), QStringLiteral("/small"));
+    bounded.feed(QByteArrayLiteral("\x1b]2;") + QByteArray(5000, 'b')
+                 + QByteArrayLiteral("\x07"));
+    bounded.feed(QByteArrayLiteral("\x1b]7;/") + QByteArray(5000, 'c')
+                 + QByteArrayLiteral("\x07"));
+    QCOMPARE(bounded.title(), QStringLiteral("Small"));
+    QCOMPARE(bounded.currentDirectory(), QStringLiteral("/small"));
+
+    TerminalEmulator invalid;
+    invalid.resize(20, 2);
+    invalid.feed(QByteArrayLiteral("\x1b]8;;not a uri\x07x\x1b]8;;\x07"));
+    QVERIFY(terminalUrlAt(invalid, 0, 0).isEmpty());
+}
+
+void TestTerminalEmulator::osc52ClipboardWrites()
+{
+    TerminalEmulator emu;
+    QSignalSpy spy(&emu, &TerminalEmulator::clipboardWriteRequested);
+    const QByteArray encoded =
+        QStringLiteral("hello 世界").toUtf8().toBase64();
+
+    emu.feed(QByteArrayLiteral("\x1b]52;c;") + encoded + '\x07');
+    QCOMPARE(spy.count(), 1);
+    QCOMPARE(spy.takeFirst().at(0).toString(), QStringLiteral("hello 世界"));
+
+    // ST terminator, empty selector, and unpadded base64.
+    const QByteArray shortBase64 = QByteArrayLiteral("aGk=");
+    emu.feed(QByteArrayLiteral("\x1b]52;;aGk\x1b\\"));
+    QCOMPARE(spy.count(), 1);
+    QCOMPARE(spy.takeFirst().at(0).toString(), QStringLiteral("hi"));
+    QVERIFY(shortBase64.startsWith("aGk"));
+
+    // Queries, invalid selectors/base64, and oversized payloads are ignored.
+    emu.feed(QByteArrayLiteral("\x1b]52;c;?\x07"));
+    emu.feed(QByteArrayLiteral("\x1b]52;x;YQ==\x07"));
+    emu.feed(QByteArrayLiteral("\x1b]52;c;not*base64\x07"));
+    emu.feed(QByteArrayLiteral("\x1b]52;c;YQ=\x07"));
+    emu.feed(QByteArrayLiteral("\x1b]52;c;YQ== \x07"));
+    const QByteArray huge(100 * 1024, 'A');
+    emu.feed(QByteArrayLiteral("\x1b]52;c;") + huge + '\x07');
+    QCOMPARE(spy.count(), 0);
+
+    // An empty payload requests clearing the clipboard.
+    emu.feed(QByteArrayLiteral("\x1b]52;c;\x07"));
+    QCOMPARE(spy.count(), 1);
+    QCOMPARE(spy.takeFirst().at(0).toString(), QString());
+}
+
+void TestTerminalEmulator::kittyKeyboardProtocol()
+{
+    TerminalEmulator emu;
+    QSignalSpy replies(&emu, &TerminalEmulator::replyGenerated);
+
+    emu.feed("\x1b[?u");
+    QCOMPARE(replies.count(), 1);
+    QCOMPARE(replies.takeFirst().at(0).toByteArray(),
+             QByteArrayLiteral("\x1b[?0u"));
+
+    emu.feed("\x1b[=5u");
+    QCOMPARE(emu.kittyKeyboardFlags(), 5);
+    emu.feed("\x1b[=8;2u");
+    QCOMPARE(emu.kittyKeyboardFlags(), 13);
+    emu.feed("\x1b[=4;3u");
+    QCOMPARE(emu.kittyKeyboardFlags(), 9);
+    emu.feed("\x1b[=63u");
+    QCOMPARE(emu.kittyKeyboardFlags(), 31);
+    emu.feed("\x1b[=32u");
+    QCOMPARE(emu.kittyKeyboardFlags(), 0);
+
+    emu.feed("\x1b[>1u");
+    QCOMPARE(emu.kittyKeyboardFlags(), 1);
+    emu.feed("\x1b[>4u");
+    QCOMPARE(emu.kittyKeyboardFlags(), 4);
+    emu.feed("\x1b[<u");
+    QCOMPARE(emu.kittyKeyboardFlags(), 1);
+    emu.feed("\x1b[<2u");
+    QCOMPARE(emu.kittyKeyboardFlags(), 0);
+
+    // Popping a pushed frame restores the flags that were active at push time.
+    emu.feed("\x1b[=8u");
+    emu.feed("\x1b[>1u");
+    QCOMPARE(emu.kittyKeyboardFlags(), 1);
+    emu.feed("\x1b[<u");
+    QCOMPARE(emu.kittyKeyboardFlags(), 8);
+    emu.feed("\x1b[?u");
+    QCOMPARE(replies.takeFirst().at(0).toByteArray(),
+             QByteArrayLiteral("\x1b[?8u"));
+
+    // Main and alternate screens keep independent keyboard mode stacks.
+    emu.feed("\x1b[=1u");
+    emu.feed("\x1b[?1049h");
+    QCOMPARE(emu.kittyKeyboardFlags(), 0);
+    emu.feed("\x1b[=4u");
+    emu.feed("\x1b[>2u");
+    QCOMPARE(emu.kittyKeyboardFlags(), 2);
+    emu.feed("\x1b[?1049l");
+    QCOMPARE(emu.kittyKeyboardFlags(), 1);
+    emu.feed("\x1b[?1049h");
+    QCOMPARE(emu.kittyKeyboardFlags(), 2);
+    emu.feed("\x1b[<u");
+    QCOMPARE(emu.kittyKeyboardFlags(), 4);
+    emu.feed("\x1b[?1049l");
+    QCOMPARE(emu.kittyKeyboardFlags(), 1);
+
+    // Stack depth is bounded.
+    emu.feed("\x1b[=0u");
+    for (int i = 0; i < 80; ++i)
+        emu.feed("\x1b[>1u");
+    QCOMPARE(emu.kittyKeyboardFlags(), 1);
+    for (int i = 0; i < 80; ++i)
+        emu.feed("\x1b[<u");
+    QCOMPARE(emu.kittyKeyboardFlags(), 0);
+
+    emu.feed("\x1b[=1u");
+    emu.reset();
+    QCOMPARE(emu.kittyKeyboardFlags(), 0);
+}
+
+void TestTerminalEmulator::kittyKeyboardEncoding()
+{
+    auto encode = [](int key, Qt::KeyboardModifiers modifiers, const QString &text,
+                     int flags, bool appCursor, bool release, bool repeat) {
+        const QKeyEvent event(release ? QEvent::KeyRelease : QEvent::KeyPress,
+                              key, modifiers, text);
+        return TerminalInputEncoder::encodeKey(&event, appCursor, flags, release,
+                                               repeat);
+    };
+
+    // Disambiguate escape codes (flag 1).
+    QCOMPARE(encode(Qt::Key_Escape, Qt::NoModifier, QStringLiteral("\x1b"), 1,
+                    false, false, false),
+             QByteArrayLiteral("\x1b[27u"));
+    QCOMPARE(encode(Qt::Key_C, Qt::ControlModifier, QStringLiteral("\x03"), 1,
+                    false, false, false),
+             QByteArrayLiteral("\x1b[99;5u"));
+    QCOMPARE(encode(Qt::Key_X, Qt::AltModifier, QStringLiteral("x"), 1,
+                    false, false, false),
+             QByteArrayLiteral("\x1b[120;3u"));
+    QCOMPARE(encode(Qt::Key_A, Qt::ShiftModifier, QStringLiteral("A"), 1,
+                    false, false, false),
+             QByteArrayLiteral("A"));
+    QCOMPARE(encode(Qt::Key_A, Qt::NoModifier, QStringLiteral("a"), 1,
+                    false, false, false),
+             QByteArrayLiteral("a"));
+    QCOMPARE(encode(Qt::Key_Up, Qt::NoModifier, QString(), 1,
+                    false, false, false),
+             QByteArrayLiteral("\x1b[A"));
+    QCOMPARE(encode(Qt::Key_Up, Qt::ShiftModifier, QString(), 1,
+                    false, false, false),
+             QByteArrayLiteral("\x1b[1;2A"));
+    QCOMPARE(encode(Qt::Key_Up, Qt::NoModifier, QString(), 1,
+                    true, false, false),
+             QByteArrayLiteral("\x1bOA"));
+    QCOMPARE(encode(Qt::Key_Return, Qt::NoModifier, QStringLiteral("\r"), 1,
+                    false, false, false),
+             QByteArrayLiteral("\r"));
+    QCOMPARE(encode(Qt::Key_Return, Qt::ControlModifier, QStringLiteral("\r"), 1,
+                    false, false, false),
+             QByteArrayLiteral("\x1b[13;5u"));
+    QCOMPARE(encode(Qt::Key_Tab, Qt::NoModifier, QStringLiteral("\t"), 1,
+                    false, false, false),
+             QByteArrayLiteral("\t"));
+    QCOMPARE(encode(Qt::Key_Backtab, Qt::ShiftModifier, QString(), 1,
+                    false, false, false),
+             QByteArrayLiteral("\x1b[Z"));
+    QCOMPARE(encode(Qt::Key_Tab, Qt::ShiftModifier, QStringLiteral("\t"), 1,
+                    false, false, false),
+             QByteArrayLiteral("\x1b[Z"));
+    QCOMPARE(encode(Qt::Key_Tab, Qt::ControlModifier, QStringLiteral("\t"), 1,
+                    false, false, false),
+             QByteArrayLiteral("\x1b[9;5u"));
+    QCOMPARE(encode(Qt::Key_Backspace, Qt::NoModifier, QStringLiteral("\b"), 1,
+                    false, false, false),
+             QByteArrayLiteral("\x7f"));
+    QCOMPARE(encode(Qt::Key_Backspace, Qt::ControlModifier, QStringLiteral("\b"), 1,
+                    false, false, false),
+             QByteArrayLiteral("\x1b[127;5u"));
+    QCOMPARE(encode(Qt::Key_F5, Qt::NoModifier, QString(), 1,
+                    false, false, false),
+             QByteArrayLiteral("\x1b[15~"));
+    QCOMPARE(encode(Qt::Key_F5, Qt::ShiftModifier, QString(), 1,
+                    false, false, false),
+             QByteArrayLiteral("\x1b[15;2~"));
+
+    // Report all keys as escape codes (flag 8).
+    QCOMPARE(encode(Qt::Key_A, Qt::NoModifier, QStringLiteral("a"), 8,
+                    false, false, false),
+             QByteArrayLiteral("\x1b[97u"));
+    QCOMPARE(encode(Qt::Key_A, Qt::ShiftModifier, QStringLiteral("A"), 8,
+                    false, false, false),
+             QByteArrayLiteral("\x1b[97;2u"));
+    QCOMPARE(encode(Qt::Key_Up, Qt::NoModifier, QString(), 8,
+                    false, false, false),
+             QByteArrayLiteral("\x1b[1;1A"));
+    QCOMPARE(encode(Qt::Key_Return, Qt::NoModifier, QStringLiteral("\r"), 8,
+                    false, false, false),
+             QByteArrayLiteral("\x1b[13u"));
+    QCOMPARE(encode(Qt::Key_Tab, Qt::NoModifier, QStringLiteral("\t"), 8,
+                    false, false, false),
+             QByteArrayLiteral("\x1b[9u"));
+    QCOMPARE(encode(Qt::Key_Backspace, Qt::NoModifier, QStringLiteral("\b"), 8,
+                    false, false, false),
+             QByteArrayLiteral("\x1b[127u"));
+    QCOMPARE(encode(Qt::Key_CapsLock, Qt::NoModifier, QString(), 8,
+                    false, false, false),
+             QByteArrayLiteral("\x1b[57358u"));
+
+    // Event types (flag 2): repeat = 2, release = 3.
+    QCOMPARE(encode(Qt::Key_Up, Qt::NoModifier, QString(), 1 | 2,
+                    false, false, false),
+             QByteArrayLiteral("\x1b[A"));
+    QCOMPARE(encode(Qt::Key_Up, Qt::NoModifier, QString(), 1 | 2,
+                    false, false, true),
+             QByteArrayLiteral("\x1b[1;1:2A"));
+    QCOMPARE(encode(Qt::Key_Up, Qt::NoModifier, QString(), 1 | 2,
+                    false, true, false),
+             QByteArrayLiteral("\x1b[1;1:3A"));
+    QCOMPARE(encode(Qt::Key_Escape, Qt::NoModifier, QStringLiteral("\x1b"), 1 | 2,
+                    false, true, false),
+             QByteArrayLiteral("\x1b[27;1:3u"));
+    QVERIFY(encode(Qt::Key_Return, Qt::NoModifier, QStringLiteral("\r"), 1 | 2,
+                   false, true, false).isEmpty());
+    QCOMPARE(encode(Qt::Key_Return, Qt::NoModifier, QStringLiteral("\r"), 8 | 2,
+                    false, true, false),
+             QByteArrayLiteral("\x1b[13;1:3u"));
+    QCOMPARE(encode(Qt::Key_A, Qt::NoModifier, QStringLiteral("a"), 8 | 2,
+                    false, false, true),
+             QByteArrayLiteral("\x1b[97;1:2u"));
+    QCOMPARE(encode(Qt::Key_A, Qt::NoModifier, QStringLiteral("a"), 8 | 2,
+                    false, true, false),
+             QByteArrayLiteral("\x1b[97;1:3u"));
+    QCOMPARE(encode(Qt::Key_Return, Qt::ControlModifier, QStringLiteral("\r"), 1 | 2,
+                    false, true, false),
+             QByteArrayLiteral("\x1b[13;5:3u"));
+    QCOMPARE(encode(Qt::Key_Tab, Qt::ControlModifier, QStringLiteral("\t"), 1 | 2,
+                    false, true, false),
+             QByteArrayLiteral("\x1b[9;5:3u"));
+    QCOMPARE(encode(Qt::Key_Backspace, Qt::AltModifier, QStringLiteral("\b"), 1 | 2,
+                    false, true, false),
+             QByteArrayLiteral("\x1b[127;3:3u"));
+
+    // Alternate keys (flag 4) and associated text (flag 16).
+    QCOMPARE(encode(Qt::Key_A, Qt::ControlModifier | Qt::ShiftModifier,
+                    QStringLiteral("A"), 1 | 4, false, false, false),
+             QByteArrayLiteral("\x1b[97:65;6u"));
+    QCOMPARE(encode(Qt::Key_A, Qt::ShiftModifier, QStringLiteral("A"), 8 | 16,
+                    false, false, false),
+             QByteArrayLiteral("\x1b[97;2;65u"));
+
+    // Without protocol flags legacy encoding is unchanged.
+    QCOMPARE(encode(Qt::Key_Escape, Qt::NoModifier, QStringLiteral("\x1b"), 0,
+                    false, false, false),
+             QByteArrayLiteral("\x1b"));
+    QCOMPARE(encode(Qt::Key_C, Qt::ControlModifier, QStringLiteral("c"), 0,
+                    false, false, false),
+             QByteArrayLiteral("\x03"));
 }
 
 void TestTerminalEmulator::stickyCommandHistoryTracksTrimAndFilters()

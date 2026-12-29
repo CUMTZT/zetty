@@ -128,9 +128,10 @@ QVector<ShortcutSpec> shortcutSpecs()
          QStringLiteral("放大终端字体"),
          QString(),
 #ifdef Q_OS_MACOS
-         {QStringLiteral("Ctrl+=")},
+         {QStringLiteral("Ctrl+="), QStringLiteral("Ctrl++")},
 #else
-         {QStringLiteral("Ctrl+Shift+=")},
+         {QStringLiteral("Ctrl+Shift+="), QStringLiteral("Ctrl+="),
+          QStringLiteral("Ctrl++")},
 #endif
          true);
     specs << ShortcutSpec(QStringLiteral("zoom-out"),
@@ -139,7 +140,7 @@ QVector<ShortcutSpec> shortcutSpecs()
 #ifdef Q_OS_MACOS
          {QStringLiteral("Ctrl+-")},
 #else
-         {QStringLiteral("Ctrl+Shift+-")},
+         {QStringLiteral("Ctrl+Shift+-"), QStringLiteral("Ctrl+-")},
 #endif
          true);
     specs << ShortcutSpec(QStringLiteral("zoom-reset"),
@@ -148,7 +149,7 @@ QVector<ShortcutSpec> shortcutSpecs()
 #ifdef Q_OS_MACOS
          {QStringLiteral("Ctrl+0")},
 #else
-         {QStringLiteral("Ctrl+Shift+0")},
+         {QStringLiteral("Ctrl+Shift+0"), QStringLiteral("Ctrl+0")},
 #endif
          true);
     specs << ShortcutSpec(QStringLiteral("copy"),

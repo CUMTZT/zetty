@@ -43,9 +43,20 @@ inline bool terminalCommandDown(Qt::KeyboardModifiers modifiers)
 /// and tested directly.
 class TerminalInputEncoder {
 public:
+    enum KittyKeyboardFlag {
+        KittyDisambiguate = 1,
+        KittyReportEventTypes = 2,
+        KittyReportAlternateKeys = 4,
+        KittyReportAllKeys = 8,
+        KittyReportAssociatedText = 16,
+    };
+
     static int xtermModifierParam(Qt::KeyboardModifiers modifiers);
     static QByteArray encodeKey(const QKeyEvent *event,
-                                bool applicationCursorKeys);
+                                bool applicationCursorKeys,
+                                int kittyKeyboardFlags = 0,
+                                bool isRelease = false,
+                                bool isAutoRepeat = false);
     static QByteArray encodeMouse(int button, int col, int row, bool press,
                                   bool motion, Qt::KeyboardModifiers modifiers,
                                   bool sgrMouseMode, int cols, int rows);

@@ -124,6 +124,74 @@ TerminalLinkLine terminalLinksInLine(const TerminalEmulator &emulator, int row,
     positions.resize(length);
     positions.append(endBoundary);
 
+    QVector<TerminalLinkMatch> explicitLinks;
+    for (int currentRow = result.startRow; currentRow <= result.endRow; ++currentRow) {
+        const Row &line = rowAt(currentRow);
+        int column = 0;
+        while (column < columns) {
+            const CompactCell cell = column < line.cells.size()
+                ? line.cells.at(column)
+                : CompactCell::blank();
+            const quint32 linkId = cell.hyperlinkId();
+            const QString uri = linkId ? emulator.hyperlinkUri(linkId) : QString();
+            if (uri.isEmpty()) {
+                ++column;
+                continue;
+            }
+            const int startColumn = column;
+            while (column < columns && column < line.cells.size()
+                   && line.cells.at(column).hyperlinkId() == linkId) {
+                ++column;
+            }
+            if (column <= startColumn) {
+                ++column;
+                continue;
+            }
+            const QUrl url(uri, QUrl::TolerantMode);
+            if (!url.isValid() || url.isEmpty())
+                continue;
+            TerminalLinkMatch link;
+            link.url = url;
+            link.startRow = currentRow;
+            link.startColumn = startColumn;
+            link.endRow = currentRow;
+            link.endColumn = column;
+            link.hyperlinkId = linkId;
+            if (!explicitLinks.isEmpty()) {
+                TerminalLinkMatch &previous = explicitLinks.last();
+                const bool fullWidthWrap = previous.endColumn >= columns;
+                const bool wideGlyphWrap = previous.endColumn == columns - 1
+                    && !line.cells.isEmpty() && line.cells.constFirst().width() == 2;
+                if (previous.hyperlinkId == link.hyperlinkId
+                    && previous.url == link.url
+                    && previous.endRow == currentRow - 1
+                    && rowAt(currentRow - 1).wrapped
+                    && startColumn == 0
+                    && (fullWidthWrap || wideGlyphWrap)) {
+                    previous.endRow = currentRow;
+                    previous.endColumn = column;
+                    continue;
+                }
+            }
+            explicitLinks.append(link);
+        }
+    }
+    const auto positionLess = [](int rowA, int columnA, int rowB, int columnB) {
+        return rowA < rowB || (rowA == rowB && columnA < columnB);
+    };
+    const auto overlapsExplicit = [&](const TerminalTextPosition &startPosition,
+                                      const TerminalTextPosition &endPosition) {
+        for (const TerminalLinkMatch &link : explicitLinks) {
+            if (positionLess(startPosition.row, startPosition.column,
+                             link.endRow, link.endColumn)
+                && positionLess(link.startRow, link.startColumn,
+                                endPosition.row, endPosition.column)) {
+                return true;
+            }
+        }
+        return false;
+    };
+
     static const QRegularExpression expression(
         QStringLiteral("\\b(?:(?:https?|ftp)://|www\\.)[^\\s<>\"'`]+"),
         QRegularExpression::CaseInsensitiveOption);
@@ -145,6 +213,8 @@ TerminalLinkLine terminalLinksInLine(const TerminalEmulator &emulator, int row,
             continue;
         const TerminalTextPosition startPosition = positions.at(start);
         const TerminalTextPosition endPosition = positions.at(end);
+        if (overlapsExplicit(startPosition, endPosition))
+            continue;
         TerminalLinkMatch link;
         link.url = url;
         link.startRow = startPosition.row;
@@ -153,6 +223,7 @@ TerminalLinkLine terminalLinksInLine(const TerminalEmulator &emulator, int row,
         link.endColumn = endPosition.column;
         result.links.append(link);
     }
+    result.links += explicitLinks;
     return result;
 }
 

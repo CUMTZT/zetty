@@ -211,6 +211,8 @@ QJsonObject toJson(const AppConfigData &data)
     appearance.insert(QStringLiteral("cursorStyle"),
                      cursorStyleToString(data.appearance.cursorStyle));
     appearance.insert(QStringLiteral("cursorBlink"), data.appearance.cursorBlink);
+    appearance.insert(QStringLiteral("showToolBar"), data.appearance.showToolBar);
+    appearance.insert(QStringLiteral("showStatusBar"), data.appearance.showStatusBar);
     root.insert(QStringLiteral("appearance"), appearance);
 
     QJsonObject terminal;
@@ -221,6 +223,8 @@ QJsonObject toJson(const AppConfigData &data)
     terminal.insert(QStringLiteral("rightClickPaste"), data.terminal.rightClickPaste);
     terminal.insert(QStringLiteral("stickyCommandHeader"),
                     data.terminal.stickyCommandHeader);
+    terminal.insert(QStringLiteral("allowOsc52Clipboard"),
+                    data.terminal.allowOsc52Clipboard);
     if (data.terminal.localProxyEnabled
         || data.terminal.localProxyHost != QLatin1String("127.0.0.1")
         || data.terminal.localProxyPort != 17891
@@ -395,6 +399,10 @@ AppConfigData fromJson(const QJsonObject &object, QStringList *warnings,
     data.appearance.cursorStyle = cursorStyleFromString(
         readString(appearance, "cursorStyle", QStringLiteral("block")));
     data.appearance.cursorBlink = readBool(appearance, "cursorBlink", true);
+    data.appearance.showToolBar =
+        readBool(appearance, "showToolBar", data.appearance.showToolBar);
+    data.appearance.showStatusBar =
+        readBool(appearance, "showStatusBar", data.appearance.showStatusBar);
 
     const QJsonObject terminal = object.value(QStringLiteral("terminal")).toObject();
     data.terminal.shell = readString(terminal, "shell");
@@ -404,6 +412,8 @@ AppConfigData fromJson(const QJsonObject &object, QStringList *warnings,
     data.terminal.rightClickPaste = readBool(terminal, "rightClickPaste", false);
     data.terminal.stickyCommandHeader =
         readBool(terminal, "stickyCommandHeader", true);
+    data.terminal.allowOsc52Clipboard =
+        readBool(terminal, "allowOsc52Clipboard", false);
     const QJsonValue localProxyValue = terminal.value(QStringLiteral("localProxy"));
     if (localProxyValue.isObject()) {
         const QJsonObject lp = localProxyValue.toObject();
@@ -420,6 +430,7 @@ AppConfigData fromJson(const QJsonObject &object, QStringList *warnings,
     if (sourceVersion < 3) {
         data.terminal.copyOnSelect = false;
         data.terminal.rightClickPaste = false;
+        data.terminal.allowOsc52Clipboard = false;
     }
 
     const QJsonObject sftp = object.value(QStringLiteral("sftp")).toObject();

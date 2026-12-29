@@ -252,7 +252,10 @@ QString MainWindow::activeTerminalControlPath(const SshProfile &profile,
 
 void MainWindow::applySettingsData(const AppConfigData &data)
 {
+    const int previousBaseFontSize = data_.appearance.fontSize;
     configRepository_.applySettings(data);
+    if (data_.appearance.fontSize != previousBaseFontSize)
+        zoomDelta_ = 0;
     tunnelCoordinator_.stopRemovedTunnels();
     if (!data_.session.autoReconnectOnDisconnect)
         cancelAllAutoReconnects(true);
@@ -261,8 +264,9 @@ void MainWindow::applySettingsData(const AppConfigData &data)
         dialog->refresh();
     }
     ThemeManager::instance().setTheme(data_.appearance.themeId);
+    const AppearanceSettings appearance = displayAppearance();
     for (TabPage *tab : tabs_) {
-        tab->applySettings(data_.appearance, data_.terminal);
+        tab->applySettings(appearance, data_.terminal);
         for (Pane *pane : tab->panes()) {
             pane->applySftpSettings(data_.sftp);
             pane->setSftpReconnectPolicy(
@@ -271,6 +275,7 @@ void MainWindow::applySettingsData(const AppConfigData &data)
                 qBound(1, data_.session.reconnectInterval, 60) * 1000);
         }
     }
+    applyChromeVisibility();
     refreshShortcutBindings();
     refreshWorkspaceStatusBar();
     saveNow(true);

@@ -274,6 +274,8 @@ set(ZERMINAL_UI_SOURCES
     src/ui/HostTreeDrawer.cpp
     src/ui/HostTreeSidebar.h
     src/ui/HostTreeSidebar.cpp
+    src/ui/WorkspaceToolBar.h
+    src/ui/WorkspaceToolBar.cpp
     src/ui/WorkspaceStatusBar.h
     src/ui/WorkspaceStatusBar.cpp
     src/ui/WindowDragHelper.h
@@ -346,6 +348,7 @@ set(ZERMINAL_UI_SOURCES
     src/ui/SettingsTerminalPage.ui
     src/ui/MainWindow.h
     src/ui/MainWindow.cpp
+    src/ui/MainWindowChrome.cpp
     src/ui/MainWindowTabs.cpp
     src/ui/MainWindowSessions.cpp
     src/ui/MainWindowPrompts.cpp

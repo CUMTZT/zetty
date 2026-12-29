@@ -10,6 +10,7 @@
 #include "ui/TemporaryProxyDialog.h"
 #include "ui/TunnelDialogs.h"
 #include "ui/WorkspaceStatusBar.h"
+#include "ui/WorkspaceToolBar.h"
 
 #include <QApplication>
 #include <QComboBox>
@@ -24,6 +25,7 @@
 #include <QStandardPaths>
 #include <QTemporaryDir>
 #include <QTimer>
+#include <QToolButton>
 #include <QTreeWidget>
 #include <QtTest>
 
@@ -65,6 +67,9 @@ private slots:
     void hostTreeSidebarGroupsSearchAndCollapse();
     void hostTreeSidebarStaysHiddenInNarrowWindow();
     void workspaceStatusBarTracksActivePaneAndProxy();
+    void workspaceToolBarActionsAndResponsiveLayout();
+    void runtimeZoomUpdatesFontAndStatusBar();
+    void chromeVisibilitySettingsHideBars();
     void hostTreeStatePersistsAcrossReload();
 };
 
@@ -882,6 +887,225 @@ void TestHomePage::hostTreeStatePersistsAcrossReload()
     QVERIFY2(ConfigStore::load(dir.path(), &afterNarrow, &error, &firstRun),
              qPrintable(error));
     QVERIFY(afterNarrow.window.hostTreeOpen);
+}
+
+void TestHomePage::workspaceToolBarActionsAndResponsiveLayout()
+{
+    QTemporaryDir dir;
+    QVERIFY(dir.isValid());
+    AppConfigData config;
+    config.terminal.shell = QStringLiteral("/bin/sh");
+    MainWindow window(dir.path(), config, {}, false);
+    window.resize(1100, 700);
+    window.show();
+    QVERIFY(QTest::qWaitForWindowExposed(&window));
+
+    auto *toolbar = window.findChild<WorkspaceToolBar *>();
+    QVERIFY(toolbar);
+    QCOMPARE(toolbar->objectName(), QStringLiteral("workspaceToolBar"));
+    QCOMPARE(toolbar->height(), 32);
+    QCOMPARE(toolbar->focusPolicy(), Qt::NoFocus);
+    QVERIFY(toolbar->isVisible());
+    QVERIFY(!toolbar->isCompactMode());
+
+    auto *quick = toolbar->findChild<QToolButton *>(
+        QStringLiteral("workspaceToolQuickConnect"));
+    auto *newHost = toolbar->findChild<QToolButton *>(
+        QStringLiteral("workspaceToolNewHost"));
+    auto *local = toolbar->findChild<QToolButton *>(
+        QStringLiteral("workspaceToolLocalTerminal"));
+    auto *reconnect = toolbar->findChild<QToolButton *>(
+        QStringLiteral("workspaceToolReconnect"));
+    auto *duplicate = toolbar->findChild<QToolButton *>(
+        QStringLiteral("workspaceToolDuplicateTab"));
+    auto *sftp = toolbar->findChild<QToolButton *>(
+        QStringLiteral("workspaceToolSftp"));
+    auto *find = toolbar->findChild<QToolButton *>(
+        QStringLiteral("workspaceToolFind"));
+    auto *tunnels = toolbar->findChild<QToolButton *>(
+        QStringLiteral("workspaceToolTunnels"));
+    auto *splitRight = toolbar->findChild<QToolButton *>(
+        QStringLiteral("workspaceToolSplitRight"));
+    auto *splitDown = toolbar->findChild<QToolButton *>(
+        QStringLiteral("workspaceToolSplitDown"));
+    auto *zoomOut = toolbar->findChild<QToolButton *>(
+        QStringLiteral("workspaceToolZoomOut"));
+    auto *zoomIn = toolbar->findChild<QToolButton *>(
+        QStringLiteral("workspaceToolZoomIn"));
+    const QVector<QToolButton *> buttons = {quick, newHost, local, reconnect,
+                                            duplicate, sftp, find, tunnels,
+                                            splitRight, splitDown, zoomOut,
+                                            zoomIn};
+    for (QToolButton *button : buttons) {
+        QVERIFY(button);
+        QCOMPARE(button->focusPolicy(), Qt::NoFocus);
+        QVERIFY(!button->accessibleName().isEmpty());
+        QVERIFY(!button->toolTip().isEmpty());
+    }
+    QVERIFY(quick->isEnabled());
+    QVERIFY(newHost->isEnabled());
+    QVERIFY(local->isEnabled());
+    QVERIFY(tunnels->isEnabled());
+    QVERIFY(!reconnect->isEnabled());
+    QVERIFY(!duplicate->isEnabled());
+    QVERIFY(!sftp->isEnabled());
+    QVERIFY(!find->isEnabled());
+    QVERIFY(!splitRight->isEnabled());
+    QVERIFY(!splitDown->isEnabled());
+    QVERIFY(!zoomOut->isEnabled());
+    QVERIFY(!zoomIn->isEnabled());
+    QVERIFY(local->toolTip().contains(QStringLiteral("Ctrl+Shift+T")));
+    QVERIFY(find->toolTip().contains(QStringLiteral("Ctrl+Shift+F")));
+
+    local->click();
+    QTRY_VERIFY(window.findChild<TabPage *>());
+    QVERIFY(window.findChild<TabPage *>()->activePane());
+    QTRY_VERIFY(reconnect->isEnabled());
+    QVERIFY(duplicate->isEnabled());
+    QVERIFY(find->isEnabled());
+    QVERIFY(splitRight->isEnabled());
+    QVERIFY(splitDown->isEnabled());
+    QVERIFY(zoomOut->isEnabled());
+    QVERIFY(zoomIn->isEnabled());
+    QVERIFY(!sftp->isEnabled());
+
+    duplicate->click();
+    QTRY_COMPARE(window.findChildren<TabPage *>().size(), 2);
+
+    window.resize(900, 700);
+    QCoreApplication::processEvents();
+    QTRY_VERIFY(toolbar->isCompactMode());
+    QCOMPARE(zoomIn->toolButtonStyle(), Qt::ToolButtonIconOnly);
+    window.resize(1120, 700);
+    QCoreApplication::processEvents();
+    QTRY_VERIFY(!toolbar->isCompactMode());
+    QCOMPARE(zoomIn->toolButtonStyle(), Qt::ToolButtonTextBesideIcon);
+    window.close();
+
+    WorkspaceToolBar standalone;
+    standalone.resize(1100, 32);
+    standalone.show();
+    QVERIFY(QTest::qWaitForWindowExposed(&standalone));
+    auto *standaloneSftp = standalone.findChild<QToolButton *>(
+        QStringLiteral("workspaceToolSftp"));
+    QVERIFY(standaloneSftp);
+    QVERIFY(!standaloneSftp->isEnabled());
+    WorkspaceToolBar::State state;
+    state.hasActivePane = true;
+    state.activePaneRemote = true;
+    state.sftpOpen = true;
+    state.canReconnect = true;
+    state.canDuplicate = true;
+    state.canSearch = true;
+    standalone.setState(state);
+    QVERIFY(standaloneSftp->isEnabled());
+    QVERIFY(standaloneSftp->property("panelOpen").toBool());
+    QVERIFY(standaloneSftp->toolTip().contains(QStringLiteral("已打开")));
+    standalone.close();
+}
+
+void TestHomePage::runtimeZoomUpdatesFontAndStatusBar()
+{
+    QTemporaryDir dir;
+    QVERIFY(dir.isValid());
+    AppConfigData config;
+    config.terminal.shell = QStringLiteral("/bin/sh");
+    config.appearance.fontSize = 14;
+    MainWindow window(dir.path(), config, {}, false);
+    window.resize(1100, 700);
+    window.show();
+    QVERIFY(QTest::qWaitForWindowExposed(&window));
+
+    auto *toolbar = window.findChild<WorkspaceToolBar *>();
+    auto *status = window.findChild<WorkspaceStatusBar *>();
+    QVERIFY(toolbar);
+    QVERIFY(status);
+    auto *zoomIn = toolbar->findChild<QToolButton *>(
+        QStringLiteral("workspaceToolZoomIn"));
+    auto *zoomOut = toolbar->findChild<QToolButton *>(
+        QStringLiteral("workspaceToolZoomOut"));
+    auto *zoomStatus = status->findChild<QPushButton *>(
+        QStringLiteral("workspaceStatusZoom"));
+    auto *local = toolbar->findChild<QToolButton *>(
+        QStringLiteral("workspaceToolLocalTerminal"));
+    QVERIFY(zoomIn);
+    QVERIFY(zoomOut);
+    QVERIFY(zoomStatus);
+    QVERIFY(local);
+
+    local->click();
+    QTRY_VERIFY(window.findChild<TabPage *>());
+    TerminalView *view = window.findChild<TabPage *>()->activePane()->view();
+    QVERIFY(view);
+    QTRY_COMPARE(view->font().pixelSize(), 14);
+    QTRY_COMPARE(zoomStatus->text(), QStringLiteral("100%"));
+    QCOMPARE(window.zoomPercent(), 100);
+    QCOMPARE(window.zoomDelta(), 0);
+
+    zoomIn->click();
+    QCOMPARE(window.zoomDelta(), 1);
+    QCOMPARE(window.zoomPercent(), 107);
+    QCOMPARE(view->font().pixelSize(), 15);
+    QCOMPARE(zoomStatus->text(), QStringLiteral("107%"));
+    zoomIn->click();
+    QCOMPARE(window.zoomDelta(), 2);
+    QCOMPARE(window.zoomPercent(), 114);
+    QCOMPARE(view->font().pixelSize(), 16);
+    QCOMPARE(zoomStatus->text(), QStringLiteral("114%"));
+
+    zoomOut->click();
+    QCOMPARE(window.zoomDelta(), 1);
+    QCOMPARE(view->font().pixelSize(), 15);
+    QCOMPARE(zoomStatus->text(), QStringLiteral("107%"));
+
+    zoomStatus->click();
+    QCOMPARE(window.zoomDelta(), 0);
+    QCOMPARE(window.zoomPercent(), 100);
+    QCOMPARE(view->font().pixelSize(), 14);
+    QCOMPARE(zoomStatus->text(), QStringLiteral("100%"));
+
+    for (int i = 0; i < 20; ++i)
+        zoomIn->click();
+    QCOMPARE(window.zoomDelta(), 12);
+    QCOMPARE(window.zoomPercent(), 186);
+    QCOMPARE(view->font().pixelSize(), 26);
+    for (int i = 0; i < 20; ++i)
+        zoomOut->click();
+    QCOMPARE(window.zoomDelta(), -4);
+    QCOMPARE(window.zoomPercent(), 71);
+    QCOMPARE(view->font().pixelSize(), 10);
+
+    zoomStatus->click();
+    QCOMPARE(window.zoomDelta(), 0);
+    QCOMPARE(view->font().pixelSize(), 14);
+    window.close();
+
+    AppConfigData saved;
+    QString error;
+    QVERIFY2(ConfigStore::load(dir.path(), &saved, &error, nullptr), qPrintable(error));
+    QCOMPARE(saved.appearance.fontSize, 14);
+}
+
+void TestHomePage::chromeVisibilitySettingsHideBars()
+{
+    QTemporaryDir dir;
+    QVERIFY(dir.isValid());
+    AppConfigData config;
+    config.terminal.shell = QStringLiteral("/bin/sh");
+    config.appearance.showToolBar = false;
+    config.appearance.showStatusBar = false;
+    MainWindow window(dir.path(), config, {}, false);
+    window.resize(1000, 650);
+    window.show();
+    QVERIFY(QTest::qWaitForWindowExposed(&window));
+
+    auto *toolbar = window.findChild<WorkspaceToolBar *>();
+    auto *status = window.findChild<WorkspaceStatusBar *>();
+    QVERIFY(toolbar);
+    QVERIFY(status);
+    QVERIFY(toolbar->isHidden());
+    QVERIFY(status->isHidden());
+    window.close();
 }
 
 QTEST_MAIN(TestHomePage)

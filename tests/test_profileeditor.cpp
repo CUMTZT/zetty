@@ -78,6 +78,7 @@ private slots:
     void socksPasswordPromptValidatesLength();
     void vaultLabelsTunnelSocksCredentials();
     void profileEditorConfiguresProxy();
+    void appearanceLayoutTogglesUpdateConfig();
 };
 
 void TestProfileEditor::groupComboShowsExistingGroups()
@@ -1578,6 +1579,29 @@ void TestProfileEditor::profileEditorBackendSwitchKeepsStableGeometry()
     QCOMPARE(userEdit->geometry(), openSshUser);
     QCOMPARE(jumpList->geometry(), openSshJump);
     QCOMPARE(proxyCombo->geometry(), openSshProxy);
+}
+
+void TestProfileEditor::appearanceLayoutTogglesUpdateConfig()
+{
+    QTemporaryDir dir;
+    QVERIFY(dir.isValid());
+    AppConfigData config;
+    CredentialVault vault(CredentialVault::vaultFilePath(dir.path()));
+    SettingsDialog dialog(config, &vault, dir.path(), nullptr,
+                          QStringLiteral("appearance"));
+    auto *toolBarCheck =
+        dialog.findChild<QCheckBox *>(QStringLiteral("showToolBarCheck"));
+    auto *statusBarCheck =
+        dialog.findChild<QCheckBox *>(QStringLiteral("showStatusBarCheck"));
+    QVERIFY(toolBarCheck);
+    QVERIFY(statusBarCheck);
+    QVERIFY(toolBarCheck->isChecked());
+    QVERIFY(statusBarCheck->isChecked());
+
+    toolBarCheck->setChecked(false);
+    statusBarCheck->setChecked(false);
+    QVERIFY(!dialog.data().appearance.showToolBar);
+    QVERIFY(!dialog.data().appearance.showStatusBar);
 }
 
 QTEST_MAIN(TestProfileEditor)

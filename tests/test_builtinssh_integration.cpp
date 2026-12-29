@@ -1294,7 +1294,7 @@ void TestBuiltinSshIntegration::directConnection()
     BuiltinSshPlan plan = makePlan(
         dir_.filePath(QStringLiteral("known_hosts_direct")), {},
         BuiltinSshHop{QStringLiteral("profile-direct"), QStringLiteral("目标"), QStringLiteral("127.0.0.1"),
-                      user_, identityFile_, SshAuthMethod::PublicKey, targetPort_});
+                      user_, identityFile_, SshAuthMethod::PublicKey, QString(), targetPort_});
 
     BuiltinSshBackend backend;
     QVector<SshPromptRequest> prompts;
@@ -1365,7 +1365,7 @@ void TestBuiltinSshIntegration::inputBufferFeedback()
         dir_.filePath(QStringLiteral("known_hosts_input")), {},
         BuiltinSshHop{QStringLiteral("profile-input"), QStringLiteral("目标"),
                       QStringLiteral("127.0.0.1"), user_, identityFile_,
-                      SshAuthMethod::PublicKey, targetPort_});
+                      SshAuthMethod::PublicKey, QString(), targetPort_});
     BuiltinSshBackend backend;
     backend.setPromptHandler([](const SshPromptRequest &request) {
         SshPromptResponse response;
@@ -1414,7 +1414,7 @@ void TestBuiltinSshIntegration::knownHostsIsReused()
     BuiltinSshPlan plan = makePlan(
         dir_.filePath(QStringLiteral("known_hosts_direct")), {},
         BuiltinSshHop{QStringLiteral("profile-direct"), QStringLiteral("目标"), QStringLiteral("127.0.0.1"),
-                      user_, identityFile_, SshAuthMethod::PublicKey, targetPort_});
+                      user_, identityFile_, SshAuthMethod::PublicKey, QString(), targetPort_});
     BuiltinSshBackend backend;
     QVector<SshPromptRequest> prompts;
     backend.setPromptHandler([&prompts](const SshPromptRequest &request) {
@@ -1445,7 +1445,7 @@ void TestBuiltinSshIntegration::builtinSocks5ProxyTerminalAndSftp()
         BuiltinSshHop{QStringLiteral("profile-proxy-socks5"),
                       QStringLiteral("代理目标"),
                       QStringLiteral("127.0.0.1"), user_, identityFile_,
-                      SshAuthMethod::PublicKey, targetPort_});
+                      SshAuthMethod::PublicKey, QString(), targetPort_});
     plan.proxy.type = ProxyType::Socks5;
     plan.proxy.host = QStringLiteral("127.0.0.1");
     plan.proxy.port = proxy.port();
@@ -1474,7 +1474,7 @@ void TestBuiltinSshIntegration::builtinHttpConnectProxyTerminalAndSftp()
         BuiltinSshHop{QStringLiteral("profile-proxy-http"),
                       QStringLiteral("HTTP 代理目标"),
                       QStringLiteral("127.0.0.1"), user_, identityFile_,
-                      SshAuthMethod::PublicKey, targetPort_});
+                      SshAuthMethod::PublicKey, QString(), targetPort_});
     plan.proxy.type = ProxyType::Http;
     plan.proxy.host = QStringLiteral("127.0.0.1");
     plan.proxy.port = proxy.port();
@@ -1493,11 +1493,11 @@ void TestBuiltinSshIntegration::twoJumpHosts()
     if (!ready_)
         QSKIP("sshd 未就绪");
     const BuiltinSshHop jump1{QStringLiteral("jump-1"), QStringLiteral("第一跳"), QStringLiteral("127.0.0.1"),
-                              user_, identityFile_, SshAuthMethod::PublicKey, jump1Port_};
+                              user_, identityFile_, SshAuthMethod::PublicKey, QString(), jump1Port_};
     const BuiltinSshHop jump2{QStringLiteral("jump-2"), QStringLiteral("第二跳"), QStringLiteral("127.0.0.1"),
-                              user_, identityFile_, SshAuthMethod::PublicKey, jump2Port_};
+                              user_, identityFile_, SshAuthMethod::PublicKey, QString(), jump2Port_};
     const BuiltinSshHop target{QStringLiteral("profile-chain"), QStringLiteral("目标"), QStringLiteral("127.0.0.1"),
-                               user_, identityFile_, SshAuthMethod::PublicKey, targetPort_};
+                               user_, identityFile_, SshAuthMethod::PublicKey, QString(), targetPort_};
     BuiltinSshPlan plan = makePlan(dir_.filePath(QStringLiteral("known_hosts_chain")),
                                    {jump1, jump2}, target);
     BuiltinSshBackend backend;
@@ -1953,7 +1953,7 @@ void TestBuiltinSshIntegration::sftpOperations()
         dir_.filePath(QStringLiteral("known_hosts_sftp")), {},
         BuiltinSshHop{QStringLiteral("profile-sftp"), QStringLiteral("目标"),
                       QStringLiteral("127.0.0.1"), user_, identityFile_,
-                      SshAuthMethod::PublicKey, targetPort_});
+                      SshAuthMethod::PublicKey, QString(), targetPort_});
     BuiltinSshBackend backend;
     backend.setPromptHandler([](const SshPromptRequest &request) {
         SshPromptResponse response;
@@ -2260,7 +2260,7 @@ void TestBuiltinSshIntegration::sftpRetriesFailedTransfers()
         dir_.filePath(QStringLiteral("known_hosts_sftp_retry")), {},
         BuiltinSshHop{QStringLiteral("profile-sftp-retry"), QStringLiteral("目标"),
                       QStringLiteral("127.0.0.1"), user_, identityFile_,
-                      SshAuthMethod::PublicKey, targetPort_});
+                      SshAuthMethod::PublicKey, QString(), targetPort_});
     BuiltinSshBackend backend;
     backend.setPromptHandler([](const SshPromptRequest &request) {
         SshPromptResponse response;
@@ -2321,7 +2321,7 @@ void TestBuiltinSshIntegration::sftpReconnectsAfterDisconnect()
         BuiltinSshHop{QStringLiteral("profile-sftp-reconnect"), QStringLiteral("目标"),
                       QStringLiteral("127.0.0.1"), user_, identityFile_,
                       SshAuthMethod::PublicKey,
-                      targetPort_});
+                      QString(), targetPort_});
     SftpLaunchSpec spec;
     spec.builtinPlan = plan;
     spec.autoReconnect = true;
@@ -2361,7 +2361,7 @@ void TestBuiltinSshIntegration::sftpMkdirRecoversAfterDisconnect()
         knownHosts, {},
         BuiltinSshHop{QStringLiteral("profile-sftp-mkdir-resume"), QStringLiteral("目标"),
                       QStringLiteral("127.0.0.1"), user_, identityFile_,
-                      SshAuthMethod::PublicKey, targetPort_});
+                      SshAuthMethod::PublicKey, QString(), targetPort_});
     SftpLaunchSpec spec;
     spec.builtinPlan = plan;
     spec.autoReconnect = true;
@@ -2408,7 +2408,7 @@ void TestBuiltinSshIntegration::sftpResumesUploadAfterDisconnect()
         BuiltinSshHop{QStringLiteral("profile-sftp-resume"), QStringLiteral("目标"),
                       QStringLiteral("127.0.0.1"), user_, identityFile_,
                       SshAuthMethod::PublicKey,
-                      targetPort_});
+                      QString(), targetPort_});
     SftpLaunchSpec spec;
     spec.builtinPlan = plan;
     spec.autoReconnect = true;
@@ -2479,7 +2479,7 @@ void TestBuiltinSshIntegration::sftpResumesDownloadAfterDisconnect()
         knownHosts, {},
         BuiltinSshHop{QStringLiteral("profile-sftp-download-resume"), QStringLiteral("目标"),
                       QStringLiteral("127.0.0.1"), user_, identityFile_,
-                      SshAuthMethod::PublicKey, targetPort_});
+                      SshAuthMethod::PublicKey, QString(), targetPort_});
     SftpLaunchSpec spec;
     spec.builtinPlan = plan;
     spec.autoReconnect = true;
@@ -2551,7 +2551,7 @@ void TestBuiltinSshIntegration::sftpCleansRemoteTempAfterManualReconnect()
         knownHosts, {},
         BuiltinSshHop{QStringLiteral("profile-sftp-cleanup"), QStringLiteral("目标"),
                       QStringLiteral("127.0.0.1"), user_, identityFile_,
-                      SshAuthMethod::PublicKey, targetPort_});
+                      SshAuthMethod::PublicKey, QString(), targetPort_});
     SftpLaunchSpec spec;
     spec.builtinPlan = plan;
     spec.autoReconnect = true;

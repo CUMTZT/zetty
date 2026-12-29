@@ -95,6 +95,7 @@ void TerminalGlyphPool::clear()
 {
     glyphs_.clear();
     indices_.clear();
+    ++generation_;
 }
 
 CompactCell::CompactCell() = default;

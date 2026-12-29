@@ -51,6 +51,7 @@ void TerminalEmulator::enterAlternateScreen()
     altReturnState_.activeCharset = activeCharset_;
 
     altActive_ = true;
+    activeHyperlinkId_ = 0;
     altLines_.clear();
     altLines_.resize(rows_);
     scrollTop_ = 0;
@@ -67,6 +68,7 @@ void TerminalEmulator::leaveAlternateScreen()
     if (!altActive_)
         return;
     altActive_ = false;
+    activeHyperlinkId_ = 0;
     attrs_ = altReturnState_.attrs;
     fg_ = altReturnState_.fg;
     bg_ = altReturnState_.bg;
@@ -606,6 +608,56 @@ void TerminalEmulator::handleSgr(const QString &params)
     }
 }
 
+bool TerminalEmulator::handleKittyKeyboardCsi(QChar prefix, int cp)
+{
+    if (cp != 'u' || !csiIntermediate_.isEmpty())
+        return false;
+    constexpr int kSupportedFlags = 0x1f;
+    constexpr int kMaxStackDepth = 64;
+    KeyboardProtocolState &state = altActive_ ? kittyAlt_ : kittyMain_;
+    if (prefix == QLatin1Char('>')) {
+        const int flags = csiInt(0, 0) & kSupportedFlags;
+        if (state.stack.size() >= kMaxStackDepth)
+            state.stack.removeFirst();
+        state.stack.append(state.flags);
+        state.flags = flags;
+        return true;
+    }
+    if (prefix == QLatin1Char('<')) {
+        int count = csiArgCount() > 0 ? csiInt(0, 1) : 1;
+        if (count <= 0)
+            count = 1;
+        const int initialSize = state.stack.size();
+        count = qMin(count, kMaxStackDepth + 1);
+        int restored = initialSize > 0 ? state.stack.constLast() : 0;
+        int remaining = count;
+        while (remaining-- > 0 && !state.stack.isEmpty())
+            restored = state.stack.takeLast();
+        if (count > initialSize)
+            restored = 0;
+        state.flags = restored;
+        return true;
+    }
+    if (prefix == QLatin1Char('=')) {
+        const int flags = csiInt(0, 0) & kSupportedFlags;
+        const int mode = csiArgCount() > 1 ? csiInt(1, 1) : 1;
+        if (mode == 1)
+            state.flags = flags;
+        else if (mode == 2)
+            state.flags |= flags;
+        else if (mode == 3)
+            state.flags &= ~flags;
+        state.flags &= kSupportedFlags;
+        return true;
+    }
+    if (prefix == QLatin1Char('?')) {
+        if (csiArgCount() == 0)
+            reply(QByteArray("\x1b[?") + QByteArray::number(state.flags) + 'u');
+        return true;
+    }
+    return false;
+}
+
 void TerminalEmulator::dispatchCsi(uint cp)
 {
     const QChar prefix = csiPrefix_;
@@ -613,6 +665,8 @@ void TerminalEmulator::dispatchCsi(uint cp)
     const bool noIntermediate = csiIntermediate_.isEmpty();
     const int argCount = csiArgCount();
 
+    if (handleKittyKeyboardCsi(prefix, cp))
+        return;
     if (cp == 'm' && noPrefix && noIntermediate) {
         handleSgr(csiParams_);
         return;

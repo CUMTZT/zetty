@@ -54,9 +54,12 @@ void TestConfigStore::defaultsOnFirstRun()
     QCOMPARE(data.appearance.fontFamily, QStringLiteral("JetBrains Mono"));
     QVERIFY(data.appearance.fontSize > 1);
     QCOMPARE(data.appearance.cursorStyle, CursorStyle::Block);
+    QVERIFY(data.appearance.showToolBar);
+    QVERIFY(data.appearance.showStatusBar);
     QVERIFY(!data.terminal.copyOnSelect);
     QVERIFY(!data.terminal.rightClickPaste);
     QVERIFY(data.terminal.stickyCommandHeader);
+    QVERIFY(!data.terminal.allowOsc52Clipboard);
     QCOMPARE(data.sftp.sortField, SftpSortField::Name);
     QVERIFY(data.sftp.sortAscending);
     QVERIFY(data.sftp.directoriesFirst);
@@ -85,12 +88,15 @@ void TestConfigStore::roundTrip()
     data.appearance.lineHeight = 1.4;
     data.appearance.cursorStyle = CursorStyle::Bar;
     data.appearance.cursorBlink = false;
+    data.appearance.showToolBar = false;
+    data.appearance.showStatusBar = false;
     data.terminal.shell = QStringLiteral("/bin/zsh");
     data.terminal.workingDirectory = QStringLiteral("~/work");
     data.terminal.scrollbackLines = 9000;
     data.terminal.copyOnSelect = true;
     data.terminal.rightClickPaste = false;
     data.terminal.stickyCommandHeader = false;
+    data.terminal.allowOsc52Clipboard = true;
     data.sftp.sortField = SftpSortField::Modified;
     data.sftp.sortAscending = false;
     data.sftp.directoriesFirst = false;
@@ -153,11 +159,14 @@ void TestConfigStore::roundTrip()
     QVERIFY(qAbs(loaded.appearance.lineHeight - 1.4) < 1e-9);
     QCOMPARE(loaded.appearance.cursorStyle, CursorStyle::Bar);
     QCOMPARE(loaded.appearance.cursorBlink, false);
+    QCOMPARE(loaded.appearance.showToolBar, false);
+    QCOMPARE(loaded.appearance.showStatusBar, false);
     QCOMPARE(loaded.terminal.shell, data.terminal.shell);
     QCOMPARE(loaded.terminal.scrollbackLines, 9000);
     QCOMPARE(loaded.terminal.copyOnSelect, true);
     QCOMPARE(loaded.terminal.rightClickPaste, false);
     QCOMPARE(loaded.terminal.stickyCommandHeader, false);
+    QCOMPARE(loaded.terminal.allowOsc52Clipboard, true);
     QCOMPARE(loaded.sftp.sortField, SftpSortField::Modified);
     QCOMPARE(loaded.sftp.sortAscending, false);
     QCOMPARE(loaded.sftp.directoriesFirst, false);
@@ -552,30 +561,36 @@ void TestConfigStore::terminalClipboardDefaultsAndMigration()
     v1Root.insert(QStringLiteral("version"), 1);
     v1Root.insert(QStringLiteral("terminal"),
                   QJsonObject{{QStringLiteral("copyOnSelect"), true},
-                              {QStringLiteral("rightClickPaste"), true}});
+                              {QStringLiteral("rightClickPaste"), true},
+                              {QStringLiteral("allowOsc52Clipboard"), true}});
     const AppConfigData migratedV1 = ConfigStore::fromJson(v1Root);
     QVERIFY(!migratedV1.terminal.copyOnSelect);
     QVERIFY(!migratedV1.terminal.rightClickPaste);
+    QVERIFY(!migratedV1.terminal.allowOsc52Clipboard);
     QCOMPARE(migratedV1.version, 3);
 
     QJsonObject v2Root;
     v2Root.insert(QStringLiteral("version"), 2);
     v2Root.insert(QStringLiteral("terminal"),
                   QJsonObject{{QStringLiteral("copyOnSelect"), true},
-                              {QStringLiteral("rightClickPaste"), true}});
+                              {QStringLiteral("rightClickPaste"), true},
+                              {QStringLiteral("allowOsc52Clipboard"), true}});
     const AppConfigData migratedV2 = ConfigStore::fromJson(v2Root);
     QVERIFY(!migratedV2.terminal.copyOnSelect);
     QVERIFY(!migratedV2.terminal.rightClickPaste);
+    QVERIFY(!migratedV2.terminal.allowOsc52Clipboard);
     QCOMPARE(migratedV2.version, 3);
 
     QJsonObject currentRoot;
     currentRoot.insert(QStringLiteral("version"), 3);
     currentRoot.insert(QStringLiteral("terminal"),
                        QJsonObject{{QStringLiteral("copyOnSelect"), true},
-                                   {QStringLiteral("rightClickPaste"), true}});
+                                   {QStringLiteral("rightClickPaste"), true},
+                                   {QStringLiteral("allowOsc52Clipboard"), true}});
     const AppConfigData current = ConfigStore::fromJson(currentRoot);
     QVERIFY(current.terminal.copyOnSelect);
     QVERIFY(current.terminal.rightClickPaste);
+    QVERIFY(current.terminal.allowOsc52Clipboard);
 }
 
 void TestConfigStore::savedSessionRoundTrip()

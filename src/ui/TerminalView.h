@@ -161,6 +161,7 @@ protected:
     void paintEvent(QPaintEvent *event) override;
     void resizeEvent(QResizeEvent *event) override;
     void keyPressEvent(QKeyEvent *event) override;
+    void keyReleaseEvent(QKeyEvent *event) override;
     bool focusNextPrevChild(bool next) override;
     void focusInEvent(QFocusEvent *event) override;
     void focusOutEvent(QFocusEvent *event) override;
@@ -294,6 +295,7 @@ private:
     QMap<QString, ShortcutState> shortcuts_;
 
     TerminalFontSet fonts_;
+    TerminalRenderCache renderCache_;
     bool geometryReady_ = false;
     int cols_ = 80;
     int rows_ = 24;

@@ -212,6 +212,70 @@
     </widget>
    </item>
    <item>
+    <widget class="QLabel" name="layoutSectionLabel">
+     <property name="text">
+      <string>界面布局</string>
+     </property>
+     <property name="role" stdset="0">
+      <string>section</string>
+     </property>
+    </widget>
+   </item>
+   <item>
+    <widget class="QFrame" name="layoutCard">
+     <property name="frameShape">
+      <enum>QFrame::NoFrame</enum>
+     </property>
+     <property name="role" stdset="0">
+      <string>card</string>
+     </property>
+     <layout class="QVBoxLayout" name="layoutCardLayout">
+      <property name="spacing">
+       <number>8</number>
+      </property>
+      <property name="leftMargin">
+       <number>16</number>
+      </property>
+      <property name="topMargin">
+       <number>14</number>
+      </property>
+      <property name="rightMargin">
+       <number>16</number>
+      </property>
+      <property name="bottomMargin">
+       <number>14</number>
+      </property>
+      <item>
+       <widget class="QCheckBox" name="showToolBarCheck">
+        <property name="text">
+         <string>显示顶部快捷工具栏</string>
+        </property>
+       </widget>
+      </item>
+      <item>
+       <widget class="QCheckBox" name="showStatusBarCheck">
+        <property name="text">
+         <string>显示底部状态栏</string>
+        </property>
+       </widget>
+      </item>
+      <item>
+       <widget class="QLabel" name="zoomHintLabel">
+        <property name="text">
+         <string>终端缩放快捷键会在当前窗口临时调整字号，不会修改这里的默认字号。</string>
+        </property>
+        <property name="wordWrap">
+         <bool>true</bool>
+        </property>
+        <property name="role" stdset="0">
+         <string>hint</string>
+        </property>
+       </widget>
+      </item>
+     </layout>
+    </widget>
+   </item>
+   <item>
     <spacer name="verticalSpacer">
      <property name="orientation">
       <enum>Qt::Vertical</enum>

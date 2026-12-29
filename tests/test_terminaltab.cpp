@@ -3,8 +3,10 @@
 #include "ui/TerminalFont.h"
 #include "ui/TerminalFontSet.h"
 #include "ui/TerminalPalette.h"
+#include "ui/TerminalRenderer.h"
 #include "ui/TerminalSearchBar.h"
 #include "ui/TerminalView.h"
+#include "ui/TerminalViewInternal.h"
 
 #include <QAction>
 #include <QApplication>
@@ -16,10 +18,12 @@
 #include <QFileInfo>
 #include <QFontDatabase>
 #include <QFontMetricsF>
+#include <QImage>
 #include <QLabel>
 #include <QLineEdit>
 #include <QMenu>
 #include <QMouseEvent>
+#include <QPainter>
 #include <QScrollBar>
 #include <QSignalSpy>
 #include <QTemporaryDir>
@@ -49,6 +53,9 @@ private slots:
     void searchFindsOutputAndNavigates();
     void searchLargeScrollbackScansInBackground();
     void hoverAndClickActivatesUrl();
+    void osc8HyperlinkClick();
+    void osc52ClipboardRequiresSetting();
+    void rendererCacheInvalidatesRowsAndOverlays();
     void cjkFontMetrics();
     void terminalFontSetConfiguration();
     void terminalPaletteResolution();
@@ -625,6 +632,143 @@ void TestTerminalTab::hoverAndClickActivatesUrl()
 
     QTest::mouseClick(&view, Qt::LeftButton, Qt::NoModifier, QPoint(200, 200));
     QCOMPARE(activated.count(), 1);
+}
+
+void TestTerminalTab::osc8HyperlinkClick()
+{
+    TerminalView view;
+    view.resize(600, 300);
+    view.show();
+    QVERIFY(QTest::qWaitForWindowExposed(&view));
+    auto *emulator = view.findChild<TerminalEmulator *>();
+    QVERIFY(emulator);
+    emulator->feed("\x1b]8;;https://example.com/osc8\x07" "docs\x1b]8;;\x07");
+    QTest::qWait(20);
+
+    QSignalSpy activated(&view, &TerminalView::urlActivated);
+    QTest::mouseMove(&view, QPoint(20, 20));
+    QTRY_COMPARE(view.cursor().shape(), Qt::PointingHandCursor);
+    QTest::mouseClick(&view, Qt::LeftButton, Qt::NoModifier, QPoint(20, 20));
+    QTRY_COMPARE(activated.count(), 1);
+    QCOMPARE(activated.first().at(0).toUrl(),
+             QUrl(QStringLiteral("https://example.com/osc8")));
+
+    QTest::mouseMove(&view, QPoint(200, 200));
+    QTRY_COMPARE(view.cursor().shape(), Qt::IBeamCursor);
+}
+
+void TestTerminalTab::osc52ClipboardRequiresSetting()
+{
+    TerminalView view;
+    auto *emulator = view.findChild<TerminalEmulator *>();
+    QVERIFY(emulator);
+    QClipboard *clipboard = QApplication::clipboard();
+    QVERIFY(clipboard);
+    clipboard->setText(QStringLiteral("original"));
+
+    const QByteArray encoded = QByteArrayLiteral("remote-clipboard");
+    const QByteArray base64 = encoded.toBase64();
+    emulator->feed(QByteArrayLiteral("\x1b]52;c;") + base64 + '\x07');
+    QCOMPARE(clipboard->text(), QStringLiteral("original"));
+
+    TerminalSettings settings;
+    settings.allowOsc52Clipboard = true;
+    view.applyTerminalSettings(settings);
+    emulator->feed(QByteArrayLiteral("\x1b]52;c;") + base64 + '\x07');
+    QCOMPARE(clipboard->text(), QStringLiteral("remote-clipboard"));
+
+    // Queries never expose clipboard contents back to the terminal.
+    clipboard->setText(QStringLiteral("secret"));
+    emulator->feed(QByteArrayLiteral("\x1b]52;c;?\x07"));
+    QCOMPARE(clipboard->text(), QStringLiteral("secret"));
+
+    settings.allowOsc52Clipboard = false;
+    view.applyTerminalSettings(settings);
+    emulator->feed(QByteArrayLiteral("\x1b]52;c;") + base64 + '\x07');
+    QCOMPARE(clipboard->text(), QStringLiteral("secret"));
+}
+
+void TestTerminalTab::rendererCacheInvalidatesRowsAndOverlays()
+{
+    Theme theme;
+    theme.light = false;
+    theme.terminalBg = QColor(18, 20, 24);
+    theme.terminalFg = QColor(232, 236, 240);
+    theme.selection = QColor(70, 110, 200);
+    theme.accent = QColor(90, 160, 250);
+    for (int i = 0; i < 16; ++i)
+        theme.terminalPalette[static_cast<size_t>(i)] =
+            QColor(20 + i * 12, 40 + (i % 5) * 30, 60 + (i % 7) * 20);
+
+    TerminalFontSet fonts;
+    fonts.configure(QStringLiteral("JetBrains Mono"), 12, 1.25);
+    TerminalEmulator emu;
+    emu.resize(12, 3);
+    emu.feed("\x1b[41m   \x1b[0mHi");
+
+    auto render = [&](TerminalRenderCache *cache,
+                      const TerminalSelection *selection) {
+        QImage image(240, 110, QImage::Format_ARGB32_Premultiplied);
+        image.fill(Qt::transparent);
+        QPainter painter(&image);
+        TerminalRenderState state;
+        state.theme = &theme;
+        state.fonts = &fonts;
+        state.pooledGlyphs = &emu.glyphPool().pooledGlyphs();
+        state.columns = 12;
+        state.rows = 3;
+        state.selection = selection;
+        state.lineForViewportRow =
+            [&emu](int row) -> const Row * { return &emu.screenRow(row); };
+        state.globalRowForViewportRow = [](int row) { return row; };
+        state.viewportRowForGlobalRow = [](int row) { return row; };
+        state.cache = cache;
+        state.devicePixelRatio = 1.0;
+        TerminalRenderer::paint(painter, image.rect(), image.width(), image.height(),
+                                state);
+        painter.end();
+        return image;
+    };
+
+    const int sampleX = static_cast<int>(
+        terminal_view::kPadLeft + fonts.cellWidth() / 2.0);
+    const int sampleY = static_cast<int>(
+        terminal_view::kPadTop + fonts.cellHeight() / 2.0);
+    TerminalRenderCache cache;
+    const QImage uncachedFirst = render(nullptr, nullptr);
+    const QImage first = render(&cache, nullptr);
+    QCOMPARE(first, uncachedFirst);
+    QCOMPARE(first.pixelColor(sampleX, sampleY), theme.terminalPalette[1]);
+    const QImage second = render(&cache, nullptr);
+    QCOMPARE(second, uncachedFirst);
+    QCOMPARE(second.pixelColor(sampleX, sampleY), theme.terminalPalette[1]);
+
+    // Row content changes must replace the cached row bitmap.
+    emu.feed("\r\x1b[42m \x1b[0m");
+    const QImage updated = render(&cache, nullptr);
+    QCOMPARE(updated, render(nullptr, nullptr));
+    QCOMPARE(updated.pixelColor(sampleX, sampleY), theme.terminalPalette[2]);
+
+    // Selection overlays are rendered live on top of cached rows.
+    TerminalSelection selection;
+    selection.setActiveRange(QPoint(0, 0), QPoint(0, 0));
+    const QImage cachedSelection = render(&cache, &selection);
+    const QImage uncachedSelection = render(nullptr, &selection);
+    QCOMPARE(cachedSelection, uncachedSelection);
+    QCOMPARE(cachedSelection.pixelColor(sampleX, sampleY),
+             uncachedSelection.pixelColor(sampleX, sampleY));
+    QVERIFY(cachedSelection.pixelColor(sampleX, sampleY)
+            != theme.terminalPalette[2]);
+
+    // Theme palette and background changes invalidate cached colors.
+    theme.terminalBg = QColor(238, 238, 240);
+    theme.terminalPalette[2] = QColor(30, 190, 70);
+    const QImage themed = render(&cache, nullptr);
+    QCOMPARE(themed, render(nullptr, nullptr));
+    QCOMPARE(themed.pixelColor(sampleX, sampleY), theme.terminalPalette[2]);
+    const int emptyX = static_cast<int>(
+        terminal_view::kPadLeft + fonts.cellWidth() * 10.0);
+    QCOMPARE(themed.pixelColor(emptyX, sampleY), theme.terminalBg);
 }
 
 void TestTerminalTab::cjkFontMetrics()

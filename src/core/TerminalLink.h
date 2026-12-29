@@ -7,6 +7,18 @@ namespace zerminal {
 
 class TerminalEmulator;
 
+/// Only these schemes may be opened directly from terminal links.  Explicit
+/// OSC 8 hyperlinks are accepted only for this whitelist so a remote program
+/// cannot trigger local files or arbitrary protocol handlers on click.
+inline bool isAllowedTerminalLinkScheme(const QUrl &url)
+{
+    if (!url.isValid() || url.scheme().isEmpty())
+        return false;
+    const QString scheme = url.scheme().toLower();
+    return scheme == QLatin1String("http") || scheme == QLatin1String("https")
+        || scheme == QLatin1String("ftp") || scheme == QLatin1String("mailto");
+}
+
 /// A matched URL and its cell range.  startRow/startColumn are inclusive;
 /// endRow/endColumn are exclusive.  Rows use the terminal's global row space.
 struct TerminalLinkMatch {
@@ -15,6 +27,8 @@ struct TerminalLinkMatch {
     int startColumn = 0;
     int endRow = 0;
     int endColumn = 0;
+    /// Non-zero when the link came from an OSC 8 cell hyperlink.
+    quint32 hyperlinkId = 0;
 };
 
 inline bool terminalLinkContains(const TerminalLinkMatch &link, int row, int column)

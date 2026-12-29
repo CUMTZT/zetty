@@ -63,6 +63,7 @@ public:
     bool isActive() const { return active_; }
     bool hasRunningProcess() const { return view_ && view_->hasRunningProcess(); }
     bool hasPendingSftpEdits() const;
+    bool isSftpPanelOpen() const { return sftpPanelOpenState_; }
     void focusTerminal();
 
     QString tabTitle() const;
@@ -86,6 +87,7 @@ signals:
     void openRemoteTerminalRequested(Pane *pane, const QString &remoteDirectory);
     void openLocalDirectoryRequested(const QString &localDirectory);
     void sftpSettingsChanged(const SftpSettings &settings);
+    void sftpOpenChanged(bool open);
     void titleChanged(Pane *pane);
     void stateChanged(Pane *pane);
 
@@ -117,6 +119,7 @@ private:
     void startSftpCloseAnimation(int startWidth);
     int sftpSidebarTargetWidth() const;
     void finishSftpAnimation();
+    void setSftpPanelOpenState(bool open);
     QString connectionBadge() const;
 
     TerminalView *view_ = nullptr;
@@ -143,6 +146,7 @@ private:
     SftpLaunchSpec pendingSftpSpec_;
     bool hasPendingSftpSpec_ = false;
     bool sftpAutoReconnect_ = true;
+    bool sftpPanelOpenState_ = false;
     int sftpReconnectMaxAttempts_ = 3;
     int sftpReconnectIntervalMs_ = 2000;
     bool active_ = false;

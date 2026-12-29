@@ -1,5 +1,6 @@
 #include "ui/Pane.h"
 #include "core/QtCompat.h"
+#include "core/TerminalLink.h"
 
 #include "ui/PaneBanner.h"
 #include "ui/PaneStatusBar.h"
@@ -242,7 +243,7 @@ Pane::Pane(const SessionRequest &request, QWidget *parent)
                     emit openLocalDirectoryRequested(directory);
             });
     connect(view_, &TerminalView::urlActivated, this, [](const QUrl &url) {
-        if (url.isValid())
+        if (isAllowedTerminalLinkScheme(url))
             QDesktopServices::openUrl(url);
     });
     connect(view_, &TerminalView::focusGainedTerminal, this,
@@ -295,6 +296,16 @@ void Pane::setPromptHandler(TerminalView::PromptHandler handler)
     view_->setPromptHandler(std::move(handler));
 }
 
+void Pane::setSftpPanelOpenState(bool open)
+{
+    if (statusBar_)
+        statusBar_->setSftpOpen(open);
+    if (sftpPanelOpenState_ == open)
+        return;
+    sftpPanelOpenState_ = open;
+    emit sftpOpenChanged(open);
+}
+
 void Pane::openSearch()
 {
     if (!searchBar_)
@@ -327,7 +338,7 @@ void Pane::openSftpPanel(const SftpLaunchSpec &spec, bool navigateIfOpen)
     if (sftpPanel_) {
         const bool wasClosing = (sftpAnimationMode_ == SftpAnimationMode::Closing);
         sftpPanel_->setEnabled(true);
-        statusBar_->setSftpOpen(true);
+        setSftpPanelOpenState(true);
         sftpPanel_->updateLaunchSpec(spec);
         if (navigateIfOpen)
             sftpPanel_->openRemoteDirectory(spec.initialDirectory);
@@ -348,7 +359,7 @@ void Pane::openSftpPanel(const SftpLaunchSpec &spec, bool navigateIfOpen)
     // Keep terminal grid recalculation frozen until the slide finishes so we
     // send only the final PTY resize to the remote shell.
     view_->setLayoutFrozen(true);
-    statusBar_->setSftpOpen(true);
+    setSftpPanelOpenState(true);
     sftpDrawer_ = new SftpDrawer(contentSplitter_);
     sftpPanel_ = new SftpPanel(spec, promptHandler_, sftpDrawer_);
     sftpPanel_->applySftpSettings(sftpSettings_);
@@ -485,7 +496,7 @@ void Pane::startSftpCloseAnimation(int startWidth)
     sftpAnimStartWidth_ = startWidth;
     sftpAnimationMode_ = SftpAnimationMode::Closing;
     sftpPanel_->setEnabled(false);
-    statusBar_->setSftpOpen(false);
+    setSftpPanelOpenState(false);
     sftpDrawer_->setAnimating(true, panelWidth);
     contentSplitter_->setSizes({qMax(1, total - handle - startWidth), startWidth});
     const qreal remaining =
@@ -557,7 +568,7 @@ void Pane::destroySftpPanelNow()
     hasPendingSftpSpec_ = false;
     pendingSftpSpec_ = SftpLaunchSpec();
     sftpSpec_ = SftpLaunchSpec();
-    statusBar_->setSftpOpen(false);
+    setSftpPanelOpenState(false);
     SftpPanel *panel = sftpPanel_;
     SftpDrawer *drawer = sftpDrawer_;
     sftpPanel_ = nullptr;

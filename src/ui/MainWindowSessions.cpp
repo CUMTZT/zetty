@@ -72,6 +72,8 @@ Pane *MainWindow::createBlankPane(const SessionRequest &request)
         }
     });
     connect(pane, &Pane::sftpRequested, this, &MainWindow::openSftpPanel);
+    connect(pane, &Pane::sftpOpenChanged, this,
+            [this](bool) { refreshWorkspaceStatusBar(); });
     connect(pane, &Pane::openRemoteTerminalRequested, this,
             &MainWindow::openTerminalAtRemoteDirectory);
     connect(pane, &Pane::openLocalDirectoryRequested, this,
@@ -110,13 +112,14 @@ Pane *MainWindow::createBlankPane(const SessionRequest &request)
                 if (data_.terminal.stickyCommandHeader == enabled)
                     return;
                 data_.terminal.stickyCommandHeader = enabled;
+                const AppearanceSettings appearance = displayAppearance();
                 for (TabPage *tab : tabs_) {
                     if (tab)
-                        tab->applySettings(data_.appearance, data_.terminal);
+                        tab->applySettings(appearance, data_.terminal);
                 }
                 scheduleSave();
             });
-    pane->applySettings(data_.appearance, data_.terminal);
+    pane->applySettings(displayAppearance(), data_.terminal);
     pane->applyShortcutSettings(data_.shortcuts);
     pane->applySftpSettings(data_.sftp);
     pane->setSftpReconnectPolicy(data_.session.autoReconnectOnDisconnect,

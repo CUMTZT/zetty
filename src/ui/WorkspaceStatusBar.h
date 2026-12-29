@@ -29,6 +29,7 @@ public:
         QString proxyTooltip;
         int columns = 0;
         int rows = 0;
+        int zoomPercent = 100;
         int activeTunnels = 0;
         bool vaultVisible = false;
         bool vaultExists = false;
@@ -50,6 +51,7 @@ signals:
     void proxyReconnectRequested();
     void tunnelManagerRequested();
     void vaultActionRequested();
+    void zoomResetRequested();
 
 protected:
     void paintEvent(QPaintEvent *event) override;
@@ -73,6 +75,7 @@ private:
     QLabel *encodingLabel_ = nullptr;
     QLabel *termLabel_ = nullptr;
     QLabel *gridLabel_ = nullptr;
+    QPushButton *zoomButton_ = nullptr;
 
     QVector<QPair<QWidget *, bool>> segmentBaseVisible_;
     QVector<QWidget *> hideOrder_;

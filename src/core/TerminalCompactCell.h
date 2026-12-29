@@ -30,10 +30,13 @@ public:
     const QVector<QString> &pooledGlyphs() const { return glyphs_; }
     int size() const { return glyphs_.size(); }
     int maxGlyphs() const { return maxGlyphs_; }
+    /// Incremented whenever clear() resets glyph indices.
+    int generation() const { return generation_; }
     void clear();
 
 private:
     int maxGlyphs_ = kDefaultMaxGlyphs;
+    int generation_ = 0;
     QVector<QString> glyphs_;
     QHash<QString, uint32_t> indices_;
 };
@@ -41,7 +44,8 @@ private:
 /// 16-byte compact terminal cell:
 /// - glyph: bit31=0 stores one UCS-4 code point, bit31=1 indexes GlyphPool
 /// - fg/bg: top two bits select Default/Indexed/Rgb, low bits store value
-/// - attributes: 8 style flags plus 2-bit display width
+/// - attributes: 8 style flags, 2-bit display width and a 22-bit OSC 8
+///   hyperlink id
 class CompactCell {
 public:
     static constexpr uint32_t kColorKindMask = 0xc0000000u;
@@ -67,6 +71,16 @@ public:
     uint32_t rawForeground() const { return fg_; }
     uint32_t rawBackground() const { return bg_; }
     uint32_t rawAttributes() const { return attrs_; }
+    uint32_t hyperlinkId() const
+    {
+        return (attrs_ >> kHyperlinkShift) & kHyperlinkMask;
+    }
+    void setHyperlinkId(uint32_t id)
+    {
+        attrs_ = (attrs_ & ~(kHyperlinkMask << kHyperlinkShift))
+            | ((id & kHyperlinkMask) << kHyperlinkShift);
+    }
+    void clearHyperlink() { setHyperlinkId(0); }
     TermColor foreground() const;
     void setForeground(const TermColor &color);
     TermColor background() const;
@@ -86,6 +100,8 @@ public:
 
 private:
     static constexpr int kWidthShift = 8;
+    static constexpr int kHyperlinkShift = 10;
+    static constexpr uint32_t kHyperlinkMask = 0x3fffffu;
 
     uint32_t glyph_ = ' ';
     uint32_t fg_ = 0;

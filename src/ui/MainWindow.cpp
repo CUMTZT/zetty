@@ -23,6 +23,7 @@
 #include "ui/TitleBar.h"
 #include "ui/TunnelDialogs.h"
 #include "ui/WorkspaceStatusBar.h"
+#include "ui/WorkspaceToolBar.h"
 #include "ui/ZDialog.h"
 #include "ui/ZTabBar.h"
 
@@ -236,6 +237,9 @@ void MainWindow::buildUi()
     titleBar_ = new TitleBar(content);
     contentLayout->addWidget(titleBar_);
 
+    workspaceToolBar_ = new WorkspaceToolBar(content);
+    contentLayout->addWidget(workspaceToolBar_);
+
     bodySplitter_ = new QSplitter(Qt::Horizontal, content);
     bodySplitter_->setObjectName(QStringLiteral("mainBodySplitter"));
     bodySplitter_->setChildrenCollapsible(false);
@@ -330,6 +334,48 @@ void MainWindow::buildUi()
     connect(titleBar_->tabBar(), &ZTabBar::tabContextMenuRequested, this,
             &MainWindow::showTabContextMenu);
 
+    connect(workspaceToolBar_, &WorkspaceToolBar::quickConnectRequested, this,
+            &MainWindow::quickConnect);
+    connect(workspaceToolBar_, &WorkspaceToolBar::newHostRequested, this,
+            [this]() { createProfile(); });
+    connect(workspaceToolBar_, &WorkspaceToolBar::newLocalTerminalRequested, this,
+            &MainWindow::newLocalTab);
+    connect(workspaceToolBar_, &WorkspaceToolBar::reconnectRequested, this,
+            [this]() {
+                TabPage *tab = currentTab();
+                Pane *pane = tab ? tab->activePane() : nullptr;
+                if (pane)
+                    onReconnectRequested(pane);
+            });
+    connect(workspaceToolBar_, &WorkspaceToolBar::duplicateTabRequested, this,
+            [this]() {
+                TabPage *tab = currentTab();
+                if (tab)
+                    duplicateTab(indexOfTab(tab));
+            });
+    connect(workspaceToolBar_, &WorkspaceToolBar::sftpRequested, this,
+            [this]() {
+                TabPage *tab = currentTab();
+                Pane *pane = tab ? tab->activePane() : nullptr;
+                if (pane)
+                    openSftpPanel(pane);
+            });
+    connect(workspaceToolBar_, &WorkspaceToolBar::findRequested, this,
+            [this]() {
+                TabPage *tab = currentTab();
+                Pane *pane = tab ? tab->activePane() : nullptr;
+                if (pane)
+                    pane->openSearch();
+            });
+    connect(workspaceToolBar_, &WorkspaceToolBar::tunnelManagerRequested, this,
+            &MainWindow::showTunnelManager);
+    connect(workspaceToolBar_, &WorkspaceToolBar::splitRequested, this,
+            [this](Qt::Orientation orientation) { splitCurrentPane(orientation); });
+    connect(workspaceToolBar_, &WorkspaceToolBar::zoomOutRequested, this,
+            [this]() { zoomFont(-1); });
+    connect(workspaceToolBar_, &WorkspaceToolBar::zoomInRequested, this,
+            [this]() { zoomFont(1); });
+
     connect(homePage_, &HomePage::newTerminalRequested, this, &MainWindow::newLocalTab);
     connect(homePage_, &HomePage::profilesRequested, this,
             [this]() { showHostTreeSidebar(true); });
@@ -357,6 +403,8 @@ void MainWindow::buildUi()
             });
     connect(workspaceStatusBar_, &WorkspaceStatusBar::tunnelManagerRequested, this,
             &MainWindow::showTunnelManager);
+    connect(workspaceStatusBar_, &WorkspaceStatusBar::zoomResetRequested, this,
+            &MainWindow::resetFontSize);
     connect(workspaceStatusBar_, &WorkspaceStatusBar::vaultActionRequested, this,
             [this]() {
                 if (!vault_.exists()) {
@@ -380,6 +428,7 @@ void MainWindow::buildUi()
             &MainWindow::refreshWorkspaceStatusBar);
     connect(&configRepository_, &ConfigRepository::tunnelsChanged, this,
             &MainWindow::refreshWorkspaceStatusBar);
+    applyChromeVisibility();
     refreshWorkspaceStatusBar();
     refreshShortcutBindings();
 }
@@ -445,6 +494,8 @@ void MainWindow::refreshShortcutBindings()
     }
     if (titleBar_)
         titleBar_->setShortcutConfig(data_.shortcuts);
+    if (workspaceToolBar_)
+        workspaceToolBar_->setShortcutConfig(data_.shortcuts);
     for (TabPage *tab : tabs_) {
         for (Pane *pane : tab->panes())
             pane->applyShortcutSettings(data_.shortcuts);
@@ -796,26 +847,6 @@ bool MainWindow::eventFilter(QObject *watched, QEvent *event)
 }
 
 
-void MainWindow::zoomFont(int delta)
-{
-    const int size = qBound(8, data_.appearance.fontSize + delta, 48);
-    if (size == data_.appearance.fontSize)
-        return;
-    data_.appearance.fontSize = size;
-    for (TabPage *tab : tabs_)
-        tab->applySettings(data_.appearance, data_.terminal);
-    scheduleSave();
-}
-
-void MainWindow::resetFontSize()
-{
-    if (data_.appearance.fontSize == 14)
-        return;
-    data_.appearance.fontSize = 14;
-    for (TabPage *tab : tabs_)
-        tab->applySettings(data_.appearance, data_.terminal);
-    scheduleSave();
-}
 
 void MainWindow::toggleMaximize()
 {
