@@ -323,6 +323,7 @@ QWidget *SettingsDialog::buildTerminalPage()
     ui.scrollbackSpin->setValue(data_.terminal.scrollbackLines);
     ui.copyOnSelectCheck->setChecked(data_.terminal.copyOnSelect);
     ui.rightClickPasteCheck->setChecked(data_.terminal.rightClickPaste);
+    ui.stickyCommandHeaderCheck->setChecked(data_.terminal.stickyCommandHeader);
     ui.restoreSessionCheck->setChecked(data_.session.restoreOnStartup);
     ui.autoReconnectCheck->setChecked(data_.session.autoReconnectSsh);
     ui.autoReconnectCheck->setEnabled(data_.session.restoreOnStartup);
@@ -344,6 +345,8 @@ QWidget *SettingsDialog::buildTerminalPage()
             [this](bool checked) { data_.terminal.copyOnSelect = checked; });
     connect(ui.rightClickPasteCheck, &QCheckBox::toggled, this,
             [this](bool checked) { data_.terminal.rightClickPaste = checked; });
+    connect(ui.stickyCommandHeaderCheck, &QCheckBox::toggled, this,
+            [this](bool checked) { data_.terminal.stickyCommandHeader = checked; });
     QCheckBox *autoReconnectCheck = ui.autoReconnectCheck;
     connect(ui.restoreSessionCheck, &QCheckBox::toggled, this,
             [this, autoReconnectCheck](bool checked) {

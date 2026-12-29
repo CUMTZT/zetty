@@ -1,19 +1,25 @@
 #include "app/ConfigRepository.h"
+#include "core/ConfigStore.h"
+#include "core/SshTunnelManager.h"
 #include "ui/HomePage.h"
 #include "ui/HostTreeSidebar.h"
 #include "ui/IconButton.h"
 #include "ui/MainWindow.h"
 #include "ui/Editors.h"
 #include "ui/TabPage.h"
+#include "ui/TemporaryProxyDialog.h"
 #include "ui/TunnelDialogs.h"
-#include "core/ConfigStore.h"
+#include "ui/WorkspaceStatusBar.h"
 
 #include <QApplication>
+#include <QComboBox>
 #include <QDir>
 #include <QFile>
+#include <QLabel>
 #include <QLineEdit>
 #include <QPushButton>
 #include <QScopeGuard>
+#include <QSpinBox>
 #include <QSplitter>
 #include <QStandardPaths>
 #include <QTemporaryDir>
@@ -24,6 +30,27 @@
 #include <functional>
 
 using namespace zerminal;
+
+static QTreeWidgetItem *findHostTreeItem(QTreeWidget *tree, const QString &text)
+{
+    if (!tree)
+        return nullptr;
+    std::function<QTreeWidgetItem *(QTreeWidgetItem *)> visit =
+        [&](QTreeWidgetItem *item) -> QTreeWidgetItem * {
+        if (item->text(0) == text)
+            return item;
+        for (int i = 0; i < item->childCount(); ++i) {
+            if (QTreeWidgetItem *found = visit(item->child(i)))
+                return found;
+        }
+        return nullptr;
+    };
+    for (int i = 0; i < tree->topLevelItemCount(); ++i) {
+        if (QTreeWidgetItem *found = visit(tree->topLevelItem(i)))
+            return found;
+    }
+    return nullptr;
+}
 
 class TestHomePage : public QObject {
     Q_OBJECT
@@ -37,6 +64,8 @@ private slots:
     void tunnelManagerOpensModeless();
     void hostTreeSidebarGroupsSearchAndCollapse();
     void hostTreeSidebarStaysHiddenInNarrowWindow();
+    void workspaceStatusBarTracksActivePaneAndProxy();
+    void hostTreeStatePersistsAcrossReload();
 };
 
 void TestHomePage::emptyStateAndCloseLastTab()
@@ -454,12 +483,8 @@ void TestHomePage::hostTreeSidebarGroupsSearchAndCollapse()
     };
 
     QTRY_VERIFY(findItem(QStringLiteral("prod-web")) != nullptr);
-    QCOMPARE(tree->topLevelItemCount(), 3);
-    QTreeWidgetItem *recent = findItem(QStringLiteral("最近连接"));
-    QVERIFY(recent);
-    QCOMPARE(recent->text(1), QStringLiteral("1"));
-    QCOMPARE(recent->childCount(), 1);
-    QCOMPARE(recent->child(0)->text(0), QStringLiteral("prod-web"));
+    QCOMPARE(tree->topLevelItemCount(), 2);
+    QVERIFY(findItem(QStringLiteral("最近连接")) == nullptr);
     QTreeWidgetItem *company = findItem(QStringLiteral("公司"));
     QVERIFY(company);
     QCOMPARE(company->text(1), QStringLiteral("3"));
@@ -536,6 +561,327 @@ void TestHomePage::hostTreeSidebarStaysHiddenInNarrowWindow()
     QVERIFY(!sidebar->isVisible());
     QVERIFY(!connections->isActive());
     window.close();
+}
+
+void TestHomePage::workspaceStatusBarTracksActivePaneAndProxy()
+{
+    QTemporaryDir fakeDir;
+    QTemporaryDir configDir;
+    QVERIFY(fakeDir.isValid());
+    QVERIFY(configDir.isValid());
+    const QString binDir = fakeDir.filePath(QStringLiteral("bin"));
+    QVERIFY(QDir().mkpath(binDir));
+    const QString fakeSsh = QDir(binDir).filePath(QStringLiteral("ssh"));
+    {
+        QFile script(fakeSsh);
+        QVERIFY(script.open(QIODevice::WriteOnly | QIODevice::Truncate));
+        script.write(R"SCRIPT(#!/bin/sh
+control_path=""
+for arg in "$@"; do
+  case "$arg" in
+    ControlPath=*) control_path="${arg#ControlPath=}" ;;
+  esac
+done
+control_path=$(printf '%s' "$control_path" | tr -d '"')
+if [ -n "$control_path" ]; then
+  mkdir -p "$(dirname "$control_path")" 2>/dev/null || true
+  : > "$control_path" 2>/dev/null || true
+fi
+sleep 30
+exit 0
+)SCRIPT");
+        script.close();
+        QVERIFY(script.setPermissions(QFileDevice::ReadOwner | QFileDevice::WriteOwner
+                                      | QFileDevice::ExeOwner));
+    }
+    const QByteArray previousPath = qgetenv("PATH");
+    const bool hadPath = qEnvironmentVariableIsSet("PATH");
+    qputenv("PATH", QFile::encodeName(binDir) + ':' + previousPath);
+    const auto restorePath = qScopeGuard([&]() {
+        if (hadPath)
+            qputenv("PATH", previousPath);
+        else
+            qunsetenv("PATH");
+    });
+
+    AppConfigData config;
+    config.terminal.shell = QStringLiteral("/bin/sh");
+    SshProfile first;
+    first.id = QStringLiteral("ssh-1");
+    first.name = QStringLiteral("Prod SSH");
+    first.host = QStringLiteral("prod.example.com");
+    first.user = QStringLiteral("alice");
+    first.port = 2222;
+    first.backend = SshBackend::OpenSsh;
+    first.proxy.type = ProxyType::Socks5;
+    first.proxy.host = QStringLiteral("127.0.0.1");
+    first.proxy.port = 17891;
+    config.profiles.append(first);
+    SshProfile second;
+    second.id = QStringLiteral("ssh-2");
+    second.name = QStringLiteral("Proxy SSH");
+    second.host = QStringLiteral("proxy.example.com");
+    second.user = QStringLiteral("bob");
+    second.port = 2200;
+    second.backend = SshBackend::OpenSsh;
+    config.profiles.append(second);
+    ConfigStore::normalize(&config);
+
+    MainWindow window(configDir.path(), config, {}, false);
+    window.resize(1100, 700);
+    window.show();
+    QVERIFY(QTest::qWaitForWindowExposed(&window));
+
+    auto *status = window.findChild<WorkspaceStatusBar *>();
+    QVERIFY(status);
+    QCOMPARE(status->height(), 24);
+    QCOMPARE(status->objectName(), QStringLiteral("workspaceStatusBar"));
+    auto *state = status->findChild<QPushButton *>(QStringLiteral("workspaceStatusState"));
+    auto *sessionLabel = status->findChild<QLabel *>(QStringLiteral("workspaceStatusSession"));
+    auto *backend = status->findChild<QPushButton *>(QStringLiteral("workspaceStatusBackend"));
+    auto *proxy = status->findChild<QPushButton *>(QStringLiteral("workspaceStatusProxy"));
+    auto *tunnels = status->findChild<QPushButton *>(QStringLiteral("workspaceStatusTunnels"));
+    auto *encoding = status->findChild<QLabel *>(QStringLiteral("workspaceStatusEncoding"));
+    auto *term = status->findChild<QLabel *>(QStringLiteral("workspaceStatusTerm"));
+    auto *grid = status->findChild<QLabel *>(QStringLiteral("workspaceStatusGrid"));
+    QVERIFY(state);
+    QVERIFY(sessionLabel);
+    QVERIFY(backend);
+    QVERIFY(proxy);
+    QVERIFY(tunnels);
+    QVERIFY(encoding);
+    QVERIFY(term);
+    QVERIFY(grid);
+    for (QPushButton *button : {state, backend, proxy, tunnels}) {
+        QCOMPARE(button->focusPolicy(), Qt::NoFocus);
+        QVERIFY(!button->accessibleName().isEmpty());
+        QVERIFY(!button->toolTip().isEmpty());
+    }
+
+    QTRY_COMPARE(state->text(), QStringLiteral("就绪 · 共 2 台主机"));
+    QVERIFY(!sessionLabel->isVisible());
+    QVERIFY(!backend->isVisible());
+    QVERIFY(!proxy->isVisible());
+    QVERIFY(!tunnels->isVisible());
+    QVERIFY(!encoding->isVisible());
+    QVERIFY(!term->isVisible());
+    QVERIFY(!grid->isVisible());
+
+    HomePage *home = window.findChild<HomePage *>();
+    QVERIFY(home);
+    QPushButton *newTerminal = nullptr;
+    for (QPushButton *button : home->findChildren<QPushButton *>()) {
+        if (button->text() == QStringLiteral("新建本地终端")) {
+            newTerminal = button;
+            break;
+        }
+    }
+    QVERIFY(newTerminal);
+    newTerminal->click();
+    QTRY_VERIFY(window.findChild<TabPage *>());
+    QTRY_COMPARE(state->text(), QStringLiteral("已连接"));
+    QVERIFY(sessionLabel->isVisible());
+    QCOMPARE(sessionLabel->text(), QStringLiteral("本地终端"));
+    QVERIFY(!backend->isVisible());
+    QVERIFY(!proxy->isVisible());
+    QTRY_VERIFY(encoding->isVisible());
+    QVERIFY(term->isVisible());
+    QCOMPARE(encoding->text(), QStringLiteral("UTF-8"));
+    QCOMPARE(term->text(), QStringLiteral("xterm-256color"));
+    QVERIFY(grid->isVisible());
+    auto *localTab = window.findChild<TabPage *>();
+    QVERIFY(localTab);
+    TerminalView *localView = localTab->activePane()->view();
+    QVERIFY(localView);
+    QCOMPARE(grid->text(),
+             QStringLiteral("%1 × %2").arg(localView->columns()).arg(localView->rows()));
+
+    auto *sidebar = window.findChild<HostTreeSidebar *>();
+    QVERIFY(sidebar);
+    sidebar->profileActivated(QStringLiteral("ssh-1"));
+    QTRY_COMPARE(window.findChildren<TabPage *>().size(), 2);
+    QTRY_COMPARE(sessionLabel->text(), QStringLiteral("alice@prod.example.com:2222"));
+    QCOMPARE(backend->text(), QStringLiteral("OpenSSH"));
+    QVERIFY(backend->isVisible());
+    QTRY_COMPARE(proxy->text(), QStringLiteral("SOCKS5 127.0.0.1:17891"));
+    QVERIFY(proxy->isVisible());
+    QVERIFY(proxy->toolTip().contains(QStringLiteral("主机代理")));
+    QTRY_COMPARE(state->text(), QStringLiteral("已连接"));
+    QVERIFY(grid->isVisible());
+
+    bool handledProxyDialog = false;
+    QTimer proxyTimer;
+    proxyTimer.setInterval(10);
+    QObject::connect(&proxyTimer, &QTimer::timeout, &proxyTimer, [&]() {
+        auto *dialog =
+            qobject_cast<TemporaryProxyDialog *>(QApplication::activeModalWidget());
+        if (!dialog)
+            return;
+        auto *type =
+            dialog->findChild<QComboBox *>(QStringLiteral("temporaryProxyTypeCombo"));
+        auto *host =
+            dialog->findChild<QLineEdit *>(QStringLiteral("temporaryProxyHostEdit"));
+        auto *port =
+            dialog->findChild<QSpinBox *>(QStringLiteral("temporaryProxyPortSpin"));
+        auto *accept = dialog->findChild<QPushButton *>(
+            QStringLiteral("temporaryProxyAcceptButton"));
+        if (!type || !host || !port || !accept)
+            return;
+        handledProxyDialog = true;
+        proxyTimer.stop();
+        type->setCurrentIndex(qMax(0, type->findData(QStringLiteral("socks5"))));
+        host->setText(QStringLiteral("127.0.0.1"));
+        port->setValue(19080);
+        accept->click();
+    });
+    proxyTimer.start();
+    sidebar->profileProxyRequested(QStringLiteral("ssh-2"));
+    proxyTimer.stop();
+    QVERIFY(handledProxyDialog);
+    QTRY_COMPARE(window.findChildren<TabPage *>().size(), 3);
+    QTRY_COMPARE(sessionLabel->text(), QStringLiteral("bob@proxy.example.com:2200"));
+    QTRY_COMPARE(proxy->text(), QStringLiteral("SOCKS5 127.0.0.1:19080"));
+    QVERIFY(proxy->toolTip().contains(QStringLiteral("临时代理")));
+
+    auto *tunnelManager = window.findChild<SshTunnelManager *>();
+    QVERIFY(tunnelManager);
+    SshTunnel tunnel;
+    tunnel.id = QStringLiteral("status-tunnel");
+    tunnel.name = QStringLiteral("Status tunnel");
+    tunnel.profileId = QStringLiteral("ssh-1");
+    tunnel.type = TunnelType::Local;
+    tunnel.listenAddress = QStringLiteral("127.0.0.1");
+    tunnel.listenPort = 15432;
+    tunnel.targetHost = QStringLiteral("127.0.0.1");
+    tunnel.targetPort = 5432;
+    QVERIFY(tunnelManager->startTunnel(tunnel, config));
+    QTRY_VERIFY(tunnels->isVisible());
+    QTRY_COMPARE(tunnels->text(), QStringLiteral("隧道: 1"));
+
+    window.setMinimumSize(0, 0);
+    window.resize(520, 420);
+    QCoreApplication::processEvents();
+    QTRY_VERIFY(!term->isVisible());
+    QTRY_VERIFY(!encoding->isVisible());
+    QTRY_VERIFY(!backend->isVisible());
+    QVERIFY(state->isVisible());
+    const QVector<QWidget *> segments = {state, sessionLabel, backend, proxy,
+                                         tunnels, encoding, term, grid};
+    QVector<QRect> visibleRects;
+    for (QWidget *segment : segments) {
+        if (segment->isVisible())
+            visibleRects.append(segment->geometry());
+    }
+    for (int i = 0; i < visibleRects.size(); ++i) {
+        for (int j = i + 1; j < visibleRects.size(); ++j)
+            QVERIFY(!visibleRects.at(i).intersects(visibleRects.at(j)));
+    }
+    window.close();
+}
+
+void TestHomePage::hostTreeStatePersistsAcrossReload()
+{
+    QTemporaryDir dir;
+    QVERIFY(dir.isValid());
+    AppConfigData config;
+    config.terminal.shell = QStringLiteral("/bin/sh");
+    SshProfile profile;
+    profile.id = QStringLiteral("persist-host");
+    profile.name = QStringLiteral("persist-host");
+    profile.group = QStringLiteral("公司/生产");
+    profile.host = QStringLiteral("persist.example.com");
+    profile.user = QStringLiteral("ops");
+    config.profiles.append(profile);
+
+    {
+        MainWindow window(dir.path(), config, {}, false);
+        window.resize(1100, 700);
+        window.show();
+        QVERIFY(QTest::qWaitForWindowExposed(&window));
+        auto *connections =
+            window.findChild<IconButton *>(QStringLiteral("connections"));
+        auto *sidebar = window.findChild<HostTreeSidebar *>();
+        auto *splitter =
+            window.findChild<QSplitter *>(QStringLiteral("mainBodySplitter"));
+        QVERIFY(connections);
+        QVERIFY(sidebar);
+        QVERIFY(splitter);
+        connections->click();
+        QTRY_VERIFY_WITH_TIMEOUT(sidebar->isVisible(), 2000);
+        QTRY_VERIFY_WITH_TIMEOUT(splitter->sizes().value(0) >= 200, 3000);
+        QTest::qWait(300);
+
+        QTreeWidget *tree = sidebar->treeWidget();
+        QVERIFY(tree);
+        QTreeWidgetItem *company = findHostTreeItem(tree, QStringLiteral("公司"));
+        QVERIFY(company);
+        QTest::mouseClick(tree->viewport(), Qt::LeftButton, Qt::NoModifier,
+                          tree->visualItemRect(company).center());
+        QTRY_VERIFY(!findHostTreeItem(tree, QStringLiteral("公司"))->isExpanded());
+
+        QList<int> sizes = splitter->sizes();
+        QVERIFY(sizes.size() >= 2);
+        const int total = sizes.at(0) + sizes.at(1);
+        splitter->setSizes(QList<int>{330, qMax(1, total - 330)});
+        QCoreApplication::processEvents();
+        splitter->splitterMoved(330, 1);
+        QTest::qWait(260);
+        window.close();
+    }
+
+    AppConfigData loaded;
+    QString error;
+    bool firstRun = true;
+    QVERIFY2(ConfigStore::load(dir.path(), &loaded, &error, &firstRun),
+             qPrintable(error));
+    QVERIFY(loaded.window.hostTreeOpen);
+    QCOMPARE(loaded.window.hostTreeWidth, 330);
+    QVERIFY(loaded.window.collapsedProfileGroups.contains(QStringLiteral("公司")));
+
+    MainWindow restored(dir.path(), loaded, {}, false);
+    restored.resize(1100, 700);
+    restored.show();
+    QVERIFY(QTest::qWaitForWindowExposed(&restored));
+    auto *connections =
+        restored.findChild<IconButton *>(QStringLiteral("connections"));
+    auto *sidebar = restored.findChild<HostTreeSidebar *>();
+    auto *splitter =
+        restored.findChild<QSplitter *>(QStringLiteral("mainBodySplitter"));
+    QVERIFY(connections);
+    QVERIFY(sidebar);
+    QVERIFY(splitter);
+    QTRY_VERIFY_WITH_TIMEOUT(sidebar->isVisible(), 3000);
+    QTRY_VERIFY(connections->isActive());
+    QTRY_VERIFY_WITH_TIMEOUT(splitter->sizes().value(0) >= 300, 3000);
+    QTreeWidget *tree = sidebar->treeWidget();
+    QVERIFY(tree);
+    QTreeWidgetItem *company = findHostTreeItem(tree, QStringLiteral("公司"));
+    QVERIFY(company);
+    QVERIFY(!company->isExpanded());
+    restored.close();
+
+    // A temporary narrow-window suppression must not overwrite the user's
+    // persisted open preference when the window is closed.
+    AppConfigData narrowConfig = loaded;
+    MainWindow narrow(dir.path(), narrowConfig, {}, false);
+    narrow.setMinimumSize(0, 0);
+    narrow.resize(560, 420);
+    narrow.show();
+    QVERIFY(QTest::qWaitForWindowExposed(&narrow));
+    QTest::qWait(120);
+    auto *narrowConnections =
+        narrow.findChild<IconButton *>(QStringLiteral("connections"));
+    auto *narrowSidebar = narrow.findChild<HostTreeSidebar *>();
+    QVERIFY(narrowConnections);
+    QVERIFY(narrowSidebar);
+    QVERIFY(!narrowSidebar->isVisible());
+    QVERIFY(!narrowConnections->isActive());
+    narrow.close();
+
+    AppConfigData afterNarrow;
+    QVERIFY2(ConfigStore::load(dir.path(), &afterNarrow, &error, &firstRun),
+             qPrintable(error));
+    QVERIFY(afterNarrow.window.hostTreeOpen);
 }
 
 QTEST_MAIN(TestHomePage)

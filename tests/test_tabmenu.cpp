@@ -171,7 +171,7 @@ void TestTabMenu::tabWidthsAreUniform()
     bar.setTabs(tabs, 0);
     bar.show();
     QVERIFY(QTest::qWaitForWindowExposed(&bar));
-    QCOMPARE(bar.height(), 38);
+    QCOMPARE(bar.height(), 36);
 
     QSignalSpy spy(&bar, &ZTabBar::tabSelected);
     const QPoint pos(150, 19);

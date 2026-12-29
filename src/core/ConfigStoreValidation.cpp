@@ -153,6 +153,26 @@ void normalize(AppConfigData *data)
     WindowSettings &w = data->window;
     w.width = qBound(720, w.width, 10000);
     w.height = qBound(460, w.height, 10000);
+    w.hostTreeWidth = qBound(kHostTreeWidthMin, w.hostTreeWidth,
+                             kHostTreeWidthMax);
+    QStringList collapsedProfileGroups;
+    QSet<QString> collapsedProfileGroupSet;
+    for (const QString &rawGroup : w.collapsedProfileGroups) {
+        const QString normalized = normalizedProfileGroup(rawGroup);
+        if (normalized.isEmpty())
+            continue;
+        QStringList foldedSegments;
+        for (const QString &segment : profileGroupSegments(normalized))
+            foldedSegments.append(segment.toCaseFolded());
+        const QString key = foldedSegments.join(QLatin1Char('/'));
+        if (key.isEmpty() || collapsedProfileGroupSet.contains(key))
+            continue;
+        collapsedProfileGroupSet.insert(key);
+        collapsedProfileGroups.append(key);
+        if (collapsedProfileGroups.size() >= kMaxCollapsedProfileGroups)
+            break;
+    }
+    w.collapsedProfileGroups = collapsedProfileGroups;
 
     QSet<QString> ids;
 

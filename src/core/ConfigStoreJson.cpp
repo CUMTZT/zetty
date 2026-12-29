@@ -219,6 +219,8 @@ QJsonObject toJson(const AppConfigData &data)
     terminal.insert(QStringLiteral("scrollback"), data.terminal.scrollbackLines);
     terminal.insert(QStringLiteral("copyOnSelect"), data.terminal.copyOnSelect);
     terminal.insert(QStringLiteral("rightClickPaste"), data.terminal.rightClickPaste);
+    terminal.insert(QStringLiteral("stickyCommandHeader"),
+                    data.terminal.stickyCommandHeader);
     if (data.terminal.localProxyEnabled
         || data.terminal.localProxyHost != QLatin1String("127.0.0.1")
         || data.terminal.localProxyPort != 17891
@@ -278,6 +280,10 @@ QJsonObject toJson(const AppConfigData &data)
     window.insert(QStringLiteral("width"), data.window.width);
     window.insert(QStringLiteral("height"), data.window.height);
     window.insert(QStringLiteral("maximized"), data.window.maximized);
+    window.insert(QStringLiteral("hostTreeOpen"), data.window.hostTreeOpen);
+    window.insert(QStringLiteral("hostTreeWidth"), data.window.hostTreeWidth);
+    window.insert(QStringLiteral("collapsedProfileGroups"),
+                  stringListToJson(data.window.collapsedProfileGroups));
     root.insert(QStringLiteral("window"), window);
 
     QJsonArray jumpsArray;
@@ -373,6 +379,8 @@ AppConfigData fromJson(const QJsonObject &object, QStringList *warnings,
     data.terminal.scrollbackLines = readInt(terminal, "scrollback", data.terminal.scrollbackLines);
     data.terminal.copyOnSelect = readBool(terminal, "copyOnSelect", false);
     data.terminal.rightClickPaste = readBool(terminal, "rightClickPaste", false);
+    data.terminal.stickyCommandHeader =
+        readBool(terminal, "stickyCommandHeader", true);
     const QJsonValue localProxyValue = terminal.value(QStringLiteral("localProxy"));
     if (localProxyValue.isObject()) {
         const QJsonObject lp = localProxyValue.toObject();
@@ -441,6 +449,11 @@ AppConfigData fromJson(const QJsonObject &object, QStringList *warnings,
     data.window.width = readInt(window, "width", data.window.width);
     data.window.height = readInt(window, "height", data.window.height);
     data.window.maximized = readBool(window, "maximized", false);
+    data.window.hostTreeOpen = readBool(window, "hostTreeOpen", false);
+    data.window.hostTreeWidth =
+        readInt(window, "hostTreeWidth", kHostTreeWidthDefault);
+    data.window.collapsedProfileGroups =
+        readStringList(window.value(QStringLiteral("collapsedProfileGroups")));
 
     const QJsonValue jumpsValue = object.value(QStringLiteral("jumpHosts"));
     if (jumpsValue.isArray()) {

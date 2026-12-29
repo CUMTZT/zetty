@@ -112,11 +112,17 @@ void MainWindow::connectTab(TabPage *page)
             return true;
         return confirmCloseSessions(QVector<Pane *>{pane}, QStringLiteral("关闭窗格"));
     });
-    connect(page, &TabPage::titleChanged, this, [this](TabPage *tab) { refreshTab(tab); });
+    connect(page, &TabPage::titleChanged, this, [this](TabPage *tab) {
+        refreshTab(tab);
+        refreshWorkspaceStatusBar();
+    });
     connect(page, &TabPage::stateChanged, this, [this](TabPage *tab) {
         refreshTab(tab);
+        refreshWorkspaceStatusBar();
         scheduleSave();
     });
+    connect(page, &TabPage::activePaneChanged, this,
+            [this](Pane *) { refreshWorkspaceStatusBar(); });
     connect(page, &TabPage::bell, this, [this](TabPage *tab) {
         if (!tab || tab == currentTab() || tab->hasAttention())
             return;
@@ -136,6 +142,8 @@ void MainWindow::addTabPage(TabPage *page, bool select)
     if (select) {
         setCurrentTab(tabs_.size() - 1);
         scheduleSave();
+    } else {
+        refreshWorkspaceStatusBar();
     }
 }
 
@@ -147,6 +155,7 @@ void MainWindow::setCurrentTab(int index)
     stack_->setCurrentWidget(tabs_.at(index));
     titleBar_->tabBar()->setCurrentIndex(index);
     updateWindowTitle();
+    refreshWorkspaceStatusBar();
     if (tabs_.at(index)->hasAttention()) {
         tabs_.at(index)->setAttention(false);
         refreshTab(tabs_.at(index));
@@ -333,6 +342,7 @@ void MainWindow::showHomePage()
     currentTab_ = -1;
     stack_->setCurrentWidget(homePage_);
     refreshTabBar();
+    refreshWorkspaceStatusBar();
     QTimer::singleShot(0, this, [this]() {
         if (tabs_.isEmpty() && homePage_ && stack_->currentWidget() == homePage_)
             homePage_->focusDefaultAction();
@@ -449,10 +459,21 @@ void MainWindow::showTabContextMenu(int index, const QPoint &globalPos)
     const auto targetIndex = [this, target]() {
         return target ? indexOfTab(target) : -1;
     };
+    Pane *targetPane = target->activePane();
+    const bool targetInactive =
+        !targetPane || targetPane->request().isLocal;
 
     QMenu menu(this);
     QAction *rename = menu.addAction(QStringLiteral("重命名标签页"));
     QAction *duplicate = menu.addAction(QStringLiteral("复制标签页"));
+    menu.addSeparator();
+    QAction *reconnect = menu.addAction(QStringLiteral("重新连接"));
+    QAction *openSftp = menu.addAction(QStringLiteral("打开 SFTP"));
+    reconnect->setEnabled(targetPane != nullptr);
+    openSftp->setEnabled(!targetInactive);
+    if (targetInactive) {
+        openSftp->setToolTip(QStringLiteral("仅 SSH 窗格可打开 SFTP"));
+    }
     menu.addSeparator();
     QAction *close = menu.addAction(QStringLiteral("关闭标签页"));
     menu.addSeparator();
@@ -472,6 +493,22 @@ void MainWindow::showTabContextMenu(int index, const QPoint &globalPos)
         const int at = targetIndex();
         if (at >= 0)
             duplicateTab(at);
+    });
+    connect(reconnect, &QAction::triggered, this, [this, target]() {
+        if (TabPage *tab = target.data()) {
+            if (Pane *pane = tab->activePane())
+                onReconnectRequested(pane);
+        }
+    });
+    connect(openSftp, &QAction::triggered, this, [this, target]() {
+        if (TabPage *tab = target.data()) {
+            const int at = indexOfTab(tab);
+            if (at >= 0 && at != currentTab_)
+                setCurrentTab(at);
+            Pane *pane = tab->activePane();
+            if (pane && !pane->request().isLocal)
+                openSftpPanel(pane);
+        }
     });
     connect(close, &QAction::triggered, this, [this, targetIndex]() {
         const int at = targetIndex();

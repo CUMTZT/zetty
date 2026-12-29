@@ -96,6 +96,7 @@ void MainWindow::showProfilesMenu()
     const ProfileSelectorDialog::Choice choice = dialog->choice();
     const QString profileId = dialog->profileId();
     delete dialog;
+    self->persistCollapsedProfileGroups();
     switch (choice) {
     case ProfileSelectorDialog::Choice::Profile:
         self->openProfileTab(profileId);
@@ -172,6 +173,7 @@ void MainWindow::startAutoStartTunnels()
 void MainWindow::onTunnelStateChanged(const QString &tunnelId)
 {
     tunnelCoordinator_.handleTunnelStateChanged(tunnelId);
+    refreshWorkspaceStatusBar();
 }
 
 void MainWindow::retryPendingTunnelsForProfile(const QString &profileId)

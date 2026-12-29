@@ -770,6 +770,7 @@ void TabPage::closePane(Pane *pane)
                 next->focusTerminal();
         }
         emit titleChanged(this);
+        emit activePaneChanged(activePane_);
     }
     emit stateChanged(this);
 }
@@ -791,6 +792,7 @@ void TabPage::setActivePane(Pane *pane)
     if (customTitle_.isEmpty())
         emit titleChanged(this);
     emit stateChanged(this);
+    emit activePaneChanged(pane);
 }
 
 void TabPage::onPaneActivated(Pane *pane)

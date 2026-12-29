@@ -259,6 +259,7 @@ void TerminalView::clearScrollback()
     searchPendingNavigation_ = SearchPendingNavigation::None;
     searchRefreshPending_ = false;
     emulator_->clearScrollback();
+    clearStickyCommands();
     setScrollOffset(0);
     clearSelection();
 }

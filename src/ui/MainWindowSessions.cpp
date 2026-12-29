@@ -93,6 +93,29 @@ Pane *MainWindow::createBlankPane(const SessionRequest &request)
             [this, pane](bool wasEstablished) {
                 onPaneSessionEndedUnexpectedly(pane, wasEstablished);
             });
+    connect(pane->view(), &TerminalView::gridResized, this,
+            [this, pane](int, int) {
+                TabPage *tab = currentTab();
+                if (tab && tab->activePane() == pane)
+                    refreshWorkspaceStatusBar();
+            });
+    connect(pane->view(), &TerminalView::connectionStatusChanged, this,
+            [this, pane]() {
+                TabPage *tab = currentTab();
+                if (tab && tab->activePane() == pane)
+                    refreshWorkspaceStatusBar();
+            });
+    connect(pane->view(), &TerminalView::stickyCommandHeaderToggled, this,
+            [this](bool enabled) {
+                if (data_.terminal.stickyCommandHeader == enabled)
+                    return;
+                data_.terminal.stickyCommandHeader = enabled;
+                for (TabPage *tab : tabs_) {
+                    if (tab)
+                        tab->applySettings(data_.appearance, data_.terminal);
+                }
+                scheduleSave();
+            });
     pane->applySettings(data_.appearance, data_.terminal);
     pane->applyShortcutSettings(data_.shortcuts);
     pane->applySftpSettings(data_.sftp);
@@ -731,6 +754,7 @@ void MainWindow::saveNow(bool showErrors)
     if (saveTimer_)
         saveTimer_->stop();
     refreshSavedSession();
+    syncHostTreeStateToData(true);
 
     QRect normal = (isMaximized() || isFullScreen() || isMinimized()) ? normalGeometry()
                                                                         : geometry();

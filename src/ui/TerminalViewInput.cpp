@@ -36,6 +36,7 @@
 #include <QResizeEvent>
 #include <QScrollBar>
 #include <QTimer>
+#include <QToolTip>
 #include <QWheelEvent>
 
 #include <algorithm>
@@ -325,6 +326,10 @@ void TerminalView::handleKeyPress(QKeyEvent *event)
         event->ignore();
         return;
     }
+    if ((event->key() == Qt::Key_Return || event->key() == Qt::Key_Enter)
+        && !(event->modifiers() & (Qt::ControlModifier | Qt::AltModifier))) {
+        captureStickyCommand();
+    }
     scrollToBottom();
     clearSelection();
     resetCursorBlink();
@@ -380,6 +385,15 @@ void TerminalView::mousePressEvent(QMouseEvent *event)
         return;
     }
     const QPointF pos = mouseLocalPosition(event);
+    if (event->button() == Qt::LeftButton && activeStickyCommand()
+        && stickyHeaderRect().contains(pos)) {
+        if (stickyCopyRect().contains(pos))
+            copyStickyCommand();
+        else
+            jumpToStickyCommand();
+        event->accept();
+        return;
+    }
     const QPoint cell = cellAt(pos);
     const bool shift = event->modifiers().testFlag(Qt::ShiftModifier);
     if (event->button() == Qt::LeftButton && !shift
@@ -438,6 +452,10 @@ void TerminalView::mouseDoubleClickEvent(QMouseEvent *event)
         return;
     }
     const QPointF pos = mouseLocalPosition(event);
+    if (activeStickyCommand() && stickyHeaderRect().contains(pos)) {
+        event->accept();
+        return;
+    }
     if (looksLikeAppMouse(event->modifiers())) {
         updateAppMouse(pos, event->buttons(), Qt::LeftButton, true, false, event->modifiers());
         event->accept();
@@ -504,6 +522,29 @@ void TerminalView::updateAppMouse(const QPointF &pos, Qt::MouseButtons buttons,
 void TerminalView::mouseMoveEvent(QMouseEvent *event)
 {
     const QPointF pos = mouseLocalPosition(event);
+    const bool stickyVisible = activeStickyCommand() != nullptr;
+    const bool overSticky = stickyVisible && stickyHeaderRect().contains(pos);
+    const bool overCopy = overSticky && stickyCopyRect().contains(pos);
+    if (overSticky != stickyHeaderHovered_ || overCopy != stickyCopyHovered_) {
+        stickyHeaderHovered_ = overSticky;
+        stickyCopyHovered_ = overCopy;
+        if (overSticky) {
+            clearHoveredLink();
+            setCursor(Qt::PointingHandCursor);
+            const QString tip = overCopy
+                ? QStringLiteral("复制命令")
+                : QStringLiteral("点击跳转到命令位置");
+            QToolTip::showText(mouseGlobalPosition(event), tip, this);
+        } else {
+            QToolTip::hideText();
+            setCursor(Qt::IBeamCursor);
+        }
+        update(stickyHeaderRect().toAlignedRect());
+    }
+    if (overSticky) {
+        event->accept();
+        return;
+    }
     if (event->buttons() == Qt::NoButton)
         updateHoveredLink(pos);
     else
@@ -597,6 +638,11 @@ void TerminalView::wheelEvent(QWheelEvent *event)
 
 void TerminalView::leaveEvent(QEvent *event)
 {
+    if (stickyHeaderHovered_ || stickyCopyHovered_) {
+        stickyHeaderHovered_ = false;
+        stickyCopyHovered_ = false;
+        update(stickyHeaderRect().toAlignedRect());
+    }
     clearHoveredLink();
     pressedLink_ = TerminalLinkMatch();
     QWidget::leaveEvent(event);
@@ -645,6 +691,9 @@ void TerminalView::contextMenuEvent(QContextMenuEvent *event)
     QAction *clear = menu.addAction(makeIcon(IconType::Trash, t.textSecondary, 16),
                                      QStringLiteral("清空回滚缓冲区"));
     clear->setEnabled(emulator_->historySize() > 0);
+    QAction *stickyToggle = menu.addAction(QStringLiteral("命令栏吸顶"));
+    stickyToggle->setCheckable(true);
+    stickyToggle->setChecked(terminalSettings_.stickyCommandHeader);
     menu.addSeparator();
     QAction *splitRight = menu.addAction(makeIcon(IconType::SplitRight, t.textSecondary, 16),
                                           QStringLiteral("向右分割"));
@@ -708,6 +757,14 @@ void TerminalView::contextMenuEvent(QContextMenuEvent *event)
         selectAll();
     else if (chosen == clear)
         clearScrollback();
+    else if (chosen == stickyToggle) {
+        const bool enabled = stickyToggle->isChecked();
+        terminalSettings_.stickyCommandHeader = enabled;
+        stickyHeaderHovered_ = false;
+        stickyCopyHovered_ = false;
+        update();
+        emit stickyCommandHeaderToggled(enabled);
+    }
     else if (chosen == splitRight)
         emit splitRequested(Qt::Horizontal);
     else if (chosen == splitDown)

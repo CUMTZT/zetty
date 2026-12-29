@@ -9,6 +9,7 @@
 #include "ui/ProfileGroupState.h"
 #include "ui/TemporaryProxyDialog.h"
 #include "ui/TitleBar.h"
+#include "ui/WorkspaceStatusBar.h"
 #include "ui/ZDialog.h"
 
 #include <QEasingCurve>
@@ -42,7 +43,237 @@ QStringList profileGroupPathsWithParents(const QVector<SshProfile> &profiles)
     return paths;
 }
 
+QString proxyBadgeText(const ProxyConfig &proxy)
+{
+    QString type;
+    switch (proxy.type) {
+    case ProxyType::Socks5:
+        type = QStringLiteral("SOCKS5");
+        break;
+    case ProxyType::Http:
+        type = QStringLiteral("HTTP");
+        break;
+    case ProxyType::None:
+    default:
+        break;
+    }
+    if (type.isEmpty())
+        return QString();
+    return QStringLiteral("%1 %2:%3")
+        .arg(type, proxy.host)
+        .arg(proxy.port);
+}
+
 } // namespace
+
+void MainWindow::initializeHostTreeState()
+{
+    QSet<QString> &collapsed = sessionCollapsedProfileGroups();
+    collapsed.clear();
+    for (const QString &rawKey : data_.window.collapsedProfileGroups) {
+        const QString normalized = ConfigStore::normalizedProfileGroup(rawKey);
+        if (normalized.isEmpty())
+            continue;
+        QStringList folded;
+        for (const QString &segment : ConfigStore::profileGroupSegments(normalized))
+            folded.append(segment.toCaseFolded());
+        const QString key = folded.join(QLatin1Char('/'));
+        if (!key.isEmpty())
+            collapsed.insert(key);
+    }
+    hostTreeWidth_ = qBound(kHostTreeWidthMin, data_.window.hostTreeWidth,
+                            kHostTreeWidthMax);
+    hostTreeInitialStateApplied_ = false;
+    hostTreeSuppressedByNarrow_ = false;
+}
+
+void MainWindow::applyInitialHostTreeState()
+{
+    hostTreeInitialStateApplied_ = true;
+    hostTreeSuppressedByNarrow_ = false;
+    if (!bodySplitter_ || !hostTreeDrawer_ || !hostTreeSidebar_)
+        return;
+    if (!data_.window.hostTreeOpen) {
+        hostTreeOpen_ = false;
+        if (titleBar_)
+            titleBar_->setHostTreeOpen(false);
+        hostTreeDrawer_->hide();
+        hostTreeDrawer_->setAnimating(false, 0);
+        return;
+    }
+    const int targetWidth = hostTreeTargetWidth();
+    if (targetWidth <= 0) {
+        hostTreeSuppressedByNarrow_ = true;
+        hostTreeOpen_ = false;
+        if (titleBar_)
+            titleBar_->setHostTreeOpen(false);
+        hostTreeDrawer_->hide();
+        hostTreeDrawer_->setAnimating(false, 0);
+        return;
+    }
+    hostTreeOpen_ = true;
+    if (titleBar_)
+        titleBar_->setHostTreeOpen(true);
+    hostTreeDrawer_->show();
+    hostTreeSidebar_->show();
+    hostTreeDrawer_->setAnimating(false, targetWidth);
+    const int total =
+        bodySplitter_->width() > 0 ? bodySplitter_->width() : width();
+    const int handle = bodySplitter_->handleWidth();
+    bodySplitter_->setSizes(
+        {targetWidth, qMax(1, total - handle - targetWidth)});
+    syncTitleBarTabOffset(targetWidth);
+}
+
+void MainWindow::syncHostTreeStateToData(bool includeOpen)
+{
+    if (includeOpen && hostTreeInitialStateApplied_ && !hostTreeSuppressedByNarrow_)
+        data_.window.hostTreeOpen = hostTreeOpen_;
+    data_.window.hostTreeWidth =
+        qBound(kHostTreeWidthMin, hostTreeWidth_, kHostTreeWidthMax);
+    data_.window.collapsedProfileGroups = collapsedProfileGroupKeys();
+}
+
+QStringList MainWindow::collapsedProfileGroupKeys() const
+{
+    QStringList keys;
+    for (const QString &key : sessionCollapsedProfileGroups())
+        keys.append(key);
+    keys.sort();
+    return keys;
+}
+
+void MainWindow::persistHostTreeOpen(bool open)
+{
+    hostTreeSuppressedByNarrow_ = false;
+    if (data_.window.hostTreeOpen == open)
+        return;
+    data_.window.hostTreeOpen = open;
+    scheduleSave();
+}
+
+void MainWindow::persistHostTreeWidth()
+{
+    const int width = qBound(kHostTreeWidthMin, hostTreeWidth_, kHostTreeWidthMax);
+    if (data_.window.hostTreeWidth == width)
+        return;
+    data_.window.hostTreeWidth = width;
+    scheduleSave();
+}
+
+void MainWindow::persistCollapsedProfileGroups()
+{
+    const QStringList keys = collapsedProfileGroupKeys();
+    if (data_.window.collapsedProfileGroups == keys)
+        return;
+    data_.window.collapsedProfileGroups = keys;
+    scheduleSave();
+}
+
+void MainWindow::refreshWorkspaceStatusBar()
+{
+    if (!workspaceStatusBar_)
+        return;
+    const int activeTunnels =
+        tunnelManager_ ? tunnelManager_->activeTunnelIds().size() : 0;
+    TabPage *tab = currentTab();
+    Pane *pane = tab ? tab->activePane() : nullptr;
+    TerminalView *view = pane ? pane->view() : nullptr;
+    if (!pane || !view) {
+        workspaceStatusBar_->setReady(data_.profiles.size(), activeTunnels);
+        return;
+    }
+
+    WorkspaceStatusBar::SessionInfo info;
+    info.activeTunnels = activeTunnels;
+    info.columns = view->columns();
+    info.rows = view->rows();
+    switch (view->state()) {
+    case TerminalView::State::Running:
+        info.stateText = QStringLiteral("已连接");
+        break;
+    case TerminalView::State::Starting:
+    case TerminalView::State::Unknown:
+        info.stateText = QStringLiteral("连接中");
+        break;
+    case TerminalView::State::Disconnected:
+        info.stateText = QStringLiteral("已断开");
+        info.canReconnect = true;
+        break;
+    case TerminalView::State::Exited:
+        info.stateText = QStringLiteral("已退出");
+        info.canReconnect = true;
+        break;
+    case TerminalView::State::Idle:
+    default:
+        info.stateText = QStringLiteral("未连接");
+        info.canReconnect = true;
+        break;
+    }
+    info.status = pane->tabStatus();
+    if (info.canReconnect)
+        info.status = TabInfo::Status::Exited;
+
+    const SessionRequest request = pane->request();
+    const SshProfile *repoProfile = request.isLocal
+        ? nullptr
+        : configRepository_.findProfile(request.profileId);
+    const LaunchSpec &launch = view->launchSpec();
+    SshProfile effectiveProfile;
+    bool hasProfile = false;
+    if (repoProfile) {
+        effectiveProfile = *repoProfile;
+        hasProfile = true;
+    } else if (!request.isLocal && launch.hasSshSnapshot) {
+        effectiveProfile = launch.sshProfile;
+        hasProfile = true;
+    }
+
+    if (request.isLocal) {
+        info.sessionText = pane->displayName().trimmed();
+        if (info.sessionText.isEmpty())
+            info.sessionText = QStringLiteral("本地终端");
+    } else {
+        const QString host = effectiveProfile.host.trimmed();
+        const QString user = effectiveProfile.user.trimmed();
+        if (!host.isEmpty()) {
+            info.sessionText = user.isEmpty() ? host : user + QLatin1Char('@') + host;
+            if (effectiveProfile.port > 0 && effectiveProfile.port != 22)
+                info.sessionText += QLatin1Char(':') + QString::number(effectiveProfile.port);
+        } else {
+            info.sessionText = pane->displayName();
+        }
+        info.backendText = (hasProfile && effectiveProfile.backend == SshBackend::Builtin)
+            ? QStringLiteral("内置 SSH")
+            : QStringLiteral("OpenSSH");
+        info.profileId = request.profileId;
+        info.backendEditable = false;
+        if (!request.profileId.isEmpty()) {
+            for (const SshProfile &profile : data_.profiles) {
+                if (profile.id == request.profileId) {
+                    info.backendEditable = true;
+                    break;
+                }
+            }
+        }
+    }
+
+    bool proxyOverride = false;
+    ProxyConfig activeProxy;
+    if (request.hasProxyOverride && request.proxyOverride.isEnabled()) {
+        activeProxy = request.proxyOverride;
+        proxyOverride = true;
+    } else if (!request.isLocal && effectiveProfile.proxy.isEnabled()) {
+        activeProxy = effectiveProfile.proxy;
+    }
+    if (activeProxy.isEnabled()) {
+        info.proxyText = proxyBadgeText(activeProxy);
+        info.proxyTooltip = proxyOverride
+            ? QStringLiteral("临时代理覆盖 · 点击打开临时代理重连")
+            : QStringLiteral("主机代理 · 点击打开临时代理重连");
+    }
+    workspaceStatusBar_->setSession(info);
+}
 
 int MainWindow::hostTreeTargetWidth() const
 {
@@ -94,6 +325,7 @@ void MainWindow::ensureHostTreeAnimation()
                 }
                 bodySplitter_->setSizes(
                     {currentWidth, qMax(0, total - handle - currentWidth)});
+                syncTitleBarTabOffset(currentWidth);
             });
     connect(hostTreeAnimation_, &QVariantAnimation::finished, this,
             [this]() { finishHostTreeAnimation(); });
@@ -140,6 +372,7 @@ void MainWindow::showHostTreeSidebar(bool focusSearch)
             titleBar_->setHostTreeOpen(false);
         hostTreeDrawer_->hide();
         hostTreeDrawer_->setAnimating(false, 0);
+        syncTitleBarTabOffset(0);
         unfreezeAllTerminalViews();
         return;
     }
@@ -181,10 +414,12 @@ void MainWindow::closeHostTreeSidebar(bool animate)
             hostTreeAnimation_->stop();
         hostTreeAnimationMode_ = HostTreeAnimationMode::None;
         hostTreeOpen_ = false;
+        persistHostTreeOpen(false);
         if (titleBar_)
             titleBar_->setHostTreeOpen(false);
         hostTreeDrawer_->hide();
         hostTreeDrawer_->setAnimating(false, 0);
+        syncTitleBarTabOffset(0);
         if (bodySplitter_) {
             const int total =
                 bodySplitter_->width() > 0 ? bodySplitter_->width() : width();
@@ -221,14 +456,17 @@ void MainWindow::startHostTreeOpenAnimation(int startWidth, int targetWidth)
     const int liveTarget = qMin(targetWidth, maxAllowed);
     if (liveTarget <= 0) {
         hostTreeOpen_ = false;
+        persistHostTreeOpen(false);
         if (titleBar_)
             titleBar_->setHostTreeOpen(false);
         hostTreeDrawer_->hide();
+        syncTitleBarTabOffset(0);
         unfreezeAllTerminalViews();
         return;
     }
     const int clampedStart = qBound(0, startWidth, liveTarget);
     hostTreeOpen_ = true;
+    persistHostTreeOpen(true);
     if (titleBar_)
         titleBar_->setHostTreeOpen(true);
     hostTreeAnimStartWidth_ = clampedStart;
@@ -240,6 +478,7 @@ void MainWindow::startHostTreeOpenAnimation(int startWidth, int targetWidth)
         hostTreeDrawer_->setAnimating(false, liveTarget);
         bodySplitter_->setSizes(
             {liveTarget, qMax(1, total - handle - liveTarget)});
+        syncTitleBarTabOffset(liveTarget);
         unfreezeAllTerminalViews();
         return;
     }
@@ -248,6 +487,7 @@ void MainWindow::startHostTreeOpenAnimation(int startWidth, int targetWidth)
     setHostTreeLayoutFrozen(true);
     bodySplitter_->setSizes(
         {clampedStart, qMax(1, total - handle - clampedStart)});
+    syncTitleBarTabOffset(clampedStart);
     const qreal remaining =
         static_cast<qreal>(liveTarget - clampedStart) / liveTarget;
     ensureHostTreeAnimation();
@@ -267,11 +507,13 @@ void MainWindow::startHostTreeCloseAnimation(int startWidth)
     if (clampedStart <= 0 || !isVisible()) {
         hostTreeAnimationMode_ = HostTreeAnimationMode::None;
         hostTreeOpen_ = false;
+        persistHostTreeOpen(false);
         if (titleBar_)
             titleBar_->setHostTreeOpen(false);
         hostTreeDrawer_->hide();
         hostTreeDrawer_->setAnimating(false, 0);
         bodySplitter_->setSizes({0, qMax(1, total - handle)});
+        syncTitleBarTabOffset(0);
         unfreezeAllTerminalViews();
         return;
     }
@@ -279,6 +521,7 @@ void MainWindow::startHostTreeCloseAnimation(int startWidth)
                                                   ? hostTreeTargetWidth()
                                                   : clampedStart);
     hostTreeOpen_ = false;
+    persistHostTreeOpen(false);
     if (titleBar_)
         titleBar_->setHostTreeOpen(false);
     hostTreeAnimationMode_ = HostTreeAnimationMode::Closing;
@@ -287,6 +530,7 @@ void MainWindow::startHostTreeCloseAnimation(int startWidth)
     setHostTreeLayoutFrozen(true);
     bodySplitter_->setSizes(
         {clampedStart, qMax(0, total - handle - clampedStart)});
+    syncTitleBarTabOffset(clampedStart);
     const qreal remaining = layoutWidth > 0
         ? qBound(0.0, static_cast<qreal>(clampedStart) / layoutWidth, 1.0)
         : 1.0;
@@ -307,6 +551,7 @@ void MainWindow::finishHostTreeAnimation()
     const int handle = bodySplitter_ ? bodySplitter_->handleWidth() : 0;
     if (mode == HostTreeAnimationMode::Closing) {
         hostTreeOpen_ = false;
+        persistHostTreeOpen(false);
         if (titleBar_)
             titleBar_->setHostTreeOpen(false);
         if (hostTreeDrawer_) {
@@ -315,12 +560,14 @@ void MainWindow::finishHostTreeAnimation()
         }
         if (bodySplitter_)
             bodySplitter_->setSizes({0, qMax(1, total - handle)});
+        syncTitleBarTabOffset(0);
         unfreezeAllTerminalViews();
         return;
     }
     const int liveTarget = hostTreeTargetWidth();
     if (liveTarget <= 0) {
         hostTreeOpen_ = false;
+        persistHostTreeOpen(false);
         if (titleBar_)
             titleBar_->setHostTreeOpen(false);
         if (hostTreeDrawer_) {
@@ -329,10 +576,12 @@ void MainWindow::finishHostTreeAnimation()
         }
         if (bodySplitter_)
             bodySplitter_->setSizes({0, qMax(1, total - handle)});
+        syncTitleBarTabOffset(0);
         unfreezeAllTerminalViews();
         return;
     }
     hostTreeOpen_ = true;
+    persistHostTreeOpen(true);
     if (titleBar_)
         titleBar_->setHostTreeOpen(true);
     if (hostTreeDrawer_) {
@@ -344,7 +593,17 @@ void MainWindow::finishHostTreeAnimation()
     if (bodySplitter_)
         bodySplitter_->setSizes(
             {liveTarget, qMax(0, total - handle - liveTarget)});
+    syncTitleBarTabOffset(liveTarget);
     unfreezeAllTerminalViews();
+}
+
+void MainWindow::syncTitleBarTabOffset(int sidebarWidth)
+{
+    if (!titleBar_)
+        return;
+    // Align ZTabBar's left edge straight onto HostTreeSidebar's 1px right
+    // border (x = sidebarWidth - 1) so the vertical divider runs continuously.
+    titleBar_->setTabBarLeftX(sidebarWidth > 0 ? qMax(1, sidebarWidth - 1) : 0);
 }
 
 void MainWindow::stopHostTreeAnimation()
@@ -534,6 +793,7 @@ void MainWindow::renameProfileGroup(const QString &group)
             }
         }
         collapsed = migrated;
+        persistCollapsedProfileGroups();
         if (hostTreeSidebar_)
             hostTreeSidebar_->rebuild();
     }

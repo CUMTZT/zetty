@@ -63,6 +63,7 @@ signals:
     void reconnectWithoutProxyRequested(Pane *pane);
     void titleChanged(TabPage *tab);
     void stateChanged(TabPage *tab);
+    void activePaneChanged(Pane *pane);
     void bell(TabPage *tab);
 
 protected:

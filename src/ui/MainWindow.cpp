@@ -22,6 +22,7 @@
 #include "core/ShortcutModel.h"
 #include "ui/TitleBar.h"
 #include "ui/TunnelDialogs.h"
+#include "ui/WorkspaceStatusBar.h"
 #include "ui/ZDialog.h"
 #include "ui/ZTabBar.h"
 
@@ -43,6 +44,7 @@
 #include <QPushButton>
 #include <QScreen>
 #include <QShortcut>
+#include <QShowEvent>
 #include <QSplitter>
 #include <QStackedWidget>
 #include <QTextEdit>
@@ -146,6 +148,7 @@ MainWindow::MainWindow(const QString &configDir, const AppConfigData &config,
         },
     });
     ThemeManager::instance().setTheme(data_.appearance.themeId);
+    initializeHostTreeState();
     buildUi();
     buildShortcuts();
     refreshShortcutBindings();
@@ -237,11 +240,20 @@ void MainWindow::buildUi()
     bodySplitter_->setStretchFactor(1, 1);
     contentLayout->addWidget(bodySplitter_, 1);
 
+    workspaceStatusBar_ = new WorkspaceStatusBar(content);
+    contentLayout->addWidget(workspaceStatusBar_);
+
     homePage_ = new HomePage(stack_);
     stack_->addWidget(homePage_);
     stack_->setCurrentWidget(homePage_);
 
     frame_->setContent(content);
+
+    hostTreeWidthPersistTimer_ = new QTimer(this);
+    hostTreeWidthPersistTimer_->setSingleShot(true);
+    hostTreeWidthPersistTimer_->setInterval(180);
+    connect(hostTreeWidthPersistTimer_, &QTimer::timeout, this,
+            &MainWindow::persistHostTreeWidth);
 
     connect(bodySplitter_, &QSplitter::splitterMoved, this,
             [this](int, int) {
@@ -250,9 +262,16 @@ void MainWindow::buildUi()
                     return;
                 }
                 const QList<int> sizes = bodySplitter_->sizes();
-                if (sizes.size() >= 2 && sizes.at(0) > 0)
-                    hostTreeWidth_ = sizes.at(0);
+                if (sizes.size() >= 2 && sizes.at(0) > 0) {
+                    hostTreeWidth_ = qBound(kHostTreeWidthMin, sizes.at(0),
+                                            kHostTreeWidthMax);
+                    syncTitleBarTabOffset(sizes.at(0));
+                    if (hostTreeWidthPersistTimer_)
+                        hostTreeWidthPersistTimer_->start();
+                }
             });
+    connect(hostTreeSidebar_, &HostTreeSidebar::collapsedGroupsChanged, this,
+            &MainWindow::persistCollapsedProfileGroups);
     connect(hostTreeSidebar_, &HostTreeSidebar::closeRequested, this,
             [this]() {
                 closeHostTreeSidebar(true);
@@ -302,6 +321,30 @@ void MainWindow::buildUi()
     connect(homePage_, &HomePage::shortcutsRequested, this,
             [this]() { showSettings(QStringLiteral("shortcuts")); });
     connect(homePage_, &HomePage::aboutRequested, this, &MainWindow::showAbout);
+
+    connect(workspaceStatusBar_, &WorkspaceStatusBar::reconnectRequested, this,
+            [this]() {
+                TabPage *tab = currentTab();
+                Pane *pane = tab ? tab->activePane() : nullptr;
+                if (pane && pane->view() && !pane->view()->isSessionActive())
+                    onReconnectRequested(pane);
+            });
+    connect(workspaceStatusBar_, &WorkspaceStatusBar::editProfileRequested, this,
+            &MainWindow::editProfile);
+    connect(workspaceStatusBar_, &WorkspaceStatusBar::proxyReconnectRequested, this,
+            [this]() {
+                TabPage *tab = currentTab();
+                Pane *pane = tab ? tab->activePane() : nullptr;
+                if (pane)
+                    onReconnectWithProxyRequested(pane);
+            });
+    connect(workspaceStatusBar_, &WorkspaceStatusBar::tunnelManagerRequested, this,
+            &MainWindow::showTunnelManager);
+    connect(&configRepository_, &ConfigRepository::profilesChanged, this,
+            &MainWindow::refreshWorkspaceStatusBar);
+    connect(&configRepository_, &ConfigRepository::tunnelsChanged, this,
+            &MainWindow::refreshWorkspaceStatusBar);
+    refreshWorkspaceStatusBar();
     refreshShortcutBindings();
 }
 
@@ -691,6 +734,14 @@ void MainWindow::changeEvent(QEvent *event)
             frame_->setMaximizedState(maximized);
         if (titleBar_)
             titleBar_->setMaximized(isMaximized());
+    }
+}
+
+void MainWindow::showEvent(QShowEvent *event)
+{
+    QWidget::showEvent(event);
+    if (!hostTreeInitialStateApplied_) {
+        QTimer::singleShot(0, this, [this]() { applyInitialHostTreeState(); });
     }
 }
 

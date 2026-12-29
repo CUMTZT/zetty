@@ -87,6 +87,7 @@ struct TerminalSettings {
     int scrollbackLines = 5000;
     bool copyOnSelect = false;  // legacy key: copy when clicking an existing selection
     bool rightClickPaste = false;
+    bool stickyCommandHeader = true;
     bool localProxyEnabled = false;
     ProxyType localProxyType = ProxyType::Http;
     QString localProxyHost = QStringLiteral("127.0.0.1");
@@ -151,6 +152,11 @@ struct SessionSettings {
     int reconnectInterval = 2;
 };
 
+constexpr int kHostTreeWidthDefault = 260;
+constexpr int kHostTreeWidthMin = 200;
+constexpr int kHostTreeWidthMax = 480;
+constexpr int kMaxCollapsedProfileGroups = 128;
+
 struct WindowSettings {
     bool hasGeometry = false;
     int x = 0;
@@ -158,6 +164,9 @@ struct WindowSettings {
     int width = 1180;
     int height = 760;
     bool maximized = false;
+    bool hostTreeOpen = false;
+    int hostTreeWidth = kHostTreeWidthDefault;
+    QStringList collapsedProfileGroups;
 };
 
 enum class SshAuthMethod {

@@ -40,6 +40,7 @@ public:
     void setTabs(const QVector<TabInfo> &tabs, int current);
     void setCurrentIndex(int index);
     void updateTab(int index, const TabInfo &info);
+    void setLeadingSeparatorVisible(bool visible);
 
     int count() const { return entries_.size(); }
     int currentIndex() const { return current_; }
@@ -48,7 +49,7 @@ public:
     QSize sizeHint() const override;
     QSize minimumSizeHint() const override
     {
-        return entries_.isEmpty() ? QSize(0, 38) : QSize(120, 38);
+        return entries_.isEmpty() ? QSize(0, 36) : QSize(120, 36);
     }
 
 signals:
@@ -95,6 +96,7 @@ private:
     qreal scrollOffset_ = 0;
     WindowDragHelper windowDrag_;
     bool tabDragging_ = false;
+    bool leadingSeparatorVisible_ = true;
     int tabPressIndex_ = -1;
     int tabDropIndex_ = -1;
     QPoint tabPressGlobal_;

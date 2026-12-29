@@ -15,7 +15,7 @@ namespace zerminal {
 TitleBar::TitleBar(QWidget *parent)
     : QWidget(parent)
 {
-    setFixedHeight(38);
+    setFixedHeight(36);
     setAttribute(Qt::WA_StyledBackground, false);
 
     auto *layout = new QHBoxLayout(this);
@@ -34,6 +34,11 @@ TitleBar::TitleBar(QWidget *parent)
     profilesButton_->setAccessibleName(QStringLiteral("配置与连接"));
     connect(profilesButton_, &QAbstractButton::clicked, this, &TitleBar::profilesRequested);
     layout->addWidget(profilesButton_);
+
+    tabBarLeadSpacer_ = new QWidget(this);
+    tabBarLeadSpacer_->setAttribute(Qt::WA_TransparentForMouseEvents, true);
+    tabBarLeadSpacer_->setFixedWidth(0);
+    layout->addWidget(tabBarLeadSpacer_);
 
     tabBar_ = new ZTabBar(this);
     layout->addWidget(tabBar_);
@@ -98,6 +103,28 @@ void TitleBar::setHostTreeOpen(bool open)
 {
     if (profilesButton_)
         profilesButton_->setActive(open);
+}
+
+void TitleBar::setTabBarLeftX(int x)
+{
+    if (!tabBarLeadSpacer_)
+        return;
+#ifdef Q_OS_MACOS
+    const int fallbackBase = 102;
+#else
+    const int fallbackBase = 30;
+#endif
+    const int baseX = (profilesButton_ && profilesButton_->width() > 0)
+        ? (profilesButton_->x() + profilesButton_->width())
+        : fallbackBase;
+    const int spacerWidth = x > 0 ? qMax(0, x - baseX) : 0;
+    if (tabBar_)
+        tabBar_->setLeadingSeparatorVisible(spacerWidth == 0);
+    if (tabBarLeadSpacer_->width() != spacerWidth) {
+        tabBarLeadSpacer_->setFixedWidth(spacerWidth);
+        if (layout())
+            layout()->activate();
+    }
 }
 
 void TitleBar::setShortcutConfig(const QMap<QString, ShortcutState> &shortcuts)

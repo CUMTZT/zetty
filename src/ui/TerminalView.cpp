@@ -267,6 +267,7 @@ bool TerminalView::startSession(const LaunchSpec &spec)
     imePreedit_.clear();
     mouseReportButton_ = -1;
     selection_.clear();
+    clearStickyCommands();
     emulator_->reset();
     lastHistorySize_ = emulator_->historySize();
     lastHistoryTrimmed_ = emulator_->historyTrimmedCount();
@@ -371,6 +372,7 @@ void TerminalView::showDisconnected(const LaunchSpec &spec, const QString &reaso
     imePreedit_.clear();
     mouseReportButton_ = -1;
     clearSelection();
+    clearStickyCommands();
     emulator_->reset();
     lastHistorySize_ = emulator_->historySize();
     lastHistoryTrimmed_ = emulator_->historyTrimmedCount();
@@ -642,6 +644,8 @@ void TerminalView::onEmulatorContentChanged()
 
     if (altScreen || resetChanged) {
         scrollOffset_ = 0;
+        if (resetChanged)
+            clearStickyCommands();
         if (resetChanged || altChanged)
             clearSelection();
         if (altChanged || resetChanged) {
@@ -650,8 +654,10 @@ void TerminalView::onEmulatorContentChanged()
             searchRefreshPending_ = false;
         }
     } else {
-        if (trimmed > 0)
+        if (trimmed > 0) {
             trimSelection(trimmed);
+            commandHistory_.trimFront(trimmed);
+        }
         if (scrollOffset_ > 0) {
             const int added = qMax(0, history - previousHistory + trimmed);
             scrollOffset_ += added;
@@ -696,6 +702,20 @@ void TerminalView::onEmulatorContentChanged()
             cursorDirty = cursorDirty.intersected(rect());
             if (cursorDirty.isValid())
                 pendingFrameRect_ = pendingFrameRect_.united(cursorDirty);
+        }
+    }
+
+    const StickyCommandEntry *activeSticky = activeStickyCommand();
+    const int activeRow = activeSticky ? activeSticky->globalRow : -1;
+    const QString activeText = activeSticky ? activeSticky->text : QString();
+    if (activeRow != lastStickyCommandRow_ || activeText != lastStickyCommandText_) {
+        lastStickyCommandRow_ = activeRow;
+        lastStickyCommandText_ = activeText;
+        if (!pendingFullFrame_) {
+            const QRect headerDirty =
+                stickyHeaderRect().toAlignedRect().intersected(rect());
+            if (headerDirty.isValid())
+                pendingFrameRect_ = pendingFrameRect_.united(headerDirty);
         }
     }
 

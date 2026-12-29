@@ -21,7 +21,7 @@ namespace zerminal {
 
 namespace {
 
-constexpr qreal kTabHeight = 38.0;
+constexpr qreal kTabHeight = 36.0;
 constexpr qreal kTabGap = 0.0;
 constexpr qreal kCloseSize = 22.0;
 
@@ -61,7 +61,7 @@ ZTabBar::ZTabBar(QWidget *parent)
     setMouseTracking(true);
     setFocusPolicy(Qt::NoFocus);
     setSizePolicy(QSizePolicy::Preferred, QSizePolicy::Fixed);
-    setFixedHeight(38);
+    setFixedHeight(36);
     tabMoveAnimation_ = new QVariantAnimation(this);
     tabMoveAnimation_->setDuration(180);
     tabMoveAnimation_->setEasingCurve(QEasingCurve::OutCubic);
@@ -155,6 +155,14 @@ void ZTabBar::updateTab(int index, const TabInfo &info)
     update();
 }
 
+void ZTabBar::setLeadingSeparatorVisible(bool visible)
+{
+    if (leadingSeparatorVisible_ == visible)
+        return;
+    leadingSeparatorVisible_ = visible;
+    update();
+}
+
 void ZTabBar::relayout()
 {
     const QFontMetricsF metrics(uiFont(13, QFont::Medium));
@@ -162,13 +170,13 @@ void ZTabBar::relayout()
     qreal tabWidth = 132.0;
     for (const Entry &entry : entries_) {
         const qreal textWidth = metrics.horizontalAdvance(entry.info.title);
-        tabWidth = qMax(tabWidth, qBound<qreal>(132.0, std::ceil(textWidth) + 50.0, 242.0));
+        tabWidth = qMax(tabWidth, qBound<qreal>(132.0, std::ceil(textWidth) + 58.0, 242.0));
     }
     qreal x = 0;
     for (Entry &entry : entries_) {
         entry.rect = QRectF(x, top, tabWidth, kTabHeight);
         entry.closeRect = QRectF(x + tabWidth - kCloseSize - 5.0,
-                                 top + (kTabHeight - kCloseSize) / 2.0,
+                                 top + 4.0 + (kTabHeight - 4.0 - kCloseSize) / 2.0,
                                  kCloseSize, kCloseSize);
         x += tabWidth + kTabGap;
     }
@@ -180,7 +188,7 @@ void ZTabBar::relayout()
 
 QSize ZTabBar::sizeHint() const
 {
-    return QSize(entries_.isEmpty() ? 0 : qMax(120, qRound(totalWidth_)), height());
+    return QSize(entries_.isEmpty() ? 0 : qMax(120, qRound(totalWidth_ + 6.0)), height());
 }
 
 void ZTabBar::clampScroll()
@@ -239,39 +247,144 @@ void ZTabBar::paintEvent(QPaintEvent *)
 
     const QFont titleFont = uiFont(13, QFont::Medium);
     const QFontMetricsF titleMetrics(titleFont);
-    for (int i = 0; i < entries_.size(); ++i) {
+    auto drawTab = [&](int i) {
         if (tabDragging_ && i == tabPressIndex_)
-            continue;
+            return;
         const Entry &entry = entries_[i];
         const QRectF tabRect = entry.rect.translated(entry.visualOffset, 0);
-        if (!tabRect.intersects(QRectF(scrollOffset_ - 2, 0, width() + 4, height())))
-            continue;
+        if (!tabRect.intersects(QRectF(scrollOffset_ - 8, 0, width() + 16, height())))
+            return;
         const QRectF closeRect =
             entry.closeRect.translated(entry.visualOffset, 0);
         const bool active = (i == current_);
         const bool hovered = (i == hover_);
 
-        if (active) {
-            painter.fillRect(tabRect, t.terminalBg);
-            painter.fillRect(QRectF(tabRect.left(), tabRect.top(),
-                                    tabRect.width(), 2.0),
-                             t.textMuted);
+        if (i > 0) {
+            const bool previousActive = (i - 1 == current_);
+            const bool previousHovered = (i - 1 == hover_);
+            if (!active && !hovered && !previousActive && !previousHovered) {
+                QColor separator = t.border;
+                separator.setAlpha(150);
+                painter.setPen(QPen(separator, 1.0));
+                painter.drawLine(QPointF(tabRect.left(), tabRect.top() + 8.0),
+                                 QPointF(tabRect.left(), tabRect.bottom() - 6.0));
+            }
+        } else if (leadingSeparatorVisible_ && !active && !hovered
+                   && scrollOffset_ <= 0.5) {
+            QColor separator = t.border;
+            separator.setAlpha(150);
+            painter.setPen(QPen(separator, 1.0));
+            painter.drawLine(QPointF(tabRect.left() + 0.5, tabRect.top() + 8.0),
+                             QPointF(tabRect.left() + 0.5, tabRect.bottom() - 6.0));
         }
 
-        if (entry.info.attention && !active) {
-            painter.setPen(Qt::NoPen);
-            painter.setBrush(t.accent);
-            painter.drawEllipse(QPointF(tabRect.left() + 6.5, tabRect.center().y()),
-                                2.6, 2.6);
+        const qreal tabTopInset = 4.0;
+        const QRectF activeRect(tabRect.left(), tabRect.top() + tabTopInset,
+                                tabRect.width(), tabRect.height() - tabTopInset);
+        if (active || hovered) {
+            constexpr qreal kTopRadius = 6.0;
+            constexpr qreal kBottomRadius = 6.0;
+            const qreal left = activeRect.left();
+            const qreal right = activeRect.right();
+            const qreal top = activeRect.top();
+            const qreal bottom = activeRect.bottom();
+            const bool flushLeft = (i == 0 && left <= 0.5 && scrollOffset_ <= 0.5);
+            const qreal leftFlare = flushLeft ? 0.0 : kBottomRadius;
+            const qreal rightFlare = kBottomRadius;
+            const qreal topLeftR =
+                qMin<qreal>(kTopRadius,
+                            qMin(activeRect.width() / 2.0,
+                                 qMax<qreal>(0.0, activeRect.height() - kBottomRadius)));
+            const qreal topRightR = topLeftR;
+
+            QPainterPath fillPath;
+            fillPath.moveTo(left - leftFlare, bottom);
+            if (leftFlare > 0.0)
+                fillPath.quadTo(left, bottom, left, bottom - leftFlare);
+            if (topLeftR > 0.0) {
+                fillPath.lineTo(left, top + topLeftR);
+                fillPath.quadTo(left, top, left + topLeftR, top);
+            } else {
+                fillPath.lineTo(left, top);
+            }
+            fillPath.lineTo(right - topRightR, top);
+            fillPath.quadTo(right, top, right, top + topRightR);
+            fillPath.lineTo(right, bottom - rightFlare);
+            fillPath.quadTo(right, bottom, right + rightFlare, bottom);
+            fillPath.closeSubpath();
+
+            QColor fillColor = t.terminalBg;
+            if (!active)
+                fillColor.setAlpha(125);
+            painter.fillPath(fillPath, fillColor);
+
+            // Stroke the outer silhouette (concave bottom shoulders, vertical
+            // sides, and 6px rounded top corners) with bottom left open.
+            QPainterPath borderPath;
+            const qreal bl = left + 0.5;
+            const qreal br = right - 0.5;
+            const qreal bt = top + 0.5;
+            const qreal bb = bottom - 0.5;
+            borderPath.moveTo(left - leftFlare, bb);
+            if (leftFlare > 0.0)
+                borderPath.quadTo(bl, bb, bl, bb - leftFlare);
+            if (topLeftR > 0.0) {
+                borderPath.lineTo(bl, bt + topLeftR);
+                borderPath.quadTo(bl, bt, bl + topLeftR, bt);
+            } else {
+                borderPath.lineTo(bl, bt);
+            }
+            borderPath.lineTo(br - topRightR, bt);
+            borderPath.quadTo(br, bt, br, bt + topRightR);
+            borderPath.lineTo(br, bb - rightFlare);
+            borderPath.quadTo(br, bb, right + rightFlare, bb);
+            QColor sideBorder = t.border;
+            sideBorder.setAlpha(active ? 190 : 95);
+            painter.setPen(QPen(sideBorder, 1.0));
             painter.setBrush(Qt::NoBrush);
+            painter.drawPath(borderPath);
         }
+
+        const qreal contentCenterY = activeRect.center().y();
+        QColor dotColor = t.textMuted;
+        if (entry.info.attention) {
+            dotColor = t.accent;
+        } else {
+            switch (entry.info.status) {
+            case TabInfo::Status::Starting:
+                dotColor = t.warning;
+                break;
+            case TabInfo::Status::Running:
+                dotColor = t.success;
+                break;
+            case TabInfo::Status::Exited:
+                dotColor = t.danger;
+                break;
+            case TabInfo::Status::Unknown:
+            default:
+                dotColor = t.textMuted;
+                break;
+            }
+        }
+        painter.setPen(Qt::NoPen);
+        painter.setBrush(dotColor);
+        painter.drawEllipse(QPointF(tabRect.left() + 10.0, contentCenterY),
+                            3.0, 3.0);
+        painter.setBrush(Qt::NoBrush);
+
         painter.setFont(titleFont);
-        painter.setPen(active ? t.terminalFg : t.textMuted);
-        const qreal titleLeft = tabRect.left() + 12;
+        const QColor titleColor = active
+            ? t.textPrimary
+            : (entry.info.status == TabInfo::Status::Exited
+                   || entry.info.status == TabInfo::Status::Unknown
+                   ? t.textMuted
+                   : t.textSecondary);
+        painter.setPen(titleColor);
+        const qreal titleLeft = tabRect.left() + 19;
         const qreal titleRight = closeRect.left() - 4.0;
         const qreal available = qMax<qreal>(10.0, titleRight - titleLeft);
         const QString elided = titleMetrics.elidedText(entry.info.title, Qt::ElideRight, available);
-        const QRectF textRect(titleLeft, tabRect.top(), available, kTabHeight);
+        const QRectF textRect(titleLeft, activeRect.top(), available, activeRect.height());
         painter.drawText(textRect, Qt::AlignVCenter | Qt::AlignLeft, elided);
 
         if (hovered) {
@@ -284,7 +397,16 @@ void ZTabBar::paintEvent(QPaintEvent *)
             paintIcon(painter, closeRect.adjusted(3, 3, -3, -3), IconType::Close,
                       closeColor, 1.9);
         }
+    };
+
+    for (int i = 0; i < entries_.size(); ++i) {
+        if (i != current_ && i != hover_)
+            drawTab(i);
     }
+    if (hover_ >= 0 && hover_ < entries_.size() && hover_ != current_)
+        drawTab(hover_);
+    if (current_ >= 0 && current_ < entries_.size())
+        drawTab(current_);
 }
 
 void ZTabBar::updateHover(const QPointF &pos)

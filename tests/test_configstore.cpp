@@ -34,6 +34,7 @@ private slots:
     void socksAuthRoundTripAndNormalization();
     void proxyRoundTripAndNormalization();
     void reconnectSettingsAreClamped();
+    void windowHostTreeSettingsPersistAndValidate();
 };
 
 void TestConfigStore::defaultsOnFirstRun()
@@ -53,6 +54,7 @@ void TestConfigStore::defaultsOnFirstRun()
     QCOMPARE(data.appearance.cursorStyle, CursorStyle::Block);
     QVERIFY(!data.terminal.copyOnSelect);
     QVERIFY(!data.terminal.rightClickPaste);
+    QVERIFY(data.terminal.stickyCommandHeader);
     QCOMPARE(data.sftp.sortField, SftpSortField::Name);
     QVERIFY(data.sftp.sortAscending);
     QVERIFY(data.sftp.directoriesFirst);
@@ -64,6 +66,9 @@ void TestConfigStore::defaultsOnFirstRun()
     QCOMPARE(data.session.reconnectInterval, 2);
     QVERIFY(data.profiles.isEmpty());
     QVERIFY(data.jumpHosts.isEmpty());
+    QVERIFY(!data.window.hostTreeOpen);
+    QCOMPARE(data.window.hostTreeWidth, kHostTreeWidthDefault);
+    QVERIFY(data.window.collapsedProfileGroups.isEmpty());
     QVERIFY(!QFile::exists(ConfigStore::configFilePath(dir.path())));
 }
 
@@ -83,6 +88,7 @@ void TestConfigStore::roundTrip()
     data.terminal.scrollbackLines = 9000;
     data.terminal.copyOnSelect = true;
     data.terminal.rightClickPaste = false;
+    data.terminal.stickyCommandHeader = false;
     data.sftp.sortField = SftpSortField::Modified;
     data.sftp.sortAscending = false;
     data.sftp.directoriesFirst = false;
@@ -103,6 +109,10 @@ void TestConfigStore::roundTrip()
     data.window.width = 1500;
     data.window.height = 900;
     data.window.maximized = true;
+    data.window.hostTreeOpen = true;
+    data.window.hostTreeWidth = 320;
+    data.window.collapsedProfileGroups = QStringList{
+        QStringLiteral("Prod/Region"), QStringLiteral("公司/生产")};
 
     JumpHost j;
     j.id = QStringLiteral("jump-fixed");
@@ -145,6 +155,7 @@ void TestConfigStore::roundTrip()
     QCOMPARE(loaded.terminal.scrollbackLines, 9000);
     QCOMPARE(loaded.terminal.copyOnSelect, true);
     QCOMPARE(loaded.terminal.rightClickPaste, false);
+    QCOMPARE(loaded.terminal.stickyCommandHeader, false);
     QCOMPARE(loaded.sftp.sortField, SftpSortField::Modified);
     QCOMPARE(loaded.sftp.sortAscending, false);
     QCOMPARE(loaded.sftp.directoriesFirst, false);
@@ -159,6 +170,11 @@ void TestConfigStore::roundTrip()
     QCOMPARE(loaded.window.x, 120);
     QCOMPARE(loaded.window.width, 1500);
     QCOMPARE(loaded.window.maximized, true);
+    QCOMPARE(loaded.window.hostTreeOpen, true);
+    QCOMPARE(loaded.window.hostTreeWidth, 320);
+    QCOMPARE(loaded.window.collapsedProfileGroups,
+             QStringList({QStringLiteral("prod/region"),
+                          QStringLiteral("公司/生产")}));
     QCOMPARE(loaded.session.restoreOnStartup, false);
     QCOMPARE(loaded.session.autoReconnectSsh, false);
     QCOMPARE(loaded.session.autoReconnectOnDisconnect, false);
@@ -899,6 +915,68 @@ void TestConfigStore::reconnectSettingsAreClamped()
     ConfigStore::normalize(&data);
     QCOMPARE(data.session.reconnectAttempts, 10);
     QCOMPARE(data.session.reconnectInterval, 1);
+}
+
+void TestConfigStore::windowHostTreeSettingsPersistAndValidate()
+{
+    QTemporaryDir dir;
+    QVERIFY(dir.isValid());
+    AppConfigData data;
+    data.window.hostTreeOpen = true;
+    data.window.hostTreeWidth = 999;
+    data.window.collapsedProfileGroups = QStringList{
+        QStringLiteral(" Prod / Region "), QStringLiteral("prod/region"),
+        QStringLiteral("公司\\生产"), QStringLiteral("公司/生产"),
+        QStringLiteral("未分组"), QStringLiteral("/"),
+        QStringLiteral("__recent__"), QStringLiteral("__RECENT__")};
+    ConfigStore::normalize(&data);
+    QCOMPARE(data.window.hostTreeWidth, kHostTreeWidthMax);
+    QCOMPARE(data.window.collapsedProfileGroups,
+             QStringList({QStringLiteral("prod/region"),
+                          QStringLiteral("公司/生产"),
+                          QStringLiteral("__recent__")}));
+
+    QString error;
+    QVERIFY2(ConfigStore::save(dir.path(), data, &error), qPrintable(error));
+    AppConfigData loaded;
+    bool firstRun = true;
+    QVERIFY2(ConfigStore::load(dir.path(), &loaded, &error, &firstRun),
+             qPrintable(error));
+    QVERIFY(loaded.window.hostTreeOpen);
+    QCOMPARE(loaded.window.hostTreeWidth, kHostTreeWidthMax);
+    QCOMPARE(loaded.window.collapsedProfileGroups,
+             data.window.collapsedProfileGroups);
+
+    AppConfigData small;
+    small.window.hostTreeWidth = 20;
+    ConfigStore::normalize(&small);
+    QCOMPARE(small.window.hostTreeWidth, kHostTreeWidthMin);
+    AppConfigData large;
+    large.window.hostTreeWidth = 2000;
+    ConfigStore::normalize(&large);
+    QCOMPARE(large.window.hostTreeWidth, kHostTreeWidthMax);
+
+    // Older configs without the new window keys keep safe defaults.
+    const AppConfigData legacy = ConfigStore::fromJson(QJsonObject{
+        {QStringLiteral("window"),
+         QJsonObject{{QStringLiteral("width"), 1200},
+                     {QStringLiteral("height"), 800}}}});
+    QVERIFY(!legacy.window.hostTreeOpen);
+    QCOMPARE(legacy.window.hostTreeWidth, kHostTreeWidthDefault);
+    QVERIFY(legacy.window.collapsedProfileGroups.isEmpty());
+
+    // Numeric out-of-range values are clamped; wrong types fall back.
+    const AppConfigData clamped = ConfigStore::fromJson(QJsonObject{
+        {QStringLiteral("window"),
+         QJsonObject{{QStringLiteral("hostTreeOpen"), true},
+                     {QStringLiteral("hostTreeWidth"), 5}}}});
+    QVERIFY(clamped.window.hostTreeOpen);
+    QCOMPARE(clamped.window.hostTreeWidth, kHostTreeWidthMin);
+    const AppConfigData invalidType = ConfigStore::fromJson(QJsonObject{
+        {QStringLiteral("window"),
+         QJsonObject{{QStringLiteral("hostTreeWidth"),
+                      QStringLiteral("not-a-number")}}}});
+    QCOMPARE(invalidType.window.hostTreeWidth, kHostTreeWidthDefault);
 }
 
 QTEST_GUILESS_MAIN(TestConfigStore)

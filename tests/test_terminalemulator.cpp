@@ -1,3 +1,4 @@
+#include "core/TerminalCommandHistory.h"
 #include "core/TerminalEmulator.h"
 #include "core/TerminalInputEncoder.h"
 #include "core/TerminalLink.h"
@@ -79,6 +80,7 @@ private slots:
     void synchronizedOutputMode();
     void searchSnapshotAndCancellation();
     void inputEncoderKeyAndMouse();
+    void stickyCommandHistoryTracksTrimAndFilters();
 };
 
 void TestTerminalEmulator::basicTextAndNewline()
@@ -1002,6 +1004,45 @@ void TestTerminalEmulator::inputEncoderKeyAndMouse()
                                               true, 80, 0).isEmpty());
     QVERIFY(TerminalInputEncoder::encodeMouse(0, 250, 0, true, false, Qt::NoModifier,
                                               false, 300, 300).isEmpty());
+}
+
+void TestTerminalEmulator::stickyCommandHistoryTracksTrimAndFilters()
+{
+    TerminalCommandHistory history;
+    history.record(5, QStringLiteral("user@host:~$ cat src/ui/SftpPanel.cpp"));
+    history.record(40, QStringLiteral("user@host:~$ "));
+    history.record(41, QStringLiteral("root@host:/#"));
+    history.record(42, QStringLiteral("[sudo] password for user: secret"));
+    history.record(43, QStringLiteral("Enter passphrase for key: abc"));
+    history.record(44, QStringLiteral("密码：123456"));
+    history.record(50, QStringLiteral("user@host:~$ ls -la /var/log"));
+
+    QCOMPARE(history.size(), 2);
+    QVERIFY(history.activeForTopRow(5) == nullptr);
+    QVERIFY(history.activeForTopRow(6) != nullptr);
+    QCOMPARE(history.activeForTopRow(6)->globalRow, 5);
+    QCOMPARE(history.activeForTopRow(50)->globalRow, 5);
+    QCOMPARE(history.activeForTopRow(51)->globalRow, 50);
+
+    QCOMPARE(TerminalCommandHistory::extractCommandText(
+                 QStringLiteral("user@host:~$ cat src/ui/SftpPanel.cpp")),
+             QStringLiteral("cat src/ui/SftpPanel.cpp"));
+    QCOMPARE(TerminalCommandHistory::extractCommandText(
+                 QStringLiteral("echo hello")),
+             QStringLiteral("echo hello"));
+
+    history.trimFront(10);
+    QCOMPARE(history.size(), 1);
+    QCOMPARE(history.activeForTopRow(41)->globalRow, 40);
+
+    for (int i = 0; i < 80; ++i)
+        history.record(100 + i, QStringLiteral("user@host:~$ echo %1").arg(i));
+    QCOMPARE(history.size(), TerminalCommandHistory::kMaxEntries);
+    QCOMPARE(history.activeForTopRow(200)->text,
+             QStringLiteral("user@host:~$ echo 79"));
+
+    history.clear();
+    QVERIFY(history.isEmpty());
 }
 
 QTEST_GUILESS_MAIN(TestTerminalEmulator)

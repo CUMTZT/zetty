@@ -26,6 +26,7 @@ class QCloseEvent;
 class QEvent;
 class QShortcut;
 class QMenuBar;
+class QShowEvent;
 class QSplitter;
 class QStackedWidget;
 class QTimer;
@@ -40,6 +41,7 @@ class HostTreeSidebar;
 struct LaunchResult;
 class SshTunnelManager;
 class TitleBar;
+class WorkspaceStatusBar;
 class ZTabBar;
 
 /// Top-level zerminal window: frameless chrome, tabs, split panes,
@@ -59,6 +61,7 @@ public:
 protected:
     void closeEvent(QCloseEvent *event) override;
     void changeEvent(QEvent *event) override;
+    void showEvent(QShowEvent *event) override;
 
 private:
     void buildUi();
@@ -167,6 +170,16 @@ private:
     void stopHostTreeAnimation();
     void setHostTreeLayoutFrozen(bool frozen);
     void unfreezeAllTerminalViews();
+    void syncTitleBarTabOffset(int sidebarWidth);
+
+    void refreshWorkspaceStatusBar();
+    void initializeHostTreeState();
+    void applyInitialHostTreeState();
+    void persistHostTreeOpen(bool open);
+    void persistHostTreeWidth();
+    void persistCollapsedProfileGroups();
+    void syncHostTreeStateToData(bool includeOpen);
+    QStringList collapsedProfileGroupKeys() const;
 
     void applyInitialGeometry();
     void refreshSavedSession();
@@ -202,7 +215,11 @@ private:
     int hostTreeAnimStartWidth_ = 0;
     int hostTreeWidth_ = 0;
     bool hostTreeOpen_ = false;
+    bool hostTreeInitialStateApplied_ = false;
+    bool hostTreeSuppressedByNarrow_ = false;
+    QTimer *hostTreeWidthPersistTimer_ = nullptr;
     QStackedWidget *stack_ = nullptr;
+    WorkspaceStatusBar *workspaceStatusBar_ = nullptr;
     QVector<TabPage *> tabs_;
     int currentTab_ = -1;
     QTimer *saveTimer_ = nullptr;

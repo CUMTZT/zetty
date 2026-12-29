@@ -360,7 +360,6 @@ void PaneStatusBar::paintEvent(QPaintEvent *)
     if (framed_ && active_)
         background = blend(t.headerBg, t.textPrimary, t.light ? 0.03 : 0.06);
     painter.fillRect(rect(), background);
-    painter.fillRect(0, height() - 1, width(), 1, t.border);
     const qreal dotX = dragHandle_->isVisible() ? dragHandle_->geometry().right() + 12 : 19;
     QColor dotColor = t.textMuted;
     if (status_ == TabInfo::Status::Running)

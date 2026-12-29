@@ -12,6 +12,7 @@
 #include <QBrush>
 #include <QEvent>
 #include <QFont>
+#include <QFontMetricsF>
 #include <QGridLayout>
 #include <QHBoxLayout>
 #include <QHeaderView>
@@ -25,6 +26,7 @@
 #include <QPushButton>
 #include <QScrollBar>
 #include <QStackedWidget>
+#include <QStyledItemDelegate>
 #include <QToolTip>
 #include <QTreeWidget>
 #include <QVBoxLayout>
@@ -38,10 +40,9 @@ namespace zerminal {
 namespace {
 
 enum class HostItemKind {
-    RecentFolder = 0,
-    Folder = 1,
-    UngroupedFolder = 2,
-    Host = 3,
+    Folder = 0,
+    UngroupedFolder = 1,
+    Host = 2,
 };
 
 enum HostItemRole {
@@ -49,10 +50,10 @@ enum HostItemRole {
     ProfileIdRole,
     GroupKeyRole,
     GroupPathRole,
+    SubtitleRole,
+    TagRole,
 };
 
-constexpr int kHostTreeMaxRecent = 5;
-const QString kRecentFolderKey = QStringLiteral("__recent__");
 const QString kUngroupedFolderKey = QStringLiteral("__ungrouped__");
 
 bool isFolderKind(int kind)
@@ -60,12 +61,270 @@ bool isFolderKind(int kind)
     return kind != static_cast<int>(HostItemKind::Host);
 }
 
+constexpr int kFolderRowHeight = 30;
+constexpr int kHostRowHeight = 42;
+constexpr int kBaseLeft = 10;
+constexpr int kIndentStep = 18;
+constexpr int kChevronSize = 11;
+
+class HostTreeItemDelegate : public QStyledItemDelegate {
+public:
+    using QStyledItemDelegate::QStyledItemDelegate;
+
+    QSize sizeHint(const QStyleOptionViewItem &option,
+                   const QModelIndex &index) const override
+    {
+        QSize hint = QStyledItemDelegate::sizeHint(option, index);
+        const bool folder = isFolderKind(index.data(KindRole).toInt());
+        if (folder) {
+            hint.setHeight(kFolderRowHeight);
+        } else {
+            const bool hasSubtitle =
+                !index.data(SubtitleRole).toString().isEmpty();
+            hint.setHeight(hasSubtitle ? kHostRowHeight : 32);
+        }
+        return hint;
+    }
+};
+
 class HostTreeWidget : public QTreeWidget {
 public:
     std::function<void(QTreeWidgetItem *)> activateItem;
     std::function<void(QTreeWidgetItem *)> toggleFolder;
 
 protected:
+    void drawRow(QPainter *painter, const QStyleOptionViewItem &option,
+                 const QModelIndex &index) const override
+    {
+        if (!painter || !index.isValid())
+            return;
+        const Theme &t = theme();
+        const int kind = index.data(KindRole).toInt();
+        const bool folder = isFolderKind(kind);
+        const bool expanded = folder && isExpanded(index);
+        const bool selected =
+            selectionModel() && selectionModel()->isSelected(index);
+        const bool hovered = hoveredIndex_.isValid() && hoveredIndex_ == index;
+
+        int depth = 0;
+        QModelIndex cursor = index;
+        while (cursor.parent().isValid()) {
+            cursor = cursor.parent();
+            ++depth;
+        }
+
+        const QRect fullRect(0, option.rect.top(),
+                             viewport() ? viewport()->width() : option.rect.width(),
+                             option.rect.height());
+        const QRectF rowRect = QRectF(fullRect).adjusted(6.0, 1.0, -6.0, -1.0);
+
+        painter->save();
+        painter->setRenderHint(QPainter::Antialiasing, true);
+
+        // Folders only show a calm hover fill so clicking to expand/collapse
+        // never competes with the active host selection highlight.
+        if (!folder && selected) {
+            QColor fill = t.accent;
+            fill.setAlpha(34);
+            painter->setPen(Qt::NoPen);
+            painter->setBrush(fill);
+            painter->drawRoundedRect(rowRect, 6.0, 6.0);
+            const QRectF bar(rowRect.left() + 1.0, rowRect.top() + 7.0,
+                             2.5, qMax<qreal>(8.0, rowRect.height() - 14.0));
+            painter->setBrush(t.accent);
+            painter->drawRoundedRect(bar, 1.25, 1.25);
+        } else if (hovered) {
+            painter->setPen(Qt::NoPen);
+            painter->setBrush(t.hoverBg);
+            painter->drawRoundedRect(rowRect, 6.0, 6.0);
+        }
+
+        // Subtle continuous vertical indent guides (VS Code / Termius style).
+        if (depth > 0) {
+            QColor guideColor = t.borderStrong;
+            guideColor.setAlpha(90);
+            painter->setPen(QPen(guideColor, 1.0));
+            for (int level = 0; level < depth; ++level) {
+                const qreal lineX =
+                    kBaseLeft + level * kIndentStep + kChevronSize / 2.0 + 0.5;
+                painter->drawLine(QPointF(lineX, fullRect.top()),
+                                  QPointF(lineX, fullRect.bottom() + 1));
+            }
+        }
+
+        const qreal centerY = rowRect.center().y();
+        const int baseX = kBaseLeft + depth * kIndentStep;
+        qreal textLeft = baseX;
+        qreal textRight = rowRect.right() - 8.0;
+
+        if (folder) {
+            const QRectF chevronRect(baseX, centerY - kChevronSize / 2.0,
+                                     kChevronSize, kChevronSize);
+            const QColor chevronColor = hovered ? t.textPrimary : t.textMuted;
+            paintIcon(*painter, chevronRect,
+                      expanded ? IconType::ChevronDown : IconType::ChevronRight,
+                      chevronColor, 1.8);
+
+            const qreal iconSize = 15.0;
+            const qreal iconX = chevronRect.right() + 5.0;
+            const QRectF iconRect(iconX, centerY - iconSize / 2.0,
+                                  iconSize, iconSize);
+            QColor folderColor = t.textSecondary;
+            if (expanded) {
+                folderColor = t.accent;
+                folderColor.setAlpha(215);
+            } else if (hovered) {
+                folderColor = t.textPrimary;
+            }
+            paintIcon(*painter, iconRect,
+                      expanded ? IconType::FolderOpen : IconType::Folder,
+                      folderColor, 1.7);
+            textLeft = iconRect.right() + 6.0;
+
+            const QString countText =
+                index.sibling(index.row(), 1).data(Qt::DisplayRole).toString();
+            if (!countText.isEmpty()) {
+                const QFont countFont = uiFont(11, QFont::Normal);
+                const QFontMetricsF countMetrics(countFont);
+                const qreal countW = countMetrics.horizontalAdvance(countText);
+                const QRectF countRect(rowRect.right() - 8.0 - countW,
+                                       rowRect.top(), countW, rowRect.height());
+                painter->setFont(countFont);
+                painter->setPen(hovered ? t.textSecondary : t.textMuted);
+                painter->drawText(countRect, Qt::AlignVCenter | Qt::AlignRight,
+                                  countText);
+                textRight = countRect.left() - 8.0;
+            }
+
+            const QString title = index.data(Qt::DisplayRole).toString();
+            const QFont titleFont = uiFont(12, QFont::DemiBold);
+            const QFontMetricsF titleMetrics(titleFont);
+            const qreal availW = qMax<qreal>(0.0, textRight - textLeft);
+            if (availW > 0.0) {
+                painter->setFont(titleFont);
+                painter->setPen(t.textPrimary);
+                const QString elided =
+                    titleMetrics.elidedText(title, Qt::ElideRight, availW);
+                const QRectF textRect(textLeft, rowRect.top(), availW, rowRect.height());
+                painter->drawText(textRect, Qt::AlignVCenter | Qt::AlignLeft, elided);
+            }
+        } else {
+            const QString subtitle = index.data(SubtitleRole).toString();
+            const QString tag = index.data(TagRole).toString();
+            const qreal iconSize = 14.0;
+            const qreal iconX = baseX + 4.0;
+            const QRectF iconRect(iconX, centerY - iconSize / 2.0,
+                                  iconSize, iconSize);
+            const QColor iconColor = (hovered || selected)
+                ? t.accent
+                : t.textMuted;
+            paintIcon(*painter, iconRect, IconType::Server, iconColor, 1.65);
+            textLeft = iconRect.right() + 8.0;
+
+            qreal firstLineRight = textRight;
+            if (!tag.isEmpty()) {
+                const QFont tagFont = uiFont(10, QFont::Medium);
+                const QFontMetricsF tagMetrics(tagFont);
+                const qreal tagTextW = tagMetrics.horizontalAdvance(tag);
+                const qreal tagW = tagTextW + 10.0;
+                const qreal tagH = 15.0;
+                const qreal tagY = subtitle.isEmpty()
+                    ? (centerY - tagH / 2.0)
+                    : (rowRect.top() + 5.0);
+                const QRectF tagRect(rowRect.right() - 6.0 - tagW,
+                                     tagY, tagW, tagH);
+                QColor tagBg = t.activeBg;
+                tagBg.setAlpha(selected ? 200 : 145);
+                painter->setPen(Qt::NoPen);
+                painter->setBrush(tagBg);
+                painter->drawRoundedRect(tagRect, 4.0, 4.0);
+                painter->setFont(tagFont);
+                painter->setPen(t.textMuted);
+                painter->drawText(tagRect, Qt::AlignCenter, tag);
+                firstLineRight = tagRect.left() - 6.0;
+            }
+
+            const QString title = index.data(Qt::DisplayRole).toString();
+            const QFont titleFont = uiFont(13, QFont::Medium);
+            const QFontMetricsF titleMetrics(titleFont);
+            QColor titleColor = t.textPrimary;
+            if (!hovered && !selected)
+                titleColor.setAlpha(225);
+
+            if (subtitle.isEmpty()) {
+                const qreal availW = qMax<qreal>(0.0, firstLineRight - textLeft);
+                if (availW > 0.0) {
+                    painter->setFont(titleFont);
+                    painter->setPen(titleColor);
+                    const QString elided =
+                        titleMetrics.elidedText(title, Qt::ElideRight, availW);
+                    painter->drawText(
+                        QRectF(textLeft, rowRect.top(), availW, rowRect.height()),
+                        Qt::AlignVCenter | Qt::AlignLeft, elided);
+                }
+            } else {
+                const qreal topY = rowRect.top() + 3.0;
+                const qreal line1H = 18.0;
+                const qreal availW1 = qMax<qreal>(0.0, firstLineRight - textLeft);
+                if (availW1 > 0.0) {
+                    painter->setFont(titleFont);
+                    painter->setPen(titleColor);
+                    const QString elided =
+                        titleMetrics.elidedText(title, Qt::ElideRight, availW1);
+                    painter->drawText(
+                        QRectF(textLeft, topY, availW1, line1H),
+                        Qt::AlignVCenter | Qt::AlignLeft, elided);
+                }
+                const QFont subFont = uiFont(11, QFont::Normal);
+                const QFontMetricsF subMetrics(subFont);
+                const qreal availW2 = qMax<qreal>(0.0, textRight - textLeft);
+                if (availW2 > 0.0) {
+                    QColor subColor = (hovered || selected)
+                        ? t.textSecondary
+                        : t.textMuted;
+                    painter->setFont(subFont);
+                    painter->setPen(subColor);
+                    const QString elidedSub =
+                        subMetrics.elidedText(subtitle, Qt::ElideRight, availW2);
+                    painter->drawText(
+                        QRectF(textLeft, topY + line1H - 1.0, availW2, 16.0),
+                        Qt::AlignVCenter | Qt::AlignLeft, elidedSub);
+                }
+            }
+        }
+
+        painter->restore();
+    }
+
+    void mouseMoveEvent(QMouseEvent *event) override
+    {
+        const QModelIndex idx = indexAt(event->pos());
+        const QModelIndex normalized = idx.isValid() ? idx.sibling(idx.row(), 0)
+                                                     : QModelIndex();
+        if (hoveredIndex_ != normalized) {
+            hoveredIndex_ = normalized;
+            if (viewport()) {
+                viewport()->setCursor(normalized.isValid()
+                                          ? Qt::PointingHandCursor
+                                          : Qt::ArrowCursor);
+                viewport()->update();
+            }
+        }
+        QTreeWidget::mouseMoveEvent(event);
+    }
+
+    void leaveEvent(QEvent *event) override
+    {
+        if (hoveredIndex_.isValid()) {
+            hoveredIndex_ = QPersistentModelIndex();
+            if (viewport()) {
+                viewport()->setCursor(Qt::ArrowCursor);
+                viewport()->update();
+            }
+        }
+        QTreeWidget::leaveEvent(event);
+    }
+
     void mousePressEvent(QMouseEvent *event) override
     {
         if (event->button() == Qt::LeftButton)
@@ -134,6 +393,7 @@ protected:
 
 private:
     QPersistentModelIndex pressedIndex_;
+    QPersistentModelIndex hoveredIndex_;
 };
 
 } // namespace
@@ -155,8 +415,10 @@ HostTreeSidebar::HostTreeSidebar(ConfigRepository *repository, QWidget *parent)
             [this](QTreeWidgetItem *item) {
                 if (!rebuilding_ && item && isFolderKind(item->data(0, KindRole).toInt())) {
                     const QString key = item->data(0, GroupKeyRole).toString();
-                    collapsedGroups_.remove(key);
-                    sessionCollapsedProfileGroups().remove(key);
+                    bool changed = collapsedGroups_.remove(key) > 0;
+                    changed = sessionCollapsedProfileGroups().remove(key) > 0 || changed;
+                    if (changed)
+                        emit collapsedGroupsChanged();
                 }
                 updateItemIcon(item);
             });
@@ -164,8 +426,17 @@ HostTreeSidebar::HostTreeSidebar(ConfigRepository *repository, QWidget *parent)
             [this](QTreeWidgetItem *item) {
                 if (!rebuilding_ && item && isFolderKind(item->data(0, KindRole).toInt())) {
                     const QString key = item->data(0, GroupKeyRole).toString();
-                    collapsedGroups_.insert(key);
-                    sessionCollapsedProfileGroups().insert(key);
+                    bool changed = false;
+                    if (!collapsedGroups_.contains(key)) {
+                        collapsedGroups_.insert(key);
+                        changed = true;
+                    }
+                    if (!sessionCollapsedProfileGroups().contains(key)) {
+                        sessionCollapsedProfileGroups().insert(key);
+                        changed = true;
+                    }
+                    if (changed)
+                        emit collapsedGroupsChanged();
                 }
                 updateItemIcon(item);
             });
@@ -179,8 +450,6 @@ HostTreeSidebar::HostTreeSidebar(ConfigRepository *repository, QWidget *parent)
             });
     if (repository_) {
         connect(repository_, &ConfigRepository::profilesChanged, this,
-                &HostTreeSidebar::rebuild);
-        connect(repository_, &ConfigRepository::recentProfilesChanged, this,
                 &HostTreeSidebar::rebuild);
     }
 
@@ -235,9 +504,10 @@ void HostTreeSidebar::buildUi()
     tree_->setObjectName(QStringLiteral("hostTreeList"));
     tree_->setColumnCount(2);
     tree_->setHeaderHidden(true);
-    tree_->setRootIsDecorated(true);
-    tree_->setIndentation(14);
-    tree_->setUniformRowHeights(true);
+    tree_->setRootIsDecorated(false);
+    tree_->setIndentation(kIndentStep);
+    tree_->setUniformRowHeights(false);
+    tree_->setItemDelegate(new HostTreeItemDelegate(tree_));
     tree_->setSelectionMode(QAbstractItemView::SingleSelection);
     tree_->setSelectionBehavior(QAbstractItemView::SelectRows);
     tree_->setEditTriggers(QAbstractItemView::NoEditTriggers);
@@ -341,13 +611,6 @@ void HostTreeSidebar::buildUi()
 void HostTreeSidebar::applyTheme()
 {
     const Theme &t = theme();
-    const QColor accentSoft(t.accent.red(), t.accent.green(), t.accent.blue(), 38);
-    const QString accentSoftCss = QStringLiteral("rgba(%1,%2,%3,%4)")
-                                      .arg(accentSoft.red())
-                                      .arg(accentSoft.green())
-                                      .arg(accentSoft.blue())
-                                      .arg(accentSoft.alpha());
-    const QString hover = t.hoverBg.name();
     const QString border = t.border.name();
     const QString text = t.textPrimary.name();
     const QString muted = t.textMuted.name();
@@ -374,15 +637,9 @@ void HostTreeSidebar::applyTheme()
                "QStackedWidget#hostTreeContent { background: transparent; }\n"
                "QTreeWidget#hostTreeList {\n"
                "  background: transparent; color: %1; border: none; outline: 0;\n"
-               "  font-size: 13px; padding: 4px 4px 6px 4px;\n"
-               "}\n"
-               "QTreeWidget#hostTreeList::item {\n"
-               "  padding: 5px 4px; border-radius: 6px; min-height: 24px;\n"
-               "}\n"
-               "QTreeWidget#hostTreeList::item:hover { background: %2; }\n"
-               "QTreeWidget#hostTreeList::item:selected { background: %3; color: %1; }\n"
-               "QTreeWidget#hostTreeList::branch { background: transparent; }\n")
-               .arg(text, hover, accentSoftCss);
+               "  padding: 4px 0px 6px 0px;\n"
+               "}\n")
+               .arg(text);
     setStyleSheet(qss);
 
     if (search_) {
@@ -460,13 +717,31 @@ void HostTreeSidebar::rebuild()
     auto addProfileItem = [&](QTreeWidgetItem *parent, const SshProfile &profile) {
         QTreeWidgetItem *item = parent ? new QTreeWidgetItem(parent)
                                        : new QTreeWidgetItem(tree_);
-        item->setText(0, profile.name.isEmpty() ? profile.host : profile.name);
+        const QString displayName =
+            profile.name.isEmpty() ? profile.host : profile.name;
+        QString subtitle = profile.user.isEmpty()
+            ? profile.host
+            : profile.user + QLatin1Char('@') + profile.host;
+        if (profile.port > 0 && profile.port != 22)
+            subtitle += QLatin1Char(':') + QString::number(profile.port);
+        if (subtitle.compare(displayName, Qt::CaseInsensitive) == 0)
+            subtitle.clear();
+        QString tag;
+        if (profile.proxy.isEnabled())
+            tag = QStringLiteral("代理");
+        else if (!profile.jumpHostIds.isEmpty())
+            tag = QStringLiteral("跳板");
+        else if (profile.backend == SshBackend::Builtin)
+            tag = QStringLiteral("内置");
+        item->setText(0, displayName);
         item->setText(1, QString());
         item->setToolTip(0, profileDescription(profile));
         item->setData(0, KindRole, static_cast<int>(HostItemKind::Host));
         item->setData(0, ProfileIdRole, profile.id);
         item->setData(0, GroupPathRole,
                       ConfigStore::normalizedProfileGroup(profile.group));
+        item->setData(0, SubtitleRole, subtitle);
+        item->setData(0, TagRole, tag);
         item->setIcon(0, makeIcon(IconType::Server, t.textSecondary, 16));
         return item;
     };
@@ -484,10 +759,7 @@ void HostTreeSidebar::rebuild()
         item->setToolTip(0, QStringLiteral("%1 · %2 台主机").arg(name).arg(count));
         item->setFont(0, uiFont(12, QFont::DemiBold));
         item->setForeground(1, QBrush(t.textMuted));
-        item->setIcon(0, makeIcon(kind == HostItemKind::RecentFolder
-                                      ? IconType::History
-                                      : IconType::Folder,
-                                  t.textSecondary, 16));
+        item->setIcon(0, makeIcon(IconType::Folder, t.textSecondary, 16));
         return item;
     };
 
@@ -497,31 +769,6 @@ void HostTreeSidebar::rebuild()
         return;
     }
     const AppConfigData &data = repository_->data();
-
-    QVector<SshProfile> recentProfiles;
-    for (const QString &id : data.recentProfileIds) {
-        if (recentProfiles.size() >= kHostTreeMaxRecent)
-            break;
-        const auto it = std::find_if(
-            data.profiles.cbegin(), data.profiles.cend(),
-            [&id](const SshProfile &profile) { return profile.id == id; });
-        if (it == data.profiles.cend() || !profileMatches(*it, needle))
-            continue;
-        const bool duplicate = std::any_of(
-            recentProfiles.cbegin(), recentProfiles.cend(),
-            [&it](const SshProfile &profile) { return profile.id == it->id; });
-        if (!duplicate)
-            recentProfiles.append(*it);
-    }
-    if (!recentProfiles.isEmpty()) {
-        auto *recentRoot = addFolderItem(
-            nullptr, QStringLiteral("最近连接"), kRecentFolderKey, QString(),
-            HostItemKind::RecentFolder, recentProfiles.size());
-        for (const SshProfile &profile : recentProfiles)
-            addProfileItem(recentRoot, profile);
-        recentRoot->setExpanded(searching || !collapsedGroups_.contains(kRecentFolderKey));
-        updateItemIcon(recentRoot);
-    }
 
     const ProfileGroupTree groupTree = buildProfileGroupTree(
         data.profiles,
@@ -631,9 +878,7 @@ void HostTreeSidebar::updateItemIcon(QTreeWidgetItem *item)
     const int kind = item->data(0, KindRole).toInt();
     const Theme &t = theme();
     IconType icon = IconType::Server;
-    if (kind == static_cast<int>(HostItemKind::RecentFolder))
-        icon = IconType::History;
-    else if (isFolderKind(kind))
+    if (isFolderKind(kind))
         icon = item->isExpanded() ? IconType::FolderOpen : IconType::Folder;
     item->setIcon(0, makeIcon(icon, t.textSecondary, 16));
     item->setForeground(1, QBrush(t.textMuted));

@@ -49,6 +49,7 @@ signals:
     void quickConnectRequested();
     void tunnelManagerRequested();
     void manageHostsRequested();
+    void collapsedGroupsChanged();
 
 protected:
     bool eventFilter(QObject *watched, QEvent *event) override;

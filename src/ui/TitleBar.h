@@ -23,6 +23,7 @@ public:
     ZTabBar *tabBar() const { return tabBar_; }
     void setMaximized(bool maximized);
     void setHostTreeOpen(bool open);
+    void setTabBarLeftX(int x);
     void setShortcutConfig(const QMap<QString, ShortcutState> &shortcuts);
 
 signals:
@@ -44,6 +45,7 @@ private:
     ZTabBar *tabBar_ = nullptr;
     IconButton *addTabButton_ = nullptr;
     IconButton *profilesButton_ = nullptr;
+    QWidget *tabBarLeadSpacer_ = nullptr;
     IconButton *settingsButton_ = nullptr;
     IconButton *minimizeButton_ = nullptr;
     IconButton *maximizeButton_ = nullptr;

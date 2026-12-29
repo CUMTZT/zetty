@@ -133,6 +133,7 @@ set(ZERMINAL_CORE_SOURCES
     src/core/TerminalLink.cpp
     src/core/TerminalSelection.h
     src/core/TerminalSelection.cpp
+    src/core/TerminalCommandHistory.h
     src/core/CredentialVault.h
     src/core/CredentialVault.cpp
     src/core/CredentialVaultKey.h
@@ -271,6 +272,8 @@ set(ZERMINAL_UI_SOURCES
     src/ui/HostTreeDrawer.cpp
     src/ui/HostTreeSidebar.h
     src/ui/HostTreeSidebar.cpp
+    src/ui/WorkspaceStatusBar.h
+    src/ui/WorkspaceStatusBar.cpp
     src/ui/WindowDragHelper.h
     src/ui/WindowDragHelper.cpp
     src/ui/TerminalView.h

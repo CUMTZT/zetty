@@ -4,6 +4,7 @@
 #include "core/Models.h"
 #include "core/SshPrompt.h"
 #include "core/TerminalEmulator.h"
+#include "core/TerminalCommandHistory.h"
 #include "core/TerminalLink.h"
 #include "core/TerminalSearch.h"
 #include "core/TerminalSelection.h"
@@ -81,6 +82,8 @@ public:
     void setLayoutFrozen(bool frozen);
 
     State state() const { return state_; }
+    int columns() const { return cols_; }
+    int rows() const { return rows_; }
     bool isSessionActive() const
     {
         return state_ == State::Starting || state_ == State::Unknown
@@ -152,6 +155,7 @@ signals:
     void localFilesDropped(const QStringList &files);
     /// A paste or backend write was refused instead of silently losing input.
     void inputRejected(const QString &message);
+    void stickyCommandHeaderToggled(bool enabled);
 
 protected:
     void paintEvent(QPaintEvent *event) override;
@@ -233,6 +237,14 @@ private:
 
     void clearSelection();
     void trimSelection(int rows);
+    void captureStickyCommand();
+    void clearStickyCommands();
+    const StickyCommandEntry *activeStickyCommand() const;
+    QRectF stickyHeaderRect() const;
+    QRectF stickyCopyRect() const;
+    void paintStickyCommandHeader(QPainter &painter) const;
+    void jumpToStickyCommand();
+    void copyStickyCommand();
     void updateSelectionTo(const QPoint &cell);
     void selectWordAt(const QPoint &cell);
     QPoint cellAt(const QPointF &pos) const;
@@ -342,6 +354,11 @@ private:
     bool hoveredLinkLineTruncated_ = false;
     QVector<TerminalLinkMatch> hoveredLinkLineLinks_;
     TerminalLinkMatch pressedLink_;
+    TerminalCommandHistory commandHistory_;
+    bool stickyHeaderHovered_ = false;
+    bool stickyCopyHovered_ = false;
+    int lastStickyCommandRow_ = -1;
+    QString lastStickyCommandText_;
     QString imePreedit_;
 };
 
