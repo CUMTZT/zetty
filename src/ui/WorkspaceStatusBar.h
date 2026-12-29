@@ -30,11 +30,16 @@ public:
         int columns = 0;
         int rows = 0;
         int activeTunnels = 0;
+        bool vaultVisible = false;
+        bool vaultExists = false;
+        bool vaultUnlocked = false;
     };
 
     explicit WorkspaceStatusBar(QWidget *parent = nullptr);
 
-    void setReady(int profileCount, int activeTunnels);
+    void setReady(int profileCount, int activeTunnels,
+                  bool vaultVisible = false, bool vaultExists = false,
+                  bool vaultUnlocked = false);
     void setSession(const SessionInfo &info);
     QString stateText() const;
     QSize minimumSizeHint() const override { return QSize(0, 24); }
@@ -44,6 +49,7 @@ signals:
     void editProfileRequested(const QString &profileId);
     void proxyReconnectRequested();
     void tunnelManagerRequested();
+    void vaultActionRequested();
 
 protected:
     void paintEvent(QPaintEvent *event) override;
@@ -56,11 +62,13 @@ private:
     void updateStateIcon();
     void updateResponsiveVisibility();
     void updateTunnelText(int activeTunnels);
+    void updateVaultButton(bool visible, bool exists, bool unlocked);
 
     QPushButton *stateButton_ = nullptr;
     QLabel *sessionLabel_ = nullptr;
     QPushButton *backendButton_ = nullptr;
     QPushButton *proxyButton_ = nullptr;
+    QPushButton *vaultButton_ = nullptr;
     QPushButton *tunnelButton_ = nullptr;
     QLabel *encodingLabel_ = nullptr;
     QLabel *termLabel_ = nullptr;

@@ -27,6 +27,7 @@ private slots:
     void legacyV2UnlockAndUpgradeToV3();
     void filePermissionsAndPlaintext();
     void whitespaceSecretsPreserved();
+    void unlockBackoffAndPasswordStrength();
 };
 
 void TestCredentialVault::createAndPersist()
@@ -433,6 +434,47 @@ void TestCredentialVault::whitespaceSecretsPreserved()
     CredentialVault changed(path);
     QVERIFY2(changed.unlock(QStringLiteral("new-master-pass"), &error), qPrintable(error));
     QCOMPARE(changed.secret(QStringLiteral("profile:p1:password")), QStringLiteral("  pw  "));
+}
+
+void TestCredentialVault::unlockBackoffAndPasswordStrength()
+{
+    QCOMPARE(vault_crypto::estimatePasswordStrength(QStringLiteral("short")), 0);
+    QCOMPARE(vault_crypto::estimatePasswordStrength(QStringLiteral("abcdefgh")), 1);
+    QCOMPARE(vault_crypto::estimatePasswordStrength(QStringLiteral("Abcd1234!")), 2);
+    QCOMPARE(vault_crypto::estimatePasswordStrength(QStringLiteral("Abcd1234!xyz")), 3);
+    QCOMPARE(vault_crypto::estimatePasswordStrength(QStringLiteral("Str0ng!Pass#2026Long")), 4);
+
+    QTemporaryDir dir;
+    QVERIFY(dir.isValid());
+    const QString path = CredentialVault::vaultFilePath(dir.path());
+    CredentialVault vault(path);
+    QString error;
+    QVERIFY2(vault.create(QStringLiteral("correct-master-123"), &error), qPrintable(error));
+    vault.lock();
+
+    // First two wrong attempts (including error == nullptr) do not trigger cooldown.
+    QVERIFY(!vault.unlock(QStringLiteral("wrong-pass-1"), nullptr));
+    QCOMPARE(vault.failedUnlockAttempts(), 1);
+    QCOMPARE(vault.unlockCooldownSecondsRemaining(), 0);
+    QVERIFY(!vault.unlock(QStringLiteral("wrong-pass-2"), &error));
+    QCOMPARE(vault.failedUnlockAttempts(), 2);
+    QCOMPARE(vault.unlockCooldownSecondsRemaining(), 0);
+
+    // Third wrong attempt activates a 2s cooldown.
+    QVERIFY(!vault.unlock(QStringLiteral("wrong-pass-3"), &error));
+    QCOMPARE(vault.failedUnlockAttempts(), 3);
+    QVERIFY(vault.unlockCooldownSecondsRemaining() > 0);
+
+    // Even the right password is rejected while on cooldown.
+    error.clear();
+    QVERIFY(!vault.unlock(QStringLiteral("correct-master-123"), &error));
+    QVERIFY(error.contains(QStringLiteral("秒")));
+
+    // Explicit reset clears the backoff and allows unlocking.
+    vault.resetUnlockBackoff();
+    QCOMPARE(vault.failedUnlockAttempts(), 0);
+    QCOMPARE(vault.unlockCooldownSecondsRemaining(), 0);
+    QVERIFY2(vault.unlock(QStringLiteral("correct-master-123"), &error), qPrintable(error));
 }
 
 QTEST_GUILESS_MAIN(TestCredentialVault)

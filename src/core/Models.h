@@ -144,6 +144,12 @@ struct SshSettings {
     bool keepAlive = true;
 };
 
+struct VaultSettings {
+    int autoLockMinutes = 15;       // 0 disables idle auto-lock
+    int clipboardClearSeconds = 30; // 0 disables auto-clear after copying a secret
+    bool showStatusBarIndicator = true;
+};
+
 struct SessionSettings {
     bool restoreOnStartup = true;
     bool autoReconnectSsh = true;
@@ -443,6 +449,7 @@ struct AppConfigData {
     TerminalSettings terminal;
     SftpSettings sftp;
     SshSettings ssh;
+    VaultSettings vault;
     SessionSettings session;
     WindowSettings window;
     SessionLayoutState savedSession;

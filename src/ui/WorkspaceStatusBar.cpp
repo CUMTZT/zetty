@@ -1,5 +1,6 @@
 #include "ui/WorkspaceStatusBar.h"
 
+#include "ui/IconPainter.h"
 #include "ui/Theme.h"
 
 #include <QHBoxLayout>
@@ -114,6 +115,13 @@ void WorkspaceStatusBar::buildUi()
             &WorkspaceStatusBar::tunnelManagerRequested);
     layout->addWidget(tunnelButton_);
 
+    vaultButton_ = makeButton(QStringLiteral("workspaceStatusVault"),
+                              QStringLiteral("密码保险库"));
+    vaultButton_->setIconSize(QSize(13, 13));
+    connect(vaultButton_, &QPushButton::clicked, this,
+            &WorkspaceStatusBar::vaultActionRequested);
+    layout->addWidget(vaultButton_);
+
     encodingLabel_ = makeLabel(QStringLiteral("workspaceStatusEncoding"),
                                QStringLiteral("UTF-8"),
                                QStringLiteral("字符编码 UTF-8"));
@@ -136,6 +144,7 @@ void WorkspaceStatusBar::buildUi()
         {backendButton_, false},
         {proxyButton_, false},
         {tunnelButton_, false},
+        {vaultButton_, false},
         {encodingLabel_, false},
         {termLabel_, false},
         {gridLabel_, false},
@@ -145,6 +154,7 @@ void WorkspaceStatusBar::buildUi()
         encodingLabel_,
         backendButton_,
         gridLabel_,
+        vaultButton_,
         tunnelButton_,
         sessionLabel_,
         proxyButton_,
@@ -241,7 +251,33 @@ void WorkspaceStatusBar::updateResponsiveVisibility()
     updatingVisibility_ = false;
 }
 
-void WorkspaceStatusBar::setReady(int profileCount, int activeTunnels)
+void WorkspaceStatusBar::updateVaultButton(bool visible, bool exists,
+                                           bool unlocked)
+{
+    if (!vaultButton_)
+        return;
+    const Theme &t = theme();
+    if (!visible || !exists) {
+        vaultButton_->setText(QString());
+        vaultButton_->setIcon(QIcon());
+        return;
+    }
+    const IconType icon = unlocked ? IconType::Unlock : IconType::Lock;
+    const QColor color = unlocked ? t.success : t.textSecondary;
+    vaultButton_->setIcon(makeIcon(icon, color, 13));
+    vaultButton_->setText(unlocked ? QStringLiteral("已解锁")
+                                   : QStringLiteral("已锁定"));
+    vaultButton_->setToolTip(unlocked
+                                 ? QStringLiteral("密码保险库已解锁，点击立即锁定")
+                                 : QStringLiteral("密码保险库已锁定，点击解锁"));
+    vaultButton_->setAccessibleName(unlocked ? QStringLiteral("密码保险库已解锁")
+                                             : QStringLiteral("密码保险库已锁定"));
+    vaultButton_->setCursor(Qt::PointingHandCursor);
+}
+
+void WorkspaceStatusBar::setReady(int profileCount, int activeTunnels,
+                                  bool vaultVisible, bool vaultExists,
+                                  bool vaultUnlocked)
 {
     if (!stateButton_)
         return;
@@ -261,12 +297,15 @@ void WorkspaceStatusBar::setReady(int profileCount, int activeTunnels)
     profileId_.clear();
     backendEditable_ = false;
     updateTunnelText(activeTunnels);
+    updateVaultButton(vaultVisible, vaultExists, vaultUnlocked);
 
     for (auto &segment : segmentBaseVisible_) {
         if (segment.first == stateButton_)
             segment.second = true;
         else if (segment.first == tunnelButton_)
             segment.second = activeTunnels > 0;
+        else if (segment.first == vaultButton_)
+            segment.second = vaultVisible && vaultExists;
         else
             segment.second = false;
     }
@@ -335,6 +374,7 @@ void WorkspaceStatusBar::setSession(const SessionInfo &info)
                                       ? QStringLiteral("终端网格尺寸尚未就绪")
                                       : QStringLiteral("终端网格：%1").arg(gridText));
     updateTunnelText(info.activeTunnels);
+    updateVaultButton(info.vaultVisible, info.vaultExists, info.vaultUnlocked);
 
     for (auto &segment : segmentBaseVisible_) {
         if (segment.first == stateButton_)
@@ -345,6 +385,8 @@ void WorkspaceStatusBar::setSession(const SessionInfo &info)
             segment.second = !info.backendText.isEmpty();
         else if (segment.first == proxyButton_)
             segment.second = !info.proxyText.isEmpty();
+        else if (segment.first == vaultButton_)
+            segment.second = info.vaultVisible && info.vaultExists;
         else if (segment.first == gridLabel_)
             segment.second = validGrid;
         else

@@ -3,6 +3,8 @@
 
 #include "core/CredentialVault.h"
 #include "core/CredentialVaultKey.h"
+#include "core/SecretBuffer.h"
+#include "core/SecureMemory.h"
 #include "core/ShortcutModel.h"
 #include "ui/Editors.h"
 #include "ui/IconButton.h"
@@ -10,13 +12,21 @@
 #include "ui/ShortcutUtils.h"
 #include "ui/Theme.h"
 
+#include <QCheckBox>
+#include <QClipboard>
+#include <QComboBox>
+#include <QCoreApplication>
+#include <QCryptographicHash>
 #include <QFrame>
+#include <QGridLayout>
+#include <QGuiApplication>
 #include <QHBoxLayout>
 #include <QKeySequenceEdit>
 #include <QLabel>
 #include <QLineEdit>
 #include <QPushButton>
 #include <QStyle>
+#include <QTimer>
 #include <QVBoxLayout>
 #include <QVariant>
 
@@ -196,10 +206,92 @@ QString SettingsDialog::vaultEntryLabel(const QString &key) const
     return key;
 }
 
+namespace {
+
+quint64 sClipboardClearToken = 0;
+
+bool vaultEntryOwnerExists(const AppConfigData &data,
+                           const CredentialVaultKey::Parts &parts)
+{
+    switch (parts.owner) {
+    case CredentialVaultKey::Owner::Profile:
+        for (const SshProfile &profile : data.profiles) {
+            if (profile.id == parts.id)
+                return true;
+        }
+        return false;
+    case CredentialVaultKey::Owner::Jump:
+        for (const JumpHost &jump : data.jumpHosts) {
+            if (jump.id == parts.id)
+                return true;
+        }
+        return false;
+    case CredentialVaultKey::Owner::Tunnel:
+        for (const SshTunnel &tunnel : data.tunnels) {
+            if (tunnel.id == parts.id)
+                return true;
+        }
+        return false;
+    }
+    return false;
+}
+
+bool isOrphanVaultKey(const AppConfigData &data, const QString &key)
+{
+    CredentialVaultKey::Parts parts;
+    if (!CredentialVaultKey::parse(key, &parts))
+        return false;
+    return !vaultEntryOwnerExists(data, parts);
+}
+
+void scheduleSafeClipboardClear(const QByteArray &digest, int seconds)
+{
+    if (seconds <= 0 || digest.isEmpty())
+        return;
+    const quint64 token = ++sClipboardClearToken;
+    QCoreApplication *app = QCoreApplication::instance();
+    if (!app)
+        return;
+    QTimer::singleShot(seconds * 1000, app, [digest, token]() {
+        if (token != sClipboardClearToken)
+            return;
+        QClipboard *clipboard = QGuiApplication::clipboard();
+        if (!clipboard)
+            return;
+        const QByteArray currentUtf8 = clipboard->text().toUtf8();
+        const QByteArray currentDigest =
+            QCryptographicHash::hash(currentUtf8, QCryptographicHash::Sha256);
+        if (currentDigest == digest)
+            clipboard->clear();
+    });
+}
+
+void populateDurationCombo(QComboBox *combo,
+                           const QVector<QPair<QString, int>> &presets,
+                           int currentValue,
+                           const QString &customFormat)
+{
+    bool found = false;
+    for (const auto &preset : presets) {
+        combo->addItem(preset.first, preset.second);
+        if (preset.second == currentValue)
+            found = true;
+    }
+    if (!found && currentValue > 0)
+        combo->addItem(customFormat.arg(currentValue), currentValue);
+    const int idx = combo->findData(currentValue);
+    combo->setCurrentIndex(idx >= 0 ? idx : 0);
+}
+
+} // namespace
+
 void SettingsDialog::rebuildVault()
 {
     if (!vaultLayout_)
         return;
+    vaultEntriesContainer_ = nullptr;
+    vaultEntriesLayout_ = nullptr;
+    vaultFeedbackLabel_ = nullptr;
     clearLayout(vaultLayout_);
     if (!vault_)
         return;
@@ -340,32 +432,95 @@ void SettingsDialog::rebuildVault()
     layout->addWidget(buttons);
     vaultLayout_->addWidget(statusCard);
 
+    vaultLayout_->addWidget(sectionLabel(QStringLiteral("安全策略"), vaultContainer_));
+    QFrame *policyCard = makeCard(vaultContainer_);
+    auto *policyGrid = new QGridLayout(policyCard);
+    policyGrid->setContentsMargins(16, 12, 16, 12);
+    policyGrid->setHorizontalSpacing(14);
+    policyGrid->setVerticalSpacing(10);
+    policyGrid->setColumnStretch(0, 1);
+
+    auto *autoLockLabel = new QLabel(QStringLiteral("空闲自动锁定"), policyCard);
+    auto *autoLockCombo = new QComboBox(policyCard);
+    autoLockCombo->setObjectName(QStringLiteral("vaultAutoLockCombo"));
+    autoLockCombo->setMinimumWidth(150);
+    populateDurationCombo(
+        autoLockCombo,
+        {{QStringLiteral("从不锁定"), 0},
+         {QStringLiteral("5 分钟"), 5},
+         {QStringLiteral("15 分钟"), 15},
+         {QStringLiteral("30 分钟"), 30},
+         {QStringLiteral("60 分钟"), 60},
+         {QStringLiteral("120 分钟"), 120}},
+        data_.vault.autoLockMinutes,
+        QStringLiteral("%1 分钟"));
+    connect(autoLockCombo, QOverload<int>::of(&QComboBox::currentIndexChanged), this,
+            [this, autoLockCombo](int index) {
+                data_.vault.autoLockMinutes = autoLockCombo->itemData(index).toInt();
+            });
+    policyGrid->addWidget(autoLockLabel, 0, 0);
+    policyGrid->addWidget(autoLockCombo, 0, 1);
+
+    auto *clipboardLabel = new QLabel(QStringLiteral("复制凭据后自动清空剪贴板"), policyCard);
+    auto *clipboardCombo = new QComboBox(policyCard);
+    clipboardCombo->setObjectName(QStringLiteral("vaultClipboardClearCombo"));
+    clipboardCombo->setMinimumWidth(150);
+    populateDurationCombo(
+        clipboardCombo,
+        {{QStringLiteral("不自动清空"), 0},
+         {QStringLiteral("10 秒"), 10},
+         {QStringLiteral("30 秒"), 30},
+         {QStringLiteral("60 秒"), 60},
+         {QStringLiteral("120 秒"), 120}},
+        data_.vault.clipboardClearSeconds,
+        QStringLiteral("%1 秒"));
+    connect(clipboardCombo, QOverload<int>::of(&QComboBox::currentIndexChanged), this,
+            [this, clipboardCombo](int index) {
+                data_.vault.clipboardClearSeconds = clipboardCombo->itemData(index).toInt();
+            });
+    policyGrid->addWidget(clipboardLabel, 1, 0);
+    policyGrid->addWidget(clipboardCombo, 1, 1);
+
+    auto *indicatorCheck = new QCheckBox(
+        QStringLiteral("在底部状态栏显示保险库锁定状态"), policyCard);
+    indicatorCheck->setObjectName(QStringLiteral("vaultStatusBarIndicatorCheck"));
+    indicatorCheck->setChecked(data_.vault.showStatusBarIndicator);
+    connect(indicatorCheck, &QCheckBox::toggled, this, [this](bool checked) {
+        data_.vault.showStatusBarIndicator = checked;
+    });
+    policyGrid->addWidget(indicatorCheck, 2, 0, 1, 2);
+    vaultLayout_->addWidget(policyCard);
+
     if (exists && unlocked) {
         vaultLayout_->addWidget(sectionLabel(QStringLiteral("已保存的凭据"), vaultContainer_));
-        QStringList keys = vault_->keys();
-        keys.sort(Qt::CaseInsensitive);
-        if (keys.isEmpty()) {
+        const QStringList allKeys = vault_->keys();
+        if (allKeys.isEmpty()) {
             vaultLayout_->addWidget(hintLabel(
                 QStringLiteral("保险库为空。连接内置 SSH 主机或跳板机、或启动需要认证的 SOCKS5 隧道时，"
                                "在凭据提示中勾选“保存到密码保险库”即可添加。"),
                 vaultContainer_));
         } else {
-            vaultLayout_->addWidget(hintLabel(
-                QStringLiteral("以下仅显示凭据条目，不显示密码或口令明文。"), vaultContainer_));
-            for (const QString &key : keys) {
-                auto *row = new QFrame(vaultContainer_);
-                row->setProperty("role", "rowCard");
-                auto *rowLayout = new QHBoxLayout(row);
-                rowLayout->setContentsMargins(14, 8, 8, 8);
-                rowLayout->setSpacing(8);
-                auto *label = new QLabel(vaultEntryLabel(key), row);
-                label->setWordWrap(true);
-                rowLayout->addWidget(label, 1);
-                auto *remove = new IconButton(IconType::Trash, IconButton::Variant::Danger,
-                                              QSize(28, 28), row);
-                remove->setToolTip(QStringLiteral("删除此凭据"));
-                remove->setAccessibleName(QStringLiteral("删除凭据"));
-                connect(remove, &QAbstractButton::clicked, this, [this, key]() {
+            QStringList orphanKeys;
+            for (const QString &key : allKeys) {
+                if (isOrphanVaultKey(data_, key))
+                    orphanKeys.append(key);
+            }
+            if (!orphanKeys.isEmpty()) {
+                QFrame *orphanBanner = makeCard(vaultContainer_);
+                auto *orphanLayout = new QHBoxLayout(orphanBanner);
+                orphanLayout->setContentsMargins(14, 10, 10, 10);
+                orphanLayout->setSpacing(10);
+                auto *orphanHint = new QLabel(
+                    QStringLiteral("检测到 %1 条未关联现有配置（已删除主机/跳板机/隧道）的孤儿凭据。")
+                        .arg(orphanKeys.size()),
+                    orphanBanner);
+                orphanHint->setWordWrap(true);
+                orphanLayout->addWidget(orphanHint, 1);
+                auto *cleanButton = new QPushButton(QStringLiteral("清理孤儿条目"), orphanBanner);
+                cleanButton->setObjectName(QStringLiteral("vaultCleanOrphansButton"));
+                cleanButton->setProperty("role", "small");
+                cleanButton->setAutoDefault(false);
+                connect(cleanButton, &QPushButton::clicked, this, [this, orphanKeys]() {
                     QPointer<SettingsDialog> self(this);
                     if (!self)
                         return;
@@ -377,9 +532,10 @@ void SettingsDialog::rebuildVault()
                             self->rebuildVault();
                         return;
                     }
-                    if (!confirm(this, QStringLiteral("删除已保存的凭据"),
-                                 QStringLiteral("确定从密码保险库中删除“%1”吗？").arg(vaultEntryLabel(key)),
-                                 QStringLiteral("删除"))
+                    if (!confirm(this, QStringLiteral("清理孤儿凭据"),
+                                 QStringLiteral("确定删除这 %1 条已失去关联配置的凭据吗？此操作无法撤销。")
+                                     .arg(orphanKeys.size()),
+                                 QStringLiteral("全部删除"))
                         || !self) {
                         return;
                     }
@@ -390,27 +546,213 @@ void SettingsDialog::rebuildVault()
                             self->rebuildVault();
                         return;
                     }
-                    QString error;
-                    if (!self->vault_->removeSecret(key, &error)) {
-                        if (!error.isEmpty())
-                            ZDialog::warning(self.data(), QStringLiteral("删除失败"), error);
-                        if (!self)
-                            return;
-                        self->rebuildVault();
-                        return;
+                    int removed = 0;
+                    QString lastError;
+                    for (const QString &orphanKey : orphanKeys) {
+                        if (self->vault_->removeSecret(orphanKey, &lastError))
+                            ++removed;
                     }
-                    if (self) {
+                    if (removed > 0)
                         self->finishVaultMutation();
-                        self->rebuildVault();
+                    if (!lastError.isEmpty() && removed < orphanKeys.size()) {
+                        ZDialog::warning(self.data(), QStringLiteral("部分清理失败"),
+                                         QStringLiteral("已清理 %1/%2 条：%3")
+                                             .arg(removed)
+                                             .arg(orphanKeys.size())
+                                             .arg(lastError));
                     }
+                    if (self)
+                        self->rebuildVault();
                 });
-                rowLayout->addWidget(remove, 0, Qt::AlignVCenter);
-                vaultLayout_->addWidget(row);
+                orphanLayout->addWidget(cleanButton, 0, Qt::AlignVCenter);
+                vaultLayout_->addWidget(orphanBanner);
             }
+
+            auto *filterBar = new QWidget(vaultContainer_);
+            auto *filterLayout = new QHBoxLayout(filterBar);
+            filterLayout->setContentsMargins(0, 0, 0, 0);
+            filterLayout->setSpacing(8);
+            auto *search = new QLineEdit(filterBar);
+            search->setObjectName(QStringLiteral("vaultEntrySearch"));
+            search->setPlaceholderText(QStringLiteral("搜索主机、跳板机、隧道或凭据类型…"));
+            search->setClearButtonEnabled(true);
+            search->setText(vaultSearchText_);
+            auto *filterCombo = new QComboBox(filterBar);
+            filterCombo->setObjectName(QStringLiteral("vaultEntryFilter"));
+            filterCombo->addItem(QStringLiteral("全部 (%1)").arg(allKeys.size()), 0);
+            filterCombo->addItem(QStringLiteral("主机"), 1);
+            filterCombo->addItem(QStringLiteral("跳板机"), 2);
+            filterCombo->addItem(QStringLiteral("隧道"), 3);
+            filterCombo->addItem(QStringLiteral("孤儿条目 (%1)").arg(orphanKeys.size()), 4);
+            const int savedFilter = qBound(0, vaultFilterIndex_, 4);
+            filterCombo->setCurrentIndex(savedFilter);
+            filterLayout->addWidget(search, 1);
+            filterLayout->addWidget(filterCombo, 0);
+            vaultLayout_->addWidget(filterBar);
+
+            vaultFeedbackLabel_ = new QLabel(vaultContainer_);
+            vaultFeedbackLabel_->setObjectName(QStringLiteral("vaultFeedbackLabel"));
+            vaultFeedbackLabel_->setProperty("role", "hint");
+            vaultFeedbackLabel_->setVisible(false);
+            vaultLayout_->addWidget(vaultFeedbackLabel_);
+
+            vaultEntriesContainer_ = new QWidget(vaultContainer_);
+            vaultEntriesLayout_ = new QVBoxLayout(vaultEntriesContainer_);
+            vaultEntriesLayout_->setContentsMargins(0, 0, 0, 0);
+            vaultEntriesLayout_->setSpacing(6);
+            vaultLayout_->addWidget(vaultEntriesContainer_);
+
+            connect(search, &QLineEdit::textChanged, this, [this](const QString &text) {
+                vaultSearchText_ = text;
+                rebuildVaultEntries();
+            });
+            connect(filterCombo, QOverload<int>::of(&QComboBox::currentIndexChanged), this,
+                    [this](int index) {
+                        vaultFilterIndex_ = index;
+                        rebuildVaultEntries();
+                    });
+
+            rebuildVaultEntries();
         }
     } else if (exists) {
         vaultLayout_->addWidget(hintLabel(
             QStringLiteral("解锁后可查看和管理已保存的凭据条目（不会显示明文）。"), vaultContainer_));
+    }
+}
+
+void SettingsDialog::rebuildVaultEntries()
+{
+    if (!vaultEntriesLayout_ || !vaultEntriesContainer_ || !vault_ || !vault_->isUnlocked())
+        return;
+    clearLayout(vaultEntriesLayout_);
+
+    QStringList keys = vault_->keys();
+    keys.sort(Qt::CaseInsensitive);
+    const QString query = vaultSearchText_.trimmed();
+    int shown = 0;
+
+    for (const QString &key : keys) {
+        CredentialVaultKey::Parts parts;
+        const bool parsed = CredentialVaultKey::parse(key, &parts);
+        const bool orphan = parsed && !vaultEntryOwnerExists(data_, parts);
+
+        if (vaultFilterIndex_ == 1 && (!parsed || parts.owner != CredentialVaultKey::Owner::Profile))
+            continue;
+        if (vaultFilterIndex_ == 2 && (!parsed || parts.owner != CredentialVaultKey::Owner::Jump))
+            continue;
+        if (vaultFilterIndex_ == 3 && (!parsed || parts.owner != CredentialVaultKey::Owner::Tunnel))
+            continue;
+        if (vaultFilterIndex_ == 4 && !orphan)
+            continue;
+
+        const QString displayLabel = vaultEntryLabel(key);
+        if (!query.isEmpty()
+            && !displayLabel.contains(query, Qt::CaseInsensitive)
+            && !key.contains(query, Qt::CaseInsensitive)) {
+            continue;
+        }
+
+        auto *row = new QFrame(vaultEntriesContainer_);
+        row->setProperty("role", "rowCard");
+        auto *rowLayout = new QHBoxLayout(row);
+        rowLayout->setContentsMargins(14, 8, 8, 8);
+        rowLayout->setSpacing(6);
+        auto *label = new QLabel(displayLabel, row);
+        label->setWordWrap(true);
+        rowLayout->addWidget(label, 1);
+        if (orphan) {
+            auto *tag = chipLabel(QStringLiteral("孤儿"), row);
+            rowLayout->addWidget(tag, 0, Qt::AlignVCenter);
+        }
+
+        auto *copy = new IconButton(IconType::Copy, IconButton::Variant::Normal,
+                                    QSize(28, 28), row);
+        copy->setToolTip(QStringLiteral("复制凭据到剪贴板"));
+        copy->setAccessibleName(QStringLiteral("复制凭据"));
+        connect(copy, &QAbstractButton::clicked, this, [this, key]() {
+            if (!vault_ || !vault_->isUnlocked())
+                return;
+            SecretBuffer secretBuf;
+            QString error;
+            if (!vault_->readSecret(key, &secretBuf, &error)) {
+                ZDialog::warning(this, QStringLiteral("读取失败"),
+                                 error.isEmpty() ? QStringLiteral("无法解密此凭据。") : error);
+                return;
+            }
+            const QByteArray digest = QCryptographicHash::hash(
+                QByteArray::fromRawData(secretBuf.constData(), secretBuf.size()),
+                QCryptographicHash::Sha256);
+            QString secretText = QString::fromUtf8(secretBuf.constData(), secretBuf.size());
+            StringCleanser textCleanser(&secretText);
+            secretBuf.clear();
+            if (QClipboard *clipboard = QGuiApplication::clipboard())
+                clipboard->setText(secretText);
+            const int clearSeconds = data_.vault.clipboardClearSeconds;
+            if (clearSeconds > 0)
+                scheduleSafeClipboardClear(digest, clearSeconds);
+            if (vaultFeedbackLabel_) {
+                vaultFeedbackLabel_->setText(
+                    clearSeconds > 0
+                        ? QStringLiteral("已复制“%1”，将在 %2 秒后自动清空剪贴板（若内容未被覆盖）。")
+                              .arg(vaultEntryLabel(key))
+                              .arg(clearSeconds)
+                        : QStringLiteral("已复制“%1”。").arg(vaultEntryLabel(key)));
+                vaultFeedbackLabel_->setVisible(true);
+            }
+        });
+        rowLayout->addWidget(copy, 0, Qt::AlignVCenter);
+
+        auto *remove = new IconButton(IconType::Trash, IconButton::Variant::Danger,
+                                      QSize(28, 28), row);
+        remove->setToolTip(QStringLiteral("删除此凭据"));
+        remove->setAccessibleName(QStringLiteral("删除凭据"));
+        connect(remove, &QAbstractButton::clicked, this, [this, key]() {
+            QPointer<SettingsDialog> self(this);
+            if (!self)
+                return;
+            QString baselineError;
+            if (!self->prepareVaultMutation(&baselineError)) {
+                ZDialog::warning(self.data(), QStringLiteral("保险库已发生变化"),
+                                 baselineError);
+                if (self)
+                    self->rebuildVault();
+                return;
+            }
+            if (!confirm(this, QStringLiteral("删除已保存的凭据"),
+                         QStringLiteral("确定从密码保险库中删除“%1”吗？").arg(vaultEntryLabel(key)),
+                         QStringLiteral("删除"))
+                || !self) {
+                return;
+            }
+            if (!self->prepareVaultMutation(&baselineError)) {
+                ZDialog::warning(self.data(), QStringLiteral("保险库已发生变化"),
+                                 baselineError);
+                if (self)
+                    self->rebuildVault();
+                return;
+            }
+            QString error;
+            if (!self->vault_->removeSecret(key, &error)) {
+                if (!error.isEmpty())
+                    ZDialog::warning(self.data(), QStringLiteral("删除失败"), error);
+                if (!self)
+                    return;
+                self->rebuildVault();
+                return;
+            }
+            if (self) {
+                self->finishVaultMutation();
+                self->rebuildVault();
+            }
+        });
+        rowLayout->addWidget(remove, 0, Qt::AlignVCenter);
+        vaultEntriesLayout_->addWidget(row);
+        ++shown;
+    }
+
+    if (shown == 0) {
+        vaultEntriesLayout_->addWidget(
+            hintLabel(QStringLiteral("没有匹配的凭据条目。"), vaultEntriesContainer_));
     }
 }
 

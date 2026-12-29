@@ -660,6 +660,7 @@ bool CredentialVault::unlockV3(const QJsonObject &root,
     legacyIterations_ = 0;
     entries_ = parsedEntries;
     keyToEntryId_ = keyIndex;
+    resetUnlockBackoff();
     return true;
 }
 
@@ -761,6 +762,14 @@ bool CredentialVault::unlock(const QString &masterPassword, QString *error)
             error->clear();
         return true;
     }
+    const int cooldown = unlockCooldownSecondsRemaining();
+    if (cooldown > 0) {
+        if (error) {
+            *error = QStringLiteral("连续解锁失败次数过多，请在 %1 秒后再试")
+                         .arg(cooldown);
+        }
+        return false;
+    }
     QByteArray raw;
     QString readError;
     if (!readRegularFileBounded(filePath_, kMaxVaultSize, &raw, &readError)) {
@@ -781,13 +790,53 @@ bool CredentialVault::unlock(const QString &masterPassword, QString *error)
     }
     const QJsonObject root = doc.object();
     const int version = root.value(QStringLiteral("version")).toInt();
-    if (version == 3)
-        return unlockV3(root, masterPassword, error);
-    if (version == 1 || version == 2)
-        return unlockLegacy(root, version, masterPassword, error);
-    if (error)
-        *error = QStringLiteral("密码保险库使用了不支持的格式版本");
+    QString localError;
+    QString *effectiveError = error ? error : &localError;
+    bool ok = false;
+    if (version == 3) {
+        ok = unlockV3(root, masterPassword, effectiveError);
+    } else if (version == 1 || version == 2) {
+        ok = unlockLegacy(root, version, masterPassword, effectiveError);
+    } else {
+        *effectiveError = QStringLiteral("密码保险库使用了不支持的格式版本");
+        return false;
+    }
+    if (ok) {
+        resetUnlockBackoff();
+        return true;
+    }
+    if (effectiveError->contains(QStringLiteral("主密码错误"))) {
+        ++failedUnlockAttempts_;
+        int delaySeconds = 0;
+        if (failedUnlockAttempts_ >= 8)
+            delaySeconds = 15;
+        else if (failedUnlockAttempts_ >= 5)
+            delaySeconds = 5;
+        else if (failedUnlockAttempts_ >= 3)
+            delaySeconds = 2;
+        if (delaySeconds > 0) {
+            unlockCooldownUntilMs_ =
+                QDateTime::currentMSecsSinceEpoch() + delaySeconds * 1000LL;
+        }
+    }
     return false;
+}
+
+int CredentialVault::unlockCooldownSecondsRemaining() const
+{
+    if (unlockCooldownUntilMs_ <= 0)
+        return 0;
+    const qint64 remainingMs =
+        unlockCooldownUntilMs_ - QDateTime::currentMSecsSinceEpoch();
+    if (remainingMs <= 0)
+        return 0;
+    return static_cast<int>((remainingMs + 999) / 1000);
+}
+
+void CredentialVault::resetUnlockBackoff()
+{
+    failedUnlockAttempts_ = 0;
+    unlockCooldownUntilMs_ = 0;
 }
 
 void CredentialVault::lock()

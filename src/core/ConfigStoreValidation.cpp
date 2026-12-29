@@ -147,6 +147,12 @@ void normalize(AppConfigData *data)
     sftp.bookmarks = bookmarks;
 
     data->ssh.connectTimeout = qBound(3, data->ssh.connectTimeout, 120);
+    data->vault.autoLockMinutes = data->vault.autoLockMinutes <= 0
+        ? 0
+        : qBound(1, data->vault.autoLockMinutes, 240);
+    data->vault.clipboardClearSeconds = data->vault.clipboardClearSeconds <= 0
+        ? 0
+        : qBound(5, data->vault.clipboardClearSeconds, 300);
     data->session.reconnectAttempts = qBound(1, data->session.reconnectAttempts, 10);
     data->session.reconnectInterval = qBound(1, data->session.reconnectInterval, 60);
 

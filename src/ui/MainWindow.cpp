@@ -29,6 +29,7 @@
 #include <QApplication>
 #include <QAction>
 #include <QCloseEvent>
+#include <QDateTime>
 #include <QDir>
 #include <QEvent>
 #include <QScopeGuard>
@@ -162,6 +163,22 @@ MainWindow::MainWindow(const QString &configDir, const AppConfigData &config,
     saveTimer_->setSingleShot(true);
     saveTimer_->setInterval(700);
     connect(saveTimer_, &QTimer::timeout, this, [this]() { saveNow(false); });
+
+    vaultLastActivityMs_ = QDateTime::currentMSecsSinceEpoch();
+    qApp->installEventFilter(this);
+    vaultAutoLockTimer_ = new QTimer(this);
+    vaultAutoLockTimer_->setInterval(15000);
+    connect(vaultAutoLockTimer_, &QTimer::timeout, this, [this]() {
+        if (!vault_.isUnlocked() || data_.vault.autoLockMinutes <= 0)
+            return;
+        const qint64 limitMs =
+            static_cast<qint64>(data_.vault.autoLockMinutes) * 60LL * 1000LL;
+        if (QDateTime::currentMSecsSinceEpoch() - vaultLastActivityMs_ >= limitMs) {
+            vault_.lock();
+            refreshWorkspaceStatusBar();
+        }
+    });
+    vaultAutoLockTimer_->start();
 
     QTimer::singleShot(0, this, [this]() {
         performStartup();
@@ -340,6 +357,25 @@ void MainWindow::buildUi()
             });
     connect(workspaceStatusBar_, &WorkspaceStatusBar::tunnelManagerRequested, this,
             &MainWindow::showTunnelManager);
+    connect(workspaceStatusBar_, &WorkspaceStatusBar::vaultActionRequested, this,
+            [this]() {
+                if (!vault_.exists()) {
+                    showSettings(QStringLiteral("vault"));
+                    return;
+                }
+                if (vault_.isUnlocked()) {
+                    vault_.lock();
+                    refreshWorkspaceStatusBar();
+                    return;
+                }
+                QPointer<MainWindow> self(this);
+                VaultPasswordDialog dialog(VaultPasswordDialog::Mode::Unlock, &vault_);
+                dialog.setCenterAnchor(this);
+                if (dialog.exec() == QDialog::Accepted && self) {
+                    self->vaultLastActivityMs_ = QDateTime::currentMSecsSinceEpoch();
+                    self->refreshWorkspaceStatusBar();
+                }
+            });
     connect(&configRepository_, &ConfigRepository::profilesChanged, this,
             &MainWindow::refreshWorkspaceStatusBar);
     connect(&configRepository_, &ConfigRepository::tunnelsChanged, this,
@@ -743,6 +779,20 @@ void MainWindow::showEvent(QShowEvent *event)
     if (!hostTreeInitialStateApplied_) {
         QTimer::singleShot(0, this, [this]() { applyInitialHostTreeState(); });
     }
+}
+
+bool MainWindow::eventFilter(QObject *watched, QEvent *event)
+{
+    if (event) {
+        const QEvent::Type type = event->type();
+        if (type == QEvent::KeyPress || type == QEvent::MouseButtonPress
+            || type == QEvent::Wheel) {
+            const qint64 now = QDateTime::currentMSecsSinceEpoch();
+            if (now - vaultLastActivityMs_ >= 1000)
+                vaultLastActivityMs_ = now;
+        }
+    }
+    return QWidget::eventFilter(watched, event);
 }
 
 

@@ -3,6 +3,7 @@
 #include "core/ConfigStore.h"
 #include "core/CredentialVault.h"
 #include "core/SecureMemory.h"
+#include "core/VaultCrypto.h"
 #include "core/SshCommandBuilder.h"
 #include "core/SshConfigResolver.h"
 #include "core/SshQuickConnect.h"
@@ -17,11 +18,13 @@
 #include <QFileDialog>
 #include <QFileInfo>
 #include <QGridLayout>
+#include <QHBoxLayout>
 #include <QHeaderView>
 #include <QLabel>
 #include <QLineEdit>
 #include <QListWidget>
 #include <QPointer>
+#include <QProgressBar>
 #include <QPushButton>
 #include <QSignalBlocker>
 #include <QSpinBox>
@@ -1119,11 +1122,33 @@ VaultPasswordDialog::VaultPasswordDialog(Mode mode, CredentialVault *vault, QWid
                                                 : QStringLiteral("主密码")),
                   password_, formWidget);
     if (mode_ == Mode::Create || mode_ == Mode::Change) {
+        auto *strengthRow = new QWidget(formWidget);
+        auto *strengthLayout = new QHBoxLayout(strengthRow);
+        strengthLayout->setContentsMargins(0, 0, 0, 0);
+        strengthLayout->setSpacing(8);
+        strengthBar_ = new QProgressBar(strengthRow);
+        strengthBar_->setObjectName(QStringLiteral("vaultStrengthBar"));
+        strengthBar_->setRange(0, 4);
+        strengthBar_->setValue(0);
+        strengthBar_->setTextVisible(false);
+        strengthBar_->setFixedHeight(6);
+        strengthLabel_ = new QLabel(QStringLiteral("未输入"), strengthRow);
+        strengthLabel_->setObjectName(QStringLiteral("vaultStrengthLabel"));
+        strengthLabel_->setProperty("role", "hint");
+        strengthLabel_->setMinimumWidth(48);
+        strengthLabel_->setAlignment(Qt::AlignRight | Qt::AlignVCenter);
+        strengthLayout->addWidget(strengthBar_, 1);
+        strengthLayout->addWidget(strengthLabel_);
+        form->addWidget(strengthRow, row++, 1);
+        connect(password_, &QLineEdit::textChanged, this,
+                &VaultPasswordDialog::updatePasswordStrength);
+
         confirm_ = new QLineEdit(formWidget);
         confirm_->setEchoMode(QLineEdit::Password);
         confirm_->setMaxLength(1024);
         confirm_->setPlaceholderText(QStringLiteral("再次输入主密码"));
         addLabeledRow(form, row++, QStringLiteral("确认主密码"), confirm_, formWidget);
+        updatePasswordStrength();
     }
     bodyLayout()->addWidget(formWidget);
     bodyLayout()->addStretch(1);
@@ -1158,6 +1183,48 @@ void VaultPasswordDialog::setError(const QString &message)
 {
     error_->setText(message);
     error_->setVisible(!message.isEmpty());
+}
+
+void VaultPasswordDialog::updatePasswordStrength()
+{
+    if (!strengthBar_ || !strengthLabel_ || !password_)
+        return;
+    const QString text = password_->text();
+    if (text.isEmpty()) {
+        strengthBar_->setValue(0);
+        strengthLabel_->setText(QStringLiteral("未输入"));
+        strengthBar_->setStyleSheet(QString());
+        return;
+    }
+    const int score = qBound(0, vault_crypto::estimatePasswordStrength(text), 4);
+    strengthBar_->setValue(score == 0 ? 1 : score);
+    QString labelText;
+    QString chunkColor;
+    switch (score) {
+    case 0:
+    case 1:
+        labelText = score == 0 ? QStringLiteral("过短") : QStringLiteral("弱");
+        chunkColor = QStringLiteral("#d9534f");
+        break;
+    case 2:
+        labelText = QStringLiteral("一般");
+        chunkColor = QStringLiteral("#f0ad4e");
+        break;
+    case 3:
+        labelText = QStringLiteral("良好");
+        chunkColor = QStringLiteral("#5bc0de");
+        break;
+    default:
+        labelText = QStringLiteral("强");
+        chunkColor = QStringLiteral("#5cb85c");
+        break;
+    }
+    strengthLabel_->setText(labelText);
+    strengthBar_->setStyleSheet(
+        QStringLiteral("QProgressBar { border: none; border-radius: 3px;"
+                       " background: rgba(128,128,128,0.22); }"
+                       "QProgressBar::chunk { border-radius: 3px; background: %1; }")
+            .arg(chunkColor));
 }
 
 void VaultPasswordDialog::submit()

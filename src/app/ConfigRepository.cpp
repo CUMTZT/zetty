@@ -24,6 +24,7 @@ void ConfigRepository::applySettings(const AppConfigData &updated)
     data_.terminal = updated.terminal;
     data_.sftp = updated.sftp;
     data_.ssh = updated.ssh;
+    data_.vault = updated.vault;
     data_.session = updated.session;
     data_.profiles = updated.profiles;
     data_.jumpHosts = updated.jumpHosts;

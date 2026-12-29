@@ -14,6 +14,7 @@
 
 class QCloseEvent;
 class QFrame;
+class QLabel;
 class QPushButton;
 class QScrollArea;
 class QStackedWidget;
@@ -62,6 +63,7 @@ private:
     void rebuildHosts();
     void rebuildJumps();
     void rebuildVault();
+    void rebuildVaultEntries();
     void rebuildShortcuts();
     void updateShortcutConflictMarkers();
     bool prepareVaultMutation(QString *error = nullptr);
@@ -105,6 +107,11 @@ private:
     QVBoxLayout *jumpsLayout_ = nullptr;
     QWidget *vaultContainer_ = nullptr;
     QVBoxLayout *vaultLayout_ = nullptr;
+    QWidget *vaultEntriesContainer_ = nullptr;
+    QVBoxLayout *vaultEntriesLayout_ = nullptr;
+    QLabel *vaultFeedbackLabel_ = nullptr;
+    QString vaultSearchText_;
+    int vaultFilterIndex_ = 0;
     QWidget *shortcutsContainer_ = nullptr;
     QVBoxLayout *shortcutsLayout_ = nullptr;
 };

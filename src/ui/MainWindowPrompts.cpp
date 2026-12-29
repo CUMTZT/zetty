@@ -79,6 +79,8 @@ void MainWindow::showSettings(const QString &page)
         self->settingsDialog_.clear();
     if (result == QDialog::Accepted)
         self->applySettingsData(dialog.data());
+    else
+        self->refreshWorkspaceStatusBar();
 }
 
 void MainWindow::showProfilesMenu()
@@ -270,6 +272,7 @@ void MainWindow::applySettingsData(const AppConfigData &data)
         }
     }
     refreshShortcutBindings();
+    refreshWorkspaceStatusBar();
     saveNow(true);
 }
 

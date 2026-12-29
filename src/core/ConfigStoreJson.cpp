@@ -286,6 +286,12 @@ QJsonObject toJson(const AppConfigData &data)
                   stringListToJson(data.window.collapsedProfileGroups));
     root.insert(QStringLiteral("window"), window);
 
+    QJsonObject vault;
+    vault.insert(QStringLiteral("autoLockMinutes"), data.vault.autoLockMinutes);
+    vault.insert(QStringLiteral("clipboardClearSeconds"), data.vault.clipboardClearSeconds);
+    vault.insert(QStringLiteral("showStatusBarIndicator"), data.vault.showStatusBarIndicator);
+    root.insert(QStringLiteral("vault"), vault);
+
     QJsonArray jumpsArray;
     for (const JumpHost &j : data.jumpHosts) {
         QJsonObject o;
@@ -454,6 +460,11 @@ AppConfigData fromJson(const QJsonObject &object, QStringList *warnings,
         readInt(window, "hostTreeWidth", kHostTreeWidthDefault);
     data.window.collapsedProfileGroups =
         readStringList(window.value(QStringLiteral("collapsedProfileGroups")));
+
+    const QJsonObject vault = object.value(QStringLiteral("vault")).toObject();
+    data.vault.autoLockMinutes = readInt(vault, "autoLockMinutes", 15);
+    data.vault.clipboardClearSeconds = readInt(vault, "clipboardClearSeconds", 30);
+    data.vault.showStatusBarIndicator = readBool(vault, "showStatusBarIndicator", true);
 
     const QJsonValue jumpsValue = object.value(QStringLiteral("jumpHosts"));
     if (jumpsValue.isArray()) {

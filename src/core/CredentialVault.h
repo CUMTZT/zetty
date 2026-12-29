@@ -48,6 +48,9 @@ public:
     QString kdfName() const { return kdfName_; }
     QString vaultId() const { return vaultId_; }
     quint64 revision() const { return revision_; }
+    int failedUnlockAttempts() const { return failedUnlockAttempts_; }
+    int unlockCooldownSecondsRemaining() const;
+    void resetUnlockBackoff();
     bool needsUpgrade() const { return unlocked_ && formatVersion_ > 0 && formatVersion_ < 3; }
     bool exists() const;
     bool isUnlocked() const { return unlocked_; }
@@ -143,6 +146,8 @@ private:
     QString vaultId_;
     quint64 revision_ = 0;
     quint64 writeRevision_ = 0;
+    int failedUnlockAttempts_ = 0;
+    qint64 unlockCooldownUntilMs_ = 0;
     SecretBuffer dek_;
     UnlockSlot slot_;
     // Used only while operating on an un-upgraded v1/v2 vault.

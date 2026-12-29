@@ -324,5 +324,35 @@ QByteArray decodeBase64Strict(const QString &text)
 #endif
 }
 
+int estimatePasswordStrength(const QString &password)
+{
+    if (password.size() < 8)
+        return 0;
+    bool hasLower = false;
+    bool hasUpper = false;
+    bool hasDigit = false;
+    bool hasSymbol = false;
+    for (const QChar ch : password) {
+        if (ch.isLower())
+            hasLower = true;
+        else if (ch.isUpper())
+            hasUpper = true;
+        else if (ch.isDigit())
+            hasDigit = true;
+        else
+            hasSymbol = true;
+    }
+    const int classes = (hasLower ? 1 : 0) + (hasUpper ? 1 : 0)
+        + (hasDigit ? 1 : 0) + (hasSymbol ? 1 : 0);
+    int score = 1;
+    if (password.size() >= 12)
+        ++score;
+    if (password.size() >= 16)
+        ++score;
+    if (classes >= 3)
+        ++score;
+    return qBound(1, score, 4);
+}
+
 } // namespace vault_crypto
 } // namespace zerminal

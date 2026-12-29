@@ -62,6 +62,7 @@ protected:
     void closeEvent(QCloseEvent *event) override;
     void changeEvent(QEvent *event) override;
     void showEvent(QShowEvent *event) override;
+    bool eventFilter(QObject *watched, QEvent *event) override;
 
 private:
     void buildUi();
@@ -218,6 +219,8 @@ private:
     bool hostTreeInitialStateApplied_ = false;
     bool hostTreeSuppressedByNarrow_ = false;
     QTimer *hostTreeWidthPersistTimer_ = nullptr;
+    QTimer *vaultAutoLockTimer_ = nullptr;
+    qint64 vaultLastActivityMs_ = 0;
     QStackedWidget *stack_ = nullptr;
     WorkspaceStatusBar *workspaceStatusBar_ = nullptr;
     QVector<TabPage *> tabs_;

@@ -35,6 +35,7 @@ private slots:
     void proxyRoundTripAndNormalization();
     void reconnectSettingsAreClamped();
     void windowHostTreeSettingsPersistAndValidate();
+    void vaultSettingsPersistAndClamp();
 };
 
 void TestConfigStore::defaultsOnFirstRun()
@@ -977,6 +978,61 @@ void TestConfigStore::windowHostTreeSettingsPersistAndValidate()
          QJsonObject{{QStringLiteral("hostTreeWidth"),
                       QStringLiteral("not-a-number")}}}});
     QCOMPARE(invalidType.window.hostTreeWidth, kHostTreeWidthDefault);
+}
+
+void TestConfigStore::vaultSettingsPersistAndClamp()
+{
+    QTemporaryDir dir;
+    QVERIFY(dir.isValid());
+
+    AppConfigData defaults;
+    QCOMPARE(defaults.vault.autoLockMinutes, 15);
+    QCOMPARE(defaults.vault.clipboardClearSeconds, 30);
+    QVERIFY(defaults.vault.showStatusBarIndicator);
+
+    AppConfigData data;
+    data.vault.autoLockMinutes = 60;
+    data.vault.clipboardClearSeconds = 45;
+    data.vault.showStatusBarIndicator = false;
+    QString error;
+    QVERIFY2(ConfigStore::save(dir.path(), data, &error), qPrintable(error));
+
+    AppConfigData loaded;
+    bool firstRun = true;
+    QVERIFY2(ConfigStore::load(dir.path(), &loaded, &error, &firstRun),
+             qPrintable(error));
+    QCOMPARE(loaded.vault.autoLockMinutes, 60);
+    QCOMPARE(loaded.vault.clipboardClearSeconds, 45);
+    QVERIFY(!loaded.vault.showStatusBarIndicator);
+
+    // Zero explicitly disables auto-lock and clipboard auto-clear.
+    AppConfigData disabled;
+    disabled.vault.autoLockMinutes = 0;
+    disabled.vault.clipboardClearSeconds = 0;
+    ConfigStore::normalize(&disabled);
+    QCOMPARE(disabled.vault.autoLockMinutes, 0);
+    QCOMPARE(disabled.vault.clipboardClearSeconds, 0);
+
+    // Out-of-range non-zero values clamp cleanly.
+    AppConfigData clampedHigh;
+    clampedHigh.vault.autoLockMinutes = 9999;
+    clampedHigh.vault.clipboardClearSeconds = 9999;
+    ConfigStore::normalize(&clampedHigh);
+    QCOMPARE(clampedHigh.vault.autoLockMinutes, 240);
+    QCOMPARE(clampedHigh.vault.clipboardClearSeconds, 300);
+
+    AppConfigData clampedLow;
+    clampedLow.vault.autoLockMinutes = -5;
+    clampedLow.vault.clipboardClearSeconds = 2;
+    ConfigStore::normalize(&clampedLow);
+    QCOMPARE(clampedLow.vault.autoLockMinutes, 0);
+    QCOMPARE(clampedLow.vault.clipboardClearSeconds, 5);
+
+    // Legacy configs missing "vault" keep safe defaults.
+    const AppConfigData legacy = ConfigStore::fromJson(QJsonObject{});
+    QCOMPARE(legacy.vault.autoLockMinutes, 15);
+    QCOMPARE(legacy.vault.clipboardClearSeconds, 30);
+    QVERIFY(legacy.vault.showStatusBarIndicator);
 }
 
 QTEST_GUILESS_MAIN(TestConfigStore)

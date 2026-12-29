@@ -9,6 +9,7 @@ class QCheckBox;
 class QLabel;
 class QLineEdit;
 class QListWidget;
+class QProgressBar;
 class QPushButton;
 
 namespace Ui {
@@ -163,12 +164,15 @@ public:
 private:
     void submit();
     void setError(const QString &message);
+    void updatePasswordStrength();
 
     Mode mode_;
     CredentialVault *vault_ = nullptr;
     QLineEdit *currentPassword_ = nullptr;
     QLineEdit *password_ = nullptr;
     QLineEdit *confirm_ = nullptr;
+    QProgressBar *strengthBar_ = nullptr;
+    QLabel *strengthLabel_ = nullptr;
     QLabel *error_ = nullptr;
 };
 

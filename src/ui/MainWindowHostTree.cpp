@@ -179,13 +179,20 @@ void MainWindow::refreshWorkspaceStatusBar()
     TabPage *tab = currentTab();
     Pane *pane = tab ? tab->activePane() : nullptr;
     TerminalView *view = pane ? pane->view() : nullptr;
+    const bool vaultVisible = data_.vault.showStatusBarIndicator;
+    const bool vaultExists = vault_.exists();
+    const bool vaultUnlocked = vault_.isUnlocked();
     if (!pane || !view) {
-        workspaceStatusBar_->setReady(data_.profiles.size(), activeTunnels);
+        workspaceStatusBar_->setReady(data_.profiles.size(), activeTunnels,
+                                      vaultVisible, vaultExists, vaultUnlocked);
         return;
     }
 
     WorkspaceStatusBar::SessionInfo info;
     info.activeTunnels = activeTunnels;
+    info.vaultVisible = vaultVisible;
+    info.vaultExists = vaultExists;
+    info.vaultUnlocked = vaultUnlocked;
     info.columns = view->columns();
     info.rows = view->rows();
     switch (view->state()) {

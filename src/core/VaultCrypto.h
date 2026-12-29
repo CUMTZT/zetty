@@ -64,6 +64,8 @@ QByteArray entryV3Aad(const QString &vaultId, const QString &entryId,
                       const QByteArray &iv);
 
 QByteArray decodeBase64Strict(const QString &text);
+/// Local heuristic returning 0 (too short) .. 4 (strong) without network calls.
+int estimatePasswordStrength(const QString &password);
 
 } // namespace vault_crypto
 
