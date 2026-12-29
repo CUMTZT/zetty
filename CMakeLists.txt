@@ -136,6 +136,8 @@ set(ZERMINAL_CORE_SOURCES
     src/core/TerminalCommandHistory.h
     src/core/CredentialVault.h
     src/core/CredentialVault.cpp
+    src/core/VaultCrypto.h
+    src/core/VaultCrypto.cpp
     src/core/CredentialVaultKey.h
     src/core/CredentialVaultKey.cpp
     src/core/SshPrompt.h

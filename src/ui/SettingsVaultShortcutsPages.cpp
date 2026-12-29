@@ -217,11 +217,19 @@ void SettingsDialog::rebuildVault()
         statusCard);
     title->setFont(uiFont(16, QFont::DemiBold));
     layout->addWidget(title);
+    const QString formatSummary = !unlocked
+        ? QString()
+        : (vault_->needsUpgrade()
+               ? QStringLiteral("v%1 · PBKDF2-SHA256 + AES-256-GCM（建议升级到 v3）")
+                     .arg(vault_->formatVersion())
+               : QStringLiteral("v%1 · %2 + AES-256-GCM（信封加密 · 逐条目独立加密）")
+                     .arg(vault_->formatVersion())
+                     .arg(vault_->kdfName()));
     auto *description = new QLabel(
         !exists ? QStringLiteral("创建主密码后，可在内置 SSH 的密码输入提示中勾选“保存到密码保险库”。"
-                                 "保险库文件位于本机，使用 PBKDF2 + AES-256-GCM 加密。")
-                : (unlocked ? QStringLiteral("解锁期间可管理已保存的凭据。锁定后，下次连接需要重新输入主密码。"
-                                             "保险库文件已加密，不会在界面上显示明文。")
+                                 "保险库文件位于本机，使用 scrypt + 逐条目 AES-256-GCM 信封加密。")
+                : (unlocked ? QStringLiteral("解锁期间仅在内存保留数据密钥，凭据按需解密并立即擦除。格式：%1。")
+                                  .arg(formatSummary)
                             : QStringLiteral("输入主密码解锁后，才能在内置 SSH 连接中自动使用已保存的凭据。")),
         statusCard);
     description->setWordWrap(true);
@@ -273,6 +281,31 @@ void SettingsDialog::rebuildVault()
         });
         buttonsLayout->addWidget(unlock);
     } else {
+        if (vault_->needsUpgrade()) {
+            auto *upgrade = new QPushButton(QStringLiteral("升级到 v3"), buttons);
+            upgrade->setProperty("role", "primarySmall");
+            upgrade->setAutoDefault(false);
+            connect(upgrade, &QPushButton::clicked, this, [this]() {
+                QPointer<SettingsDialog> self(this);
+                if (!self)
+                    return;
+                QString baselineError;
+                if (!self->prepareVaultMutation(&baselineError)) {
+                    ZDialog::warning(self.data(), QStringLiteral("保险库已发生变化"),
+                                     baselineError);
+                    if (self)
+                        self->rebuildVault();
+                    return;
+                }
+                VaultPasswordDialog dialog(VaultPasswordDialog::Mode::Upgrade, vault_);
+                dialog.setCenterAnchor(this);
+                if (dialog.exec() == QDialog::Accepted && self) {
+                    self->finishVaultMutation();
+                    self->rebuildVault();
+                }
+            });
+            buttonsLayout->addWidget(upgrade);
+        }
         auto *change = new QPushButton(QStringLiteral("修改主密码"), buttons);
         change->setProperty("role", "small");
         change->setAutoDefault(false);

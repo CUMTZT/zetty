@@ -1047,9 +1047,13 @@ HostKeyPromptDialog::HostKeyPromptDialog(const SshPromptRequest &request, QWidge
 }
 
 VaultPasswordDialog::VaultPasswordDialog(Mode mode, CredentialVault *vault, QWidget *parent)
-    : ZDialog(mode == Mode::Create ? QStringLiteral("创建密码保险库")
-                                   : (mode == Mode::Unlock ? QStringLiteral("解锁密码保险库")
-                                                           : QStringLiteral("修改主密码")),
+    : ZDialog(mode == Mode::Create
+                  ? QStringLiteral("创建密码保险库")
+                  : (mode == Mode::Unlock
+                         ? QStringLiteral("解锁密码保险库")
+                         : (mode == Mode::Upgrade
+                                ? QStringLiteral("升级保险库加密格式")
+                                : QStringLiteral("修改主密码"))),
               parent)
     , mode_(mode)
     , vault_(vault)
@@ -1064,17 +1068,22 @@ VaultPasswordDialog::VaultPasswordDialog(Mode mode, CredentialVault *vault, QWid
         heading->setText(QStringLiteral("设置主密码"));
     else if (mode_ == Mode::Unlock)
         heading->setText(QStringLiteral("解锁保险库"));
+    else if (mode_ == Mode::Upgrade)
+        heading->setText(QStringLiteral("升级到 v3 信封加密"));
     else
         heading->setText(QStringLiteral("更换主密码"));
     bodyLayout()->addWidget(heading);
 
     auto *hint = hintLabel(
         mode_ == Mode::Create
-            ? QStringLiteral("主密码用于加密本机 SSH 凭据。Zerminal 不保存主密码，"
-                             "忘记后将无法恢复凭据。")
+            ? QStringLiteral("主密码用于加密本机 SSH 凭据。Zerminal 使用 scrypt + AES-256-GCM "
+                             "逐条加密保存，不保存主密码，忘记后将无法恢复凭据。")
             : (mode_ == Mode::Unlock
                    ? QStringLiteral("输入主密码以解密本机的 SSH 凭据。")
-                   : QStringLiteral("输入新的主密码。修改后，下次使用保险库时需要使用新主密码解锁。")),
+                   : (mode_ == Mode::Upgrade
+                          ? QStringLiteral("输入当前主密码以升级为 v3 信封加密（scrypt + 逐条目 AES-256-GCM）。"
+                                           "升级前会自动保留一份 0600 权限的 v2.bak 备份。")
+                          : QStringLiteral("验证当前主密码后设置新主密码。v3 保险库仅重新封装数据密钥，瞬间完成。"))),
         this);
     bodyLayout()->addWidget(hint);
 
@@ -1085,16 +1094,31 @@ VaultPasswordDialog::VaultPasswordDialog(Mode mode, CredentialVault *vault, QWid
     form->setVerticalSpacing(10);
     form->setColumnStretch(1, 1);
 
+    int row = 0;
+    if (mode_ == Mode::Change) {
+        currentPassword_ = new QLineEdit(formWidget);
+        currentPassword_->setObjectName(QStringLiteral("vaultCurrentPassword"));
+        currentPassword_->setEchoMode(QLineEdit::Password);
+        currentPassword_->setMaxLength(1024);
+        currentPassword_->setPlaceholderText(QStringLiteral("当前主密码"));
+        addLabeledRow(form, row++, QStringLiteral("当前主密码"),
+                      currentPassword_, formWidget);
+    }
+
     password_ = new QLineEdit(formWidget);
     password_->setEchoMode(QLineEdit::Password);
     password_->setMaxLength(1024);
-    password_->setPlaceholderText(mode_ == Mode::Unlock ? QStringLiteral("主密码")
-                                                        : QStringLiteral("至少 8 个字符"));
-    addLabeledRow(form, 0, mode_ == Mode::Change ? QStringLiteral("新主密码")
-                                                 : QStringLiteral("主密码"),
+    password_->setPlaceholderText(
+        (mode_ == Mode::Unlock || mode_ == Mode::Upgrade)
+            ? QStringLiteral("当前主密码")
+            : QStringLiteral("至少 8 个字符"));
+    addLabeledRow(form, row++,
+                  mode_ == Mode::Change
+                      ? QStringLiteral("新主密码")
+                      : (mode_ == Mode::Upgrade ? QStringLiteral("当前主密码")
+                                                : QStringLiteral("主密码")),
                   password_, formWidget);
-    int row = 1;
-    if (mode_ != Mode::Unlock) {
+    if (mode_ == Mode::Create || mode_ == Mode::Change) {
         confirm_ = new QLineEdit(formWidget);
         confirm_->setEchoMode(QLineEdit::Password);
         confirm_->setMaxLength(1024);
@@ -1105,16 +1129,25 @@ VaultPasswordDialog::VaultPasswordDialog(Mode mode, CredentialVault *vault, QWid
     bodyLayout()->addStretch(1);
 
     QPushButton *primary = addFooterButtons(
-        this, mode_ == Mode::Create ? QStringLiteral("创建并解锁")
-                                    : (mode_ == Mode::Unlock ? QStringLiteral("解锁")
-                                                             : QStringLiteral("修改并保存")));
+        this, mode_ == Mode::Create
+                  ? QStringLiteral("创建并解锁")
+                  : (mode_ == Mode::Unlock
+                         ? QStringLiteral("解锁")
+                         : (mode_ == Mode::Upgrade
+                                ? QStringLiteral("验证并升级")
+                                : QStringLiteral("修改并保存"))));
     connect(primary, &QPushButton::clicked, this, &VaultPasswordDialog::submit);
     setFixedWidth(500);
-    password_->setFocus();
+    if (currentPassword_)
+        currentPassword_->setFocus();
+    else
+        password_->setFocus();
 }
 
 VaultPasswordDialog::~VaultPasswordDialog()
 {
+    if (currentPassword_)
+        currentPassword_->clear();
     if (password_)
         password_->clear();
     if (confirm_)
@@ -1135,14 +1168,17 @@ void VaultPasswordDialog::submit()
     }
     QString password = password_->text();
     StringCleanser passwordCleanser(&password);
-    if (mode_ == Mode::Unlock) {
+    if (mode_ == Mode::Unlock || mode_ == Mode::Upgrade) {
         if (password.isEmpty()) {
             setError(QStringLiteral("请输入主密码。"));
             password_->setFocus();
             return;
         }
         QString error;
-        if (!vault_->unlock(password, &error)) {
+        const bool ok = mode_ == Mode::Unlock
+            ? vault_->unlock(password, &error)
+            : vault_->upgradeToV3(password, &error);
+        if (!ok) {
             setError(error.isEmpty() ? QStringLiteral("主密码错误或保险库已损坏") : error);
             password_->selectAll();
             password_->setFocus();
@@ -1151,6 +1187,17 @@ void VaultPasswordDialog::submit()
         password_->clear();
         accept();
         return;
+    }
+    QString currentPassword;
+    StringCleanser currentCleanser(&currentPassword);
+    if (mode_ == Mode::Change) {
+        currentPassword = currentPassword_ ? currentPassword_->text() : QString();
+        if (currentPassword.isEmpty()) {
+            setError(QStringLiteral("请输入当前主密码。"));
+            if (currentPassword_)
+                currentPassword_->setFocus();
+            return;
+        }
     }
     if (password.size() < CredentialVault::minimumMasterPasswordLength()) {
         setError(QStringLiteral("主密码至少需要 %1 个字符。")
@@ -1179,11 +1226,17 @@ void VaultPasswordDialog::submit()
             return;
         }
     } else {
-        if (!vault_->changeMasterPassword(password, &error)) {
+        if (!vault_->changeMasterPassword(currentPassword, password, &error)) {
             setError(error);
+            if (error.contains(QStringLiteral("当前主密码")) && currentPassword_) {
+                currentPassword_->selectAll();
+                currentPassword_->setFocus();
+            }
             return;
         }
     }
+    if (currentPassword_)
+        currentPassword_->clear();
     password_->clear();
     confirm_->clear();
     accept();

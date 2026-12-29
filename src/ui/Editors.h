@@ -154,6 +154,7 @@ public:
         Create,
         Unlock,
         Change,
+        Upgrade,
     };
 
     VaultPasswordDialog(Mode mode, CredentialVault *vault, QWidget *parent = nullptr);
@@ -165,6 +166,7 @@ private:
 
     Mode mode_;
     CredentialVault *vault_ = nullptr;
+    QLineEdit *currentPassword_ = nullptr;
     QLineEdit *password_ = nullptr;
     QLineEdit *confirm_ = nullptr;
     QLabel *error_ = nullptr;
