@@ -15,12 +15,6 @@ namespace zerminal {
 
 namespace {
 
-QPointF polar(qreal cx, qreal cy, qreal r, qreal degrees)
-{
-    const qreal rad = degrees * M_PI / 180.0;
-    return QPointF(cx + r * std::cos(rad), cy + r * std::sin(rad));
-}
-
 void drawRoundedRect(QPainter &p, qreal x, qreal y, qreal w, qreal h, qreal r)
 {
     QPainterPath path;
@@ -28,30 +22,55 @@ void drawRoundedRect(QPainter &p, qreal x, qreal y, qreal w, qreal h, qreal r)
     p.drawPath(path);
 }
 
-QPainterPath gearOutline(qreal outerRadius, qreal rootRadius, int teeth = 8)
+QPainterPath gearOutline(qreal outerRadius, qreal rootRadius, int teeth = 6)
 {
     const qreal step = 360.0 / teeth;
-    const qreal toothHalf = step * 0.24;
-    const qreal rootHalf = step * 0.44;
+    const qreal tipHalf = 8.0;
+    const qreal rootHalf = 13.0;
+    const qreal cornerOffset = 2.6;
+    const qreal flankDrop = 0.7;
+
+    auto pt = [](qreal r, qreal ccwDeg) {
+        const qreal rad = ccwDeg * M_PI / 180.0;
+        return QPointF(12.0 + r * std::cos(rad), 12.0 - r * std::sin(rad));
+    };
+
+    const QRectF rootRect(12.0 - rootRadius, 12.0 - rootRadius,
+                          rootRadius * 2.0, rootRadius * 2.0);
+    const QRectF outerRect(12.0 - outerRadius, 12.0 - outerRadius,
+                           outerRadius * 2.0, outerRadius * 2.0);
+
     QPainterPath path;
-    bool started = false;
     for (int i = 0; i < teeth; ++i) {
-        const qreal base = i * step;
-        const QPointF points[] = {
-            polar(12.0, 12.0, rootRadius, base - rootHalf),
-            polar(12.0, 12.0, outerRadius, base - toothHalf),
-            polar(12.0, 12.0, outerRadius, base + toothHalf),
-            polar(12.0, 12.0, rootRadius, base + rootHalf),
-        };
-        for (const QPointF &point : points) {
-            if (!started) {
-                path.moveTo(point);
-                started = true;
-            } else {
-                path.lineTo(point);
-            }
+        const qreal base = 90.0 + i * step;
+        const qreal valleyStart = base - rootHalf - cornerOffset;
+        const qreal rootCornerIn = base - rootHalf;
+        const qreal flankIn = base - tipHalf - (rootHalf - tipHalf) * 0.35;
+        const qreal tipCornerIn = base - tipHalf;
+        const qreal tipArcStart = base - tipHalf + cornerOffset;
+        const qreal tipArcEnd = base + tipHalf - cornerOffset;
+        const qreal tipCornerOut = base + tipHalf;
+        const qreal flankOut = base + tipHalf + (rootHalf - tipHalf) * 0.35;
+        const qreal rootCornerOut = base + rootHalf;
+        const qreal valleyEnd = base + rootHalf + cornerOffset;
+
+        if (i == 0) {
+            path.moveTo(pt(rootRadius, valleyStart));
+        } else {
+            const qreal prevValleyEnd = 90.0 + (i - 1) * step + rootHalf + cornerOffset;
+            path.arcTo(rootRect, prevValleyEnd, valleyStart - prevValleyEnd);
         }
+        path.quadTo(pt(rootRadius, rootCornerIn), pt(rootRadius + flankDrop, flankIn));
+        path.lineTo(pt(outerRadius - flankDrop, tipCornerIn + 1.0));
+        path.quadTo(pt(outerRadius, tipCornerIn), pt(outerRadius, tipArcStart));
+        path.arcTo(outerRect, tipArcStart, tipArcEnd - tipArcStart);
+        path.quadTo(pt(outerRadius, tipCornerOut), pt(outerRadius - flankDrop, tipCornerOut - 1.0));
+        path.lineTo(pt(rootRadius + flankDrop, flankOut));
+        path.quadTo(pt(rootRadius, rootCornerOut), pt(rootRadius, valleyEnd));
     }
+    const qreal lastValleyEnd = 90.0 + (teeth - 1) * step + rootHalf + cornerOffset;
+    const qreal wrapValleyStart = 90.0 + 360.0 - rootHalf - cornerOffset;
+    path.arcTo(rootRect, lastValleyEnd, wrapValleyStart - lastValleyEnd);
     path.closeSubpath();
     return path;
 }
@@ -63,7 +82,6 @@ QString tabbyBitmapPath(IconType type)
     case IconType::Maximize: return QStringLiteral(":/icons/tabby/window-maximize.png");
     case IconType::Restore: return QStringLiteral(":/icons/tabby/window-restore.png");
     case IconType::WindowClose: return QStringLiteral(":/icons/tabby/window-close.png");
-    case IconType::Connections: return QStringLiteral(":/icons/tabby/profiles.png");
     default: return QString();
     }
 }
@@ -233,12 +251,12 @@ static void paintVectorIcon(QPainter &painter, const QRectF &rect, IconType type
         painter.drawLine(QPointF(17.5, 6.5), QPointF(6.5, 17.5));
         break;
     case IconType::Settings:
-        painter.drawPath(gearOutline(9.2, 7.0));
-        painter.drawEllipse(QPointF(12.0, 12.0), 3.0, 3.0);
+        painter.drawPath(gearOutline(9.8, 7.0, 6));
+        painter.drawEllipse(QPointF(12.0, 12.0), 2.9, 2.9);
         break;
     case IconType::Connections:
-        drawRoundedRect(painter, 3.0, 4.0, 18.0, 16.0, 3.0);
-        painter.drawLine(QPointF(9.4, 4.6), QPointF(9.4, 19.4));
+        drawRoundedRect(painter, 3.0, 4.4, 18.0, 15.2, 3.0);
+        painter.drawLine(QPointF(9.0, 5.0), QPointF(9.0, 19.0));
         break;
     case IconType::Search:
         painter.drawEllipse(QPointF(10.6, 10.6), 6.0, 6.0);
