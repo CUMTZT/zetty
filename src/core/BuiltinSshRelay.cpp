@@ -1,17 +1,13 @@
 #include "core/BuiltinSshInternal.h"
 
 #include "core/ByteQueue.h"
-#include "core/PosixError.h"
 
 #include <cerrno>
-#include <poll.h>
-#include <sys/socket.h>
-#include <unistd.h>
 
 namespace zerminal {
 namespace builtin_ssh {
 
-Relay::Relay(LIBSSH2_SESSION *session, LIBSSH2_CHANNEL *channel, int sessionFd)
+Relay::Relay(LIBSSH2_SESSION *session, LIBSSH2_CHANNEL *channel, SocketHandle sessionFd)
     : session_(session)
     , channel_(channel)
     , sessionFd_(sessionFd)
@@ -21,28 +17,28 @@ Relay::Relay(LIBSSH2_SESSION *session, LIBSSH2_CHANNEL *channel, int sessionFd)
 Relay::~Relay()
 {
     stop();
-    if (peerFd_ >= 0) {
-        ::close(peerFd_);
-        peerFd_ = -1;
+    if (peerFd_ != invalidSocket) {
+        closeNativeSocket(peerFd_);
+        peerFd_ = invalidSocket;
     }
 }
 
 bool Relay::start(QString *error)
 {
-    int fds[2] = {-1, -1};
+    SocketHandle fds[2] = {invalidSocket, invalidSocket};
     if (!createSocketPair(fds)) {
         if (error)
             *error = QStringLiteral("无法创建跳板转发套接字：%1")
-                         .arg(posixErrorString(errno));
+                         .arg(socketErrorText());
         return false;
     }
-    for (const int fd : fds) {
+    for (const SocketHandle fd : fds) {
         if (!setNonBlocking(fd, true)) {
             if (error)
                 *error = QStringLiteral("无法配置跳板转发套接字：%1")
-                             .arg(posixErrorString(errno));
-            ::close(fds[0]);
-            ::close(fds[1]);
+                             .arg(socketErrorText());
+            closeNativeSocket(fds[0]);
+            closeNativeSocket(fds[1]);
             return false;
         }
     }
@@ -53,19 +49,19 @@ bool Relay::start(QString *error)
     } catch (const std::exception &) {
         if (error)
             *error = QStringLiteral("无法启动跳板转发线程");
-        ::close(clientFd_);
-        ::close(peerFd_);
-        clientFd_ = -1;
-        peerFd_ = -1;
+        closeNativeSocket(clientFd_);
+        closeNativeSocket(peerFd_);
+        clientFd_ = invalidSocket;
+        peerFd_ = invalidSocket;
         return false;
     }
     return true;
 }
 
-int Relay::takePeerFd()
+SocketHandle Relay::takePeerFd()
 {
-    const int fd = peerFd_;
-    peerFd_ = -1;
+    const SocketHandle fd = peerFd_;
+    peerFd_ = invalidSocket;
     return fd;
 }
 
@@ -80,7 +76,7 @@ void Relay::run()
 {
     setNonBlocking(sessionFd_, true);
     libssh2_session_set_blocking(session_, 0);
-    if (clientFd_ < 0)
+    if (clientFd_ == invalidSocket)
         return;
 
     ByteQueue toClient;
@@ -96,7 +92,7 @@ void Relay::run()
         if (!remoteReadClosed && toClient.size() < static_cast<int>(kMaxRelayBuffer)) {
             char buffer[32768];
             for (;;) {
-                const ssize_t n = libssh2_channel_read(channel_, buffer, sizeof(buffer));
+                const auto n = libssh2_channel_read(channel_, buffer, sizeof(buffer));
                 if (n > 0) {
                     toClient.append(buffer, static_cast<int>(n));
                     if (toClient.size() >= static_cast<int>(kMaxRelayBuffer))
@@ -121,22 +117,22 @@ void Relay::run()
 
         // Flush buffered bytes toward the local client.
         while (!toClient.isEmpty()) {
-            const ssize_t n = ::send(clientFd_, toClient.contiguousData(),
+            const auto n = ::send(clientFd_, toClient.contiguousData(),
                                      static_cast<size_t>(toClient.contiguousSize()),
                                      kSendFlags);
             if (n > 0) {
                 toClient.consume(static_cast<int>(n));
                 continue;
             }
-            if (n < 0 && errno == EINTR)
+            if (n < 0 && socketInterrupted())
                 continue;
-            if (n < 0 && (errno == EAGAIN || errno == EWOULDBLOCK))
+            if (n < 0 && (socketWouldBlock()))
                 break;
             fatal = true;
             break;
         }
         if (remoteReadClosed && toClient.isEmpty() && !clientWriteClosed) {
-            ::shutdown(clientFd_, SHUT_WR);
+            ::shutdown(clientFd_, shutdownWrite);
             clientWriteClosed = true;
         }
 
@@ -144,7 +140,7 @@ void Relay::run()
         if (!clientReadClosed && toChannel.size() < static_cast<int>(kMaxRelayBuffer)) {
             char buffer[32768];
             for (;;) {
-                const ssize_t n = ::recv(clientFd_, buffer, sizeof(buffer), 0);
+                const auto n = ::recv(clientFd_, buffer, sizeof(buffer), 0);
                 if (n > 0) {
                     toChannel.append(buffer, static_cast<int>(n));
                     if (toChannel.size() >= static_cast<int>(kMaxRelayBuffer))
@@ -155,9 +151,9 @@ void Relay::run()
                     clientReadClosed = true;
                     break;
                 }
-                if (errno == EINTR)
+                if (socketInterrupted())
                     continue;
-                if (errno == EAGAIN || errno == EWOULDBLOCK)
+                if (socketWouldBlock())
                     break;
                 clientReadClosed = true;
                 break;
@@ -166,7 +162,7 @@ void Relay::run()
 
         // Write buffered bytes into the remote channel.
         while (!toChannel.isEmpty()) {
-            const ssize_t n = libssh2_channel_write(
+            const auto n = libssh2_channel_write(
                 channel_, toChannel.contiguousData(),
                 static_cast<size_t>(toChannel.contiguousSize()));
             if (n > 0) {
@@ -221,13 +217,13 @@ void Relay::run()
         fds[1].fd = sessionFd_;
         fds[1].events = sessionEvents;
         fds[1].revents = 0;
-        const int pr = ::poll(fds, 2, 60);
-        if (pr < 0 && errno != EINTR)
+        const int pr = pollSockets(fds, 2, 60);
+        if (pr < 0 && !socketInterrupted())
             break;
     }
 
-    ::close(clientFd_);
-    clientFd_ = -1;
+    closeNativeSocket(clientFd_);
+    clientFd_ = invalidSocket;
 }
 
 } // namespace builtin_ssh

@@ -1,3 +1,4 @@
+#include "TestShell.h"
 #include "core/Models.h"
 #include "ui/Pane.h"
 #include "ui/TerminalFont.h"
@@ -14,6 +15,7 @@
 #include <QClipboard>
 #include <QContextMenuEvent>
 #include <QDir>
+#include <QEventLoop>
 #include <QFile>
 #include <QFileInfo>
 #include <QFontDatabase>
@@ -27,6 +29,7 @@
 #include <QScrollBar>
 #include <QSignalSpy>
 #include <QTemporaryDir>
+#include <QThreadPool>
 #include <QTimer>
 #include <QWheelEvent>
 #include <QtTest>
@@ -43,7 +46,9 @@ private slots:
     void contextMenuOpensLocalDirectoryInFileManager();
     void promptDirectoryFallback();
     void largePasteIsRejected();
+#ifdef Q_OS_UNIX
     void queuedPasteDrainsAfterBackpressure();
+#endif
     void selectionCopiesViaContextMenuByDefault();
     void selectionSurvivesWheelScroll();
     void selectionSurvivesStreamingOutput();
@@ -68,6 +73,38 @@ static QString screenText(TerminalView &view)
     return QApplication::clipboard()->text();
 }
 
+static void stopTestSession(TerminalView &view)
+{
+    view.stopSession();
+#ifdef Q_OS_WIN
+    // ConPTY shutdown runs off the UI thread. Wait before deleting the
+    // temporary directory that may still be the shell's working directory.
+    QVERIFY(QThreadPool::globalInstance()->waitForDone(5000));
+#endif
+}
+
+static void configureInteractiveShell(LaunchSpec &spec)
+{
+#ifdef Q_OS_WIN
+    spec.program = testShell();
+    spec.args = QStringList{QStringLiteral("/d")};
+#else
+    spec.program = QStringLiteral("/bin/bash");
+    spec.args = QStringList{QStringLiteral("--noprofile"), QStringLiteral("--norc"),
+                            QStringLiteral("-i")};
+#endif
+}
+
+#ifdef Q_OS_WIN
+static void configureProbe(LaunchSpec &spec, const QString &script, const QString &dir = {})
+{
+    spec.program = QStandardPaths::findExecutable(QStringLiteral("powershell.exe"));
+    spec.args = QStringList{QStringLiteral("-NoProfile"), QStringLiteral("-NonInteractive"),
+                            QStringLiteral("-Command"), script + QStringLiteral("; Start-Sleep 30")};
+    spec.workingDirectory = dir;
+}
+#endif
+
 void TestTerminalTab::tabReachesShell()
 {
     QTemporaryDir dir;
@@ -79,9 +116,7 @@ void TestTerminalTab::tabReachesShell()
     file.close();
 
     LaunchSpec spec;
-    spec.program = QStringLiteral("/bin/bash");
-    spec.args = QStringList{QStringLiteral("--noprofile"), QStringLiteral("--norc"),
-                            QStringLiteral("-i")};
+    configureInteractiveShell(spec);
     spec.workingDirectory = dir.path();
     spec.displayName = QStringLiteral("bash");
     spec.isLocal = true;
@@ -96,16 +131,14 @@ void TestTerminalTab::tabReachesShell()
     view.setFocus();
     QTest::keyClicks(&view, QStringLiteral("cat zerminal-tab-pro"));
     QTest::keyClick(&view, Qt::Key_Tab);
-    QTRY_VERIFY(screenText(view).contains(fileName));
-    view.stopSession();
+    QTRY_VERIFY2(screenText(view).contains(fileName), qPrintable(screenText(view)));
+    stopTestSession(view);
 }
 
 void TestTerminalTab::rightClickOpensMenuAndPastes()
 {
     LaunchSpec spec;
-    spec.program = QStringLiteral("/bin/bash");
-    spec.args = QStringList{QStringLiteral("--noprofile"), QStringLiteral("--norc"),
-                            QStringLiteral("-i")};
+    configureInteractiveShell(spec);
     spec.displayName = QStringLiteral("bash");
     spec.isLocal = true;
 
@@ -152,7 +185,7 @@ void TestTerminalTab::rightClickOpensMenuAndPastes()
     popupTimer.stop();
     QVERIFY(triggered);
     QTRY_VERIFY(screenText(view).contains(pasted));
-    view.stopSession();
+    stopTestSession(view);
 }
 
 void TestTerminalTab::largePasteIsRejected()
@@ -161,13 +194,21 @@ void TestTerminalTab::largePasteIsRejected()
     QVERIFY(dir.isValid());
     const QString ready = dir.filePath(QStringLiteral("ready"));
     const QString received = dir.filePath(QStringLiteral("received"));
+    LaunchSpec spec;
+#ifdef Q_OS_WIN
+    configureProbe(spec, QStringLiteral(
+        "$f=[IO.File]::Create('received'); "
+        "New-Item ready -ItemType File | Out-Null; "
+        "$f.WriteByte([Console]::ReadKey($true).KeyChar); "
+        "$f.Flush()"), dir.path());
+#else
     const QString script = QStringLiteral(
         "stty -echo; printf ready > '%1'; head -c 10 > '%2'; sleep 30")
         .arg(ready, received);
 
-    LaunchSpec spec;
     spec.program = QStringLiteral("/bin/sh");
     spec.args = QStringList{QStringLiteral("-c"), script};
+#endif
     spec.displayName = QStringLiteral("paste probe");
     spec.isLocal = true;
 
@@ -188,9 +229,10 @@ void TestTerminalTab::largePasteIsRejected()
     QCOMPARE(QFileInfo(received).size(), qint64(0));
 
     QApplication::clipboard()->clear();
-    view.stopSession();
+    stopTestSession(view);
 }
 
+#ifdef Q_OS_UNIX
 void TestTerminalTab::queuedPasteDrainsAfterBackpressure()
 {
     QTemporaryDir dir;
@@ -222,7 +264,18 @@ void TestTerminalTab::queuedPasteDrainsAfterBackpressure()
     QCOMPARE(rejected.count(), 1);
     QVERIFY(rejected.first().at(0).toString().contains(QStringLiteral("积压较多")));
 
-    QTRY_VERIFY_WITH_TIMEOUT(QFileInfo(received).size() == expected, 20000);
+    // Keep the event dispatcher running while the PTY repeatedly becomes
+    // writable. QTest's polling sleeps can stall QSocketNotifier on WSL.
+    QEventLoop drain;
+    QTimer checkSize;
+    connect(&checkSize, &QTimer::timeout, &drain, [&] {
+        if (QFileInfo(received).size() == expected)
+            drain.quit();
+    });
+    checkSize.start(50);
+    QTimer::singleShot(20000, &drain, &QEventLoop::quit);
+    drain.exec();
+    QCOMPARE(QFileInfo(received).size(), expected);
     QFile file(received);
     QVERIFY(file.open(QIODevice::ReadOnly));
     const QByteArray data = file.readAll();
@@ -232,13 +285,19 @@ void TestTerminalTab::queuedPasteDrainsAfterBackpressure()
     QApplication::clipboard()->clear();
     view.stopSession();
 }
+#endif
 
 void TestTerminalTab::selectionCopiesViaContextMenuByDefault()
 {
     LaunchSpec spec;
+#ifdef Q_OS_WIN
+    configureProbe(spec, QStringLiteral(
+        "[Console]::WriteLine('copyprobe')"));
+#else
     spec.program = QStringLiteral("/bin/sh");
     spec.args = QStringList{QStringLiteral("-c"),
                             QStringLiteral("printf 'copyprobe\\n'; read line")};
+#endif
     spec.displayName = QStringLiteral("copy probe");
     spec.isLocal = true;
 
@@ -293,17 +352,22 @@ void TestTerminalTab::selectionCopiesViaContextMenuByDefault()
     popupTimer.stop();
     QVERIFY(copied);
     QTRY_VERIFY(QApplication::clipboard()->text().contains(QStringLiteral("copyprobe")));
-    view.stopSession();
+    stopTestSession(view);
 }
 
 void TestTerminalTab::selectionSurvivesWheelScroll()
 {
     LaunchSpec spec;
+#ifdef Q_OS_WIN
+    configureProbe(spec, QStringLiteral(
+        "1..200 | ForEach-Object { [Console]::WriteLine('row'+$_) }"));
+#else
     spec.program = QStringLiteral("/bin/sh");
     spec.args = QStringList{
         QStringLiteral("-c"),
         QStringLiteral("i=0; while [ $i -lt 200 ]; do i=$((i+1)); "
                        "printf '%03d\\n' $i; done; sleep 30")};
+#endif
     spec.displayName = QStringLiteral("scroll probe");
     spec.isLocal = true;
 
@@ -332,7 +396,7 @@ void TestTerminalTab::selectionSurvivesWheelScroll()
     QApplication::clipboard()->clear();
     view.copySelection();
     QCOMPARE(QApplication::clipboard()->text(), selected);
-    view.stopSession();
+    stopTestSession(view);
 }
 
 void TestTerminalTab::selectionSurvivesStreamingOutput()
@@ -343,6 +407,17 @@ void TestTerminalTab::selectionSurvivesStreamingOutput()
     const QString trigger = dir.filePath(QStringLiteral("trigger"));
     const QString done = dir.filePath(QStringLiteral("done"));
     // QString::arg also interprets printf's %02d as a positional placeholder.
+    LaunchSpec spec;
+#ifdef Q_OS_WIN
+    configureProbe(spec, QStringLiteral(
+        "1..40 | ForEach-Object { [Console]::WriteLine('row'+$_) }; "
+        "Start-Sleep -Milliseconds 200; "
+        "New-Item ready -ItemType File | Out-Null; "
+        "while (!(Test-Path trigger)) {Start-Sleep -Milliseconds 20}; "
+        "41..43 | ForEach-Object { [Console]::WriteLine('row'+$_) }; "
+        "Start-Sleep -Milliseconds 200; "
+        "New-Item done -ItemType File | Out-Null"), dir.path());
+#else
     const QString script = QStringLiteral(
         "i=1; while [ $i -le 40 ]; do printf 'row%d\\n' $i; i=$((i+1)); done; "
         "sleep 0.2; printf ready > '%1'; "
@@ -351,9 +426,9 @@ void TestTerminalTab::selectionSurvivesStreamingOutput()
         "sleep 0.2; printf done > '%3'; sleep 30")
         .arg(ready, trigger, done);
 
-    LaunchSpec spec;
     spec.program = QStringLiteral("/bin/sh");
     spec.args = QStringList{QStringLiteral("-c"), script};
+#endif
     spec.displayName = QStringLiteral("stream probe");
     spec.isLocal = true;
 
@@ -395,7 +470,7 @@ void TestTerminalTab::selectionSurvivesStreamingOutput()
     // QTest's double-click helper can leave its simulated LeftButton state
     // pressed; deliver one complete click so later tests start with no buttons.
     QTest::mouseClick(&view, Qt::LeftButton, Qt::NoModifier, QPoint(25, 25));
-    view.stopSession();
+    stopTestSession(view);
 }
 
 void TestTerminalTab::selectionClearsOnAlternateScreen()
@@ -405,6 +480,17 @@ void TestTerminalTab::selectionClearsOnAlternateScreen()
     const QString ready = dir.filePath(QStringLiteral("ready"));
     const QString trigger = dir.filePath(QStringLiteral("trigger"));
     const QString altReady = dir.filePath(QStringLiteral("alt-ready"));
+    LaunchSpec spec;
+#ifdef Q_OS_WIN
+    configureProbe(spec, QStringLiteral(
+        "1..40 | ForEach-Object { [Console]::WriteLine('row'+$_) }; "
+        "Start-Sleep -Milliseconds 200; "
+        "New-Item ready -ItemType File | Out-Null; "
+        "while (!(Test-Path trigger)) {Start-Sleep -Milliseconds 20}; "
+        "[Console]::Write([char]27+'[?1049h'); "
+        "Start-Sleep -Milliseconds 200; "
+        "New-Item alt-ready -ItemType File | Out-Null"), dir.path());
+#else
     const QString script = QStringLiteral(
         "i=1; while [ $i -le 40 ]; do printf 'row%d\\n' $i; i=$((i+1)); done; "
         "sleep 0.2; printf ready > '%1'; "
@@ -412,9 +498,9 @@ void TestTerminalTab::selectionClearsOnAlternateScreen()
         "printf '\\033[?1049h'; sleep 0.2; printf alt > '%3'; sleep 30")
         .arg(ready, trigger, altReady);
 
-    LaunchSpec spec;
     spec.program = QStringLiteral("/bin/sh");
     spec.args = QStringList{QStringLiteral("-c"), script};
+#endif
     spec.displayName = QStringLiteral("alternate screen probe");
     spec.isLocal = true;
 
@@ -450,7 +536,7 @@ void TestTerminalTab::selectionClearsOnAlternateScreen()
     view.copySelection();
     QVERIFY(QApplication::clipboard()->text().isEmpty());
     QTest::mouseClick(&view, Qt::LeftButton, Qt::NoModifier, QPoint(25, 25));
-    view.stopSession();
+    stopTestSession(view);
 }
 
 void TestTerminalTab::searchBarSignals()
@@ -516,9 +602,7 @@ void TestTerminalTab::paneOpensSearchBar()
 void TestTerminalTab::searchFindsOutputAndNavigates()
 {
     LaunchSpec spec;
-    spec.program = QStringLiteral("/bin/bash");
-    spec.args = QStringList{QStringLiteral("--noprofile"), QStringLiteral("--norc"),
-                            QStringLiteral("-i")};
+    configureInteractiveShell(spec);
     spec.displayName = QStringLiteral("search probe");
     spec.isLocal = true;
 
@@ -529,9 +613,13 @@ void TestTerminalTab::searchFindsOutputAndNavigates()
     QVERIFY(view.startSession(spec));
     QTRY_VERIFY(!screenText(view).trimmed().isEmpty());
     view.setFocus();
+#ifdef Q_OS_WIN
+    QTest::keyClicks(&view, QStringLiteral("echo SEARCH_TO^KEN_MARKER SEARCH_TO^KEN_MARKER"));
+#else
     QTest::keyClicks(
         &view,
         QStringLiteral("echo SEARCH_$(echo TOKEN)_MARKER SEARCH_$(echo TOKEN)_MARKER"));
+#endif
     QTest::keyClick(&view, Qt::Key_Return);
     QTRY_VERIFY_WITH_TIMEOUT(
         screenText(view).count(QStringLiteral("SEARCH_TOKEN_MARKER")) >= 2, 10000);
@@ -547,9 +635,13 @@ void TestTerminalTab::searchFindsOutputAndNavigates()
     QCOMPARE(view.currentSearchMatchIndex(), initial);
 
     const int beforeRefresh = view.searchMatchCount();
+#ifdef Q_OS_WIN
+    QTest::keyClicks(&view, QStringLiteral("echo SEARCH_TO^KEN_MARKER SEARCH_TO^KEN_MARKER"));
+#else
     QTest::keyClicks(
         &view,
         QStringLiteral("echo SEARCH_$(echo TOKEN)_MARKER SEARCH_$(echo TOKEN)_MARKER"));
+#endif
     QTest::keyClick(&view, Qt::Key_Return);
     QTRY_VERIFY_WITH_TIMEOUT(view.searchMatchCount() >= beforeRefresh + 2, 10000);
 
@@ -568,7 +660,7 @@ void TestTerminalTab::searchFindsOutputAndNavigates()
     view.clearSearch();
     QCOMPARE(view.searchMatchCount(), 0);
     QCOMPARE(view.currentSearchMatchIndex(), -1);
-    view.stopSession();
+    stopTestSession(view);
 }
 
 void TestTerminalTab::searchLargeScrollbackScansInBackground()
@@ -959,8 +1051,13 @@ void TestTerminalTab::contextMenuOpensLocalDirectoryInFileManager()
     LaunchSpec spec;
     spec.isLocal = true;
     spec.request = SessionRequest::local();
+#ifdef Q_OS_WIN
+    spec.program = testShell();
+    spec.args = QStringList{QStringLiteral("/d")};
+#else
     spec.program = QStringLiteral("/bin/sh");
     spec.args = QStringList{QStringLiteral("-c"), QStringLiteral("sleep 5")};
+#endif
     spec.workingDirectory = expected;
     spec.displayName = QStringLiteral("local directory probe");
 
@@ -1018,10 +1115,16 @@ void TestTerminalTab::contextMenuOpensLocalDirectoryInFileManager()
 
 void TestTerminalTab::promptDirectoryFallback()
 {
-    auto startPromptView = [](TerminalView &view, const QByteArray &script) {
+    auto startPromptView = [](TerminalView &view, const QByteArray &output) {
         LaunchSpec spec;
+#ifdef Q_OS_WIN
+        spec.program = testShellFixture();
+        spec.args = QStringList{QStringLiteral("--prompt"), QString::fromLatin1(output.toBase64())};
+#else
         spec.program = QStringLiteral("/bin/sh");
-        spec.args = QStringList{QStringLiteral("-c"), QString::fromUtf8(script)};
+        spec.args = QStringList{QStringLiteral("-c"), QStringLiteral("printf '%s' \"$1\"; sleep 5"),
+                                QStringLiteral("sh"), QString::fromUtf8(output)};
+#endif
         spec.displayName = QStringLiteral("prompt probe");
         spec.isLocal = true;
 
@@ -1035,32 +1138,32 @@ void TestTerminalTab::promptDirectoryFallback()
     {
         TerminalView view;
         QVERIFY(startPromptView(
-            view, "printf 'root@iZ2zehe345vk6riserk6ybZ:/root/go/pkg# '; sleep 5"));
+            view, "root@iZ2zehe345vk6riserk6ybZ:/root/go/pkg# "));
         QTRY_COMPARE(view.promptDirectory(), QStringLiteral("/root/go/pkg"));
         view.stopSession();
     }
     {
         TerminalView view;
         QVERIFY(startPromptView(
-            view, "printf '\\033[01;32m[root@centos ~/my dir]\\033[00m# ls'; sleep 5"));
+            view, "\033[01;32m[root@centos ~/my dir]\033[00m# ls"));
         QTRY_COMPARE(view.promptDirectory(), QStringLiteral("~/my dir"));
         view.stopSession();
     }
     {
         TerminalView view;
-        QVERIFY(startPromptView(view, "printf '(venv) user@host:/opt/app$ '; sleep 5"));
+        QVERIFY(startPromptView(view, "(venv) user@host:/opt/app$ "));
         QTRY_COMPARE(view.promptDirectory(), QStringLiteral("/opt/app"));
         view.stopSession();
     }
     {
         TerminalView view;
-        QVERIFY(startPromptView(view, "printf 'user@host:/etc/nginx\\n$ '; sleep 5"));
+        QVERIFY(startPromptView(view, "user@host:/etc/nginx\n$ "));
         QTRY_COMPARE(view.promptDirectory(), QStringLiteral("/etc/nginx"));
         view.stopSession();
     }
     {
         TerminalView view;
-        QVERIFY(startPromptView(view, "printf '\\033[?1049hroot@host:/var/log# '; sleep 5"));
+        QVERIFY(startPromptView(view, "\033[?1049hroot@host:/var/log# "));
         QTRY_VERIFY(view.isAlternateScreen());
         QTRY_VERIFY(screenText(view).contains(QStringLiteral("/var/log#")));
         QCOMPARE(view.promptDirectory(), QString());
@@ -1069,7 +1172,7 @@ void TestTerminalTab::promptDirectoryFallback()
     {
         TerminalView view;
         QVERIFY(startPromptView(
-            view, "printf 'error: scp user@host:/var/log failed\\n'; sleep 5"));
+            view, "error: scp user@host:/var/log failed\n"));
         QTRY_VERIFY(screenText(view).contains(QStringLiteral("failed")));
         QCOMPARE(view.promptDirectory(), QString());
         view.stopSession();

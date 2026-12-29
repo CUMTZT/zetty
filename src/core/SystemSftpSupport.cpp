@@ -11,10 +11,10 @@
 
 #include <cerrno>
 #include <cstring>
+#if defined(Q_OS_LINUX)
 #include <fcntl.h>
 #include <sys/stat.h>
 #include <unistd.h>
-#if defined(Q_OS_LINUX)
 #include <dirent.h>
 #endif
 

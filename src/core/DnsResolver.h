@@ -1,9 +1,10 @@
 #pragma once
 
+#include "core/SocketCompat.h"
+
 #include <QString>
 #include <QtGlobal>
 
-#include <sys/socket.h>
 
 #include <atomic>
 #include <vector>
@@ -15,7 +16,7 @@ struct ResolvedAddress {
     int socktype = SOCK_STREAM;
     int protocol = 0;
     sockaddr_storage address {};
-    socklen_t length = 0;
+    SocketLength length = 0;
 };
 
 /// Resolves host/port without blocking the caller on getaddrinfo().

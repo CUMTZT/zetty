@@ -37,10 +37,7 @@
 #include <cerrno>
 #include <cstring>
 #include <functional>
-#include <fcntl.h>
 #include <memory>
-#include <sys/stat.h>
-#include <unistd.h>
 
 #include "core/SftpClientInternal.h"
 
@@ -286,7 +283,7 @@ public:
         pending.localPath = localPath;
         pending.remotePath = remotePath;
         pending.allowOverwrite = allowOverwrite;
-        pending.tempPath = transferTempPath(localPath);
+        pending.tempPath = transferTempPath(QDir::fromNativeSeparators(localPath));
         transferQueue_.enqueue(pending);
         startNextTransfer();
         return pending.requestId;

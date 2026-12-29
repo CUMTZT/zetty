@@ -1,4 +1,8 @@
 #include "core/SessionLauncher.h"
+#ifdef Q_OS_WIN
+#include "core/Wsl.h"
+#endif
+#include "core/PrivateFile.h"
 
 #include "core/ConfigStore.h"
 #include "core/SshCommandBuilder.h"
@@ -10,13 +14,16 @@
 #include <QStandardPaths>
 #include <QUuid>
 
+#ifndef Q_OS_WIN
 #include <pwd.h>
 #include <unistd.h>
+#endif
 
 namespace zerminal {
 
 namespace {
 
+#ifndef Q_OS_WIN
 QString loginShell()
 {
     if (const passwd *pw = ::getpwuid(::getuid())) {
@@ -25,6 +32,7 @@ QString loginShell()
     }
     return QString();
 }
+#endif
 
 QString resolveExecutable(const QString &program)
 {
@@ -121,7 +129,7 @@ bool SessionLauncher::buildBuiltinPlan(const SshProfile &profile,
     plan->connectTimeout = qBound(1, sshSettings.connectTimeout, 120);
     plan->keepAlive = sshSettings.keepAlive;
     plan->knownHostsPath = TempConfigFile::knownHostsPath(
-        QDir(QDir::homePath()).filePath(QStringLiteral(".ssh/known_hosts")));
+        QDir(ConfigStore::sshDirectory()).filePath(QStringLiteral("known_hosts")));
 
     plan->target.id = profile.id;
     plan->target.name = profile.name;
@@ -219,10 +227,17 @@ QString SessionLauncher::resolveShell(const IProfileResolver &resolver, QString 
     }
 
     const QStringList candidates = {
+#ifdef Q_OS_WIN
+        QStringLiteral("pwsh.exe"),
+        QStringLiteral("powershell.exe"),
+        qEnvironmentVariable("ComSpec"),
+        QStringLiteral("cmd.exe"),
+#else
         QString::fromLocal8Bit(qgetenv("SHELL")),
         loginShell(),
         QStringLiteral("/bin/bash"),
         QStringLiteral("/bin/sh"),
+#endif
     };
     for (const QString &candidate : candidates) {
         if (candidate.trimmed().isEmpty())
@@ -233,7 +248,11 @@ QString SessionLauncher::resolveShell(const IProfileResolver &resolver, QString 
     }
 
     if (error)
+#ifdef Q_OS_WIN
+        *error = QStringLiteral("未找到可用的默认 Shell（已尝试 PowerShell、ComSpec 和 cmd.exe）");
+#else
         *error = QStringLiteral("未找到可用的默认 Shell（已尝试 $SHELL、登录 Shell、/bin/bash、/bin/sh）");
+#endif
     return QString();
 }
 
@@ -277,29 +296,6 @@ LaunchResult SessionLauncher::create(const SessionRequest &request,
 
     if (request.isLocal) {
         QString error;
-        const QString shell = resolveShell(resolver, &error);
-        if (shell.isEmpty()) {
-            result.error = error;
-            return result;
-        }
-        QString workDir;
-        if (!localWorkingDirectory.trimmed().isEmpty()) {
-            workDir = resolveWorkingDirectory(localWorkingDirectory, &error);
-            if (workDir.isEmpty()) {
-                // The original cwd may have disappeared while a proxy dialog
-                // was open; fall back to home instead of failing to reopen.
-                error.clear();
-                workDir = resolveWorkingDirectory(QDir::homePath(), &error);
-            }
-        } else {
-            workDir = resolveWorkingDirectory(
-                resolver.terminalSettings().workingDirectory, &error);
-        }
-        if (workDir.isEmpty()) {
-            result.error = error;
-            return result;
-        }
-
         const TerminalSettings &term = resolver.terminalSettings();
         bool useProxy = false;
         ProxyType proxyType = ProxyType::None;
@@ -342,11 +338,44 @@ LaunchResult SessionLauncher::create(const SessionRequest &request,
             }
         }
 
-        spec.program = shell;
-        spec.workingDirectory = workDir;
-        spec.displayName = QStringLiteral("本地终端");
-        spec.detail = QStringLiteral("%1  ·  %2")
-                          .arg(shellDisplayName(shell), QDir(workDir).dirName());
+        if (!request.wslDistribution.isEmpty()) {
+#ifdef Q_OS_WIN
+            if (!Wsl::prepareLaunch(spec, term.wslWorkingDirectory, &result.error))
+                return result;
+#else
+            result.error = QStringLiteral("WSL 会话只能在 Windows 上启动");
+            return result;
+#endif
+        } else {
+            const QString shell = resolveShell(resolver, &error);
+            if (shell.isEmpty()) {
+                result.error = error;
+                return result;
+            }
+            QString workDir;
+            if (!localWorkingDirectory.trimmed().isEmpty()) {
+                workDir = resolveWorkingDirectory(localWorkingDirectory, &error);
+                if (workDir.isEmpty()) {
+                    // The original cwd may have disappeared while a proxy dialog
+                    // was open; fall back to home instead of failing to reopen.
+                    error.clear();
+                    workDir = resolveWorkingDirectory(QDir::homePath(), &error);
+                }
+            } else {
+                workDir = resolveWorkingDirectory(
+                    resolver.terminalSettings().workingDirectory, &error);
+            }
+            if (workDir.isEmpty()) {
+                result.error = error;
+                return result;
+            }
+
+            spec.program = shell;
+            spec.workingDirectory = workDir;
+            spec.displayName = QStringLiteral("本地终端");
+            spec.detail = QStringLiteral("%1  ·  %2")
+                              .arg(shellDisplayName(shell), QDir(workDir).dirName());
+        }
         spec.isLocal = true;
         result.spec = spec;
         result.ok = true;
@@ -434,8 +463,7 @@ LaunchResult SessionLauncher::create(const SessionRequest &request,
     options.inheritOpenSshConfig = true;
     options.controlPath = SshCommandBuilder::sharedControlPath(
         effectiveProfile, jumps, QUuid::createUuid().toString(QUuid::WithoutBraces));
-    options.systemConfigPath = QStringLiteral("/etc/ssh/ssh_config");
-    const QString userConfig = QDir(QDir::homePath()).filePath(QStringLiteral(".ssh/config"));
+    const QString userConfig = QDir(ConfigStore::sshDirectory()).filePath(QStringLiteral("config"));
     if (QFileInfo::exists(userConfig) && QFileInfo(userConfig).isFile())
         options.userConfigPath = userConfig;
     options.proxyAuthFile = proxyAuthFile;

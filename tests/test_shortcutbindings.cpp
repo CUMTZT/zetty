@@ -1,3 +1,4 @@
+#include "TestShell.h"
 #include "core/CredentialVault.h"
 #include "core/Models.h"
 #include "core/ShortcutModel.h"
@@ -37,7 +38,7 @@ void TestShortcutBindings::customBindingOpensTab()
     QTemporaryDir dir;
     QVERIFY(dir.isValid());
     AppConfigData config;
-    config.terminal.shell = QStringLiteral("/bin/sh");
+    config.terminal.shell = testShell();
     ShortcutState state;
     state.keys = QStringList{QStringLiteral("Ctrl+Alt+N")};
     config.shortcuts.insert(QStringLiteral("new-local"), state);
@@ -60,7 +61,7 @@ void TestShortcutBindings::maximizePaneShortcut()
     QTemporaryDir dir;
     QVERIFY(dir.isValid());
     AppConfigData config;
-    config.terminal.shell = QStringLiteral("/bin/sh");
+    config.terminal.shell = testShell();
 
     MainWindow window(dir.path(), config, {}, false);
     window.show();
@@ -86,7 +87,7 @@ void TestShortcutBindings::overriddenDefaultNoLongerFires()
     QTemporaryDir dir;
     QVERIFY(dir.isValid());
     AppConfigData config;
-    config.terminal.shell = QStringLiteral("/bin/sh");
+    config.terminal.shell = testShell();
     ShortcutState state;
     state.keys = QStringList{QStringLiteral("Ctrl+Alt+N")};
     config.shortcuts.insert(QStringLiteral("new-local"), state);

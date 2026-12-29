@@ -2,7 +2,7 @@
 
 #include "core/SecureMemory.h"
 
-#include <arpa/inet.h>
+#include "core/SocketCompat.h"
 
 namespace zerminal {
 

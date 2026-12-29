@@ -1,4 +1,5 @@
 #include "core/ProxyBridge.h"
+#include "core/PrivateFile.h"
 
 #include "core/ByteQueue.h"
 #include "core/Models.h"
@@ -19,11 +20,19 @@
 #include <cerrno>
 #include <csignal>
 #include <cstring>
+#ifdef Q_OS_WIN
+#include <windows.h>
+#include <aclapi.h>
+#include <QFileInfo>
+#include <QScopeGuard>
+#include <thread>
+#else
 #include <fcntl.h>
 #include <poll.h>
 #include <sys/socket.h>
 #include <sys/stat.h>
 #include <unistd.h>
+#endif
 
 namespace zerminal {
 
@@ -44,6 +53,11 @@ void writeStderr(const QString &message)
 {
     const QByteArray bytes = QByteArray("zerminal --proxy-bridge: ")
         + message.toUtf8() + '\n';
+#ifdef Q_OS_WIN
+    DWORD written = 0;
+    WriteFile(GetStdHandle(STD_ERROR_HANDLE), bytes.constData(),
+              static_cast<DWORD>(bytes.size()), &written, nullptr);
+#else
     const char *p = bytes.constData();
     size_t remaining = static_cast<size_t>(bytes.size());
     while (remaining > 0) {
@@ -57,6 +71,7 @@ void writeStderr(const QString &message)
             continue;
         break;
     }
+#endif
 }
 
 bool readAndUnlinkAuthFile(const QByteArray &pathBytes, SecretBuffer *password,
@@ -68,6 +83,59 @@ bool readAndUnlinkAuthFile(const QByteArray &pathBytes, SecretBuffer *password,
     if (pathBytes.isEmpty())
         return true;
 
+#ifdef Q_OS_WIN
+    const QString path = QString::fromUtf8(pathBytes);
+    const auto fail = [error] {
+        if (error)
+            *error = QStringLiteral("无法安全读取代理凭据文件");
+        return false;
+    };
+    if (!QFileInfo(path).fileName().startsWith(QStringLiteral("zerminal-proxy-auth-")))
+        return fail();
+    HANDLE file = CreateFileW(QDir::toNativeSeparators(path).toStdWString().c_str(),
+                              GENERIC_READ | DELETE, 0, nullptr, OPEN_EXISTING,
+                              FILE_FLAG_OPEN_REPARSE_POINT, nullptr);
+    if (file == INVALID_HANDLE_VALUE)
+        return fail();
+    const auto close = qScopeGuard([file] { CloseHandle(file); });
+    BY_HANDLE_FILE_INFORMATION info{};
+    if (!GetFileInformationByHandle(file, &info) || GetFileType(file) != FILE_TYPE_DISK
+        || (info.dwFileAttributes & (FILE_ATTRIBUTE_DIRECTORY | FILE_ATTRIBUTE_REPARSE_POINT))
+        || info.nNumberOfLinks != 1 || info.nFileSizeHigh || info.nFileSizeLow > kMaxAuthFileBytes)
+        return fail();
+
+    HANDLE token;
+    if (!OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY, &token))
+        return fail();
+    const auto closeToken = qScopeGuard([token] { CloseHandle(token); });
+    alignas(TOKEN_USER) BYTE user[sizeof(TOKEN_USER) + SECURITY_MAX_SID_SIZE];
+    DWORD size = 0;
+    if (!GetTokenInformation(token, TokenUser, user, sizeof(user), &size))
+        return fail();
+    PSID owner = nullptr;
+    PACL acl = nullptr;
+    PSECURITY_DESCRIPTOR descriptor = nullptr;
+    if (GetSecurityInfo(file, SE_FILE_OBJECT, OWNER_SECURITY_INFORMATION | DACL_SECURITY_INFORMATION,
+                        &owner, nullptr, &acl, nullptr, &descriptor) != ERROR_SUCCESS)
+        return fail();
+    const auto freeDescriptor = qScopeGuard([descriptor] { LocalFree(descriptor); });
+    void *entry = nullptr;
+    if (!owner || !EqualSid(owner, reinterpret_cast<TOKEN_USER *>(user)->User.Sid)
+        || !acl || acl->AceCount != 1 || !GetAce(acl, 0, &entry))
+        return fail();
+    auto *ace = static_cast<ACCESS_ALLOWED_ACE *>(entry);
+    if (ace->Header.AceType != ACCESS_ALLOWED_ACE_TYPE || !EqualSid(owner, &ace->SidStart))
+        return fail();
+
+    FILE_DISPOSITION_INFO disposition{TRUE};
+    if (!SetFileInformationByHandle(file, FileDispositionInfo, &disposition, sizeof(disposition)))
+        return fail();
+    QByteArray raw(static_cast<int>(info.nFileSizeLow), Qt::Uninitialized);
+    ByteArrayCleanser cleanser(&raw);
+    DWORD count = 0;
+    if (!ReadFile(file, raw.data(), info.nFileSizeLow, &count, nullptr) || count != info.nFileSizeLow)
+        return fail();
+#else
     const auto cleanup = [&pathBytes]() { ::unlink(pathBytes.constData()); };
     int openFlags = O_RDONLY;
 #ifdef O_NOFOLLOW
@@ -137,6 +205,7 @@ bool readAndUnlinkAuthFile(const QByteArray &pathBytes, SecretBuffer *password,
     }
     OPENSSL_cleanse(buf, sizeof(buf));
     cleanup();
+#endif
     password->assign(raw.constData(), raw.size());
     return true;
 }
@@ -171,7 +240,7 @@ std::shared_ptr<QFile> materializeProxyAuthFile(const SecretBuffer &password,
         }
         return {};
     }
-    if (!file->setPermissions(QFileDevice::ReadOwner | QFileDevice::WriteOwner)) {
+    if (!makePrivate(*file)) {
         if (error) {
             *error = QStringLiteral("无法设置代理凭据临时文件权限：%1")
                          .arg(file->errorString());
@@ -205,7 +274,9 @@ std::shared_ptr<QFile> materializeProxyAuthFile(const SecretBuffer &password,
 int runProxyBridge(int argc, char **argv)
 {
     gBridgeStop = 0;
+#ifndef Q_OS_WIN
     std::signal(SIGPIPE, SIG_IGN);
+#endif
     std::signal(SIGTERM, handleBridgeSignal);
     std::signal(SIGINT, handleBridgeSignal);
 
@@ -294,15 +365,72 @@ int runProxyBridge(int argc, char **argv)
     std::atomic<bool> cancel{false};
     ProxyConnectResult connected = connectViaProxy(req, cancel);
     req.password.clear();
-    if (connected.fd < 0) {
+    if (connected.fd == invalidSocket) {
         writeStderr(connected.error);
         return 1;
     }
 
-    UniqueFd proxyFd(connected.fd);
-    if (!setSocketNonBlocking(proxyFd.get(), true)
-        || !setSocketNonBlocking(STDIN_FILENO, true)
-        || !setSocketNonBlocking(STDOUT_FILENO, true)) {
+    UniqueSocket proxyFd(connected.fd);
+#ifdef Q_OS_WIN
+    // WSAPoll cannot watch OpenSSH's anonymous pipes. Keep the two directions
+    // independent so a full stdout pipe never blocks an upload.
+    HANDLE input = GetStdHandle(STD_INPUT_HANDLE);
+    HANDLE output = GetStdHandle(STD_OUTPUT_HANDLE);
+    std::atomic<bool> done{false};
+    std::atomic<bool> failed{false};
+    std::thread writer([&] {
+        char buf[kBridgeChunkBytes];
+        while (!done.load() && !gBridgeStop) {
+            DWORD available = 0;
+            if (!PeekNamedPipe(input, nullptr, 0, nullptr, &available, nullptr)) {
+                if (GetLastError() != ERROR_BROKEN_PIPE)
+                    failed = true;
+                break;
+            }
+            if (!available) {
+                Sleep(5);
+                continue;
+            }
+            DWORD count = 0;
+            if (!ReadFile(input, buf, qMin<DWORD>(available, sizeof(buf)), &count, nullptr)
+                || !count)
+                break;
+            int offset = 0;
+            while (offset < static_cast<int>(count)) {
+                const int n = ::send(proxyFd.get(), buf + offset, int(count) - offset, 0);
+                if (n <= 0) {
+                    if (!done.load())
+                        failed = true;
+                    ::shutdown(proxyFd.get(), shutdownBoth);
+                    return;
+                }
+                offset += n;
+            }
+        }
+        ::shutdown(proxyFd.get(), failed.load() ? shutdownBoth : shutdownWrite);
+    });
+    const auto join = qScopeGuard([&] {
+        done = true;
+        ::shutdown(proxyFd.get(), shutdownBoth);
+        writer.join();
+    });
+    char buf[kBridgeChunkBytes];
+    while (!gBridgeStop) {
+        const int n = ::recv(proxyFd.get(), buf, sizeof(buf), 0);
+        if (n <= 0)
+            return n < 0 || failed.load() ? 1 : 0;
+        DWORD offset = 0;
+        while (offset < static_cast<DWORD>(n)) {
+            DWORD written = 0;
+            if (!WriteFile(output, buf + offset, n - offset, &written, nullptr) || !written)
+                return 1;
+            offset += written;
+        }
+    }
+#else
+    if (!setNonBlocking(proxyFd.get(), true)
+        || !setNonBlocking(STDIN_FILENO, true)
+        || !setNonBlocking(STDOUT_FILENO, true)) {
         writeStderr(QStringLiteral("无法设置非阻塞 I/O：%1").arg(posixErrorString(errno)));
         return 1;
     }
@@ -394,6 +522,7 @@ int runProxyBridge(int argc, char **argv)
             }
         }
     }
+#endif
     return 0;
 }
 

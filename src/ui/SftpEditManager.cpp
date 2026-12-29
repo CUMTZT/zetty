@@ -1,3 +1,4 @@
+#include "core/SftpTransfer.h"
 #include "ui/SftpEditManager.h"
 
 #include "ui/ZDialog.h"
@@ -24,6 +25,12 @@ struct SftpEditManager::EditSession : public QObject {
     explicit EditSession(QObject *parent = nullptr)
         : QObject(parent)
     {
+    }
+
+    ~EditSession() override
+    {
+        // Release the Windows directory handle before tempDir is removed.
+        delete watcher;
     }
 
     QString remotePath;
@@ -92,7 +99,7 @@ void SftpEditManager::editFile(const QString &remotePath, quint64 size, quint32 
     }
 
     const QString fileName = remoteFileName(remotePath);
-    if (fileName.isEmpty()) {
+    if (!validLocalFileName(fileName)) {
         emit errorOccurred(QStringLiteral("远程编辑"), QStringLiteral("无法确定远程文件名。"));
         return;
     }
@@ -759,7 +766,7 @@ QString SftpEditManager::remoteFileName(const QString &remotePath) const
 {
     if (remotePath.endsWith(QLatin1Char('/')))
         return QString();
-    return QFileInfo(remotePath).fileName();
+    return remotePath.section(QLatin1Char('/'), -1);
 }
 
 } // namespace zerminal

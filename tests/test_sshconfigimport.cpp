@@ -103,6 +103,13 @@ void TestSshConfigImport::missingConfigFails()
 
 void TestSshConfigImport::quickConnectCommandForms()
 {
+#ifdef Q_OS_WIN
+    const auto win = parseSshQuickConnect(
+        QStringLiteral(R"(C:\Windows\System32\OpenSSH\ssh.exe -i "D:\my keys\id_rsa" user@host)"));
+    QVERIFY2(win.ok, qPrintable(win.error));
+    QCOMPARE(win.profile.identityFile, QStringLiteral("D:\\my keys\\id_rsa"));
+    QCOMPARE(win.profile.host, QStringLiteral("host"));
+#endif
     const SshQuickConnectResult shortForm =
         parseSshQuickConnect(QStringLiteral("ssh deploy@example.com"));
     QVERIFY2(shortForm.ok, qPrintable(shortForm.error));
@@ -201,6 +208,9 @@ void TestSshConfigImport::quickConnectOptionsAndErrors()
 
 void TestSshConfigImport::resolvesEffectiveSshConfiguration()
 {
+#ifdef Q_OS_WIN
+    QSKIP("Requires a /bin/sh fixture");
+#endif
     QTemporaryDir dir;
     QVERIFY(dir.isValid());
     const QString program = dir.filePath(QStringLiteral("fake-ssh"));
@@ -221,6 +231,11 @@ identityfile ~/.ssh/db
 identityfile /tmp/db-extra
 proxyjump jump.example.com
 proxycommand none
+batchmode no
+passwordauthentication yes
+kbdinteractiveauthentication yes
+preferredauthentications publickey,keyboard-interactive
+userknownhostsfile /tmp/known_hosts
 OUT
 )SCRIPT");
         file.close();
@@ -239,6 +254,8 @@ OUT
              QStringList({QStringLiteral("~/.ssh/db"), QStringLiteral("/tmp/db-extra")}));
     QCOMPARE(resolved.proxyJump, QStringLiteral("jump.example.com"));
     QVERIFY(resolved.proxyCommand.isEmpty());
+    QCOMPARE(resolved.interactiveAuthMethods, QStringList{QStringLiteral("keyboard-interactive")});
+    QCOMPARE(resolved.userKnownHostsFiles, QStringLiteral("/tmp/known_hosts"));
 }
 
 void TestSshConfigImport::resolverReportsErrors()

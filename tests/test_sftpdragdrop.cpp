@@ -330,6 +330,9 @@ void TestSftpDragDrop::terminalDropOnlyForSsh()
 
 void TestSftpDragDrop::sftpPanelDropUploadsToCurrentDirectory()
 {
+#ifdef Q_OS_WIN
+    QSKIP("Requires a /bin/sh fixture");
+#endif
     QTemporaryDir dir;
     QVERIFY(dir.isValid());
     const QString source = dir.filePath(QStringLiteral("source.txt"));
@@ -386,6 +389,9 @@ void TestSftpDragDrop::sftpPanelDropUploadsToCurrentDirectory()
 
 void TestSftpDragDrop::sftpPanelDropUploadsDirectory()
 {
+#ifdef Q_OS_WIN
+    QSKIP("Requires a /bin/sh fixture");
+#endif
     QTemporaryDir dir;
     QVERIFY(dir.isValid());
     const QString sourceDir = dir.filePath(QStringLiteral("drop-folder"));
@@ -457,6 +463,9 @@ void TestSftpDragDrop::sftpPanelDropUploadsDirectory()
 
 void TestSftpDragDrop::paneDropUploadsToTerminalDirectory()
 {
+#ifdef Q_OS_WIN
+    QSKIP("Requires a /bin/sh fixture");
+#endif
     QTemporaryDir dir;
     QVERIFY(dir.isValid());
     const QString source = dir.filePath(QStringLiteral("source.txt"));
@@ -501,6 +510,9 @@ void TestSftpDragDrop::paneDropUploadsToTerminalDirectory()
 
 void TestSftpDragDrop::paneDropUploadsDirectoryToTerminalDirectory()
 {
+#ifdef Q_OS_WIN
+    QSKIP("Requires a /bin/sh fixture");
+#endif
     QTemporaryDir dir;
     QVERIFY(dir.isValid());
     const QString sourceDir = dir.filePath(QStringLiteral("terminal-folder"));
@@ -564,6 +576,9 @@ void TestSftpDragDrop::paneDropUploadsDirectoryToTerminalDirectory()
 
 void TestSftpDragDrop::sftpPanelUploadsDirectoryRecursively()
 {
+#ifdef Q_OS_WIN
+    QSKIP("Requires a /bin/sh fixture");
+#endif
     QTemporaryDir dir;
     QVERIFY(dir.isValid());
     const QString remoteDir = dir.filePath(QStringLiteral("remote"));
@@ -651,6 +666,9 @@ void TestSftpDragDrop::pendingUploadShowsWaitingForConnection()
 
 void TestSftpDragDrop::paneDropToMissingDirectoryFailsBatch()
 {
+#ifdef Q_OS_WIN
+    QSKIP("Requires a /bin/sh fixture");
+#endif
     QTemporaryDir dir;
     QVERIFY(dir.isValid());
     const QString source = dir.filePath(QStringLiteral("source.txt"));

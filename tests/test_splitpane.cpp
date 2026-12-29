@@ -1,3 +1,4 @@
+#include "TestShell.h"
 #include "ui/MainWindow.h"
 #include "ui/HomePage.h"
 #include "ui/IconButton.h"
@@ -26,11 +27,13 @@
 #include <QTreeView>
 #include <QtTest>
 
+#ifdef Q_OS_UNIX
 #include <signal.h>
 #include <unistd.h>
 #include <arpa/inet.h>
 #include <netinet/in.h>
 #include <sys/socket.h>
+#endif
 
 #include <cstring>
 
@@ -50,9 +53,12 @@ private slots:
     void localPaneOpensCurrentDirectory();
     void sftpButtonTogglesPanel();
     void sftpOpenAnimatesSmoothly();
+#ifdef Q_OS_UNIX
     void openTerminalAtSftpDirectory();
+#endif
     void openSftpPanelNavigatesExistingPanel();
     void reconnectClosesSftpPanel();
+#ifdef Q_OS_UNIX
     void reconnectKeepsSftpPanelForSameEndpoint();
     void reconnectStopsInFlightSftp();
     void closeWaitsForPendingSftpCleanup();
@@ -65,6 +71,8 @@ private slots:
     void autoReconnectsSshAfterUnexpectedExit();
     void autoReconnectStopsAtAttemptLimit();
     void disabledAutoReconnectDoesNotRetry();
+#endif
+
     void findShortcutOpensSearchBar();
     void invalidLayoutFallbackAttachesPane();
 };
@@ -78,6 +86,7 @@ static IconButton *buttonFor(Pane *pane, IconType type)
     return nullptr;
 }
 
+#ifdef Q_OS_UNIX
 static QByteArray fileContents(const QString &path)
 {
     QFile file(path);
@@ -198,13 +207,14 @@ done
     }
     return binDir;
 }
+#endif
 
 void TestSplitPane::alternatingSplitAndClose()
 {
     QTemporaryDir dir;
     QVERIFY(dir.isValid());
     AppConfigData config;
-    config.terminal.shell = QStringLiteral("/bin/sh");
+    config.terminal.shell = testShell();
     MainWindow window(dir.path(), config, {}, false);
     window.show();
     auto *home = window.findChild<HomePage *>();
@@ -252,7 +262,7 @@ void TestSplitPane::findShortcutOpensSearchBar()
     QTemporaryDir dir;
     QVERIFY(dir.isValid());
     AppConfigData config;
-    config.terminal.shell = QStringLiteral("/bin/sh");
+    config.terminal.shell = testShell();
     MainWindow window(dir.path(), config, {}, false);
     window.show();
     auto *home = window.findChild<HomePage *>();
@@ -481,8 +491,13 @@ void TestSplitPane::localPaneOpensCurrentDirectory()
     LaunchSpec spec;
     spec.isLocal = true;
     spec.request = SessionRequest::local();
+#ifdef Q_OS_WIN
+    spec.program = testShell();
+    spec.args = QStringList{QStringLiteral("/d")};
+#else
     spec.program = QStringLiteral("/bin/sh");
     spec.args = QStringList{QStringLiteral("-c"), QStringLiteral("sleep 5")};
+#endif
     spec.workingDirectory = dir.path();
     spec.displayName = QStringLiteral("本地终端");
     QVERIFY(pane.startSession(spec));
@@ -535,6 +550,9 @@ void TestSplitPane::sftpOpenAnimatesSmoothly()
 {
     QTemporaryDir dir;
     QVERIFY(dir.isValid());
+#ifdef Q_OS_WIN
+    const QString fakeSftp = testShellFixture();
+#else
     const QString fakeSftp = dir.filePath(QStringLiteral("fake-sftp"));
     {
         QFile program(fakeSftp);
@@ -543,6 +561,7 @@ void TestSplitPane::sftpOpenAnimatesSmoothly()
     }
     QVERIFY(QFile::setPermissions(fakeSftp, QFileDevice::ReadOwner | QFileDevice::WriteOwner
                                                | QFileDevice::ExeOwner));
+#endif
 
     Pane pane(SessionRequest::ssh(QStringLiteral("unused")));
     pane.resize(1100, 600);
@@ -607,6 +626,7 @@ void TestSplitPane::sftpOpenAnimatesSmoothly()
     QVERIFY(interruptDrawer.isNull());
 }
 
+#ifdef Q_OS_UNIX
 void TestSplitPane::openTerminalAtSftpDirectory()
 {
     QTemporaryDir dir;
@@ -792,11 +812,15 @@ done
     QCOMPARE(currentCrumb->text(), QStringLiteral("searchroot"));
     window.close();
 }
+#endif
 
 void TestSplitPane::openSftpPanelNavigatesExistingPanel()
 {
     QTemporaryDir dir;
     QVERIFY(dir.isValid());
+#ifdef Q_OS_WIN
+    const QString fakeSftp = testShellFixture();
+#else
     const QString fakeSftp = dir.filePath(QStringLiteral("fake-sftp"));
     {
         QFile program(fakeSftp);
@@ -820,6 +844,7 @@ done
     }
     QVERIFY(QFile::setPermissions(fakeSftp, QFileDevice::ReadOwner | QFileDevice::WriteOwner
                                                | QFileDevice::ExeOwner));
+#endif
 
     Pane pane(SessionRequest::ssh(QStringLiteral("p1")));
     SftpLaunchSpec spec;
@@ -854,8 +879,12 @@ void TestSplitPane::reconnectClosesSftpPanel()
     QVERIFY(panel);
 
     LaunchSpec local;
-    local.program = QStringLiteral("/bin/sh");
+    local.program = testShell();
+#ifdef Q_OS_WIN
+    local.args = QStringList{QStringLiteral("/c"), QStringLiteral("exit")};
+#else
     local.args = QStringList{QStringLiteral("-c"), QStringLiteral("exit")};
+#endif
     local.displayName = QStringLiteral("local");
     local.isLocal = true;
     pane.startSession(local);
@@ -864,6 +893,7 @@ void TestSplitPane::reconnectClosesSftpPanel()
     QVERIFY(panel.isNull());
 }
 
+#ifdef Q_OS_UNIX
 void TestSplitPane::reconnectKeepsSftpPanelForSameEndpoint()
 {
     QTemporaryDir dir;
@@ -948,8 +978,12 @@ void TestSplitPane::reconnectStopsInFlightSftp()
     QCOMPARE(::kill(static_cast<pid_t>(pid), 0), 0);
 
     LaunchSpec local;
-    local.program = QStringLiteral("/bin/sh");
+    local.program = testShell();
+#ifdef Q_OS_WIN
+    local.args = QStringList{QStringLiteral("/c"), QStringLiteral("exit")};
+#else
     local.args = QStringList{QStringLiteral("-c"), QStringLiteral("exit")};
+#endif
     local.displayName = QStringLiteral("local");
     local.isLocal = true;
     pane.startSession(local);
@@ -1032,7 +1066,7 @@ done
     QTemporaryDir configDir;
     QVERIFY(configDir.isValid());
     AppConfigData config;
-    config.terminal.shell = QStringLiteral("/bin/sh");
+    config.terminal.shell = testShell();
     MainWindow window(configDir.path(), config, {}, false);
     QVERIFY(pendingRemoteCleanupCount() > 0);
     QVERIFY(!fileContents(markerPath).contains("cleanup-ran"));
@@ -1123,7 +1157,7 @@ done
     QTemporaryDir configDir;
     QVERIFY(configDir.isValid());
     AppConfigData config;
-    config.terminal.shell = QStringLiteral("/bin/sh");
+    config.terminal.shell = testShell();
     MainWindow window(configDir.path(), config, {}, false);
     QVERIFY(pendingRemoteCleanupCount() > 0);
     QElapsedTimer firstCall;
@@ -1151,7 +1185,7 @@ void TestSplitPane::closeWaitsForMultipleActiveTransfers()
     QVERIFY(root.isValid());
 
     AppConfigData config;
-    config.terminal.shell = QStringLiteral("/bin/sh");
+    config.terminal.shell = testShell();
     config.session.restoreOnStartup = true;
     config.session.autoReconnectSsh = false;
     SshProfile profile;
@@ -1688,7 +1722,7 @@ void TestSplitPane::autoReconnectsSshAfterUnexpectedExit()
              QFileInfo(fakeSsh).absoluteFilePath());
 
     AppConfigData config;
-    config.terminal.shell = QStringLiteral("/bin/sh");
+    config.terminal.shell = testShell();
     config.session.restoreOnStartup = true;
     config.session.autoReconnectSsh = true;
     config.session.autoReconnectOnDisconnect = true;
@@ -1750,7 +1784,7 @@ void TestSplitPane::autoReconnectStopsAtAttemptLimit()
              QFileInfo(fakeSsh).absoluteFilePath());
 
     AppConfigData config;
-    config.terminal.shell = QStringLiteral("/bin/sh");
+    config.terminal.shell = testShell();
     config.session.restoreOnStartup = true;
     config.session.autoReconnectSsh = true;
     config.session.autoReconnectOnDisconnect = true;
@@ -1804,7 +1838,7 @@ void TestSplitPane::disabledAutoReconnectDoesNotRetry()
     });
 
     AppConfigData config;
-    config.terminal.shell = QStringLiteral("/bin/sh");
+    config.terminal.shell = testShell();
     config.session.restoreOnStartup = true;
     config.session.autoReconnectSsh = true;
     config.session.autoReconnectOnDisconnect = false;
@@ -1836,6 +1870,7 @@ void TestSplitPane::disabledAutoReconnectDoesNotRetry()
     QCOMPARE(fileContents(countPath).trimmed().toInt(), 1);
     window.close();
 }
+#endif
 
 void TestSplitPane::invalidLayoutFallbackAttachesPane()
 {

@@ -2,7 +2,9 @@
 
 #include "core/PosixError.h"
 
+#include <QDir>
 #include <QFile>
+#include <QRegularExpression>
 #include <QString>
 #include <QUuid>
 
@@ -13,6 +15,9 @@
 #ifdef Q_OS_UNIX
 #include <sys/stat.h>
 #include <unistd.h>
+#elif defined(Q_OS_WIN)
+#include <windows.h>
+#include <system_error>
 #endif
 
 namespace zerminal {
@@ -21,6 +26,23 @@ namespace zerminal {
 /// the staging files so a partially transferred file can resume from its
 /// current offset instead of starting over.
 constexpr int kSftpTransferMaxRetries = 2;
+
+// A remote name is a single path component, even on Windows where backslash
+// is a separator and a colon may select a drive or an alternate data stream.
+inline bool validLocalFileName(const QString &name)
+{
+    if (name.isEmpty() || name == QLatin1String(".") || name == QLatin1String("..")
+        || name.contains(QLatin1Char('/')) || name.contains(QChar(0)))
+        return false;
+#ifdef Q_OS_WIN
+    static const QRegularExpression invalid(
+        QStringLiteral(R"([\\:*?\x22<>|\x00-\x1f]|[ .]$|^(?:con|prn|aux|nul|com[1-9]|lpt[1-9]) *(?:\.|$))"),
+        QRegularExpression::CaseInsensitiveOption);
+    return !invalid.match(name).hasMatch();
+#else
+    return true;
+#endif
+}
 
 /// A hidden staging name in the same directory as the transfer target.  Both
 /// remote and local transfer paths use this helper so staged files are always
@@ -100,6 +122,29 @@ inline bool commitLocalTransferFile(const QString &tempPath, const QString &targ
         return true;
     if (error)
         *error = posixErrorString(errno);
+    return false;
+#elif defined(Q_OS_WIN)
+    const std::wstring from = QDir::toNativeSeparators(tempPath).toStdWString();
+    const std::wstring to = QDir::toNativeSeparators(targetPath).toStdWString();
+    const DWORD attrs = GetFileAttributesW(to.c_str());
+    if (allowOverwrite && attrs != INVALID_FILE_ATTRIBUTES) {
+        if (attrs & (FILE_ATTRIBUTE_DIRECTORY | FILE_ATTRIBUTE_REPARSE_POINT)) {
+            if (error)
+                *error = QStringLiteral("目标路径不是普通文件，拒绝覆盖：%1").arg(targetPath);
+            return false;
+        }
+        // Preserve the destination ACL. Never delete the original first.
+        if (ReplaceFileW(to.c_str(), from.c_str(), nullptr, 0, nullptr, nullptr))
+            return true;
+    } else if (MoveFileExW(from.c_str(), to.c_str(), 0)) {
+        return true; // No MOVEFILE_REPLACE_EXISTING, including for a raced target.
+    }
+    const DWORD code = GetLastError();
+    if (error) {
+        *error = code == ERROR_ALREADY_EXISTS || code == ERROR_FILE_EXISTS
+            ? QStringLiteral("目标文件已存在")
+            : QString::fromLocal8Bit(std::system_category().message(code).c_str());
+    }
     return false;
 #else
     if (!allowOverwrite) {

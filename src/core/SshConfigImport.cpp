@@ -69,7 +69,7 @@ void appendIncludeMatches(const QString &rawPattern, QStringList *matches)
     if (QDir::isAbsolutePath(pattern)) {
         candidates.append(pattern);
     } else {
-        candidates.append(QDir(QDir::homePath()).filePath(QStringLiteral(".ssh/") + pattern));
+        candidates.append(QDir(ConfigStore::sshDirectory()).filePath(pattern));
     }
 
     QSet<QString> seen;
@@ -248,7 +248,7 @@ SshConfigImportResult discoverSshConfigAliases(const QString &configPath)
 {
     SshConfigImportResult result;
     const QString path = configPath.trimmed().isEmpty()
-        ? QDir(QDir::homePath()).filePath(QStringLiteral(".ssh/config"))
+        ? QDir(ConfigStore::sshDirectory()).filePath(QStringLiteral("config"))
         : ConfigStore::expandHome(configPath.trimmed());
     const QFileInfo rootInfo(path);
     if (!rootInfo.exists() || !rootInfo.isFile()) {

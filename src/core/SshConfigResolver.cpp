@@ -24,7 +24,8 @@ QString processError(const QByteArray &stderrData, int exitCode)
 
 } // namespace
 
-SshResolvedConfig resolveSshConfigHost(const QString &host, const QString &sshProgram)
+SshResolvedConfig resolveSshConfigHost(const QString &host, const QString &sshProgram,
+                                       const QString &user, int port)
 {
     SshResolvedConfig result;
     result.host = host.trimmed();
@@ -47,7 +48,15 @@ SshResolvedConfig resolveSshConfigHost(const QString &host, const QString &sshPr
 
     QProcess process;
     process.setStandardInputFile(QProcess::nullDevice());
-    process.start(program, QStringList{QStringLiteral("-G"), result.host});
+    // Match the user's SSH invocation, including Host/Match rules. Port 22
+    // is omitted by SshCommandBuilder so that ssh_config may override it.
+    QStringList args{QStringLiteral("-G")};
+    if (!user.isEmpty())
+        args << QStringLiteral("-l") << user;
+    if (port != 22)
+        args << QStringLiteral("-p") << QString::number(port);
+    args << result.host;
+    process.start(program, args);
     if (!process.waitForStarted(1500)) {
         result.error = QStringLiteral("无法启动 ssh -G：%1").arg(process.errorString());
         return result;
@@ -71,6 +80,8 @@ SshResolvedConfig resolveSshConfigHost(const QString &host, const QString &sshPr
         return result;
     }
 
+    bool batchMode = true;
+    QStringList preferred;
     const QString output = QString::fromUtf8(stdoutData);
     for (const QString &line : output.split(QLatin1Char('\n'))) {
         const QString trimmed = line.trimmed();
@@ -87,9 +98,23 @@ SshResolvedConfig resolveSshConfigHost(const QString &host, const QString &sshPr
             result.user = value;
         } else if (key == QLatin1String("port")) {
             bool portOk = false;
-            const int port = value.toInt(&portOk);
+            const int resolvedPort = value.toInt(&portOk);
             if (portOk)
-                result.port = port;
+                result.port = resolvedPort;
+        } else if (key == QLatin1String("controlpath")) {
+            result.controlPath = value;
+        } else if (key == QLatin1String("hostkeyalias")) {
+            result.hostKeyAlias = value;
+        } else if (key == QLatin1String("userknownhostsfile")) {
+            result.userKnownHostsFiles = value;
+        } else if (key == QLatin1String("batchmode")) {
+            batchMode = value != QLatin1String("no");
+        } else if (key == QLatin1String("preferredauthentications")) {
+            preferred = value.split(QLatin1Char(','));
+        } else if (key == QLatin1String("passwordauthentication") && value == QLatin1String("yes")) {
+            result.interactiveAuthMethods.append(QStringLiteral("password"));
+        } else if (key == QLatin1String("kbdinteractiveauthentication") && value == QLatin1String("yes")) {
+            result.interactiveAuthMethods.append(QStringLiteral("keyboard-interactive"));
         } else if (key == QLatin1String("identityfile")) {
             if (!value.isEmpty() && !result.identityFiles.contains(value))
                 result.identityFiles.append(value);
@@ -100,6 +125,14 @@ SshResolvedConfig resolveSshConfigHost(const QString &host, const QString &sshPr
             result.proxyCommand =
                 value.compare(QLatin1String("none"), Qt::CaseInsensitive) == 0
                 ? QString() : value;
+        }
+    }
+    if (batchMode) {
+        result.interactiveAuthMethods.clear();
+    } else if (!preferred.isEmpty()) {
+        for (int i = result.interactiveAuthMethods.size() - 1; i >= 0; --i) {
+            if (!preferred.contains(result.interactiveAuthMethods.at(i)))
+                result.interactiveAuthMethods.removeAt(i);
         }
     }
     if (result.hostName.isEmpty())

@@ -214,10 +214,10 @@ void TestSshCommandBuilder::pathsWithSpaces()
     // -G parses the generated argv without making a connection.
     QProcess proc;
     proc.start(ssh, QStringList{QStringLiteral("-G"), QStringLiteral("-F"),
-                                QStringLiteral("/dev/null")} + result.args);
+                                QStringLiteral("none")} + result.args);
     QVERIFY(proc.waitForFinished(5000));
     QVERIFY2(proc.exitCode() == 0, proc.readAllStandardError().constData());
-    const QByteArray output = proc.readAllStandardOutput();
+    const QByteArray output = proc.readAllStandardOutput().replace("\r\n", "\n");
     QVERIFY(output.contains("controlpath " + options.controlPath.toUtf8() + "\n"));
     QVERIFY(output.contains("controlpersist 15\n"));
     QVERIFY(output.contains("userknownhostsfile " + options.knownHostsPath.toUtf8() + "\n"));
@@ -397,7 +397,7 @@ void TestSshCommandBuilder::sshCanParseGeneratedConfig()
                                  + extra);
         if (!proc.waitForFinished(5000))
             return QByteArray();
-        return proc.readAllStandardOutput();
+        return proc.readAllStandardOutput().replace("\r\n", "\n");
     };
     const QByteArray aliasOutput = runSshG({QStringLiteral("zerminal-jump-1")});
     QVERIFY2(aliasOutput.contains("hostname edge.example.com"), aliasOutput.constData());
@@ -470,7 +470,7 @@ void TestSshCommandBuilder::effectiveControlSharingPrecedence()
     p.host = QStringLiteral("target.example.com");
     SshBuildOptions options;
     options.inheritOpenSshConfig = false;
-    options.controlPath = QStringLiteral("/tmp/zerminal-test-control.sock");
+    options.controlPath = QDir::temp().filePath(QStringLiteral("zerminal-test-control.sock"));
 
     const SshBuildResult normal = SshCommandBuilder::build(
         p, {}, SshSettings(), QStringLiteral("ssh"), options);
@@ -626,11 +626,23 @@ void TestSshCommandBuilder::nativeProxyCommandAndJumpPlacement()
         }
     }
     QVERIFY(!proxyArg.isEmpty());
+#ifdef Q_OS_WIN
+    QVERIFY(proxyArg.contains(QStringLiteral("\"/Applications/My App/zerminal\"")));
+#else
     QVERIFY(proxyArg.contains(QStringLiteral("'/Applications/My App/zerminal'")));
+#endif
     QVERIFY(proxyArg.contains(QStringLiteral("--proxy-bridge")));
     QVERIFY(proxyArg.contains(QStringLiteral("--type socks5")));
+#ifdef Q_OS_WIN
+    QVERIFY(proxyArg.contains(QStringLiteral("\"proxy'user\"")));
+#else
     QVERIFY(proxyArg.contains(QStringLiteral("'proxy'\\''user'")));
+#endif
+#ifdef Q_OS_WIN
+    QVERIFY(proxyArg.contains(QStringLiteral("\"/tmp/zerminal proxy auth\"")));
+#else
     QVERIFY(proxyArg.contains(QStringLiteral("'/tmp/zerminal proxy auth'")));
+#endif
     QVERIFY(proxyArg.contains(QStringLiteral("--target-host %h --target-port %p")));
 
     // Conflicting extraArgs must be rejected.
@@ -662,7 +674,11 @@ void TestSshCommandBuilder::nativeProxyCommandAndJumpPlacement()
     QVERIFY(j1Pos >= 0 && j2Pos > j1Pos);
     const QString block1 = jumped.configText.mid(j1Pos, j2Pos - j1Pos);
     const QString block2 = jumped.configText.mid(j2Pos);
+#ifdef Q_OS_WIN
+    QVERIFY(block1.contains(QStringLiteral("ProxyCommand \"/Applications/My App/zerminal\"")));
+#else
     QVERIFY(block1.contains(QStringLiteral("ProxyCommand '/Applications/My App/zerminal'")));
+#endif
     QVERIFY(!block1.contains(QStringLiteral("ProxyCommand none")));
     QVERIFY(block2.contains(QStringLiteral("ProxyCommand none")));
 }

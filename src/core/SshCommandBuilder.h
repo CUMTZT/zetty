@@ -13,7 +13,12 @@ struct SshBuildOptions {
     /// and then include the system/user OpenSSH config so unrelated options
     /// (known_hosts policy, agent settings, Host aliases, ...) keep working.
     bool inheritOpenSshConfig = true;
+#ifdef Q_OS_WIN
+    QString systemConfigPath = qEnvironmentVariable("ProgramData", QStringLiteral("C:/ProgramData"))
+        + QStringLiteral("/ssh/ssh_config");
+#else
     QString systemConfigPath = QStringLiteral("/etc/ssh/ssh_config");
+#endif
     QString userConfigPath; // e.g. ~/.ssh/config; empty disables the include
     /// sftp uses -P for the port instead of ssh's -p.
     bool sftp = false;

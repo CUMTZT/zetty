@@ -1,4 +1,5 @@
 #include "core/QtCompat.h"
+#include "core/ConfigStore.h"
 #include "core/SftpClient.h"
 
 #include "core/BoundedIo.h"
@@ -39,10 +40,7 @@
 #include <cerrno>
 #include <cstring>
 #include <functional>
-#include <fcntl.h>
 #include <memory>
-#include <sys/stat.h>
-#include <unistd.h>
 
 #include "core/SftpClientInternal.h"
 
@@ -92,8 +90,7 @@ public:
 
         SshBuildOptions options;
         options.inheritOpenSshConfig = true;
-        options.systemConfigPath = QStringLiteral("/etc/ssh/ssh_config");
-        const QString userConfig = QDir(QDir::homePath()).filePath(QStringLiteral(".ssh/config"));
+        const QString userConfig = QDir(ConfigStore::sshDirectory()).filePath(QStringLiteral("config"));
         if (QFileInfo::exists(userConfig) && QFileInfo(userConfig).isFile())
             options.userConfigPath = userConfig;
         options.sftp = true;
@@ -500,7 +497,7 @@ public:
         job.remotePath = remotePath;
         job.allowOverwrite = allowOverwrite;
         job.totalSize = totalSize;
-        job.tempLocalPath = transferTempPath(localPath);
+        job.tempLocalPath = transferTempPath(QDir::fromNativeSeparators(localPath));
         enqueue(job);
         return job.requestId;
     }
@@ -974,9 +971,14 @@ private:
                     || message.contains(QStringLiteral("BatchMode"), Qt::CaseInsensitive)
                     || message.contains(QStringLiteral("Host key verification failed"),
                                         Qt::CaseInsensitive)) {
-                    message += QStringLiteral(
-                        "\n\n提示：OpenSSH SFTP 会复用当前主机的终端连接。请先连接该主机的终端后再打开 SFTP，"
-                        "并检查私钥与 known_hosts。");
+                    if (spec_.controlPath.isEmpty()) {
+                        message += QStringLiteral(
+                            "\n\n提示：系统 SFTP 需要独立的批处理认证。请检查私钥、ssh-agent 和 known_hosts，"
+                            "或改用内置 SSH。");
+                    } else {
+                        message += QStringLiteral(
+                            "\n\n提示：请先连接该主机的终端后再打开 SFTP，并检查私钥与 known_hosts。");
+                    }
                 }
                 qCWarning(lcSftp) << "System SFTP session failed:" << message;
                 emit connectionClosed(message);

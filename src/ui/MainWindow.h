@@ -42,7 +42,6 @@ struct LaunchResult;
 class SshTunnelManager;
 class TitleBar;
 class WorkspaceStatusBar;
-class WorkspaceToolBar;
 class ZTabBar;
 
 /// Top-level zerminal window: frameless chrome, tabs, split panes,
@@ -106,6 +105,7 @@ private:
     void updateWindowTitle();
 
     void newLocalTab();
+    void openLocalEnvironment(const QString &distribution);
     void openProfileTab(const QString &profileId);
     void closeCurrentPane();
     void splitCurrentPane(Qt::Orientation orientation);
@@ -178,7 +178,6 @@ private:
     void syncTitleBarTabOffset(int sidebarWidth);
 
     void refreshWorkspaceStatusBar();
-    void refreshWorkspaceToolBar();
     void applyChromeVisibility();
     AppearanceSettings displayAppearance() const;
     int effectiveFontSize() const;
@@ -231,7 +230,6 @@ private:
     QTimer *vaultAutoLockTimer_ = nullptr;
     qint64 vaultLastActivityMs_ = 0;
     QStackedWidget *stack_ = nullptr;
-    WorkspaceToolBar *workspaceToolBar_ = nullptr;
     WorkspaceStatusBar *workspaceStatusBar_ = nullptr;
     int zoomDelta_ = 0;
     QVector<TabPage *> tabs_;

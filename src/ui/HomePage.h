@@ -1,7 +1,9 @@
 #pragma once
 
+#include <QString>
 #include <QWidget>
 
+class QMenu;
 class QPushButton;
 
 namespace zerminal {
@@ -17,6 +19,7 @@ public:
 
 signals:
     void newTerminalRequested();
+    void wslRequested(const QString &distribution);
     void profilesRequested();
     void settingsRequested();
     void shortcutsRequested();
@@ -26,6 +29,8 @@ private:
     void refreshIcons();
 
     QPushButton *newTerminalButton_ = nullptr;
+    QPushButton *wslButton_ = nullptr;
+    QMenu *wslMenu_ = nullptr;
     QPushButton *profilesButton_ = nullptr;
     QPushButton *settingsButton_ = nullptr;
     QPushButton *shortcutsButton_ = nullptr;

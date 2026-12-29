@@ -1,22 +1,27 @@
 #include "app/ConfigRepository.h"
 #include "core/ConfigStore.h"
 #include "core/SshTunnelManager.h"
+#include "TestShell.h"
 #include "ui/HomePage.h"
 #include "ui/HostTreeSidebar.h"
 #include "ui/IconButton.h"
 #include "ui/MainWindow.h"
+#include "ui/ProfileSelectorDialog.h"
 #include "ui/Editors.h"
 #include "ui/TabPage.h"
+#include "ui/TitleBar.h"
+#include "ui/TerminalView.h"
 #include "ui/TemporaryProxyDialog.h"
 #include "ui/TunnelDialogs.h"
 #include "ui/WorkspaceStatusBar.h"
-#include "ui/WorkspaceToolBar.h"
 
 #include <QApplication>
+#include <QMenu>
 #include <QComboBox>
 #include <QDir>
 #include <QFile>
 #include <QLabel>
+#include <QFrame>
 #include <QLineEdit>
 #include <QPushButton>
 #include <QScopeGuard>
@@ -25,7 +30,6 @@
 #include <QStandardPaths>
 #include <QTemporaryDir>
 #include <QTimer>
-#include <QToolButton>
 #include <QTreeWidget>
 #include <QtTest>
 
@@ -60,6 +64,7 @@ class TestHomePage : public QObject {
 private slots:
     void emptyStateAndCloseLastTab();
     void restoredSessionSkipsHome();
+    void profileSelectorCoversWindow();
     void quickConnectCreatesEphemeralTab();
     void autoStartsTunnelsAtLaunch();
     void opensTerminalAndRetriesTunnel();
@@ -67,7 +72,11 @@ private slots:
     void hostTreeSidebarGroupsSearchAndCollapse();
     void hostTreeSidebarStaysHiddenInNarrowWindow();
     void workspaceStatusBarTracksActivePaneAndProxy();
-    void workspaceToolBarActionsAndResponsiveLayout();
+#ifdef Q_OS_WIN
+    void wslHomeEntryOpensTab();
+    void wslPromptDirectoryExpandsHome();
+    void wslTabAndSplit();
+#endif
     void runtimeZoomUpdatesFontAndStatusBar();
     void chromeVisibilitySettingsHideBars();
     void hostTreeStatePersistsAcrossReload();
@@ -78,7 +87,7 @@ void TestHomePage::emptyStateAndCloseLastTab()
     QTemporaryDir dir;
     QVERIFY(dir.isValid());
     AppConfigData config;
-    config.terminal.shell = QStringLiteral("/bin/sh");
+    config.terminal.shell = testShell();
     MainWindow window(dir.path(), config, {}, false);
     window.show();
 
@@ -125,7 +134,7 @@ void TestHomePage::restoredSessionSkipsHome()
     QTemporaryDir dir;
     QVERIFY(dir.isValid());
     AppConfigData config;
-    config.terminal.shell = QStringLiteral("/bin/sh");
+    config.terminal.shell = testShell();
     config.session.restoreOnStartup = true;
     SessionTabState saved;
     saved.root.request = SessionRequest::local();
@@ -140,6 +149,40 @@ void TestHomePage::restoredSessionSkipsHome()
     window.close();
 }
 
+void TestHomePage::profileSelectorCoversWindow()
+{
+    QTemporaryDir dir;
+    QVERIFY(dir.isValid());
+    MainWindow window(dir.path(), {}, {}, false);
+    window.resize(960, 640);
+    // A known color outside the panel distinguishes a dimmed snapshot from
+    // an unpainted or opaque black dialog background.
+    QFrame marker(&window);
+    marker.setGeometry(20, 100, 20, 20);
+    marker.setStyleSheet(QStringLiteral("background-color: #4080e0;"));
+    window.show();
+    QVERIFY(QTest::qWaitForWindowExposed(&window));
+    ProfileSelectorDialog dialog({}, {}, &window);
+    QRect overlay;
+    QColor backdrop;
+    QTimer::singleShot(400, &window, [&]() {
+        auto *selector = qobject_cast<ProfileSelectorDialog *>(QApplication::activeModalWidget());
+        if (!selector)
+            return;
+        overlay = selector->geometry();
+        const QPoint sample = marker.geometry().center();
+        backdrop = selector->grab(QRect(sample, QSize(1, 1))).toImage().pixelColor(0, 0);
+        QTest::mouseClick(selector, Qt::LeftButton, Qt::NoModifier, sample);
+    });
+    dialog.exec();
+
+    QCOMPARE(overlay, window.geometry());
+    QVERIFY(backdrop.blue() > backdrop.green());
+    QVERIFY(backdrop.green() > backdrop.red());
+    QVERIFY(backdrop.blue() < 0xe0);
+    QVERIFY(!QApplication::activeModalWidget());
+}
+
 void TestHomePage::quickConnectCreatesEphemeralTab()
 {
     if (QStandardPaths::findExecutable(QStringLiteral("ssh")).isEmpty())
@@ -147,7 +190,7 @@ void TestHomePage::quickConnectCreatesEphemeralTab()
     QTemporaryDir dir;
     QVERIFY(dir.isValid());
     AppConfigData config;
-    config.terminal.shell = QStringLiteral("/bin/sh");
+    config.terminal.shell = testShell();
     MainWindow window(dir.path(), config, {}, false);
     window.show();
 
@@ -206,6 +249,9 @@ void TestHomePage::quickConnectCreatesEphemeralTab()
 
 void TestHomePage::autoStartsTunnelsAtLaunch()
 {
+#ifdef Q_OS_WIN
+    QSKIP("Requires a /bin/sh fixture");
+#endif
     QTemporaryDir fakeDir;
     QTemporaryDir configDir;
     QVERIFY(fakeDir.isValid());
@@ -239,7 +285,7 @@ sleep 30
     });
 
     AppConfigData config;
-    config.terminal.shell = QStringLiteral("/bin/sh");
+    config.terminal.shell = testShell();
     SshProfile profile;
     profile.id = QStringLiteral("tunnel-host");
     profile.name = QStringLiteral("隧道主机");
@@ -284,6 +330,9 @@ sleep 30
 
 void TestHomePage::opensTerminalAndRetriesTunnel()
 {
+#ifdef Q_OS_WIN
+    QSKIP("Requires a /bin/sh fixture");
+#endif
     QTemporaryDir fakeDir;
     QTemporaryDir configDir;
     QVERIFY(fakeDir.isValid());
@@ -342,7 +391,7 @@ exit 0
     });
 
     AppConfigData config;
-    config.terminal.shell = QStringLiteral("/bin/sh");
+    config.terminal.shell = testShell();
     SshProfile profile;
     profile.id = QStringLiteral("interactive-tunnel-host");
     profile.name = QStringLiteral("交互隧道主机");
@@ -395,7 +444,7 @@ void TestHomePage::tunnelManagerOpensModeless()
     QTemporaryDir dir;
     QVERIFY(dir.isValid());
     AppConfigData config;
-    config.terminal.shell = QStringLiteral("/bin/sh");
+    config.terminal.shell = testShell();
     MainWindow window(dir.path(), config, {}, false);
     window.show();
     auto *connections =
@@ -427,7 +476,7 @@ void TestHomePage::hostTreeSidebarGroupsSearchAndCollapse()
     QTemporaryDir dir;
     QVERIFY(dir.isValid());
     AppConfigData config;
-    config.terminal.shell = QStringLiteral("/bin/sh");
+    config.terminal.shell = testShell();
     auto addProfile = [&config](const QString &id, const QString &name,
                                 const QString &group, const QString &host) {
         SshProfile profile;
@@ -549,7 +598,7 @@ void TestHomePage::hostTreeSidebarStaysHiddenInNarrowWindow()
     QTemporaryDir dir;
     QVERIFY(dir.isValid());
     AppConfigData config;
-    config.terminal.shell = QStringLiteral("/bin/sh");
+    config.terminal.shell = testShell();
     MainWindow window(dir.path(), config, {}, false);
     window.setMinimumSize(0, 0);
     window.resize(560, 420);
@@ -576,6 +625,9 @@ void TestHomePage::workspaceStatusBarTracksActivePaneAndProxy()
     QVERIFY(configDir.isValid());
     const QString binDir = fakeDir.filePath(QStringLiteral("bin"));
     QVERIFY(QDir().mkpath(binDir));
+#ifdef Q_OS_WIN
+    QVERIFY(QFile::copy(testShellFixture(), QDir(binDir).filePath(QStringLiteral("ssh.exe"))));
+#else
     const QString fakeSsh = QDir(binDir).filePath(QStringLiteral("ssh"));
     {
         QFile script(fakeSsh);
@@ -599,9 +651,10 @@ exit 0
         QVERIFY(script.setPermissions(QFileDevice::ReadOwner | QFileDevice::WriteOwner
                                       | QFileDevice::ExeOwner));
     }
+#endif
     const QByteArray previousPath = qgetenv("PATH");
     const bool hadPath = qEnvironmentVariableIsSet("PATH");
-    qputenv("PATH", QFile::encodeName(binDir) + ':' + previousPath);
+    qputenv("PATH", QFile::encodeName(binDir) + QDir::listSeparator().toLatin1() + previousPath);
     const auto restorePath = qScopeGuard([&]() {
         if (hadPath)
             qputenv("PATH", previousPath);
@@ -610,7 +663,7 @@ exit 0
     });
 
     AppConfigData config;
-    config.terminal.shell = QStringLiteral("/bin/sh");
+    config.terminal.shell = testShell();
     SshProfile first;
     first.id = QStringLiteral("ssh-1");
     first.name = QStringLiteral("Prod SSH");
@@ -711,7 +764,12 @@ exit 0
     QTRY_COMPARE(proxy->text(), QStringLiteral("SOCKS5 127.0.0.1:17891"));
     QVERIFY(proxy->isVisible());
     QVERIFY(proxy->toolTip().contains(QStringLiteral("主机代理")));
+#ifdef Q_OS_WIN
+    // Windows OpenSSH has no ControlMaster socket to report readiness.
+    QTRY_COMPARE(state->text(), QStringLiteral("连接中"));
+#else
     QTRY_COMPARE(state->text(), QStringLiteral("已连接"));
+#endif
     QVERIFY(grid->isVisible());
 
     bool handledProxyDialog = false;
@@ -789,7 +847,7 @@ void TestHomePage::hostTreeStatePersistsAcrossReload()
     QTemporaryDir dir;
     QVERIFY(dir.isValid());
     AppConfigData config;
-    config.terminal.shell = QStringLiteral("/bin/sh");
+    config.terminal.shell = testShell();
     SshProfile profile;
     profile.id = QStringLiteral("persist-host");
     profile.name = QStringLiteral("persist-host");
@@ -889,151 +947,164 @@ void TestHomePage::hostTreeStatePersistsAcrossReload()
     QVERIFY(afterNarrow.window.hostTreeOpen);
 }
 
-void TestHomePage::workspaceToolBarActionsAndResponsiveLayout()
+#ifdef Q_OS_WIN
+void TestHomePage::wslHomeEntryOpensTab()
 {
+    const QString name = qEnvironmentVariable("ZERMINAL_TEST_WSL");
+    if (name.isEmpty())
+        QSKIP("Set ZERMINAL_TEST_WSL to exercise the home page WSL entry");
     QTemporaryDir dir;
     QVERIFY(dir.isValid());
     AppConfigData config;
-    config.terminal.shell = QStringLiteral("/bin/sh");
+    config.terminal.shell = testShell();
     MainWindow window(dir.path(), config, {}, false);
     window.resize(1100, 700);
     window.show();
     QVERIFY(QTest::qWaitForWindowExposed(&window));
-
-    auto *toolbar = window.findChild<WorkspaceToolBar *>();
-    QVERIFY(toolbar);
-    QCOMPARE(toolbar->objectName(), QStringLiteral("workspaceToolBar"));
-    QCOMPARE(toolbar->height(), 32);
-    QCOMPARE(toolbar->focusPolicy(), Qt::NoFocus);
-    QVERIFY(toolbar->isVisible());
-    QVERIFY(!toolbar->isCompactMode());
-
-    auto *quick = toolbar->findChild<QToolButton *>(
-        QStringLiteral("workspaceToolQuickConnect"));
-    auto *newHost = toolbar->findChild<QToolButton *>(
-        QStringLiteral("workspaceToolNewHost"));
-    auto *local = toolbar->findChild<QToolButton *>(
-        QStringLiteral("workspaceToolLocalTerminal"));
-    auto *reconnect = toolbar->findChild<QToolButton *>(
-        QStringLiteral("workspaceToolReconnect"));
-    auto *duplicate = toolbar->findChild<QToolButton *>(
-        QStringLiteral("workspaceToolDuplicateTab"));
-    auto *sftp = toolbar->findChild<QToolButton *>(
-        QStringLiteral("workspaceToolSftp"));
-    auto *find = toolbar->findChild<QToolButton *>(
-        QStringLiteral("workspaceToolFind"));
-    auto *tunnels = toolbar->findChild<QToolButton *>(
-        QStringLiteral("workspaceToolTunnels"));
-    auto *splitRight = toolbar->findChild<QToolButton *>(
-        QStringLiteral("workspaceToolSplitRight"));
-    auto *splitDown = toolbar->findChild<QToolButton *>(
-        QStringLiteral("workspaceToolSplitDown"));
-    auto *zoomOut = toolbar->findChild<QToolButton *>(
-        QStringLiteral("workspaceToolZoomOut"));
-    auto *zoomIn = toolbar->findChild<QToolButton *>(
-        QStringLiteral("workspaceToolZoomIn"));
-    const QVector<QToolButton *> buttons = {quick, newHost, local, reconnect,
-                                            duplicate, sftp, find, tunnels,
-                                            splitRight, splitDown, zoomOut,
-                                            zoomIn};
-    for (QToolButton *button : buttons) {
-        QVERIFY(button);
-        QCOMPARE(button->focusPolicy(), Qt::NoFocus);
-        QVERIFY(!button->accessibleName().isEmpty());
-        QVERIFY(!button->toolTip().isEmpty());
+    auto *home = window.findChild<HomePage *>();
+    QVERIFY(home);
+    auto *button = home->findChild<QPushButton *>(QStringLiteral("homeWslButton"));
+    QVERIFY(button);
+    QVERIFY(button->isVisible());
+    button->click();
+    auto *menu = home->findChild<QMenu *>(QStringLiteral("homeWslMenu"));
+    QVERIFY(menu);
+    QAction *selected = nullptr;
+    for (auto *action : menu->actions()) {
+        if (action->data().toString() == name)
+            selected = action;
     }
-    QVERIFY(quick->isEnabled());
-    QVERIFY(newHost->isEnabled());
-    QVERIFY(local->isEnabled());
-    QVERIFY(tunnels->isEnabled());
-    QVERIFY(!reconnect->isEnabled());
-    QVERIFY(!duplicate->isEnabled());
-    QVERIFY(!sftp->isEnabled());
-    QVERIFY(!find->isEnabled());
-    QVERIFY(!splitRight->isEnabled());
-    QVERIFY(!splitDown->isEnabled());
-    QVERIFY(!zoomOut->isEnabled());
-    QVERIFY(!zoomIn->isEnabled());
-    QVERIFY(local->toolTip().contains(QStringLiteral("Ctrl+Shift+T")));
-    QVERIFY(find->toolTip().contains(QStringLiteral("Ctrl+Shift+F")));
-
-    local->click();
-    QTRY_VERIFY(window.findChild<TabPage *>());
-    QVERIFY(window.findChild<TabPage *>()->activePane());
-    QTRY_VERIFY(reconnect->isEnabled());
-    QVERIFY(duplicate->isEnabled());
-    QVERIFY(find->isEnabled());
-    QVERIFY(splitRight->isEnabled());
-    QVERIFY(splitDown->isEnabled());
-    QVERIFY(zoomOut->isEnabled());
-    QVERIFY(zoomIn->isEnabled());
-    QVERIFY(!sftp->isEnabled());
-
-    duplicate->click();
-    QTRY_COMPARE(window.findChildren<TabPage *>().size(), 2);
-
-    window.resize(900, 700);
-    QCoreApplication::processEvents();
-    QTRY_VERIFY(toolbar->isCompactMode());
-    QCOMPARE(zoomIn->toolButtonStyle(), Qt::ToolButtonIconOnly);
-    window.resize(1120, 700);
-    QCoreApplication::processEvents();
-    QTRY_VERIFY(!toolbar->isCompactMode());
-    QCOMPARE(zoomIn->toolButtonStyle(), Qt::ToolButtonTextBesideIcon);
-    window.close();
-
-    WorkspaceToolBar standalone;
-    standalone.resize(1100, 32);
-    standalone.show();
-    QVERIFY(QTest::qWaitForWindowExposed(&standalone));
-    auto *standaloneSftp = standalone.findChild<QToolButton *>(
-        QStringLiteral("workspaceToolSftp"));
-    QVERIFY(standaloneSftp);
-    QVERIFY(!standaloneSftp->isEnabled());
-    WorkspaceToolBar::State state;
-    state.hasActivePane = true;
-    state.activePaneRemote = true;
-    state.sftpOpen = true;
-    state.canReconnect = true;
-    state.canDuplicate = true;
-    state.canSearch = true;
-    standalone.setState(state);
-    QVERIFY(standaloneSftp->isEnabled());
-    QVERIFY(standaloneSftp->property("panelOpen").toBool());
-    QVERIFY(standaloneSftp->toolTip().contains(QStringLiteral("已打开")));
-    standalone.close();
+    QVERIFY(selected);
+    menu->hide();
+    selected->trigger();
+    auto *tab = window.findChild<TabPage *>();
+    QVERIFY(tab);
+    Pane *pane = tab->activePane();
+    QVERIFY(pane);
+    QCOMPARE(pane->request().wslDistribution, name);
+    QTRY_VERIFY_WITH_TIMEOUT(pane->view()->isSessionActive(), 5000);
+    pane->view()->stopSession();
+    QVERIFY(window.close());
 }
+
+void TestHomePage::wslPromptDirectoryExpandsHome()
+{
+    struct PromptCase {
+        QByteArray prompt;
+        QString expected;
+    };
+    const QVector<PromptCase> cases = {
+        {"root@DESKTOP-FNTTMRN:~/zhangteng# ",
+         QStringLiteral("//wsl.localhost/Debian/root/zhangteng")},
+        {"alice@host:~/work# ", QStringLiteral("//wsl.localhost/Debian/home/alice/work")},
+        {"root@host:/var/log# ", QStringLiteral("//wsl.localhost/Debian/var/log")},
+    };
+    for (const PromptCase &promptCase : cases) {
+        TerminalView view;
+        LaunchSpec spec;
+        spec.program = testShellFixture();
+        spec.args = QStringList{QStringLiteral("--prompt"),
+                                QString::fromLatin1(promptCase.prompt.toBase64())};
+        spec.isLocal = true;
+        spec.request = SessionRequest::local(QStringLiteral("Debian"));
+        view.resize(800, 300);
+        view.show();
+        QVERIFY(QTest::qWaitForWindowExposed(&view));
+        QVERIFY(view.startSession(spec));
+        QTRY_COMPARE_WITH_TIMEOUT(view.localWorkingDirectory(), promptCase.expected, 5000);
+        view.stopSession();
+    }
+}
+
+void TestHomePage::wslTabAndSplit()
+{
+    const QString name = qEnvironmentVariable("ZERMINAL_TEST_WSL");
+    if (name.isEmpty())
+        QSKIP("Set ZERMINAL_TEST_WSL to exercise the WSL menu and split");
+    QTemporaryDir dir;
+    QVERIFY(dir.isValid());
+    AppConfigData config;
+    config.terminal.shell = testShell();
+    MainWindow window(dir.path(), config, {}, false);
+    window.resize(1100, 700);
+    window.show();
+    QVERIFY(QTest::qWaitForWindowExposed(&window));
+    auto *button = window.findChild<IconButton *>(QStringLiteral("localEnvironmentButton"));
+    QVERIFY(button);
+    button->click();
+    auto *menu = button->findChild<QMenu *>(QStringLiteral("localEnvironmentMenu"));
+    QVERIFY(menu);
+    QAction *selected = nullptr;
+    for (auto *action : menu->actions()) {
+        if (action->data().toString() == name)
+            selected = action;
+    }
+    QVERIFY(selected);
+    menu->hide();
+    selected->trigger();
+    auto *tab = window.findChild<TabPage *>();
+    QVERIFY(tab);
+    Pane *pane = tab->activePane();
+    QVERIFY(pane);
+    QCOMPARE(pane->request().wslDistribution, name);
+    pane->splitRequested(pane, Qt::Horizontal, pane->request());
+    QTRY_COMPARE(tab->panes().size(), 2);
+    for (Pane *part : tab->panes()) {
+        QCOMPARE(part->request().wslDistribution, name);
+        QCOMPARE(part->tabTitle(), QStringLiteral("WSL · ") + name);
+        QVERIFY(part->view()->isSessionActive());
+    }
+
+    // The Windows WSL launcher may keep a child process alive for the session.
+    QTest::qWait(1000);
+    QTimer confirmation;
+    connect(&confirmation, &QTimer::timeout, this, [] {
+        auto *dialog = QApplication::activeModalWidget();
+        if (!dialog)
+            return;
+        for (auto *button : dialog->findChildren<QPushButton *>()) {
+            if (button->text() == QStringLiteral("关闭")) {
+                button->click();
+                return;
+            }
+        }
+        dialog->close();
+    });
+    confirmation.start(20);
+    QVERIFY(window.close());
+    confirmation.stop();
+    AppConfigData saved;
+    QString error;
+    QVERIFY2(ConfigStore::load(dir.path(), &saved, &error, nullptr), qPrintable(error));
+    QCOMPARE(saved.savedSession.tabs.size(), 1);
+    const auto &root = saved.savedSession.tabs.first().root;
+    QCOMPARE(root.children.size(), 2);
+    for (const auto &child : root.children)
+        QCOMPARE(child.request.wslDistribution, name);
+}
+
+#endif
 
 void TestHomePage::runtimeZoomUpdatesFontAndStatusBar()
 {
     QTemporaryDir dir;
     QVERIFY(dir.isValid());
     AppConfigData config;
-    config.terminal.shell = QStringLiteral("/bin/sh");
+    config.terminal.shell = testShell();
     config.appearance.fontSize = 14;
     MainWindow window(dir.path(), config, {}, false);
     window.resize(1100, 700);
     window.show();
     QVERIFY(QTest::qWaitForWindowExposed(&window));
+    window.activateWindow();
 
-    auto *toolbar = window.findChild<WorkspaceToolBar *>();
     auto *status = window.findChild<WorkspaceStatusBar *>();
-    QVERIFY(toolbar);
     QVERIFY(status);
-    auto *zoomIn = toolbar->findChild<QToolButton *>(
-        QStringLiteral("workspaceToolZoomIn"));
-    auto *zoomOut = toolbar->findChild<QToolButton *>(
-        QStringLiteral("workspaceToolZoomOut"));
     auto *zoomStatus = status->findChild<QPushButton *>(
         QStringLiteral("workspaceStatusZoom"));
-    auto *local = toolbar->findChild<QToolButton *>(
-        QStringLiteral("workspaceToolLocalTerminal"));
-    QVERIFY(zoomIn);
-    QVERIFY(zoomOut);
     QVERIFY(zoomStatus);
-    QVERIFY(local);
 
-    local->click();
+    QTest::keyClick(&window, Qt::Key_T, Qt::ControlModifier | Qt::ShiftModifier);
     QTRY_VERIFY(window.findChild<TabPage *>());
     TerminalView *view = window.findChild<TabPage *>()->activePane()->view();
     QVERIFY(view);
@@ -1042,41 +1113,41 @@ void TestHomePage::runtimeZoomUpdatesFontAndStatusBar()
     QCOMPARE(window.zoomPercent(), 100);
     QCOMPARE(window.zoomDelta(), 0);
 
-    zoomIn->click();
-    QCOMPARE(window.zoomDelta(), 1);
+    QTest::keyClick(&window, Qt::Key_Equal, Qt::ControlModifier);
+    QTRY_COMPARE(window.zoomDelta(), 1);
     QCOMPARE(window.zoomPercent(), 107);
     QCOMPARE(view->font().pixelSize(), 15);
     QCOMPARE(zoomStatus->text(), QStringLiteral("107%"));
-    zoomIn->click();
-    QCOMPARE(window.zoomDelta(), 2);
+    QTest::keyClick(&window, Qt::Key_Equal, Qt::ControlModifier);
+    QTRY_COMPARE(window.zoomDelta(), 2);
     QCOMPARE(window.zoomPercent(), 114);
     QCOMPARE(view->font().pixelSize(), 16);
     QCOMPARE(zoomStatus->text(), QStringLiteral("114%"));
 
-    zoomOut->click();
-    QCOMPARE(window.zoomDelta(), 1);
+    QTest::keyClick(&window, Qt::Key_Minus, Qt::ControlModifier);
+    QTRY_COMPARE(window.zoomDelta(), 1);
     QCOMPARE(view->font().pixelSize(), 15);
     QCOMPARE(zoomStatus->text(), QStringLiteral("107%"));
 
     zoomStatus->click();
-    QCOMPARE(window.zoomDelta(), 0);
+    QTRY_COMPARE(window.zoomDelta(), 0);
     QCOMPARE(window.zoomPercent(), 100);
     QCOMPARE(view->font().pixelSize(), 14);
     QCOMPARE(zoomStatus->text(), QStringLiteral("100%"));
 
     for (int i = 0; i < 20; ++i)
-        zoomIn->click();
-    QCOMPARE(window.zoomDelta(), 12);
+        QTest::keyClick(&window, Qt::Key_Equal, Qt::ControlModifier);
+    QTRY_COMPARE(window.zoomDelta(), 12);
     QCOMPARE(window.zoomPercent(), 186);
     QCOMPARE(view->font().pixelSize(), 26);
     for (int i = 0; i < 20; ++i)
-        zoomOut->click();
-    QCOMPARE(window.zoomDelta(), -4);
+        QTest::keyClick(&window, Qt::Key_Minus, Qt::ControlModifier);
+    QTRY_COMPARE(window.zoomDelta(), -4);
     QCOMPARE(window.zoomPercent(), 71);
     QCOMPARE(view->font().pixelSize(), 10);
 
     zoomStatus->click();
-    QCOMPARE(window.zoomDelta(), 0);
+    QTRY_COMPARE(window.zoomDelta(), 0);
     QCOMPARE(view->font().pixelSize(), 14);
     window.close();
 
@@ -1091,19 +1162,15 @@ void TestHomePage::chromeVisibilitySettingsHideBars()
     QTemporaryDir dir;
     QVERIFY(dir.isValid());
     AppConfigData config;
-    config.terminal.shell = QStringLiteral("/bin/sh");
-    config.appearance.showToolBar = false;
+    config.terminal.shell = testShell();
     config.appearance.showStatusBar = false;
     MainWindow window(dir.path(), config, {}, false);
     window.resize(1000, 650);
     window.show();
     QVERIFY(QTest::qWaitForWindowExposed(&window));
 
-    auto *toolbar = window.findChild<WorkspaceToolBar *>();
     auto *status = window.findChild<WorkspaceStatusBar *>();
-    QVERIFY(toolbar);
     QVERIFY(status);
-    QVERIFY(toolbar->isHidden());
     QVERIFY(status->isHidden());
     window.close();
 }

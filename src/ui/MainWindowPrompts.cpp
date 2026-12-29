@@ -86,18 +86,18 @@ void MainWindow::showSettings(const QString &page)
 void MainWindow::showProfilesMenu()
 {
     QPointer<MainWindow> self(this);
-    ProfileSelectorDialog *dialog =
-        new ProfileSelectorDialog(data_.profiles, data_.recentProfileIds, nullptr);
-    dialog->setAnchorWidget(this);
-    const int result = dialog->exec();
-    Q_UNUSED(result)
-    if (!self) {
-        delete dialog;
+    // The selector uses its owner for the backdrop and window bounds. The
+    // nested event loop may destroy both widgets before exec() returns.
+    QPointer<ProfileSelectorDialog> dialog =
+        new ProfileSelectorDialog(data_.profiles, data_.recentProfileIds, this);
+    dialog->exec();
+    if (!dialog)
         return;
-    }
     const ProfileSelectorDialog::Choice choice = dialog->choice();
     const QString profileId = dialog->profileId();
-    delete dialog;
+    delete dialog.data();
+    if (!self)
+        return;
     self->persistCollapsedProfileGroups();
     switch (choice) {
     case ProfileSelectorDialog::Choice::Profile:

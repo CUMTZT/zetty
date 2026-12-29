@@ -69,25 +69,26 @@ bool isValidPromptDirectory(const QString &dir)
 
 namespace PromptDirectoryParser {
 
-QString extractFromLine(const QString &line, bool allowHeaderOnly)
+PromptLocation extractLocationFromLine(const QString &line, bool allowHeaderOnly)
 {
+    PromptLocation result;
     QString s = line.trimmed();
     if (s.isEmpty() || s.size() > 1024)
-        return QString();
+        return result;
     static const QRegularExpression venvPrefix(
         QStringLiteral("^(?:\\([^()\\r\\n]{1,64}\\)\\s+)+"));
     s.remove(venvPrefix);
     static const QRegularExpression bracketedPrompt(QStringLiteral(
-        "^\\[[^\\s@:\\[\\]/]+@[^\\s:\\[\\]/]+\\s+(~(?:/[^\\]\\r\\n]*?)?|/[^\\]\\r\\n]*?)\\]"
+        "^\\[([^\\s@:\\[\\]/]+)@[^\\s:\\[\\]/]+\\s+(~(?:/[^\\]\\r\\n]*?)?|/[^\\]\\r\\n]*?)\\]"
         "\\s?[#$%\\x{276F}>](?:\\s|$)"));
     static const QRegularExpression colonPrompt(QStringLiteral(
-        "^[^\\s@:\\[\\]/]+@[^\\s:\\[\\]/]+:(~(?:/.*?)?|/.*?)\\s?[#$%\\x{276F}>](?:\\s|$)"));
+        "^([^\\s@:\\[\\]/]+)@[^\\s:\\[\\]/]+:(~(?:/.*?)?|/.*?)\\s?[#$%\\x{276F}>](?:\\s|$)"));
     static const QRegularExpression spacedPrompt(QStringLiteral(
-        "^[^\\s@:\\[\\]/]+@[^\\s:\\[\\]/]+\\s+(~(?:/.*?)?|/.*?)\\s+[#$%\\x{276F}>](?:\\s|$)"));
+        "^([^\\s@:\\[\\]/]+)@[^\\s:\\[\\]/]+\\s+(~(?:/.*?)?|/.*?)\\s+[#$%\\x{276F}>](?:\\s|$)"));
     static const QRegularExpression headerBracketed(QStringLiteral(
-        "^\\[[^\\s@:\\[\\]/]+@[^\\s:\\[\\]/]+(?::|\\s+)(~(?:/[^\\]\\r\\n]*)?|/[^\\]\\r\\n]*)\\]$"));
+        "^\\[([^\\s@:\\[\\]/]+)@[^\\s:\\[\\]/]+(?::|\\s+)(~(?:/[^\\]\\r\\n]*)?|/[^\\]\\r\\n]*)\\]$"));
     static const QRegularExpression headerPlain(QStringLiteral(
-        "^[^\\s@:\\[\\]/]+@[^\\s:\\[\\]/]+(?::|\\s+)(~(?:/.*)?|/.*)$"));
+        "^([^\\s@:\\[\\]/]+)@[^\\s:\\[\\]/]+(?::|\\s+)(~(?:/.*)?|/.*)$"));
 
     QRegularExpressionMatch match = bracketedPrompt.match(s);
     if (!match.hasMatch())
@@ -100,28 +101,42 @@ QString extractFromLine(const QString &line, bool allowHeaderOnly)
             match = headerPlain.match(s);
     }
     if (!match.hasMatch())
-        return QString();
-    const QString candidate = match.captured(1).trimmed();
-    return isValidPromptDirectory(candidate) ? candidate : QString();
+        return result;
+    const QString candidate = match.captured(2).trimmed();
+    if (!isValidPromptDirectory(candidate))
+        return result;
+    result.user = match.captured(1).trimmed();
+    result.directory = candidate;
+    return result;
 }
 
-QString parse(const TerminalEmulator &emulator)
+PromptLocation parseLocation(const TerminalEmulator &emulator)
 {
     if (emulator.isAlternateScreen() || emulator.rows() <= 0)
-        return QString();
+        return {};
     int startRow = -1;
     const QString currentLine =
         logicalScreenRowText(emulator, emulator.cursorY(), &startRow);
-    const QString direct = extractFromLine(currentLine, false);
-    if (!direct.isEmpty())
+    const PromptLocation direct = extractLocationFromLine(currentLine, false);
+    if (!direct.directory.isEmpty())
         return direct;
     static const QRegularExpression barePromptLine(
         QStringLiteral("^(?:\\([^()\\r\\n]{1,64}\\)\\s+)?[#$%\\x{276F}>](?:\\s|$)"));
     if (startRow > 0 && barePromptLine.match(currentLine.trimmed()).hasMatch()) {
         const QString headerLine = logicalScreenRowText(emulator, startRow - 1, nullptr);
-        return extractFromLine(headerLine, true);
+        return extractLocationFromLine(headerLine, true);
     }
-    return QString();
+    return {};
+}
+
+QString extractFromLine(const QString &line, bool allowHeaderOnly)
+{
+    return extractLocationFromLine(line, allowHeaderOnly).directory;
+}
+
+QString parse(const TerminalEmulator &emulator)
+{
+    return parseLocation(emulator).directory;
 }
 
 } // namespace PromptDirectoryParser

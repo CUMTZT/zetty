@@ -1,5 +1,7 @@
 #pragma once
 
+#include "core/SocketCompat.h"
+
 #include "core/Models.h"
 #include "core/SecretBuffer.h"
 #include "core/SshDiagnostics.h"
@@ -19,8 +21,8 @@ struct ProxyConnectRequest {
 };
 
 struct ProxyConnectResult {
-    /// Connected socket in blocking mode on success, or -1 on failure.
-    int fd = -1;
+    /// Connected socket in blocking mode on success, or invalidSocket on failure.
+    SocketHandle fd = invalidSocket;
     SshConnectionStage failedStage = SshConnectionStage::None;
     bool authFailed = false;
     QString error;

@@ -3,6 +3,7 @@
 #include "core/SshCommandBuilder.h"
 #include "core/SshValidation.h"
 
+#include <QDir>
 #include <QUrl>
 
 namespace zerminal {
@@ -110,8 +111,12 @@ SshQuickConnectResult parseSshQuickConnect(const QString &input)
             result.error = QStringLiteral("请输入 SSH 目标");
             return result;
         }
-        if (tokens.first().compare(QStringLiteral("ssh"), Qt::CaseInsensitive) == 0
-            || tokens.first().endsWith(QStringLiteral("/ssh"))) {
+        const QString command = QDir::fromNativeSeparators(tokens.first()).section(QLatin1Char('/'), -1);
+        if (command.compare(QStringLiteral("ssh"), Qt::CaseInsensitive) == 0
+#ifdef Q_OS_WIN
+            || command.compare(QStringLiteral("ssh.exe"), Qt::CaseInsensitive) == 0
+#endif
+        ) {
             tokens.removeFirst();
         }
         if (tokens.isEmpty()) {

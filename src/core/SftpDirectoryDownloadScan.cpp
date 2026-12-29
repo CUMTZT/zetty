@@ -1,3 +1,4 @@
+#include "core/SftpTransfer.h"
 #include "core/SftpDirectoryDownloadScan.h"
 
 #include "core/SftpPathUtils.h"
@@ -55,7 +56,7 @@ SftpDirectoryDownloadScan::processListing(const QString &path,
             || entry.name == QLatin1String("..")) {
             continue;
         }
-        if (entry.name.contains(QLatin1Char('/'))
+        if (!validLocalFileName(entry.name)
             || entry.name.contains(QLatin1Char('\\'))) {
             ++skipped_;
             continue;

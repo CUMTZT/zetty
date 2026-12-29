@@ -1,3 +1,4 @@
+#include "core/LocalStage.h"
 #include "core/BuiltinSshInternal.h"
 
 #include "core/SftpPathUtils.h"
@@ -13,10 +14,7 @@
 #include <algorithm>
 #include <cerrno>
 #include <cstring>
-#include <fcntl.h>
 #include <limits>
-#include <sys/stat.h>
-#include <unistd.h>
 
 namespace zerminal {
 
@@ -63,9 +61,9 @@ void BuiltinSshWorker::listSftpDirectory(const QString &path, bool resolveSymlin
             entry.name = name;
             if (attrs.flags & LIBSSH2_SFTP_ATTR_PERMISSIONS) {
                 entry.permissions = attrs.permissions;
-                entry.isDirectory = S_ISDIR(attrs.permissions);
-                entry.isSymlink = S_ISLNK(attrs.permissions);
-                entry.isRegularFile = S_ISREG(attrs.permissions);
+                entry.isDirectory = LIBSSH2_SFTP_S_ISDIR(attrs.permissions);
+                entry.isSymlink = LIBSSH2_SFTP_S_ISLNK(attrs.permissions);
+                entry.isRegularFile = LIBSSH2_SFTP_S_ISREG(attrs.permissions);
             }
             if (attrs.flags & LIBSSH2_SFTP_ATTR_SIZE)
                 entry.size = attrs.filesize;
@@ -93,7 +91,7 @@ void BuiltinSshWorker::listSftpDirectory(const QString &path, bool resolveSymlin
                     static_cast<unsigned int>(encodedChild.size()),
                     LIBSSH2_SFTP_STAT, &targetAttrs) == 0
                 && (targetAttrs.flags & LIBSSH2_SFTP_ATTR_PERMISSIONS)
-                && S_ISDIR(targetAttrs.permissions)) {
+                && LIBSSH2_SFTP_S_ISDIR(targetAttrs.permissions)) {
                 entry.isDirectory = true;
                 entry.isRegularFile = false;
             }
@@ -130,7 +128,7 @@ void BuiltinSshWorker::resolveSftpPath(const QString &path, SftpRequestId reques
                               QStringLiteral("无法确认符号链接目标类型：%1").arg(path), requestId);
         return;
     }
-    emit sftpPathResolved(path, S_ISDIR(attrs.permissions), QString(), requestId);
+    emit sftpPathResolved(path, LIBSSH2_SFTP_S_ISDIR(attrs.permissions), QString(), requestId);
 }
 
 void BuiltinSshWorker::uploadSftpFile(const QString &localPath, const QString &remotePath,
@@ -184,11 +182,11 @@ void BuiltinSshWorker::uploadSftpFile(const QString &localPath, const QString &r
             fail(QStringLiteral("无法确认远端目标类型：%1").arg(remotePath));
             return;
         }
-        if (S_ISDIR(targetAttrs.permissions)) {
+        if (LIBSSH2_SFTP_S_ISDIR(targetAttrs.permissions)) {
             fail(QStringLiteral("远端目标是目录，无法用文件覆盖：%1").arg(remotePath));
             return;
         }
-        if (!S_ISREG(targetAttrs.permissions)) {
+        if (!LIBSSH2_SFTP_S_ISREG(targetAttrs.permissions)) {
             fail(QStringLiteral("远端目标不是普通文件，拒绝覆盖：%1").arg(remotePath));
             return;
         }
@@ -198,27 +196,13 @@ void BuiltinSshWorker::uploadSftpFile(const QString &localPath, const QString &r
         }
     }
 
-    const QByteArray encodedLocal = QFile::encodeName(localPath);
-    UniqueFd sourceFdGuard(::open(encodedLocal.constData(),
-                                  O_RDONLY | O_NONBLOCK | O_NOFOLLOW | O_CLOEXEC));
-    if (!sourceFdGuard.isValid()) {
-        fail(QStringLiteral("无法打开本地文件：%1")
-                 .arg(posixErrorString(errno)));
+    QFile source;
+    QString openError;
+    if (!openLocalRegularFile(localPath, &source, nullptr, &openError)) {
+        fail(openError);
         return;
     }
-    const int sourceFd = sourceFdGuard.get();
-    struct stat sourceStat;
-    if (::fstat(sourceFd, &sourceStat) != 0) {
-        const QString message = QStringLiteral("无法检查本地文件：%1")
-                                    .arg(posixErrorString(errno));
-        fail(message);
-        return;
-    }
-    if (!S_ISREG(sourceStat.st_mode)) {
-        fail(QStringLiteral("只能上传普通文件：%1").arg(localPath));
-        return;
-    }
-    const qint64 total = qMax<qint64>(0, static_cast<qint64>(sourceStat.st_size));
+    const qint64 total = qMax<qint64>(0, source.size());
     const long tempMode = targetExists
         ? static_cast<long>(targetAttrs.permissions & 07777) : 0644L;
     const QString tempRemote =
@@ -259,7 +243,7 @@ void BuiltinSshWorker::uploadSftpFile(const QString &localPath, const QString &r
                 }
             } else if (!(tempAttrs.flags & LIBSSH2_SFTP_ATTR_PERMISSIONS)
                        || !(tempAttrs.flags & LIBSSH2_SFTP_ATTR_SIZE)
-                       || !S_ISREG(tempAttrs.permissions)
+                       || !LIBSSH2_SFTP_S_ISREG(tempAttrs.permissions)
                        || static_cast<quint64>(tempAttrs.filesize)
                               > static_cast<quint64>(total)) {
                 error = QStringLiteral("上传临时文件状态异常：%1").arg(remotePath);
@@ -285,9 +269,9 @@ void BuiltinSshWorker::uploadSftpFile(const QString &localPath, const QString &r
                 attemptSuccess = false;
                 retryable = true;
             } else if (offset > 0) {
-                if (::lseek(sourceFd, offset, SEEK_SET) < 0) {
+                if (!source.seek(offset)) {
                     error = QStringLiteral("定位本地文件失败：%1")
-                                .arg(posixErrorString(errno));
+                                .arg(source.errorString());
                     attemptSuccess = false;
                     retryable = false;
                 } else {
@@ -303,16 +287,10 @@ void BuiltinSshWorker::uploadSftpFile(const QString &localPath, const QString &r
             throttle.start();
             char buffer[64 * 1024];
             while (!transferCanceled()) {
-                const ssize_t readCount = ::read(sourceFd, buffer, sizeof(buffer));
+                const qint64 readCount = source.read(buffer, sizeof(buffer));
                 if (readCount < 0) {
-                    if (errno == EINTR)
-                        continue;
-                    if (errno == EAGAIN) {
-                        QThread::msleep(5);
-                        continue;
-                    }
                     error = QStringLiteral("读取本地文件失败：%1")
-                                .arg(posixErrorString(errno));
+                                .arg(source.errorString());
                     attemptSuccess = false;
                     break;
                 }
@@ -380,7 +358,7 @@ void BuiltinSshWorker::uploadSftpFile(const QString &localPath, const QString &r
         }
         break;
     }
-    sourceFdGuard.reset();
+    source.close();
     if (success && transferCanceled()) {
         success = false;
         error = QStringLiteral("传输已取消");
@@ -402,10 +380,10 @@ void BuiltinSshWorker::uploadSftpFile(const QString &localPath, const QString &r
             if (!(currentAttrs.flags & LIBSSH2_SFTP_ATTR_PERMISSIONS)) {
                 success = false;
                 error = QStringLiteral("无法确认远端目标类型：%1").arg(remotePath);
-            } else if (S_ISDIR(currentAttrs.permissions)) {
+            } else if (LIBSSH2_SFTP_S_ISDIR(currentAttrs.permissions)) {
                 success = false;
                 error = QStringLiteral("远端目标是目录，无法用文件覆盖：%1").arg(remotePath);
-            } else if (!S_ISREG(currentAttrs.permissions)) {
+            } else if (!LIBSSH2_SFTP_S_ISREG(currentAttrs.permissions)) {
                 success = false;
                 error = QStringLiteral("远端目标不是普通文件，拒绝覆盖：%1").arg(remotePath);
             } else if (!allowOverwrite) {
@@ -479,7 +457,7 @@ void BuiltinSshWorker::downloadSftpFile(const QString &remotePath, const QString
     }
     const QByteArray encodedRemote = remotePath.toUtf8();
     const QString tempLocal =
-        tempLocalPath.isEmpty() ? transferTempPath(localPath) : tempLocalPath;
+        tempLocalPath.isEmpty() ? transferTempPath(QDir::fromNativeSeparators(localPath)) : tempLocalPath;
     auto transferCanceled = [this, transferId]() {
         return finished_ || session_->cancelled.load()
             || sftpTransferCanceled(transferId);
@@ -661,7 +639,7 @@ void BuiltinSshWorker::createSftpDirectory(const QString &path, SftpRequestId re
                              static_cast<unsigned int>(encodedPath.size()),
                              LIBSSH2_SFTP_STAT, &attrs) == 0
         && (attrs.flags & LIBSSH2_SFTP_ATTR_PERMISSIONS)
-        && S_ISDIR(attrs.permissions)) {
+        && LIBSSH2_SFTP_S_ISDIR(attrs.permissions)) {
         emit sftpOperationFinished(QStringLiteral("mkdir"), true, path, QString(), requestId);
         return;
     }

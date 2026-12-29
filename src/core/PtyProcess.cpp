@@ -435,6 +435,11 @@ void PtyProcess::onWriteReady()
     flushWrites();
 }
 
+qint64 PtyProcess::pendingWriteBytes() const
+{
+    return writeBuffer_.size();
+}
+
 qint64 PtyProcess::writeCapacity() const
 {
     return kMaxWriteBufferBytes - pendingWriteBytes();

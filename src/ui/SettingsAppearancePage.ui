@@ -246,13 +246,6 @@
        <number>14</number>
       </property>
       <item>
-       <widget class="QCheckBox" name="showToolBarCheck">
-        <property name="text">
-         <string>显示顶部快捷工具栏</string>
-        </property>
-       </widget>
-      </item>
-      <item>
        <widget class="QCheckBox" name="showStatusBarCheck">
         <property name="text">
          <string>显示底部状态栏</string>

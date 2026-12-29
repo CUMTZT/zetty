@@ -3,8 +3,6 @@
 #include <QByteArray>
 #include <QElapsedTimer>
 
-#include <netdb.h>
-#include <netinet/in.h>
 
 #include <chrono>
 #include <condition_variable>
@@ -43,7 +41,7 @@ bool appendResolved(struct addrinfo *raw, std::vector<ResolvedAddress> *addresse
         entry.family = ai->ai_family;
         entry.socktype = ai->ai_socktype;
         entry.protocol = ai->ai_protocol;
-        entry.length = static_cast<socklen_t>(ai->ai_addrlen);
+        entry.length = static_cast<SocketLength>(ai->ai_addrlen);
         std::memcpy(&entry.address, ai->ai_addr, ai->ai_addrlen);
         addresses->push_back(entry);
         added = true;
@@ -82,6 +80,11 @@ bool resolveHostAddresses(const QString &host, int port, int timeoutMs,
     }
 
     const QByteArray hostBytes = host.toUtf8();
+    if (!ensureSocketRuntime()) {
+        if (error)
+            *error = QStringLiteral("网络初始化失败");
+        return false;
+    }
     const QByteArray portBytes = QByteArray::number(port);
     struct addrinfo hints;
     std::memset(&hints, 0, sizeof(hints));
@@ -199,7 +202,7 @@ bool resolveHostAddresses(const QString &host, int port, int timeoutMs,
     if (state->gaiError != 0) {
         if (error) {
             *error = QStringLiteral("无法解析主机 %1：%2")
-                         .arg(host, QString::fromLocal8Bit(::gai_strerror(state->gaiError)));
+                         .arg(host, addressErrorText(state->gaiError));
         }
         return false;
     }

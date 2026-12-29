@@ -1,78 +1,16 @@
 #include "core/TcpConnector.h"
 
 #include "core/DnsResolver.h"
-#include "core/PosixError.h"
-#include "core/UnixFd.h"
 
 #include <QElapsedTimer>
 
 #include <cerrno>
-#include <fcntl.h>
-#include <netinet/in.h>
-#include <netinet/tcp.h>
-#include <poll.h>
-#include <sys/socket.h>
-#include <unistd.h>
 
 #include <vector>
 
 namespace zerminal {
 
-namespace {
-
-#ifdef Q_OS_MACOS
-int configureMacSocket(int fd)
-{
-    if (fd < 0)
-        return -1;
-    const int flags = ::fcntl(fd, F_GETFD);
-    const int one = 1;
-    if (flags >= 0 && ::fcntl(fd, F_SETFD, flags | FD_CLOEXEC) == 0
-        && ::setsockopt(fd, SOL_SOCKET, SO_NOSIGPIPE, &one, sizeof(one)) == 0) {
-        return fd;
-    }
-    const int saved = errno;
-    ::close(fd);
-    errno = saved;
-    return -1;
-}
-#endif
-
-} // namespace
-
-bool setSocketNonBlocking(int fd, bool enabled)
-{
-    const int flags = ::fcntl(fd, F_GETFL, 0);
-    if (flags < 0)
-        return false;
-    const int wanted = enabled ? (flags | O_NONBLOCK) : (flags & ~O_NONBLOCK);
-    return ::fcntl(fd, F_SETFL, wanted) == 0;
-}
-
-int createCloexecSocket(int family, int type, int protocol)
-{
-#ifdef Q_OS_MACOS
-    return configureMacSocket(::socket(family, type, protocol));
-#else
-#ifdef SOCK_CLOEXEC
-    return ::socket(family, type | SOCK_CLOEXEC, protocol);
-#else
-    const int fd = ::socket(family, type, protocol);
-    if (fd < 0)
-        return -1;
-    const int flags = ::fcntl(fd, F_GETFD);
-    if (flags < 0 || ::fcntl(fd, F_SETFD, flags | FD_CLOEXEC) != 0) {
-        const int saved = errno;
-        ::close(fd);
-        errno = saved;
-        return -1;
-    }
-    return fd;
-#endif
-#endif
-}
-
-int connectTcpSocket(const QString &host, int port, int timeoutMs,
+SocketHandle connectTcpSocket(const QString &host, int port, int timeoutMs,
                      const std::atomic<bool> &cancel, QString *error,
                      bool *resolveFailed)
 {
@@ -92,7 +30,7 @@ int connectTcpSocket(const QString &host, int port, int timeoutMs,
             *error = resolveError;
         if (resolveFailed)
             *resolveFailed = !cancel.load();
-        return -1;
+        return invalidSocket;
     }
 
     QString lastError;
@@ -100,21 +38,21 @@ int connectTcpSocket(const QString &host, int port, int timeoutMs,
         if (cancel.load())
             break;
         const int remaining = qMax(200, static_cast<int>(budgetMs - elapsed.elapsed()));
-        UniqueFd fd(createCloexecSocket(address.family, address.socktype, address.protocol));
+        UniqueSocket fd(createSocket(address.family, address.socktype, address.protocol));
         if (!fd.isValid()) {
-            lastError = posixErrorString(errno);
+            lastError = socketErrorText();
             continue;
         }
-        if (!setSocketNonBlocking(fd.get(), true)) {
-            lastError = posixErrorString(errno);
+        if (!setNonBlocking(fd.get(), true)) {
+            lastError = socketErrorText();
             continue;
         }
         const int rc = ::connect(
             fd.get(),
             reinterpret_cast<const struct sockaddr *>(&address.address),
             address.length);
-        if (rc != 0 && errno != EINPROGRESS) {
-            lastError = posixErrorString(errno);
+        if (rc != 0 && !socketConnecting()) {
+            lastError = socketErrorText();
             continue;
         }
         if (rc != 0) {
@@ -129,13 +67,13 @@ int connectTcpSocket(const QString &host, int port, int timeoutMs,
                 const int left = remaining - static_cast<int>(wait.elapsed());
                 if (left <= 0)
                     break;
-                const int pr = ::poll(&pfd, 1, qMin(left, 100));
+                const int pr = pollSockets(&pfd, 1, qMin(left, 100));
                 if (pr > 0) {
                     ready = true;
                     break;
                 }
-                if (pr < 0 && errno != EINTR) {
-                    lastError = posixErrorString(errno);
+                if (pr < 0 && !socketInterrupted()) {
+                    lastError = socketErrorText();
                     break;
                 }
             }
@@ -149,20 +87,20 @@ int connectTcpSocket(const QString &host, int port, int timeoutMs,
                 continue;
             }
             int soError = 0;
-            socklen_t soLen = sizeof(soError);
-            if (::getsockopt(fd.get(), SOL_SOCKET, SO_ERROR, &soError, &soLen) != 0
+            SocketLength soLen = sizeof(soError);
+            if (::getsockopt(fd.get(), SOL_SOCKET, SO_ERROR, reinterpret_cast<char *>(&soError), &soLen) != 0
                 || soError != 0) {
-                lastError = posixErrorString(soError != 0 ? soError : errno);
+                lastError = socketErrorText(soError != 0 ? soError : socketError());
                 continue;
             }
         }
-        if (!setSocketNonBlocking(fd.get(), false)) {
-            lastError = posixErrorString(errno);
+        if (!setNonBlocking(fd.get(), false)) {
+            lastError = socketErrorText();
             continue;
         }
         int one = 1;
-        ::setsockopt(fd.get(), IPPROTO_TCP, TCP_NODELAY, &one, sizeof(one));
-        ::setsockopt(fd.get(), SOL_SOCKET, SO_KEEPALIVE, &one, sizeof(one));
+        ::setsockopt(fd.get(), IPPROTO_TCP, TCP_NODELAY, reinterpret_cast<const char *>(&one), sizeof(one));
+        ::setsockopt(fd.get(), SOL_SOCKET, SO_KEEPALIVE, reinterpret_cast<const char *>(&one), sizeof(one));
         return fd.release();
     }
 
@@ -174,7 +112,7 @@ int connectTcpSocket(const QString &host, int port, int timeoutMs,
         else
             *error = QStringLiteral("无法建立 TCP 连接");
     }
-    return -1;
+    return invalidSocket;
 }
 
 } // namespace zerminal

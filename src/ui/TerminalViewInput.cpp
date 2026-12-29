@@ -1,4 +1,7 @@
 #include "ui/TerminalView.h"
+#ifdef Q_OS_WIN
+#include "core/Wsl.h"
+#endif
 #include "ui/TerminalViewInternal.h"
 #include "core/QtCompat.h"
 
@@ -134,6 +137,21 @@ QString TerminalView::localWorkingDirectory() const
 {
     if (!currentSpec_.isLocal)
         return QString();
+#ifdef Q_OS_WIN
+    if (!currentSpec_.request.wslDistribution.isEmpty()) {
+        const PromptDirectoryParser::PromptLocation prompt =
+            emulator_ ? PromptDirectoryParser::parseLocation(*emulator_)
+                      : PromptDirectoryParser::PromptLocation();
+        QString path = currentDirectory();
+        if (!path.startsWith(QLatin1Char('/')))
+            path = prompt.directory;
+        if (path.isEmpty())
+            path = currentSpec_.detail;
+        if (path.startsWith(QLatin1Char('~')))
+            path = Wsl::resolvePromptPath(prompt.user, path);
+        return Wsl::explorerPath(currentSpec_.request.wslDistribution, path);
+    }
+#endif
     const auto existingDirectory = [](const QString &raw) -> QString {
         QString path = raw.trimmed();
         if (path.isEmpty())

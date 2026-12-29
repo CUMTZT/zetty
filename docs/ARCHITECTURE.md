@@ -39,7 +39,9 @@ zerminal 分为核心层与界面层：
     跳板机测试寻找引用该跳板机的主机后端；被 OpenSSH 主机引用时用 OpenSSH，被仅内置主机引用时用内置 SSH。未引用时默认 OpenSSH，
     只有显式配置密码认证时才使用内置 SSH。内置 SSH 跳板机测试会把 libssh2 目标主机的
     `profile:<id>:*` 保险库键映射为 `jump:<id>:*`，并支持密码、口令和主机密钥提示。
-  - `PtyProcess`：基于 `forkpty` 的本地进程。macOS 使用 `<util.h>`，其他 Unix 使用 `<pty.h>`；程序名在父进程中
+  - `PtyProcess` 在 Windows 由 `PtyProcessWin.cpp` 实现。ConPTY 连接 Shell 或 ssh.exe，
+    独立线程读写管道，GUI 定时提取有界的 UTF-8 输出。作业对象负责进程树管理和关闭前的子进程检测。
+    Unix 版本由 `PtyProcess.cpp` 通过 `forkpty` 启动本地进程。macOS 使用 `<util.h>`，其他 Unix 使用 `<pty.h>`；程序名在父进程中
     按 `PATH` 解析后通过 `execve()` 启动，不依赖 GNU `execvpe()`。通过 `tcgetpgrp()` 判断 PTY 是否有前台作业，
     供关闭会话前确认。
   - `TerminalEmulator`：自研 VT 引擎（包括 OSC 7 / OSC 1337 工作目录上报）；Qt 5 使用 `QTextCodec`，Qt 6 使用
@@ -66,7 +68,8 @@ zerminal 分为核心层与界面层：
     macOS 构建额外安装系统菜单栏（文件/编辑/终端/视图/窗口/帮助），并把 About/Preferences/Quit 交给系统应用菜单。
     关闭窗格、标签页、窗口或批量标签页前，会检查 `Pane::hasRunningProcess()`（本地前台作业），
     有运行中进程时弹出确认；取消后保持原状，确认后才执行关闭。SSH 会话不默认确认，
-    因为本地进程无法可靠判断远端 shell 的前台作业。
+    因为本地进程无法可靠判断远端 shell 的前台作业；WSL 会话同理，其 Linux 前台作业
+    无法通过 Windows 作业对象观察。
     快速连接把临时 `SshProfile` 放在内存的 `ephemeralProfiles_` 中；启动、分屏和重连通过
     `launchConfig()` 把这些临时主机加入本次启动配置。它们不写入 `config.json`，保存布局时
     `ConfigStore` 会按有效 profile ID 清理，因此快速连接窗格不会在下次启动时恢复。
@@ -74,7 +77,7 @@ zerminal 分为核心层与界面层：
     只有终端运行中、控制套接字存在且主机/跳板连接字段与当前隧道配置一致时才会复用共享连接。
     `MainWindow` 还按窗格维护运行中断线自动重连状态：收到终端的意外退出通知后启动重试定时器，
     在重试成功、手动重连、关闭窗格、关闭窗口或关闭自动重连设置时取消定时器和状态文本。
-  - `HomePage` 是 Tabby 风格主界面：居中应用图标、品牌标题、快捷命令卡片（新建本地终端/配置与连接/设置）
+  - `HomePage` 是 Tabby 风格主界面：居中应用图标、品牌标题、快捷命令卡片（新建本地终端、Windows 上的打开 WSL/配置与连接/设置）
     和底部快捷键/关于/版本栏。没有标签时 `MainWindow` 切换到该页面；打开标签后切回终端，关闭最后一个标签时
     停留在主界面而不关闭窗口。空标签栏会收缩，不再为标签栏保留最小宽度。
   - `TerminalView` 管理 PTY/SSH 生命周期、键盘编码、选择、剪贴板、鼠标报告和绘制；
@@ -271,7 +274,10 @@ SFTP 侧栏内部维护复制剪贴板：右键选中的文件/目录或按复�
   控制路径同时保存在 `LaunchSpec`/`SftpLaunchSpec` 快照中，因此同时打开多个窗口或多个窗格不会争用同一 socket。
   `SystemSftpClient` 使用系统 `sftp -b -` 执行 `pwd`、`ls -la`、`put/get`、
   `mkdir`、`rm`、`rmdir`、`rename`，并通过 `ControlMaster=no` 加同一 `ControlPath` 复用终端的认证和现代 SSH 算法；
-  没有 master 时退回直连并依赖密钥/Agent，批处理模式不会弹出密码提示。目录列表由 `ls -la` 输出解析而来，默认包含隐藏文件/目录；
+  没有 master 时退回直连并依赖密钥/Agent，批处理模式不会弹出密码提示。
+  Windows 侧栏初次登录被拒绝时，后台用 `ssh -G` 检查直连目标、主机密钥文件和允许的认证方式。
+  仅在目标一致且服务器明确支持交互认证时切换到内置 SFTP，复用现有主机密钥校验及凭据对话框。
+  目录列表由 `ls -la` 输出解析而来，默认包含隐藏文件/目录；
   列表输出解析在后台线程执行，解析完成后回到界面线程交付结果；
   `SftpPanel` 浏览时传 `resolveSymlinks=false`，不再为每个符号链接执行目标探测；用户双击链接时通过
   `SftpClient::resolveSymlink()` 只解析该路径（系统后端单次 `ls -la`，内置后端使用跟随目标的 `stat`），
@@ -532,6 +538,11 @@ OpenSSH 的跳板链诊断按跳依次执行独立的 `BatchMode=yes` 探测：�
   保险库条目、主题卡片）由代码生成，以便与模型和主题实时联动。
 
 ## Qt 版本与跨平台
+
+- Windows 使用 `SocketCompat.h` 封装 Winsock 套接字、错误码和轮询，SSH 跳板与隧道共用该实现。
+  `LocalStage.h` 校验本地上传句柄，`SftpTransfer.h` 通过同目录移动或替换提交下载。
+  `PrivateFile.cpp` 在写入前设置配置、保险库和暂存文件的访问权限。
+  构建与部署见 [Windows 说明](WINDOWS.md)。
 
 - CMake 优先查找 Qt 6，找不到时回退到 Qt 5；`ZERMINAL_QT_MAJOR` 可强制选择主版本。
   Qt 5 的 `find_package` 不指定小版本，已验证 5.12.12 与 5.15.13；Qt 6 已验证 6.12.1。

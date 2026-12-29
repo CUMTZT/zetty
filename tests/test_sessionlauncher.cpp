@@ -1,3 +1,4 @@
+#include "TestShell.h"
 #include "core/ConfigStore.h"
 #include "core/SessionLauncher.h"
 #include "core/SftpClient.h"
@@ -28,8 +29,8 @@ private slots:
 void TestSessionLauncher::localSessionUsesConfiguredShell()
 {
     AppConfigData config;
-    config.terminal.shell = QStringLiteral("/bin/sh");
-    config.terminal.workingDirectory = QDir::tempPath();
+    config.terminal.shell = QDir::toNativeSeparators(testShell());
+    config.terminal.workingDirectory = QDir::toNativeSeparators(QDir::tempPath());
     ConfigStore::normalize(&config);
 
     const LaunchResult result =
@@ -37,7 +38,7 @@ void TestSessionLauncher::localSessionUsesConfiguredShell()
     QVERIFY2(result.ok, qPrintable(result.error));
     QCOMPARE(result.spec.backend, LaunchBackend::Process);
     QVERIFY(result.spec.isLocal);
-    QCOMPARE(result.spec.program, QStringLiteral("/bin/sh"));
+    QCOMPARE(result.spec.program, testShell());
     QCOMPARE(result.spec.workingDirectory, QDir::tempPath());
     QVERIFY(result.spec.environment.contains(QStringLiteral("TERM")));
     QVERIFY(!result.spec.environment.contains(QStringLiteral("http_proxy")));
@@ -46,7 +47,7 @@ void TestSessionLauncher::localSessionUsesConfiguredShell()
 void TestSessionLauncher::localSessionInjectsProxyEnvironment()
 {
     AppConfigData config;
-    config.terminal.shell = QStringLiteral("/bin/sh");
+    config.terminal.shell = testShell();
     config.terminal.workingDirectory = QDir::tempPath();
     config.terminal.localProxyEnabled = true;
     config.terminal.localProxyType = ProxyType::Socks5;
@@ -87,7 +88,7 @@ void TestSessionLauncher::localSessionPreservesWorkingDirectoryOverride()
     const QString expected = QDir::cleanPath(directory.path());
 
     AppConfigData config;
-    config.terminal.shell = QStringLiteral("/bin/sh");
+    config.terminal.shell = testShell();
     config.terminal.workingDirectory = QDir::tempPath();
     config.terminal.localProxyEnabled = false;
     ConfigStore::normalize(&config);
@@ -147,7 +148,7 @@ void TestSessionLauncher::sessionRequestProxyOverrideIsIsolated()
     QCOMPARE(plain.spec.sshProfile.proxy.type, ProxyType::None);
 
     // Local terminal per-pane override must also be isolated from global setting.
-    config.terminal.shell = QStringLiteral("/bin/sh");
+    config.terminal.shell = testShell();
     config.terminal.workingDirectory = QDir::tempPath();
     config.terminal.localProxyEnabled = false;
     SessionRequest localOverridden = SessionRequest::local();
@@ -365,9 +366,14 @@ void TestSessionLauncher::opensshControlPathsAreUnique()
         SessionRequest::ssh(profile.id), config, QStringLiteral("0.1.0"));
     QVERIFY2(first.ok, qPrintable(first.error));
     QVERIFY2(second.ok, qPrintable(second.error));
+#ifdef Q_OS_WIN
+    QVERIFY(first.spec.sshControlPath.isEmpty());
+    QVERIFY(!first.spec.args.join(QLatin1Char(' ')).contains(QStringLiteral("ControlMaster")));
+#else
     QVERIFY(!first.spec.sshControlPath.isEmpty());
     QVERIFY(!second.spec.sshControlPath.isEmpty());
     QVERIFY(first.spec.sshControlPath != second.spec.sshControlPath);
+#endif
     QCOMPARE(sftpLaunchSpecForSession(first.spec).controlPath,
              first.spec.sshControlPath);
 }

@@ -7,6 +7,7 @@
 #include <QByteArray>
 #include <QObject>
 #include <QTimer>
+#include <memory>
 
 class QSocketNotifier;
 
@@ -38,9 +39,11 @@ public:
     bool isRunning() const { return running_; }
     qint64 processId() const { return pid_; }
     /// Bytes accepted from the UI but not yet written to the PTY.
-    qint64 pendingWriteBytes() const { return writeBuffer_.size(); }
+    qint64 pendingWriteBytes() const;
     /// True when a foreground job (for example vim, top or a suspended shell
     /// command) owns the PTY rather than the shell itself.
+    /// On Windows, WSL launches always return false: their Linux process tree
+    /// is not visible through the Windows job object.
     bool hasForegroundJob() const override;
     /// Best-effort local process working directory.  On Linux this reads
     /// /proc/<pid>/cwd; platforms without a cheap lookup return an empty path.
@@ -55,6 +58,15 @@ signals:
     /// The queued local write buffer changed size and may have more capacity.
     void writeBufferChanged(qint64 pendingBytes);
 
+private:
+    qint64 pid_ = -1;
+    bool running_ = false;
+    QTimer *childTimer_ = nullptr;
+#ifdef Q_OS_WIN
+    struct Console;
+    std::shared_ptr<Console> console_;
+    void pump();
+#else
 private slots:
     void onReadReady();
     void onWriteReady();
@@ -68,16 +80,14 @@ private:
     void finalize(int waitStatus);
 
     int masterFd_ = -1;
-    qint64 pid_ = -1;
-    bool running_ = false;
     bool childExited_ = false;
     int exitStatus_ = 0;
     QSocketNotifier *readNotifier_ = nullptr;
     QSocketNotifier *writeNotifier_ = nullptr;
     QSocketNotifier *childNotifier_ = nullptr;
     int childPidfd_ = -1;
-    QTimer *childTimer_ = nullptr;
     ByteQueue writeBuffer_;
+#endif
 };
 
 } // namespace zerminal

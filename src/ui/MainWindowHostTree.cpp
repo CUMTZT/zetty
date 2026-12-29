@@ -172,7 +172,6 @@ void MainWindow::persistCollapsedProfileGroups()
 
 void MainWindow::refreshWorkspaceStatusBar()
 {
-    refreshWorkspaceToolBar();
     if (!workspaceStatusBar_)
         return;
     const int activeTunnels =

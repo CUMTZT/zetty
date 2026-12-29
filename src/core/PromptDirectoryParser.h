@@ -10,8 +10,15 @@ class TerminalEmulator;
 /// when the remote shell has not emitted OSC 7 / OSC 1337.
 namespace PromptDirectoryParser {
 
-QString parse(const TerminalEmulator &emulator);
+struct PromptLocation {
+    QString user;
+    QString directory;
+};
+
+PromptLocation extractLocationFromLine(const QString &line, bool allowHeaderOnly);
+PromptLocation parseLocation(const TerminalEmulator &emulator);
 QString extractFromLine(const QString &line, bool allowHeaderOnly);
+QString parse(const TerminalEmulator &emulator);
 
 } // namespace PromptDirectoryParser
 

@@ -1,6 +1,6 @@
 # zerminal
 
-zerminal 是一个面向 **Linux 与 macOS** 的现代终端，使用 **C++17** 和 **Qt 5 / Qt 6** 构建。界面为简体中文，支持本地终端、SSH、嵌套分屏、SFTP 和加密密码保险库。
+zerminal 是一个面向 **Windows、Linux 和 macOS** 的现代终端，使用 **C++17** 和 **Qt 5 / Qt 6** 构建。界面为简体中文，支持本地终端、SSH、嵌套分屏、SFTP 和加密密码保险库。
 
 ![zerminal 终端界面](docs/screenshots/main.png)
 
@@ -13,11 +13,24 @@ zerminal 是一个面向 **Linux 与 macOS** 的现代终端，使用 **C++17** 
 - **终端体验**：自研 VT 引擎、真彩色、宽字符、回滚历史、alternate screen、鼠标上报、bracketed paste、查找高亮和链接点击；本地终端可在文件管理器中打开当前目录。
 - **密码保险库**：使用 PBKDF2-HMAC-SHA256 与 AES-256-GCM 加密保存内置 SSH 和隧道凭据。
 - **主题与快捷键**：7 套主题、字体与光标设置；快捷键可在“设置 → 快捷键”中自定义。
+- **Windows 原生终端**使用 ConPTY，默认优先启动 PowerShell，也可指定 cmd.exe 或其他控制台程序。
+  支持中文路径、终端缩放、子进程关闭确认和系统 OpenSSH。详见 [Windows 构建与运行](docs/WINDOWS.md)。
 - **macOS 集成**：原生标题栏、系统菜单栏、Command 快捷键和 `.app` 打包。
 
 ## 构建与运行
 
 需要 CMake、C++17 编译器、Qt 5 或 Qt 6（Widgets）、OpenSSL 和 libssh2。
+
+### Windows x64
+
+使用 VS 2022、Windows SDK、Qt 6 MSVC x64、OpenSSL 和 libssh2。在 PowerShell 中执行以下命令，路径按实际安装位置调整。
+
+```powershell
+.\scripts\build-windows.ps1 -QtPrefix C:\Qt\6.8.3\msvc2022_64 -DepsPrefix "$env:VCPKG_ROOT\installed\x64-windows"
+.\build-win\dist\bin\zerminal.exe
+```
+
+脚本完成编译、测试和运行依赖部署。依赖准备、配置位置和测试范围见 [Windows 说明](docs/WINDOWS.md)。如需 MSI 安装包，可在构建后执行 `.\scripts\package-windows.ps1`（或加 `-SkipBuild` 只打包现有 `dist`）。
 
 ### Linux
 
@@ -72,7 +85,7 @@ zerminal [--config-dir <目录>] [--profile <名称或 ID>] [--no-restore]
 1. `--config-dir`
 2. `$ZERMINAL_CONFIG_DIR`
 3. `$XDG_CONFIG_HOME/zerminal`
-4. macOS：`~/Library/Application Support/zerminal`；Linux：`~/.config/zerminal`
+4. Windows：`%LOCALAPPDATA%\zerminal`；macOS：`~/Library/Application Support/zerminal`；Linux：`~/.config/zerminal`
 
 主要文件为 `config.json`（设置、主机、隧道和会话布局）与 `vault.json`（加密凭据保险库）。内置 SSH 的 known_hosts 路径可用 `ZERMINAL_KNOWN_HOSTS` 覆盖。
 

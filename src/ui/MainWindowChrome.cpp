@@ -1,7 +1,6 @@
 #include "ui/MainWindow.h"
 
 #include "ui/WorkspaceStatusBar.h"
-#include "ui/WorkspaceToolBar.h"
 
 #include <QtGlobal>
 
@@ -51,26 +50,8 @@ void MainWindow::applyDisplayAppearance()
 
 void MainWindow::applyChromeVisibility()
 {
-    if (workspaceToolBar_)
-        workspaceToolBar_->setVisible(data_.appearance.showToolBar);
     if (workspaceStatusBar_)
         workspaceStatusBar_->setVisible(data_.appearance.showStatusBar);
-}
-
-void MainWindow::refreshWorkspaceToolBar()
-{
-    if (!workspaceToolBar_)
-        return;
-    TabPage *tab = currentTab();
-    Pane *pane = tab ? tab->activePane() : nullptr;
-    WorkspaceToolBar::State state;
-    state.hasActivePane = tab && pane;
-    state.activePaneRemote = pane && !pane->request().isLocal;
-    state.sftpOpen = pane && pane->isSftpPanelOpen();
-    state.canReconnect = state.hasActivePane;
-    state.canDuplicate = tab != nullptr;
-    state.canSearch = state.hasActivePane;
-    workspaceToolBar_->setState(state);
 }
 
 void MainWindow::zoomFont(int delta)
@@ -81,7 +62,6 @@ void MainWindow::zoomFont(int delta)
     zoomDelta_ = next;
     applyDisplayAppearance();
     refreshWorkspaceStatusBar();
-    refreshWorkspaceToolBar();
 }
 
 void MainWindow::resetFontSize()
@@ -91,7 +71,6 @@ void MainWindow::resetFontSize()
     zoomDelta_ = 0;
     applyDisplayAppearance();
     refreshWorkspaceStatusBar();
-    refreshWorkspaceToolBar();
 }
 
 } // namespace zerminal

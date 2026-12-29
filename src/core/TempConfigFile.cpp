@@ -1,4 +1,5 @@
 #include "core/TempConfigFile.h"
+#include "core/PrivateFile.h"
 
 #include <QDir>
 #include <QFileDevice>
@@ -21,7 +22,7 @@ std::shared_ptr<QFile> materialize(const QString &pattern, const QString &kind,
         }
         return nullptr;
     }
-    if (!file->setPermissions(QFileDevice::ReadOwner | QFileDevice::WriteOwner)) {
+    if (!makePrivate(*file)) {
         if (error) {
             *error = QStringLiteral("无法设置临时%1配置权限：%2")
                          .arg(kind, file->errorString());
@@ -44,8 +45,7 @@ std::shared_ptr<QFile> materialize(const QString &pattern, const QString &kind,
 
 QString knownHostsOverride()
 {
-    const QByteArray overrideValue = qgetenv("ZERMINAL_KNOWN_HOSTS");
-    return overrideValue.isEmpty() ? QString() : QString::fromLocal8Bit(overrideValue);
+    return qEnvironmentVariable("ZERMINAL_KNOWN_HOSTS");
 }
 
 QString knownHostsPath(const QString &fallback)

@@ -18,9 +18,14 @@ struct SshResolvedConfig {
     QStringList identityFiles;
     QString proxyJump;
     QString proxyCommand;
+    QString controlPath;
+    QString hostKeyAlias;
+    QString userKnownHostsFiles;
+    QStringList interactiveAuthMethods;
 };
 
 SshResolvedConfig resolveSshConfigHost(const QString &host,
-                                       const QString &sshProgram = QString());
+                                       const QString &sshProgram = QString(),
+                                       const QString &user = QString(), int port = 22);
 
 } // namespace zerminal

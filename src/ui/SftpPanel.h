@@ -135,7 +135,10 @@ private:
 
     void buildUi(const QString &host);
     void applyTheme();
+    SftpLaunchSpec clientSpec() const;
+    void createClient();
     void startConnection();
+    void handleConnectionClosed(const QString &message);
     void navigate(const QString &path);
     void activateItem(const QModelIndex &viewIndex);
     int findSourceRowForRemotePath(const QString &remotePath);
@@ -287,6 +290,9 @@ private:
 
     SftpClient *client_ = nullptr;
     SftpLaunchSpec spec_;
+    SftpPromptHandler promptHandler_;
+    std::optional<BuiltinSshPlan> interactivePlan_;
+    bool loginCancelled_ = false;
     QWidget *header_ = nullptr;
     QWidget *crumbBar_ = nullptr;
     QHBoxLayout *crumbLayout_ = nullptr;

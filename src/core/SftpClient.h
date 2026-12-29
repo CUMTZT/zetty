@@ -8,6 +8,7 @@
 #include <QString>
 #include <atomic>
 #include <functional>
+#include <optional>
 
 namespace zerminal {
 
@@ -127,6 +128,14 @@ private:
 /// running pane's terminal and SFTP sidebar always target the same endpoint.
 SftpLaunchSpec sftpLaunchSpecForSession(const LaunchSpec &launch,
                                         const QString &initialDirectory = QString());
+
+struct SshResolvedConfig;
+
+/// Only offer a separate interactive SFTP connection when the server
+/// explicitly advertises it and the effective OpenSSH endpoint matches.
+std::optional<BuiltinSshPlan> interactiveSftpPlan(const SftpLaunchSpec &spec,
+                                                 const QString &failure,
+                                                 const SshResolvedConfig &resolved);
 
 /// Number of background remote staging-cleanup processes still pending.
 int pendingRemoteCleanupCount();

@@ -41,6 +41,10 @@ QString pickUiFontFamily()
 {
     const QStringList families = availableFontFamilies();
     const QStringList candidates = {
+#ifdef Q_OS_WIN
+        QStringLiteral("Microsoft YaHei UI"),
+        QStringLiteral("Microsoft YaHei"),
+#endif
         QStringLiteral("PingFang SC"),
         QStringLiteral("Hiragino Sans GB"),
         QStringLiteral("Heiti SC"),

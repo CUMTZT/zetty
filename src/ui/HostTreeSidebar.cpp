@@ -415,8 +415,8 @@ HostTreeSidebar::HostTreeSidebar(ConfigRepository *repository, QWidget *parent)
             [this](QTreeWidgetItem *item) {
                 if (!rebuilding_ && item && isFolderKind(item->data(0, KindRole).toInt())) {
                     const QString key = item->data(0, GroupKeyRole).toString();
-                    bool changed = collapsedGroups_.remove(key) > 0;
-                    changed = sessionCollapsedProfileGroups().remove(key) > 0 || changed;
+                    bool changed = collapsedGroups_.remove(key);
+                    changed = sessionCollapsedProfileGroups().remove(key) || changed;
                     if (changed)
                         emit collapsedGroupsChanged();
                 }

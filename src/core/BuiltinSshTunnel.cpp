@@ -1,15 +1,10 @@
 #include "core/BuiltinSshInternal.h"
 
-#include "core/PosixError.h"
 #include "core/SecureMemory.h"
-#include "core/UnixFd.h"
 
 #include <QElapsedTimer>
 
 #include <cerrno>
-#include <poll.h>
-#include <sys/socket.h>
-#include <unistd.h>
 
 namespace zerminal {
 
@@ -110,7 +105,7 @@ void BuiltinSshWorker::startTunnel(BuiltinSshPlan plan, SshTunnel tunnel)
 
 bool BuiltinSshWorker::setupTunnelForwarding(QString *error)
 {
-    if (!finalSession_ || finalFd_ < 0) {
+    if (!finalSession_ || finalFd_ == invalidSocket) {
         if (error)
             *error = QStringLiteral("内部错误：没有可用的 SSH 会话");
         return false;
@@ -169,12 +164,12 @@ bool BuiltinSshWorker::setupTunnelForwarding(QString *error)
     }
 
     int errorCode = 0;
-    const int fd = createTunnelListener(tunnel_.listenAddress, tunnel_.listenPort,
+    const SocketHandle fd = createTunnelListener(tunnel_.listenAddress, tunnel_.listenPort,
                                         &errorCode, error);
-    if (fd < 0)
+    if (fd == invalidSocket)
         return false;
     if (!session_->watchSocket(fd)) {
-        ::close(fd);
+        closeNativeSocket(fd);
         if (error)
             *error = QStringLiteral("连接已取消");
         return false;
@@ -185,7 +180,7 @@ bool BuiltinSshWorker::setupTunnelForwarding(QString *error)
 
 bool BuiltinSshWorker::runTunnelLoop(QString *error)
 {
-    if (!finalSession_ || finalFd_ < 0) {
+    if (!finalSession_ || finalFd_ == invalidSocket) {
         if (error)
             *error = QStringLiteral("内部错误：没有可用的 SSH 会话");
         return false;
@@ -234,7 +229,7 @@ bool BuiltinSshWorker::runTunnelLoop(QString *error)
         }
         if (tunnelForwardListener_ || hasActiveChannelOpen)
             finalEvents |= POLLIN;
-        if (finalFd_ >= 0) {
+        if (finalFd_ != invalidSocket) {
             struct pollfd pfd;
             pfd.fd = finalFd_;
             pfd.events = finalEvents;
@@ -242,7 +237,7 @@ bool BuiltinSshWorker::runTunnelLoop(QString *error)
             finalIndex = static_cast<int>(fds.size());
             fds.push_back(pfd);
         }
-        if (tunnelListenFd_ >= 0) {
+        if (tunnelListenFd_ != invalidSocket) {
             struct pollfd pfd;
             pfd.fd = tunnelListenFd_;
             pfd.events = POLLIN;
@@ -251,7 +246,7 @@ bool BuiltinSshWorker::runTunnelLoop(QString *error)
             fds.push_back(pfd);
         }
         for (const TunnelClient &client : tunnelClients_) {
-            if (client.fd < 0)
+            if (client.fd == invalidSocket)
                 continue;
             short events = 0;
             if (client.channelOpenRequested) {
@@ -293,16 +288,16 @@ bool BuiltinSshWorker::runTunnelLoop(QString *error)
             return false;
         }
 
-        const int rc = ::poll(fds.data(), static_cast<nfds_t>(fds.size()),
+        const int rc = pollSockets(fds.data(), fds.size(),
                               kTunnelPollIntervalMs);
         if (rc < 0) {
-            if (errno == EINTR)
+            if (socketInterrupted())
                 continue;
             if (session_->cancelled.load())
                 break;
             if (error) {
                 *error = QStringLiteral("隧道网络轮询失败：%1")
-                             .arg(posixErrorString(errno));
+                             .arg(socketErrorText());
             }
             return false;
         }
@@ -489,33 +484,33 @@ void BuiltinSshWorker::pumpTunnelLocalConnect(TunnelClient &client)
     const qint64 timeoutMs = plan_.connectTimeout > 0
         ? static_cast<qint64>(plan_.connectTimeout) * 1000
         : 15000;
-    if (client.fd >= 0) {
+    if (client.fd != invalidSocket) {
         struct pollfd pfd;
         pfd.fd = client.fd;
         pfd.events = POLLOUT;
         pfd.revents = 0;
-        const int pr = ::poll(&pfd, 1, 0);
+        const int pr = pollSockets(&pfd, 1, 0);
         if (pr > 0) {
             int soError = 0;
-            socklen_t soLength = sizeof(soError);
+            SocketLength soLength = sizeof(soError);
             const bool connected =
-                ::getsockopt(client.fd, SOL_SOCKET, SO_ERROR, &soError, &soLength) == 0
+                ::getsockopt(client.fd, SOL_SOCKET, SO_ERROR, reinterpret_cast<char *>(&soError), &soLength) == 0
                 && soError == 0;
             if (connected) {
                 client.localConnectPending = false;
                 return;
             }
             session_->closeSocket(client.fd);
-            client.fd = -1;
+            client.fd = invalidSocket;
             client.connectTimer.invalidate();
-        } else if (pr < 0 && errno != EINTR) {
+        } else if (pr < 0 && !socketInterrupted()) {
             session_->closeSocket(client.fd);
-            client.fd = -1;
+            client.fd = invalidSocket;
             client.connectTimer.invalidate();
         } else if (client.connectTimer.isValid()
                    && client.connectTimer.elapsed() >= timeoutMs) {
             session_->closeSocket(client.fd);
-            client.fd = -1;
+            client.fd = invalidSocket;
             client.connectTimer.invalidate();
         } else {
             return;
@@ -525,11 +520,11 @@ void BuiltinSshWorker::pumpTunnelLocalConnect(TunnelClient &client)
     while (client.nextTunnelAddress < static_cast<int>(tunnelTargetAddresses_.size())) {
         const TunnelAddress &address =
             tunnelTargetAddresses_[static_cast<size_t>(client.nextTunnelAddress++)];
-        const int fd = createSocket(address.family, address.socktype, address.protocol);
-        if (fd < 0)
+        const SocketHandle fd = createSocket(address.family, address.socktype, address.protocol);
+        if (fd == invalidSocket)
             continue;
         if (!setNonBlocking(fd, true)) {
-            ::close(fd);
+            closeNativeSocket(fd);
             continue;
         }
         const int rc = ::connect(
@@ -537,7 +532,7 @@ void BuiltinSshWorker::pumpTunnelLocalConnect(TunnelClient &client)
             address.length);
         if (rc == 0) {
             if (!session_->watchSocket(fd)) {
-                ::close(fd);
+                closeNativeSocket(fd);
                 client.fatal = true;
                 return;
             }
@@ -545,9 +540,9 @@ void BuiltinSshWorker::pumpTunnelLocalConnect(TunnelClient &client)
             client.localConnectPending = false;
             return;
         }
-        if (errno == EINPROGRESS || errno == EWOULDBLOCK) {
+        if (socketConnecting()) {
             if (!session_->watchSocket(fd)) {
-                ::close(fd);
+                closeNativeSocket(fd);
                 client.fatal = true;
                 return;
             }
@@ -555,7 +550,7 @@ void BuiltinSshWorker::pumpTunnelLocalConnect(TunnelClient &client)
             client.connectTimer.start();
             return;
         }
-        ::close(fd);
+        closeNativeSocket(fd);
     }
     client.localConnectPending = false;
     client.fatal = true;
@@ -599,9 +594,9 @@ void BuiltinSshWorker::releaseTunnelClient(TunnelClient &client)
         }
         client.channel = nullptr;
     }
-    if (client.fd >= 0) {
+    if (client.fd != invalidSocket) {
         session_->closeSocket(client.fd);
-        client.fd = -1;
+        client.fd = invalidSocket;
     }
 }
 
@@ -629,11 +624,11 @@ void BuiltinSshWorker::pumpTunnel()
     tunnelBlockDirections_ = 0;
     const bool dynamic = tunnel_.type == TunnelType::Dynamic;
 
-    if (tunnelListenFd_ >= 0) {
+    if (tunnelListenFd_ != invalidSocket) {
         for (;;) {
-            UniqueFd fd(acceptSocket(tunnelListenFd_));
+            UniqueSocket fd(acceptSocket(tunnelListenFd_));
             if (!fd.isValid()) {
-                if (errno == EINTR)
+                if (socketInterrupted())
                     continue;
                 break;
             }
@@ -697,34 +692,33 @@ void BuiltinSshWorker::pumpTunnel()
         if (client.fatal)
             continue;
         if (client.channelOpenRequested) {
-            if (client.fd >= 0 && !client.channelOpenCanceled) {
+            if (client.fd != invalidSocket && !client.channelOpenCanceled) {
                 struct pollfd localPoll;
                 localPoll.fd = client.fd;
                 localPoll.events = 0;
                 localPoll.revents = 0;
-                const int pollResult = ::poll(&localPoll, 1, 0);
+                const int pollResult = pollSockets(&localPoll, 1, 0);
                 const bool hardPollError = pollResult > 0
                     && (localPoll.revents & (POLLERR | POLLHUP | POLLNVAL));
                 bool hardRecvError = false;
                 if (!client.localReadClosed) {
                     char peek = 0;
-                    ssize_t peeked = 0;
+                    qint64 peeked = 0;
                     do {
                         peeked = ::recv(client.fd, &peek, 1, MSG_PEEK);
-                    } while (peeked < 0 && errno == EINTR);
+                    } while (peeked < 0 && socketInterrupted());
                     if (peeked == 0) {
                         // A client may half-close its write side immediately
                         // after sending the request; keep the fd open for the
                         // SOCKS/forwarded reply.
                         client.localReadClosed = true;
-                    } else if (peeked < 0 && errno != EAGAIN
-                               && errno != EWOULDBLOCK) {
+                    } else if (peeked < 0 && !socketWouldBlock()) {
                         hardRecvError = true;
                     }
                 }
                 if (hardPollError || hardRecvError) {
                     session_->closeSocket(client.fd);
-                    client.fd = -1;
+                    client.fd = invalidSocket;
                     client.localReadClosed = true;
                     if (client.channelOpenActive) {
                         client.channelOpenCanceled = true;
@@ -739,13 +733,13 @@ void BuiltinSshWorker::pumpTunnel()
             if (client.channelOpenRequested)
                 continue;
         }
-        if (client.fd < 0)
+        if (client.fd == invalidSocket)
             continue;
         if (client.localConnectPending) {
             pumpTunnelLocalConnect(client);
             if (client.localConnectPending || client.fatal)
                 continue;
-            if (client.fd < 0)
+            if (client.fd == invalidSocket)
                 continue;
         }
 
@@ -755,7 +749,7 @@ void BuiltinSshWorker::pumpTunnel()
             if (!client.localReadClosed) {
                 char buffer[4096];
                 while (client.handshake.size() < kMaxSocksHandshake) {
-                    const ssize_t received = ::recv(client.fd, buffer, sizeof(buffer), 0);
+                    const auto received = ::recv(client.fd, buffer, sizeof(buffer), 0);
                     if (received > 0) {
                         client.handshake.append(buffer, static_cast<int>(received));
                         if (client.handshake.size() >= kMaxSocksHandshake)
@@ -766,9 +760,9 @@ void BuiltinSshWorker::pumpTunnel()
                         client.localReadClosed = true;
                         break;
                     }
-                    if (errno == EINTR)
+                    if (socketInterrupted())
                         continue;
-                    if (errno == EAGAIN || errno == EWOULDBLOCK)
+                    if (socketWouldBlock())
                         break;
                     client.localReadClosed = true;
                     break;
@@ -790,7 +784,7 @@ void BuiltinSshWorker::pumpTunnel()
                 && client.toClient.size() < static_cast<int>(kMaxTunnelBuffer)) {
                 char buffer[32768];
                 while (client.toClient.size() < static_cast<int>(kMaxTunnelBuffer)) {
-                    const ssize_t received = libssh2_channel_read(
+                    const auto received = libssh2_channel_read(
                         client.channel, buffer, sizeof(buffer));
                     if (received > 0) {
                         client.toClient.append(buffer, static_cast<int>(received));
@@ -818,16 +812,16 @@ void BuiltinSshWorker::pumpTunnel()
             }
 
             while (!client.toClient.isEmpty()) {
-                const ssize_t sent = ::send(
+                const auto sent = ::send(
                     client.fd, client.toClient.contiguousData(),
                     static_cast<size_t>(client.toClient.contiguousSize()), kSendFlags);
                 if (sent > 0) {
                     client.toClient.consume(static_cast<int>(sent));
                     continue;
                 }
-                if (sent < 0 && errno == EINTR)
+                if (sent < 0 && socketInterrupted())
                     continue;
-                if (sent < 0 && (errno == EAGAIN || errno == EWOULDBLOCK))
+                if (sent < 0 && (socketWouldBlock()))
                     break;
                 client.fatal = true;
                 break;
@@ -837,7 +831,7 @@ void BuiltinSshWorker::pumpTunnel()
                 && client.toRemote.size() < static_cast<int>(kMaxTunnelBuffer)) {
                 char buffer[32768];
                 while (client.toRemote.size() < static_cast<int>(kMaxTunnelBuffer)) {
-                    const ssize_t received = ::recv(client.fd, buffer, sizeof(buffer), 0);
+                    const auto received = ::recv(client.fd, buffer, sizeof(buffer), 0);
                     if (received > 0) {
                         client.toRemote.append(buffer, static_cast<int>(received));
                         if (client.toRemote.size() >= static_cast<int>(kMaxTunnelBuffer))
@@ -848,9 +842,9 @@ void BuiltinSshWorker::pumpTunnel()
                         client.localReadClosed = true;
                         break;
                     }
-                    if (errno == EINTR)
+                    if (socketInterrupted())
                         continue;
-                    if (errno == EAGAIN || errno == EWOULDBLOCK)
+                    if (socketWouldBlock())
                         break;
                     client.localReadClosed = true;
                     break;
@@ -861,7 +855,7 @@ void BuiltinSshWorker::pumpTunnel()
                 continue;
 
             while (!client.toRemote.isEmpty()) {
-                const ssize_t sent = libssh2_channel_write(
+                const auto sent = libssh2_channel_write(
                     client.channel, client.toRemote.contiguousData(),
                     static_cast<size_t>(client.toRemote.contiguousSize()));
                 if (sent > 0) {
@@ -886,16 +880,16 @@ void BuiltinSshWorker::pumpTunnel()
             }
         } else {
             while (!client.toClient.isEmpty()) {
-                const ssize_t sent = ::send(
+                const auto sent = ::send(
                     client.fd, client.toClient.contiguousData(),
                     static_cast<size_t>(client.toClient.contiguousSize()), kSendFlags);
                 if (sent > 0) {
                     client.toClient.consume(static_cast<int>(sent));
                     continue;
                 }
-                if (sent < 0 && errno == EINTR)
+                if (sent < 0 && socketInterrupted())
                     continue;
-                if (sent < 0 && (errno == EAGAIN || errno == EWOULDBLOCK))
+                if (sent < 0 && (socketWouldBlock()))
                     break;
                 client.fatal = true;
                 break;
@@ -918,9 +912,9 @@ void BuiltinSshWorker::cleanupTunnel()
                 libssh2_channel_free(client.channel);
             client.channel = nullptr;
         }
-        if (client.fd >= 0) {
+        if (client.fd != invalidSocket) {
             session_->closeSocket(client.fd);
-            client.fd = -1;
+            client.fd = invalidSocket;
         }
     }
     tunnelClients_.clear();
@@ -929,9 +923,9 @@ void BuiltinSshWorker::cleanupTunnel()
             libssh2_channel_forward_cancel(tunnelForwardListener_);
         tunnelForwardListener_ = nullptr;
     }
-    if (tunnelListenFd_ >= 0) {
+    if (tunnelListenFd_ != invalidSocket) {
         session_->closeSocket(tunnelListenFd_);
-        tunnelListenFd_ = -1;
+        tunnelListenFd_ = invalidSocket;
     }
     tunnelTargetAddresses_.clear();
     tunnelBlockDirections_ = 0;

@@ -1,3 +1,4 @@
+#include "TestShell.h"
 #include "ui/HomePage.h"
 #include "ui/IconButton.h"
 #include "ui/MainWindow.h"
@@ -28,7 +29,7 @@ private slots:
 static MainWindow *openWindowWithShell(const QTemporaryDir &dir)
 {
     AppConfigData config;
-    config.terminal.shell = QStringLiteral("/bin/sh");
+    config.terminal.shell = testShell();
     auto *window = new MainWindow(dir.path(), config, {}, false);
     window->show();
     if (!QTest::qWaitForWindowExposed(window)) {
@@ -68,7 +69,11 @@ static bool openLocalTabAndStartBusyProcess(MainWindow *window, Pane **paneOut,
     if (!QTest::qWaitFor([view]() { return view->isSessionActive(); }, 3000))
         return false;
     QTest::qWait(200);
+#ifdef Q_OS_WIN
+    QTest::keyClicks(view, QStringLiteral("cmd /d"));
+#else
     QTest::keyClicks(view, QStringLiteral("sleep 30"));
+#endif
     QTest::keyClick(view, Qt::Key_Return);
     if (!QTest::qWaitFor([pane]() { return pane->hasRunningProcess(); }, 5000))
         return false;
@@ -176,7 +181,7 @@ void TestCloseConfirm::sshSessionDoesNotCountAsBusy()
 {
     TerminalView view;
     LaunchSpec spec;
-    spec.program = QStringLiteral("/bin/sh");
+    spec.program = testShell();
     spec.isLocal = false;
     QVERIFY(view.startSession(spec));
     QVERIFY(view.isSessionActive());

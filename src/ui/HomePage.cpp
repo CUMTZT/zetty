@@ -4,6 +4,12 @@
 #include "ui/IconPainter.h"
 #include "ui/Theme.h"
 
+#ifdef Q_OS_WIN
+#include "core/Wsl.h"
+#include <QAction>
+#include <QMenu>
+#endif
+
 #include <QFrame>
 #include <QHBoxLayout>
 #include <QIcon>
@@ -79,9 +85,14 @@ HomePage::HomePage(QWidget *parent)
     actionsLayout->setSpacing(2);
 
     newTerminalButton_ = makeActionButton(actions, QStringLiteral("新建本地终端"));
+    actionsLayout->addWidget(newTerminalButton_);
+#ifdef Q_OS_WIN
+    wslButton_ = makeActionButton(actions, QStringLiteral("打开 WSL"));
+    wslButton_->setObjectName(QStringLiteral("homeWslButton"));
+    actionsLayout->addWidget(wslButton_);
+#endif
     profilesButton_ = makeActionButton(actions, QStringLiteral("配置与连接"));
     settingsButton_ = makeActionButton(actions, QStringLiteral("设置"));
-    actionsLayout->addWidget(newTerminalButton_);
     actionsLayout->addWidget(profilesButton_);
     actionsLayout->addWidget(settingsButton_);
     centerLayout->addWidget(actions);
@@ -116,6 +127,30 @@ HomePage::HomePage(QWidget *parent)
 
     connect(newTerminalButton_, &QPushButton::clicked, this,
             &HomePage::newTerminalRequested);
+#ifdef Q_OS_WIN
+    wslMenu_ = new QMenu(wslButton_);
+    wslMenu_->setObjectName(QStringLiteral("homeWslMenu"));
+    connect(wslButton_, &QPushButton::clicked, this, [this]() {
+        wslMenu_->clear();
+        const QStringList names = Wsl::distributions();
+        if (names.isEmpty()) {
+            wslMenu_->addAction(QStringLiteral("未检测到 WSL 发行版"))->setEnabled(false);
+        } else {
+            for (const QString &name : names) {
+                QString label = QStringLiteral("WSL · %1").arg(name);
+                label.replace(QLatin1Char('&'), QStringLiteral("&&"));
+                wslMenu_->addAction(label)->setData(name);
+            }
+        }
+        wslMenu_->setMinimumWidth(wslButton_->width());
+        wslMenu_->popup(wslButton_->mapToGlobal(QPoint(0, wslButton_->height())));
+    });
+    connect(wslMenu_, &QMenu::triggered, this, [this](QAction *action) {
+        const QString distribution = action->data().toString();
+        if (!distribution.isEmpty())
+            emit wslRequested(distribution);
+    });
+#endif
     connect(profilesButton_, &QPushButton::clicked, this, &HomePage::profilesRequested);
     connect(settingsButton_, &QPushButton::clicked, this, &HomePage::settingsRequested);
     connect(shortcutsButton_, &QPushButton::clicked, this, &HomePage::shortcutsRequested);
@@ -133,6 +168,8 @@ void HomePage::refreshIcons()
     const Theme &t = theme();
     if (newTerminalButton_)
         newTerminalButton_->setIcon(makeIcon(IconType::Plus, t.textSecondary, 20));
+    if (wslButton_)
+        wslButton_->setIcon(makeIcon(IconType::Terminal, t.textSecondary, 20));
     if (profilesButton_)
         profilesButton_->setIcon(makeIcon(IconType::Connections, t.textSecondary, 20));
     if (settingsButton_)

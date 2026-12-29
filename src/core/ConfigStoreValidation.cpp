@@ -23,7 +23,7 @@ CleanNodeResult sanitizeSessionNode(const SessionNodeState &input, int depth,
         if (input.request.isLocal) {
             ++(*paneCount);
             result.node.isSplit = false;
-            result.node.request = SessionRequest::local();
+            result.node.request = SessionRequest::local(input.request.wslDistribution);
             result.ok = true;
             return result;
         }
@@ -101,6 +101,8 @@ void normalize(AppConfigData *data)
     a.lineHeight = qBound(1.0, a.lineHeight, 2.0);
 
     TerminalSettings &t = data->terminal;
+    t.defaultWslDistribution = t.defaultWslDistribution.trimmed();
+    t.wslWorkingDirectory = t.wslWorkingDirectory.trimmed();
     t.shell = t.shell.trimmed();
     t.workingDirectory = t.workingDirectory.trimmed();
     if (t.localProxyType == ProxyType::None) {

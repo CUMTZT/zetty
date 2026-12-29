@@ -91,6 +91,8 @@ QJsonObject requestToJson(const SessionRequest &request)
 {
     QJsonObject o;
     o.insert(QStringLiteral("local"), request.isLocal);
+    if (request.isLocal && !request.wslDistribution.isEmpty())
+        o.insert(QStringLiteral("wslDistribution"), request.wslDistribution);
     if (!request.isLocal) {
         o.insert(QStringLiteral("profile"), request.profileId);
         if (!request.remoteDirectory.isEmpty())
@@ -102,7 +104,7 @@ QJsonObject requestToJson(const SessionRequest &request)
 SessionRequest requestFromJson(const QJsonObject &o)
 {
     if (readBool(o, "local", true))
-        return SessionRequest::local();
+        return SessionRequest::local(readString(o, "wslDistribution"));
     SessionRequest request = SessionRequest::ssh(readString(o, "profile"));
     request.remoteDirectory = readString(o, "remoteDirectory");
     return request;
@@ -211,11 +213,14 @@ QJsonObject toJson(const AppConfigData &data)
     appearance.insert(QStringLiteral("cursorStyle"),
                      cursorStyleToString(data.appearance.cursorStyle));
     appearance.insert(QStringLiteral("cursorBlink"), data.appearance.cursorBlink);
-    appearance.insert(QStringLiteral("showToolBar"), data.appearance.showToolBar);
     appearance.insert(QStringLiteral("showStatusBar"), data.appearance.showStatusBar);
     root.insert(QStringLiteral("appearance"), appearance);
 
     QJsonObject terminal;
+    if (!data.terminal.defaultWslDistribution.isEmpty())
+        terminal.insert(QStringLiteral("defaultWslDistribution"), data.terminal.defaultWslDistribution);
+    if (!data.terminal.wslWorkingDirectory.isEmpty())
+        terminal.insert(QStringLiteral("wslWorkingDirectory"), data.terminal.wslWorkingDirectory);
     terminal.insert(QStringLiteral("shell"), data.terminal.shell);
     terminal.insert(QStringLiteral("workingDirectory"), data.terminal.workingDirectory);
     terminal.insert(QStringLiteral("scrollback"), data.terminal.scrollbackLines);
@@ -399,12 +404,12 @@ AppConfigData fromJson(const QJsonObject &object, QStringList *warnings,
     data.appearance.cursorStyle = cursorStyleFromString(
         readString(appearance, "cursorStyle", QStringLiteral("block")));
     data.appearance.cursorBlink = readBool(appearance, "cursorBlink", true);
-    data.appearance.showToolBar =
-        readBool(appearance, "showToolBar", data.appearance.showToolBar);
     data.appearance.showStatusBar =
         readBool(appearance, "showStatusBar", data.appearance.showStatusBar);
 
     const QJsonObject terminal = object.value(QStringLiteral("terminal")).toObject();
+    data.terminal.defaultWslDistribution = readString(terminal, "defaultWslDistribution");
+    data.terminal.wslWorkingDirectory = readString(terminal, "wslWorkingDirectory");
     data.terminal.shell = readString(terminal, "shell");
     data.terminal.workingDirectory = readString(terminal, "workingDirectory");
     data.terminal.scrollbackLines = readInt(terminal, "scrollback", data.terminal.scrollbackLines);

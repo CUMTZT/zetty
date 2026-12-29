@@ -1,5 +1,7 @@
 #pragma once
 
+#include "core/SocketCompat.h"
+
 #include "core/ByteQueue.h"
 #include "core/CredentialVaultKey.h"
 #include "core/DnsResolver.h"
@@ -18,7 +20,6 @@
 #include <libssh2.h>
 #include <libssh2_sftp.h>
 
-#include <sys/socket.h>
 
 #include <atomic>
 #include <condition_variable>
@@ -47,11 +48,11 @@ struct BuiltinSshSession {
     std::mutex mutex;
     std::condition_variable promptReady;
     std::optional<SshPromptResponse> response;
-    std::set<int> sockets;
+    std::set<SocketHandle> sockets;
 
     bool cancel();
-    bool watchSocket(int fd);
-    void closeSocket(int fd);
+    bool watchSocket(SocketHandle fd);
+    void closeSocket(SocketHandle fd);
     void answerPrompt(SshPromptResponse answer);
 };
 
@@ -67,8 +68,8 @@ constexpr int kMaxOutputPerPump = 64 * 1024;
 constexpr int kMaxQueuedOutput = 256 * 1024;
 constexpr qint64 kMaxInputBufferBytes = 16 * 1024 * 1024;
 constexpr int kKeepAliveIntervalSeconds = 30;
-#ifdef Q_OS_MACOS
-constexpr int kSendFlags = 0; // SO_NOSIGPIPE is set on the socket.
+#if defined(Q_OS_MACOS) || defined(Q_OS_WIN)
+constexpr int kSendFlags = 0;
 #else
 constexpr int kSendFlags = MSG_NOSIGNAL;
 #endif
@@ -79,13 +80,10 @@ void ensureLibssh2();
 QString sessionError(LIBSSH2_SESSION *session, const QString &fallback);
 QString sftpError(LIBSSH2_SESSION *session, LIBSSH2_SFTP *sftp,
                   const QString &fallback);
-bool setNonBlocking(int fd, bool enabled);
-int createSocket(int family, int type, int protocol);
-int acceptSocket(int listener);
-bool createSocketPair(int fds[2]);
-int connectTcp(const QString &host, int port, int timeoutMs,
+bool createSocketPair(SocketHandle fds[2]);
+SocketHandle connectTcp(const QString &host, int port, int timeoutMs,
                const std::atomic<bool> &cancel, QString *error);
-int createTunnelListener(const QString &address, int port, int *errorCode,
+SocketHandle createTunnelListener(const QString &address, int port, int *errorCode,
                          QString *error);
 QString hostKeyTypeName(const char *key, size_t keyLen);
 QString hostKeyFingerprint(const char *key, size_t keyLen);
@@ -95,11 +93,11 @@ bool keyFileLooksEncrypted(const QString &path);
 // socketpair so each libssh2 session stays single-threaded.
 class Relay {
 public:
-    Relay(LIBSSH2_SESSION *session, LIBSSH2_CHANNEL *channel, int sessionFd);
+    Relay(LIBSSH2_SESSION *session, LIBSSH2_CHANNEL *channel, SocketHandle sessionFd);
     ~Relay();
 
     bool start(QString *error);
-    int takePeerFd();
+    SocketHandle takePeerFd();
     LIBSSH2_CHANNEL *channel() const { return channel_; }
     LIBSSH2_SESSION *session() const { return session_; }
     void stop();
@@ -109,9 +107,9 @@ private:
 
     LIBSSH2_SESSION *session_ = nullptr;
     LIBSSH2_CHANNEL *channel_ = nullptr;
-    int sessionFd_ = -1;
-    int peerFd_ = -1;
-    int clientFd_ = -1;
+    SocketHandle sessionFd_ = invalidSocket;
+    SocketHandle peerFd_ = invalidSocket;
+    SocketHandle clientFd_ = invalidSocket;
     std::atomic<bool> stop_{false};
     std::thread thread_;
 };
@@ -190,11 +188,11 @@ private:
 
     struct Node {
         LIBSSH2_SESSION *session = nullptr;
-        int fd = -1;
+        SocketHandle fd = invalidSocket;
         bool authenticated = false;
     };
     struct TunnelClient {
-        int fd = -1;
+        SocketHandle fd = invalidSocket;
         LIBSSH2_CHANNEL *channel = nullptr;
         QByteArray handshake;
         ByteQueue toRemote;
@@ -239,7 +237,7 @@ private:
     QString hopVaultKey(int index, CredentialVaultKey::Kind kind) const;
     QString hopFallbackVaultKey(int index, CredentialVaultKey::Kind kind) const;
 
-    bool connectNode(int index, int relayFd, QString *error);
+    bool connectNode(int index, SocketHandle relayFd, QString *error);
     bool connectAll(QString *error);
     bool authenticateNode(int index, LIBSSH2_SESSION *session, QString *error);
     bool verifyHostKey(int index, LIBSSH2_SESSION *session, QString *error);
@@ -291,7 +289,7 @@ private:
     LIBSSH2_SFTP *sftp_ = nullptr;
     std::vector<builtin_ssh::TunnelAddress> tunnelTargetAddresses_;
     LIBSSH2_SESSION *finalSession_ = nullptr;
-    int finalFd_ = -1;
+    SocketHandle finalFd_ = invalidSocket;
     int cols_ = 80;
     int rows_ = 24;
     int pendingCols_ = 80;
@@ -312,7 +310,7 @@ private:
     QString socksUsername_;
     QString socksPassword_;
     bool socksAuthEnabled_ = false;
-    int tunnelListenFd_ = -1;
+    SocketHandle tunnelListenFd_ = invalidSocket;
     LIBSSH2_LISTENER *tunnelForwardListener_ = nullptr;
     std::vector<TunnelClient> tunnelClients_;
     int tunnelBlockDirections_ = 0;

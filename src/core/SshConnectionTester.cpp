@@ -1,4 +1,5 @@
 #include "core/SshConnectionTester.h"
+#include "core/PrivateFile.h"
 
 #include "core/BuiltinSshBackend.h"
 #include "core/ConfigStore.h"
@@ -703,9 +704,8 @@ void SshConnectionTester::startOpenSshProbe()
 
     SshBuildOptions options;
     options.inheritOpenSshConfig = true;
-    options.systemConfigPath = QStringLiteral("/etc/ssh/ssh_config");
     options.batchMode = true;
-    const QString userConfig = QDir(QDir::homePath()).filePath(QStringLiteral(".ssh/config"));
+    const QString userConfig = QDir(ConfigStore::sshDirectory()).filePath(QStringLiteral("config"));
     if (QFileInfo::exists(userConfig) && QFileInfo(userConfig).isFile())
         options.userConfigPath = userConfig;
     const QString knownHostsOverride = TempConfigFile::knownHostsOverride();

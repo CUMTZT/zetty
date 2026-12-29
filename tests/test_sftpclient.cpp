@@ -1,6 +1,8 @@
 #include "core/SftpClient.h"
+#include "core/SshConfigResolver.h"
 #include "core/SftpCopyJob.h"
 #include "core/LocalStage.h"
+#include "PrivateFileCheck.h"
 #include "core/SftpTransfer.h"
 
 #include <QDir>
@@ -11,6 +13,7 @@
 #include <QtTest>
 
 #include <algorithm>
+#include <cstdio>
 
 #include <sys/stat.h>
 
@@ -21,7 +24,9 @@ class TestSftpClient : public QObject {
 
 private slots:
     void transientSftpErrorClassifierBoundaries();
+    void interactiveLoginRequiresMatchingEndpoint();
     void systemDirectoryListing();
+#ifdef Q_OS_UNIX
     void systemReconnectsAfterTransientListFailure();
     void systemMkdirResumesAfterReconnect();
     void systemCleansRemoteTempAfterReconnect();
@@ -37,10 +42,14 @@ private slots:
     void systemCleanupFailureDoesNotUndoCommit();
     void systemNonRegularSourceIsRejected();
     void systemUnlistedTargetIsNotOverwritten();
+#endif
+
+    void localStageBinaryAndUnicode();
     void localStageDoesNotDeleteExistingTarget();
     void localStageCancelledDoesNotCreateTarget();
     void localTransferCommit();
     void localCommitRejectsNonRegularTargets();
+#ifdef Q_OS_UNIX
     void systemCancelDownloadDuringStart();
     void systemCancelDownloadOnFinalProgress();
     void systemDownloadRejectsSymlinkTarget();
@@ -48,6 +57,8 @@ private slots:
     void systemCancelTransfersKeepsConnection();
     void systemCompletedDownloadDoesNotDeleteReusedTempPath();
     void systemCancelDownloadAfterPartialWrite();
+#endif
+
     void copyJobCopiesFilesAndDirectories();
     void copyJobReportsUploadFailure();
     void copyJobRollsBackUploadFailure();
@@ -377,41 +388,109 @@ static bool writeTextFile(const QString &path, const QByteArray &contents)
     return file.write(contents) == contents.size();
 }
 
-void TestSftpClient::systemDirectoryListing()
+// Run this executable as a portable sftp -b - fixture. Include both date
+// orders observed in real OpenSSH listings, including filenames with spaces.
+static int listingFixture()
 {
-    // Exercise the real QProcess and listing parser without an SSH server.
-    QTemporaryDir dir;
-    QVERIFY(dir.isValid());
-    QFile program(dir.filePath(QStringLiteral("fake-sftp")));
-    QVERIFY(program.open(QIODevice::WriteOnly));
-    program.write(R"(#!/bin/sh
-read -r command
-case "$command" in
-    pwd) echo 'Remote working directory: /home/user' ;;
-    ls\ -la*link*) cat <<'LINK'
-drwxr-xr-x    1 user  staff    12 Dec 15 21:57 /my files/link
-LINK
-    ;;
-    ls\ -la*) cat <<'LIST'
-drwxr-xr-x    ? user  staff    64 Dec 15 21:56 /my files/.
+    char input[1024];
+    if (!std::fgets(input, sizeof(input), stdin))
+        return 1;
+    const QByteArray command(input);
+    if (command.startsWith("pwd"))
+        std::puts("Remote working directory: /home/user");
+    else if (command.startsWith("ls -la") && command.contains("link"))
+        std::puts("drwxr-xr-x    1 user  staff    12 Dec 15 21:57 /my files/link");
+    else if (command.startsWith("ls -la"))
+        std::puts(R"(drwxr-xr-x    ? user  staff    64 Dec 15 21:56 /my files/.
 drwxr-xr-x    ? user  staff    64 Dec 15 21:56 /my files/..
 -rw-r--r--    ? user  staff    26 Dec 15 21:56 /my files/my report.txt
 -rw-r--r--    ? user  staff    12 Dec 15 21:56 /my files/.hidden report.txt
 drwxr-xr-x    2 user  staff    64 Dec 15 21:56 /my files/.hidden dir
 drwxr-xr-x    2 user  staff   128 Dec 15  2025 relative dir
 lrwxr-xr-x    1 user  staff    12 Dec 15 21:57 /my files/link -> /other/target
-LIST
-    ;;
-    *) exit 1 ;;
-esac
-)");
-    program.close();
-    QVERIFY(program.setPermissions(QFile::ReadOwner | QFile::ExeOwner));
+-rw-rw-rw-   1 0        0               6 20 Dec 23:14 windows file.txt)");
+    else
+        return 1;
+    return 0;
+}
 
+void TestSftpClient::interactiveLoginRequiresMatchingEndpoint()
+{
+    SftpLaunchSpec spec;
+    spec.useSystemSftp = true;
+    spec.profile.id = QStringLiteral("test-server");
+    spec.profile.host = QStringLiteral("127.0.0.1");
+    spec.profile.user = QStringLiteral("test");
+    spec.profile.port = 2200;
+    spec.knownHostsPath = QStringLiteral("/tmp/test-known-hosts");
+    spec.sshSettings.connectTimeout = 7;
+    SshResolvedConfig resolved;
+    resolved.ok = true;
+    resolved.hostName = spec.profile.host;
+    resolved.user = spec.profile.user;
+    resolved.port = spec.profile.port;
+    resolved.interactiveAuthMethods = QStringList{QStringLiteral("password"),
+                                                  QStringLiteral("keyboard-interactive")};
+    const QString failure = QStringLiteral(
+        "test@127.0.0.1: Permission denied (publickey,password).\r\nConnection closed\r\n");
+    const auto plan = interactiveSftpPlan(spec, failure, resolved);
+    QVERIFY(plan);
+    QCOMPARE(plan->target.id, spec.profile.id);
+    QCOMPARE(plan->target.host, spec.profile.host);
+    QCOMPARE(plan->target.user, spec.profile.user);
+    QCOMPARE(plan->target.port, spec.profile.port);
+    QCOMPARE(plan->target.authMethod, SshAuthMethod::Password);
+    QCOMPARE(plan->connectTimeout, 7);
+    QCOMPARE(plan->knownHostsPath, spec.knownHostsPath);
+    const auto keyboard = interactiveSftpPlan(spec, QStringLiteral(
+        "test@127.0.0.1: Permission denied (keyboard-interactive)."), resolved);
+    QVERIFY(keyboard);
+    QCOMPARE(keyboard->target.authMethod, SshAuthMethod::KeyboardInteractive);
+
+    QVERIFY(!interactiveSftpPlan(spec, QStringLiteral("open /file: Permission denied"), resolved));
+    QVERIFY(!interactiveSftpPlan(spec, QStringLiteral(
+        "test@127.0.0.1: Permission denied (publickey)."), resolved));
+    QVERIFY(!interactiveSftpPlan(spec, QStringLiteral(
+        "Host key verification failed.\n") + failure, resolved));
+    QVERIFY(!interactiveSftpPlan(spec, QStringLiteral("other@127.0.0.1: Permission denied (password)."),
+                                 resolved));
+    auto config = resolved;
+    config.interactiveAuthMethods.clear();
+    QVERIFY(!interactiveSftpPlan(spec, failure, config));
+    config = resolved;
+    config.proxyJump = QStringLiteral("bastion");
+    QVERIFY(!interactiveSftpPlan(spec, failure, config));
+    config = resolved;
+    config.hostName = QStringLiteral("different.example");
+    QVERIFY(!interactiveSftpPlan(spec, failure, config));
+    config = resolved;
+    config.port = 22;
+    QVERIFY(!interactiveSftpPlan(spec, failure, config));
+    auto custom = spec;
+    custom.profile.proxy.type = ProxyType::Socks5;
+    custom.profile.proxy.host = QStringLiteral("127.0.0.1");
+    custom.profile.proxy.port = 1080;
+    QVERIFY(!interactiveSftpPlan(custom, failure, resolved));
+    custom = spec;
+    custom.profile.extraArgs = QStringLiteral("-F custom.conf");
+    QVERIFY(!interactiveSftpPlan(custom, failure, resolved));
+    custom = spec;
+    custom.controlPath = QStringLiteral("/tmp/ssh-socket");
+    QVERIFY(!interactiveSftpPlan(custom, failure, resolved));
+    custom = spec;
+    custom.knownHostsPath.clear();
+    config = resolved;
+    config.userKnownHostsFiles = QStringLiteral("/tmp/other-known-hosts");
+    QVERIFY(!interactiveSftpPlan(custom, failure, config));
+}
+
+void TestSftpClient::systemDirectoryListing()
+{
     SftpLaunchSpec spec;
     spec.useSystemSftp = true;
     spec.profile.host = QStringLiteral("localhost");
-    spec.sftpProgram = program.fileName();
+    spec.profile.extraArgs = QStringLiteral("--listing-fixture");
+    spec.sftpProgram = QCoreApplication::applicationFilePath();
     std::unique_ptr<SftpClient> client(SftpClient::create(spec, {}));
     QSignalSpy ready(client.get(), &SftpClient::ready);
     QSignalSpy listed(client.get(), &SftpClient::directoryListed);
@@ -424,7 +503,7 @@ esac
     QCOMPARE(listed.first().at(3).toULongLong(),
              static_cast<qulonglong>(listId));
     const auto entries = listed.first().at(1).value<SftpEntryList>();
-    QCOMPARE(entries.size(), 5);
+    QCOMPARE(entries.size(), 6);
     QCOMPARE(entries.at(0).name, QStringLiteral("my report.txt"));
     QCOMPARE(entries.at(0).size, quint64(26));
     QCOMPARE(entries.at(1).name, QStringLiteral(".hidden report.txt"));
@@ -435,6 +514,9 @@ esac
     QCOMPARE(entries.at(4).name, QStringLiteral("link"));
     QVERIFY(entries.at(4).isSymlink);
     QVERIFY(entries.at(4).isDirectory);
+    QCOMPARE(entries.at(5).name, QStringLiteral("windows file.txt"));
+    QCOMPARE(entries.at(5).size, quint64(6));
+    QVERIFY(entries.at(5).mtime > 0);
 
     QSignalSpy resolved(client.get(), &SftpClient::symlinkResolved);
     const SftpRequestId resolveId =
@@ -448,6 +530,7 @@ esac
              static_cast<qulonglong>(resolveId));
 }
 
+#ifdef Q_OS_UNIX
 void TestSftpClient::systemReconnectsAfterTransientListFailure()
 {
     QTemporaryDir dir;
@@ -1044,7 +1127,8 @@ done
     QCOMPARE(commands.size(), 2);
     QVERIFY(commands.at(0).startsWith(QStringLiteral("put -p ")));
     QVERIFY(commands.at(1).startsWith(QStringLiteral("put -p -a ")));
-    QVERIFY(!hasTransferTempFiles(dir.path()));
+    // UploadRename queues remote cleanup separately from transferFinished.
+    QTRY_VERIFY(!hasTransferTempFiles(dir.path()));
     client->stop();
 }
 
@@ -1137,7 +1221,7 @@ done
     QCOMPARE(scheduled.count(), 1);
     QCOMPARE(scheduled.at(0).at(0).toInt(), 1);
     QCOMPARE(recovered.count(), 1);
-    QVERIFY(!hasTransferTempFiles(dir.path()));
+    QTRY_VERIFY(!hasTransferTempFiles(dir.path()));
     client->stop();
 }
 
@@ -1471,6 +1555,30 @@ done
     QTRY_VERIFY_WITH_TIMEOUT(!hasTransferTempFiles(dir.path()), 10000);
     client->stop();
 }
+#endif
+
+void TestSftpClient::localStageBinaryAndUnicode()
+{
+    QTemporaryDir dir;
+    QVERIFY(dir.isValid());
+    const auto source = dir.filePath(QStringLiteral("中文 文件.txt"));
+    const auto stage = transferTempPath(source);
+    const QByteArray data("one\r\n\0\x1a\n", 8);
+    QVERIFY(writeTextFile(source, data));
+    const auto state = std::make_shared<LocalStageState>();
+    stageLocalRegularFile(source, stage, state);
+    QVERIFY2(state->success, qPrintable(state->error));
+    QCOMPARE(fileContents(stage), data);
+    QVERIFY(ownerOnly(stage));
+    QVERIFY(validLocalFileName(QStringLiteral("中文 文件.txt")));
+    QVERIFY(!validLocalFileName(QStringLiteral("../escape")));
+#ifdef Q_OS_WIN
+    QVERIFY(!validLocalFileName(QStringLiteral("..\\escape")));
+    QVERIFY(!validLocalFileName(QStringLiteral("file:stream")));
+    QVERIFY(!validLocalFileName(QStringLiteral("con.txt")));
+    QVERIFY(!validLocalFileName(QStringLiteral("file. ")));
+#endif
+}
 
 void TestSftpClient::localStageDoesNotDeleteExistingTarget()
 {
@@ -1554,9 +1662,11 @@ void TestSftpClient::localTransferCommit()
         QCOMPARE(file.readAll(), QByteArray("replacement"));
     }
     QVERIFY(!QFileInfo::exists(temp));
+#ifdef Q_OS_UNIX
     QCOMPARE(QFileInfo(target).permissions(),
              QFileDevice::ReadOwner | QFileDevice::WriteOwner
                  | QFileDevice::ReadUser | QFileDevice::WriteUser);
+#endif
 
     const QString newTarget = dir.filePath(QStringLiteral("new-target.txt"));
     const QString newTemp = dir.filePath(QStringLiteral("new-staged.txt"));
@@ -1606,6 +1716,7 @@ void TestSftpClient::localCommitRejectsNonRegularTargets()
         QVERIFY(QFileInfo::exists(temp));
     };
 
+#ifdef Q_OS_UNIX
     const QString realTarget = dir.filePath(QStringLiteral("real.txt"));
     {
         QFile file(realTarget);
@@ -1633,6 +1744,7 @@ void TestSftpClient::localCommitRejectsNonRegularTargets()
     QCOMPARE(::lstat(QFile::encodeName(fifoTarget).constData(), &fifoStat), 0);
     QVERIFY(S_ISFIFO(fifoStat.st_mode));
     QVERIFY(QFile::remove(fifoTarget));
+#endif
 
     const QString directoryTarget = dir.filePath(QStringLiteral("target-dir"));
     QVERIFY(QDir().mkpath(directoryTarget));
@@ -1641,6 +1753,7 @@ void TestSftpClient::localCommitRejectsNonRegularTargets()
     QVERIFY(QDir().rmdir(directoryTarget));
 }
 
+#ifdef Q_OS_UNIX
 void TestSftpClient::systemCancelDownloadDuringStart()
 {
     QTemporaryDir dir;
@@ -2047,6 +2160,7 @@ done
     QTRY_VERIFY_WITH_TIMEOUT(!QFileInfo::exists(tempLocal), 10000);
     QCOMPARE(fileContents(target), QByteArray("original"));
 }
+#endif
 
 void TestSftpClient::copyJobCopiesFilesAndDirectories()
 {
@@ -2057,8 +2171,11 @@ void TestSftpClient::copyJobCopiesFilesAndDirectories()
     QVERIFY(QDir().mkpath(sourceDir + QStringLiteral("/empty")));
     QVERIFY(writeTextFile(sourceDir + QStringLiteral("/alpha.txt"), "alpha"));
     QVERIFY(writeTextFile(sourceDir + QStringLiteral("/sub/beta.txt"), "beta"));
+#ifdef Q_OS_UNIX
     QVERIFY(QFile::link(QFileInfo(sourceDir + QStringLiteral("/alpha.txt")).absoluteFilePath(),
                         sourceDir + QStringLiteral("/link")));
+#endif
+
     const QString topFile = dir.filePath(QStringLiteral("top.txt"));
     QVERIFY(writeTextFile(topFile, "top"));
 
@@ -2076,8 +2193,11 @@ void TestSftpClient::copyJobCopiesFilesAndDirectories()
     QTRY_COMPARE_WITH_TIMEOUT(finished.count(), 1, 5000);
 
     QVERIFY(finished.at(0).at(0).toBool());
+#ifdef Q_OS_UNIX
     QVERIFY(finished.at(0).at(1).toString().contains(QStringLiteral("跳过 1")));
     QCOMPARE(finished.at(0).at(2).toInt(), 1);
+#endif
+
     QCOMPARE(fileContents(targetDir + QStringLiteral("/alpha.txt")), QByteArray("alpha"));
     QCOMPARE(fileContents(targetDir + QStringLiteral("/sub/beta.txt")), QByteArray("beta"));
     QVERIFY(QFileInfo(targetDir + QStringLiteral("/empty")).isDir());
@@ -2277,5 +2397,13 @@ void TestSftpClient::copyNameUsesSuffixes()
              QStringLiteral(".bashrc (副本)"));
 }
 
-QTEST_GUILESS_MAIN(TestSftpClient)
+int main(int argc, char **argv)
+{
+    QCoreApplication app(argc, argv);
+    if (app.arguments().contains(QStringLiteral("--listing-fixture")))
+        return listingFixture();
+    TestSftpClient tests;
+    return QTest::qExec(&tests, argc, argv);
+}
+
 #include "test_sftpclient.moc"

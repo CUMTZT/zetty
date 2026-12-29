@@ -1,3 +1,4 @@
+#include "core/SftpTransfer.h"
 #include "core/QtCompat.h"
 #include "core/SftpCopyJob.h"
 #include "core/SftpPathUtils.h"
@@ -1255,6 +1256,12 @@ void SftpPanel::downloadItems(QList<EntrySelection> entries)
 {
     if (!canOperate())
         return;
+    for (const EntrySelection &entry : entries) {
+        if (!validLocalFileName(entry.name)) {
+            showError(QStringLiteral("下载"), QStringLiteral("本地文件名无效：%1").arg(entry.name));
+            return;
+        }
+    }
     QPointer<SftpPanel> guard(this);
     const auto firstDirectory =
         std::find_if(entries.cbegin(), entries.cend(),
@@ -1380,6 +1387,10 @@ void SftpPanel::downloadDirectory(const EntrySelection &entry)
         ZDialog::information(
             this, QStringLiteral("下载目录"),
             QStringLiteral("当前显示为搜索结果，请先点击“返回目录”后再下载目录。"));
+        return;
+    }
+    if (!validLocalFileName(entry.name)) {
+        showError(QStringLiteral("下载目录"), QStringLiteral("本地目录名无效：%1").arg(entry.name));
         return;
     }
     QPointer<SftpPanel> guard(this);

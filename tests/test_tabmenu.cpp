@@ -1,3 +1,4 @@
+#include "TestShell.h"
 #include "core/TerminalEmulator.h"
 #include "ui/IconButton.h"
 #include "ui/MainWindow.h"
@@ -124,7 +125,7 @@ void TestTabMenu::menuClosesTabRanges()
     QTemporaryDir dir;
     QVERIFY(dir.isValid());
     AppConfigData config;
-    config.terminal.shell = QStringLiteral("/bin/sh");
+    config.terminal.shell = testShell();
     MainWindow window(dir.path(), config, {}, false);
     window.show();
 
@@ -293,7 +294,7 @@ void TestTabMenu::mainWindowReordersTabs()
     QTemporaryDir dir;
     QVERIFY(dir.isValid());
     AppConfigData config;
-    config.terminal.shell = QStringLiteral("/bin/sh");
+    config.terminal.shell = testShell();
     MainWindow window(dir.path(), config, {}, false);
     window.show();
 
@@ -336,7 +337,7 @@ void TestTabMenu::backgroundBellMarksTab()
     QTemporaryDir dir;
     QVERIFY(dir.isValid());
     AppConfigData config;
-    config.terminal.shell = QStringLiteral("/bin/sh");
+    config.terminal.shell = testShell();
     MainWindow window(dir.path(), config, {}, false);
     window.show();
 
@@ -380,7 +381,7 @@ void TestTabMenu::renameTabFromMenu()
     QTemporaryDir dir;
     QVERIFY(dir.isValid());
     AppConfigData config;
-    config.terminal.shell = QStringLiteral("/bin/sh");
+    config.terminal.shell = testShell();
     MainWindow window(dir.path(), config, {}, false);
     window.show();
 
@@ -420,6 +421,10 @@ void TestTabMenu::renameTabFromMenu()
     QVERIFY(tab);
     auto *emulator = tab->activePane()->view()->findChild<TerminalEmulator *>();
     QVERIFY(emulator);
+#ifdef Q_OS_WIN
+    // Let cmd.exe publish its initial OSC title before simulating a rename.
+    QTRY_VERIFY(!emulator->title().isEmpty());
+#endif
     emulator->feed(QByteArrayLiteral("\x1b]0;Terminal title\x07"));
     QTest::qWait(50);
     QCOMPARE(bar->tabInfo(0).title, QStringLiteral("自定义标签"));
@@ -439,7 +444,7 @@ void TestTabMenu::renameTabShortcut()
     QTemporaryDir dir;
     QVERIFY(dir.isValid());
     AppConfigData config;
-    config.terminal.shell = QStringLiteral("/bin/sh");
+    config.terminal.shell = testShell();
     MainWindow window(dir.path(), config, {}, false);
     window.show();
     QVERIFY(QTest::qWaitForWindowExposed(&window));
@@ -481,7 +486,7 @@ void TestTabMenu::restoresCustomTabTitle()
     QTemporaryDir dir;
     QVERIFY(dir.isValid());
     AppConfigData config;
-    config.terminal.shell = QStringLiteral("/bin/sh");
+    config.terminal.shell = testShell();
     config.session.restoreOnStartup = true;
     SessionNodeState pane;
     pane.request = SessionRequest::local();
@@ -504,7 +509,7 @@ void TestTabMenu::duplicateTabCopiesLayout()
     QTemporaryDir dir;
     QVERIFY(dir.isValid());
     AppConfigData config;
-    config.terminal.shell = QStringLiteral("/bin/sh");
+    config.terminal.shell = testShell();
     MainWindow window(dir.path(), config, {}, false);
     window.show();
 
@@ -552,7 +557,7 @@ void TestTabMenu::reopenLastClosedTab()
     QTemporaryDir dir;
     QVERIFY(dir.isValid());
     AppConfigData config;
-    config.terminal.shell = QStringLiteral("/bin/sh");
+    config.terminal.shell = testShell();
     MainWindow window(dir.path(), config, {}, false);
     window.show();
     QVERIFY(QTest::qWaitForWindowExposed(&window));

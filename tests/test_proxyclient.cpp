@@ -1,19 +1,15 @@
 #include "core/ProxyClient.h"
 #include "core/SshValidation.h"
-#include "core/UnixFd.h"
+#include "core/TcpConnector.h"
 
 #include <QElapsedTimer>
 #include <QtTest>
 
-#include <arpa/inet.h>
 #include <atomic>
 #include <cerrno>
 #include <cstring>
 #include <functional>
-#include <netinet/in.h>
-#include <sys/socket.h>
 #include <thread>
-#include <unistd.h>
 
 using namespace zerminal;
 
@@ -21,14 +17,16 @@ namespace {
 
 class MockTcpServer {
 public:
-    explicit MockTcpServer(std::function<void(int)> handler)
+    explicit MockTcpServer(std::function<void(SocketHandle)> handler)
         : handler_(std::move(handler))
     {
-        listener_.reset(::socket(AF_INET, SOCK_STREAM | SOCK_CLOEXEC, 0));
+        if (!ensureSocketRuntime())
+            return;
+        listener_.reset(createSocket(AF_INET, SOCK_STREAM, 0));
         if (!listener_.isValid())
             return;
         int one = 1;
-        ::setsockopt(listener_.get(), SOL_SOCKET, SO_REUSEADDR, &one, sizeof(one));
+        ::setsockopt(listener_.get(), SOL_SOCKET, listenerOption, reinterpret_cast<const char *>(&one), sizeof(one));
         struct sockaddr_in addr {};
         addr.sin_family = AF_INET;
         addr.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
@@ -42,7 +40,7 @@ public:
             listener_.reset();
             return;
         }
-        socklen_t len = sizeof(addr);
+        SocketLength len = sizeof(addr);
         if (::getsockname(listener_.get(), reinterpret_cast<struct sockaddr *>(&addr),
                           &len) != 0) {
             listener_.reset();
@@ -50,9 +48,9 @@ public:
         }
         port_ = ntohs(addr.sin_port);
         thread_ = std::thread([this]() {
-            const int client = ::accept(listener_.get(), nullptr, nullptr);
-            if (client >= 0) {
-                UniqueFd clientFd(client);
+            const SocketHandle client = acceptSocket(listener_.get());
+            if (client != invalidSocket) {
+                UniqueSocket clientFd(client);
                 if (handler_)
                     handler_(clientFd.get());
             }
@@ -70,18 +68,18 @@ public:
     bool isValid() const { return port_ > 0; }
 
 private:
-    std::function<void(int)> handler_;
-    UniqueFd listener_;
+    std::function<void(SocketHandle)> handler_;
+    UniqueSocket listener_;
     int port_ = 0;
     std::thread thread_;
 };
 
-bool readAll(int fd, void *buf, size_t count)
+bool readAll(SocketHandle fd, void *buf, size_t count)
 {
     char *p = static_cast<char *>(buf);
     size_t got = 0;
     while (got < count) {
-        const ssize_t rc = ::recv(fd, p + got, count - got, 0);
+        const auto rc = ::recv(fd, p + got, count - got, 0);
         if (rc <= 0)
             return false;
         got += static_cast<size_t>(rc);
@@ -89,12 +87,12 @@ bool readAll(int fd, void *buf, size_t count)
     return true;
 }
 
-bool writeAll(int fd, const void *buf, size_t count)
+bool writeAll(SocketHandle fd, const void *buf, size_t count)
 {
     const char *p = static_cast<const char *>(buf);
     size_t sent = 0;
     while (sent < count) {
-        const ssize_t rc = ::send(fd, p + sent, count - sent, MSG_NOSIGNAL);
+        const auto rc = ::send(fd, p + sent, count - sent, kSocketSendFlags);
         if (rc <= 0)
             return false;
         sent += static_cast<size_t>(rc);
@@ -102,12 +100,12 @@ bool writeAll(int fd, const void *buf, size_t count)
     return true;
 }
 
-QByteArray readUntilDoubleCrLf(int fd)
+QByteArray readUntilDoubleCrLf(SocketHandle fd)
 {
     QByteArray out;
     char ch = 0;
     while (out.size() < 4096) {
-        const ssize_t rc = ::recv(fd, &ch, 1, 0);
+        const auto rc = ::recv(fd, &ch, 1, 0);
         if (rc <= 0)
             break;
         out.append(ch);
@@ -161,7 +159,7 @@ void TestProxyClient::validationRules()
 void TestProxyClient::socks5NoAuthDomainConnect()
 {
     QByteArray seenRequest;
-    MockTcpServer server([&seenRequest](int fd) {
+    MockTcpServer server([&seenRequest](SocketHandle fd) {
         unsigned char greet[3] = {};
         if (!readAll(fd, greet, 3) || greet[0] != 0x05 || greet[2] != 0x00)
             return;
@@ -196,8 +194,8 @@ void TestProxyClient::socks5NoAuthDomainConnect()
 
     std::atomic<bool> cancel{false};
     ProxyConnectResult res = connectViaProxy(req, cancel);
-    UniqueFd fd(res.fd);
-    QVERIFY2(res.fd >= 0, qPrintable(res.error));
+    UniqueSocket fd(res.fd);
+    QVERIFY2(res.fd != invalidSocket, qPrintable(res.error));
     QCOMPARE(res.failedStage, SshConnectionStage::None);
     QCOMPARE(static_cast<unsigned char>(seenRequest.at(3)), static_cast<unsigned char>(0x03));
     QVERIFY(seenRequest.contains("example.internal"));
@@ -211,7 +209,7 @@ void TestProxyClient::socks5AuthSuccessAndBannerIntact()
 {
     QByteArray seenUser;
     QByteArray seenPass;
-    MockTcpServer server([&seenUser, &seenPass](int fd) {
+    MockTcpServer server([&seenUser, &seenPass](SocketHandle fd) {
         unsigned char greet[3] = {};
         if (!readAll(fd, greet, 3) || greet[2] != 0x02)
             return;
@@ -255,8 +253,8 @@ void TestProxyClient::socks5AuthSuccessAndBannerIntact()
 
     std::atomic<bool> cancel{false};
     ProxyConnectResult res = connectViaProxy(req, cancel);
-    UniqueFd fd(res.fd);
-    QVERIFY2(res.fd >= 0, qPrintable(res.error));
+    UniqueSocket fd(res.fd);
+    QVERIFY2(res.fd != invalidSocket, qPrintable(res.error));
     QCOMPARE(seenUser, QByteArray("alice"));
     QCOMPARE(seenPass, QByteArray("s3cr3t"));
     char buf[16] = {};
@@ -266,7 +264,7 @@ void TestProxyClient::socks5AuthSuccessAndBannerIntact()
 
 void TestProxyClient::socks5AuthFailure()
 {
-    MockTcpServer server([](int fd) {
+    MockTcpServer server([](SocketHandle fd) {
         unsigned char greet[3] = {};
         if (!readAll(fd, greet, 3))
             return;
@@ -298,14 +296,14 @@ void TestProxyClient::socks5AuthFailure()
 
     std::atomic<bool> cancel{false};
     ProxyConnectResult res = connectViaProxy(req, cancel);
-    QCOMPARE(res.fd, -1);
+    QCOMPARE(res.fd, invalidSocket);
     QVERIFY(res.authFailed);
     QCOMPARE(res.failedStage, SshConnectionStage::Proxy);
 }
 
 void TestProxyClient::socks5ReplyRejected()
 {
-    MockTcpServer server([](int fd) {
+    MockTcpServer server([](SocketHandle fd) {
         unsigned char greet[3] = {};
         readAll(fd, greet, 3);
         const unsigned char chosen[2] = {0x05, 0x00};
@@ -326,14 +324,14 @@ void TestProxyClient::socks5ReplyRejected()
 
     std::atomic<bool> cancel{false};
     ProxyConnectResult res = connectViaProxy(req, cancel);
-    QCOMPARE(res.fd, -1);
+    QCOMPARE(res.fd, invalidSocket);
     QVERIFY(res.error.contains(QStringLiteral("拒绝")));
 }
 
 void TestProxyClient::socks5Ipv6Target()
 {
     unsigned char seenAtyp = 0;
-    MockTcpServer server([&seenAtyp](int fd) {
+    MockTcpServer server([&seenAtyp](SocketHandle fd) {
         unsigned char greet[3] = {};
         readAll(fd, greet, 3);
         const unsigned char chosen[2] = {0x05, 0x00};
@@ -356,15 +354,15 @@ void TestProxyClient::socks5Ipv6Target()
 
     std::atomic<bool> cancel{false};
     ProxyConnectResult res = connectViaProxy(req, cancel);
-    UniqueFd fd(res.fd);
-    QVERIFY2(res.fd >= 0, qPrintable(res.error));
+    UniqueSocket fd(res.fd);
+    QVERIFY2(res.fd != invalidSocket, qPrintable(res.error));
     QCOMPARE(seenAtyp, static_cast<unsigned char>(0x04));
 }
 
 void TestProxyClient::httpConnectSuccessPreservesBannerInSamePacket()
 {
     QByteArray seenRequest;
-    MockTcpServer server([&seenRequest](int fd) {
+    MockTcpServer server([&seenRequest](SocketHandle fd) {
         seenRequest = readUntilDoubleCrLf(fd);
         // Send HTTP headers AND SSH banner in a single packet.
         const char combined[] =
@@ -384,8 +382,8 @@ void TestProxyClient::httpConnectSuccessPreservesBannerInSamePacket()
 
     std::atomic<bool> cancel{false};
     ProxyConnectResult res = connectViaProxy(req, cancel);
-    UniqueFd fd(res.fd);
-    QVERIFY2(res.fd >= 0, qPrintable(res.error));
+    UniqueSocket fd(res.fd);
+    QVERIFY2(res.fd != invalidSocket, qPrintable(res.error));
     QVERIFY(seenRequest.startsWith("CONNECT ssh.example.com:2202 HTTP/1.1\r\n"));
     QVERIFY(seenRequest.contains("Host: ssh.example.com:2202\r\n"));
 
@@ -397,7 +395,7 @@ void TestProxyClient::httpConnectSuccessPreservesBannerInSamePacket()
 void TestProxyClient::httpConnectAuthAnd407()
 {
     QByteArray seenRequest;
-    MockTcpServer server([&seenRequest](int fd) {
+    MockTcpServer server([&seenRequest](SocketHandle fd) {
         seenRequest = readUntilDoubleCrLf(fd);
         const char reply[] = "HTTP/1.1 407 Proxy Authentication Required\r\n\r\n";
         writeAll(fd, reply, sizeof(reply) - 1);
@@ -416,7 +414,7 @@ void TestProxyClient::httpConnectAuthAnd407()
 
     std::atomic<bool> cancel{false};
     ProxyConnectResult res = connectViaProxy(req, cancel);
-    QCOMPARE(res.fd, -1);
+    QCOMPARE(res.fd, invalidSocket);
     QVERIFY(res.authFailed);
     QVERIFY(seenRequest.contains("Proxy-Authorization: Basic YWxpY2U6c2VjcmV0\r\n"));
 }
@@ -424,7 +422,7 @@ void TestProxyClient::httpConnectAuthAnd407()
 void TestProxyClient::httpConnectIpv6Authority()
 {
     QByteArray seenRequest;
-    MockTcpServer server([&seenRequest](int fd) {
+    MockTcpServer server([&seenRequest](SocketHandle fd) {
         seenRequest = readUntilDoubleCrLf(fd);
         const char reply[] = "HTTP/1.1 200 OK\r\n\r\n";
         writeAll(fd, reply, sizeof(reply) - 1);
@@ -440,8 +438,8 @@ void TestProxyClient::httpConnectIpv6Authority()
 
     std::atomic<bool> cancel{false};
     ProxyConnectResult res = connectViaProxy(req, cancel);
-    UniqueFd fd(res.fd);
-    QVERIFY2(res.fd >= 0, qPrintable(res.error));
+    UniqueSocket fd(res.fd);
+    QVERIFY2(res.fd != invalidSocket, qPrintable(res.error));
     QVERIFY(seenRequest.startsWith("CONNECT [::1]:22 HTTP/1.1\r\n"));
 }
 
@@ -456,13 +454,13 @@ void TestProxyClient::httpConnectRejectsHeaderInjection()
 
     std::atomic<bool> cancel{false};
     ProxyConnectResult res = connectViaProxy(req, cancel);
-    QCOMPARE(res.fd, -1);
+    QCOMPARE(res.fd, invalidSocket);
     QCOMPARE(res.failedStage, SshConnectionStage::LocalConfig);
 }
 
 void TestProxyClient::httpConnectRejectsOversizedHeaders()
 {
-    MockTcpServer server([](int fd) {
+    MockTcpServer server([](SocketHandle fd) {
         readUntilDoubleCrLf(fd);
         const QByteArray huge = "HTTP/1.1 200 OK\r\nX-Pad: "
             + QByteArray(20 * 1024, 'A') + "\r\n\r\n";
@@ -480,7 +478,7 @@ void TestProxyClient::httpConnectRejectsOversizedHeaders()
 
     std::atomic<bool> cancel{false};
     ProxyConnectResult res = connectViaProxy(req, cancel);
-    QCOMPARE(res.fd, -1);
+    QCOMPARE(res.fd, invalidSocket);
     QVERIFY(res.error.contains(QStringLiteral("过大")));
 }
 
@@ -495,7 +493,7 @@ void TestProxyClient::cancelledBeforeConnect()
 
     std::atomic<bool> cancel{true};
     ProxyConnectResult res = connectViaProxy(req, cancel);
-    QCOMPARE(res.fd, -1);
+    QCOMPARE(res.fd, invalidSocket);
     QVERIFY(res.error.contains(QStringLiteral("取消")));
 }
 

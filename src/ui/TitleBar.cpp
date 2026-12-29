@@ -6,6 +6,10 @@
 #include "ui/Theme.h"
 #include "ui/ZTabBar.h"
 
+#ifdef Q_OS_WIN
+#include "core/Wsl.h"
+#include <QMenu>
+#endif
 #include <QHBoxLayout>
 #include <QMouseEvent>
 #include <QPainter>
@@ -51,6 +55,33 @@ TitleBar::TitleBar(QWidget *parent)
     connect(addTabButton_, &QAbstractButton::clicked, this, &TitleBar::newTabRequested);
     layout->addWidget(addTabButton_);
 
+#ifdef Q_OS_WIN
+    auto *environments = new IconButton(IconType::ChevronDown, IconButton::Variant::TitleBar,
+                                        QSize(22, 30), this);
+    environments->setObjectName(QStringLiteral("localEnvironmentButton"));
+    environments->setToolTip(QStringLiteral("选择 Windows Shell 或 WSL 发行版"));
+    environments->setAccessibleName(QStringLiteral("选择终端环境"));
+    layout->addWidget(environments);
+    auto *menu = new QMenu(environments);
+    menu->setObjectName(QStringLiteral("localEnvironmentMenu"));
+    connect(environments, &QAbstractButton::clicked, this, [environments, menu]() {
+        menu->clear();
+        menu->addAction(QStringLiteral("Windows Shell"))->setData(QString());
+        menu->addSeparator();
+        const QStringList names = Wsl::distributions();
+        if (names.isEmpty())
+            menu->addAction(QStringLiteral("未检测到 WSL 发行版"))->setEnabled(false);
+        for (const QString &name : names) {
+            QString label = QStringLiteral("WSL · %1").arg(name);
+            label.replace(QLatin1Char('&'), QStringLiteral("&&"));
+            menu->addAction(label)->setData(name);
+        }
+        menu->popup(environments->mapToGlobal(QPoint(0, environments->height())));
+    });
+    connect(menu, &QMenu::triggered, this, [this](QAction *action) {
+        emit localEnvironmentRequested(action->data().toString());
+    });
+#endif
 
     // A dedicated (but invisible) drag region guarantees the frameless window
     // can still be moved when many tabs consume the strip.

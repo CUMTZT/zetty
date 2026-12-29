@@ -78,7 +78,10 @@ private slots:
     void socksPasswordPromptValidatesLength();
     void vaultLabelsTunnelSocksCredentials();
     void profileEditorConfiguresProxy();
-    void appearanceLayoutTogglesUpdateConfig();
+    void appearanceStatusBarToggleUpdatesConfig();
+#ifdef Q_OS_WIN
+    void wslSettingsKeepWindowsDirectory();
+#endif
 };
 
 void TestProfileEditor::groupComboShowsExistingGroups()
@@ -750,14 +753,19 @@ void TestProfileEditor::importsSshConfigAliases()
     }
     QTemporaryDir configDir;
     QVERIFY(configDir.isValid());
-    const bool hadHome = qEnvironmentVariableIsSet("HOME");
-    const QByteArray previousHome = qgetenv("HOME");
-    qputenv("HOME", QFile::encodeName(home.path()));
+#ifdef Q_OS_WIN
+    const char *homeKey = "USERPROFILE";
+#else
+    const char *homeKey = "HOME";
+#endif
+    const bool hadHome = qEnvironmentVariableIsSet(homeKey);
+    const QByteArray previousHome = qgetenv(homeKey);
+    qputenv(homeKey, QFile::encodeName(home.path()));
     const auto restoreHome = qScopeGuard([&]() {
         if (hadHome)
-            qputenv("HOME", previousHome);
+            qputenv(homeKey, previousHome);
         else
-            qunsetenv("HOME");
+            qunsetenv(homeKey);
     });
 
     AppConfigData config;
@@ -1316,6 +1324,9 @@ void TestProfileEditor::keyboardInteractivePromptAllowsEmptyResponse()
 
 void TestProfileEditor::profileEditorResolvesSshConfigPreview()
 {
+#ifdef Q_OS_WIN
+    QSKIP("Requires a /bin/sh fixture");
+#endif
     QTemporaryDir dir;
     QVERIFY(dir.isValid());
     const QString program = dir.filePath(QStringLiteral("ssh"));
@@ -1581,7 +1592,40 @@ void TestProfileEditor::profileEditorBackendSwitchKeepsStableGeometry()
     QCOMPARE(proxyCombo->geometry(), openSshProxy);
 }
 
-void TestProfileEditor::appearanceLayoutTogglesUpdateConfig()
+#ifdef Q_OS_WIN
+void TestProfileEditor::wslSettingsKeepWindowsDirectory()
+{
+    QTemporaryDir dir;
+    QVERIFY(dir.isValid());
+    AppConfigData config;
+    config.terminal.shell = QStringLiteral("cmd.exe");
+    config.terminal.workingDirectory = dir.path();
+    config.terminal.defaultWslDistribution = QStringLiteral("Debian");
+    config.terminal.wslWorkingDirectory = QStringLiteral("/home");
+    CredentialVault vault(CredentialVault::vaultFilePath(dir.path()));
+    SettingsDialog dialog(config, &vault, dir.path(), nullptr, QStringLiteral("terminal"));
+    auto *combo = dialog.findChild<QComboBox *>(QStringLiteral("localEnvironmentCombo"));
+    auto *shell = dialog.findChild<QLineEdit *>(QStringLiteral("shellEdit"));
+    auto *directory = dialog.findChild<QLineEdit *>(QStringLiteral("workingDirectoryEdit"));
+    QVERIFY(combo && shell && directory);
+    const int debian = combo->currentIndex();
+    QCOMPARE(combo->currentData().toString(), QStringLiteral("Debian"));
+    QVERIFY(!shell->isEnabled());
+    QCOMPARE(directory->text(), QStringLiteral("/home"));
+    directory->setText(QStringLiteral("/tmp"));
+    combo->setCurrentIndex(0);
+    QVERIFY(shell->isEnabled());
+    QCOMPARE(shell->text(), config.terminal.shell);
+    QCOMPARE(directory->text(), dir.path());
+    QVERIFY(dialog.data().terminal.defaultWslDistribution.isEmpty());
+    combo->setCurrentIndex(debian);
+    QCOMPARE(dialog.data().terminal.defaultWslDistribution, QStringLiteral("Debian"));
+    QCOMPARE(directory->text(), QStringLiteral("/tmp"));
+    QCOMPARE(dialog.data().terminal.workingDirectory, dir.path());
+}
+#endif
+
+void TestProfileEditor::appearanceStatusBarToggleUpdatesConfig()
 {
     QTemporaryDir dir;
     QVERIFY(dir.isValid());
@@ -1589,18 +1633,12 @@ void TestProfileEditor::appearanceLayoutTogglesUpdateConfig()
     CredentialVault vault(CredentialVault::vaultFilePath(dir.path()));
     SettingsDialog dialog(config, &vault, dir.path(), nullptr,
                           QStringLiteral("appearance"));
-    auto *toolBarCheck =
-        dialog.findChild<QCheckBox *>(QStringLiteral("showToolBarCheck"));
     auto *statusBarCheck =
         dialog.findChild<QCheckBox *>(QStringLiteral("showStatusBarCheck"));
-    QVERIFY(toolBarCheck);
     QVERIFY(statusBarCheck);
-    QVERIFY(toolBarCheck->isChecked());
     QVERIFY(statusBarCheck->isChecked());
 
-    toolBarCheck->setChecked(false);
     statusBarCheck->setChecked(false);
-    QVERIFY(!dialog.data().appearance.showToolBar);
     QVERIFY(!dialog.data().appearance.showStatusBar);
 }
 

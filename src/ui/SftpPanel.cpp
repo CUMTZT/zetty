@@ -1,3 +1,4 @@
+#include "core/SshConfigResolver.h"
 #include "core/QtCompat.h"
 #include "core/Logging.h"
 #include "core/SftpCopyJob.h"
@@ -167,11 +168,11 @@ SftpPanel::SftpPanel(const SftpLaunchSpec &spec, SftpPromptHandler promptHandler
                 finishPathEdit();
             });
 
-    const SftpPromptHandler editPromptHandler = promptHandler;
-    client_ = SftpClient::create(spec, std::move(promptHandler), this);
+    promptHandler_ = std::move(promptHandler);
+    createClient();
     editManager_ = new SftpEditManager(
-        [spec, editPromptHandler](QObject *parent) {
-            return SftpClient::create(spec, editPromptHandler, parent);
+        [this](QObject *parent) {
+            return SftpClient::create(clientSpec(), promptHandler_, parent);
         },
         this, {}, this);
     connect(editManager_, &SftpEditManager::statusChanged, this,
@@ -183,6 +184,43 @@ SftpPanel::SftpPanel(const SftpLaunchSpec &spec, SftpPromptHandler promptHandler
                         showError(title, message);
                 });
             });
+    connect(&ThemeManager::instance(), &ThemeManager::themeChanged, this,
+            [this]() { applyTheme(); });
+
+    setBusy(true);
+    setStatus(QStringLiteral("正在连接 SFTP…"));
+    QTimer::singleShot(0, this, [this]() { startConnection(); });
+}
+
+SftpLaunchSpec SftpPanel::clientSpec() const
+{
+    SftpLaunchSpec active = spec_;
+    if (interactivePlan_) {
+        active.useSystemSftp = false;
+        active.builtinPlan = *interactivePlan_;
+    }
+    return active;
+}
+
+void SftpPanel::createClient()
+{
+    SftpPromptHandler prompt = promptHandler_;
+    if (interactivePlan_) {
+        prompt = [guard = QPointer<SftpPanel>(this), handler = promptHandler_](
+                     const SshPromptRequest &request, SshPromptResponseCallback complete,
+                     SshPromptCancelledCallback cancelled) {
+            if (!guard || guard->shutdownRequested_) {
+                complete({});
+                return;
+            }
+            handler(request, [guard, complete = std::move(complete)](SshPromptResponse response) {
+                if (guard)
+                    guard->loginCancelled_ = !response.accepted;
+                complete(std::move(response));
+            }, std::move(cancelled));
+        };
+    }
+    client_ = SftpClient::create(clientSpec(), std::move(prompt), this);
     connect(client_, &SftpClient::ready, this, [this](const QString &home) {
         if (everReady_) {
             handleConnectionRecovered(home);
@@ -669,82 +707,116 @@ SftpPanel::SftpPanel(const SftpLaunchSpec &spec, SftpPromptHandler promptHandler
     connect(client_, &SftpClient::connectionRecovered, this,
             [this](const QString &homePath) { handleConnectionRecovered(homePath); });
     connect(client_, &SftpClient::connectionClosed, this, [this](const QString &message) {
-        if (closedByUser_ || shutdownRequested_)
+#ifdef Q_OS_WIN
+        // Windows OpenSSH cannot share the terminal's password with sftp -b.
+        // Switch only on the initial login, before any transfers have started.
+        if (spec_.useSystemSftp && !interactivePlan_ && !everReady_ && promptHandler_
+            && !closedByUser_ && !shutdownRequested_ && spec_.controlPath.isEmpty()
+            && !spec_.profile.proxy.isEnabled() && spec_.jumpHosts.isEmpty() && spec_.profile.extraArgs.trimmed().isEmpty()
+            && message.contains(QStringLiteral(": Permission denied ("))) {
+            setStatus(QStringLiteral("正在检查 SFTP 登录方式…"));
+            auto *watcher = new QFutureWatcher<SshResolvedConfig>(client_);
+            connect(watcher, &QFutureWatcherBase::finished, this, [this, watcher, message]() {
+                watcher->deleteLater();
+                if (closedByUser_ || shutdownRequested_)
+                    return;
+                interactivePlan_ = interactiveSftpPlan(spec_, message, watcher->result());
+                if (!interactivePlan_) {
+                    handleConnectionClosed(message);
+                    return;
+                }
+                client_->disconnect(this);
+                client_->deleteLater();
+                createClient();
+                setStatus(QStringLiteral("正在使用内置 SFTP 单独登录…"));
+                startConnection();
+            });
+            watcher->setFuture(QtConcurrent::run([profile = spec_.profile]() {
+                return resolveSshConfigHost(profile.host, {}, profile.user, profile.port);
+            }));
             return;
-        QPointer<SftpPanel> guard(this);
-        SftpCopyJob *copyJob = nullptr;
-        if (SftpCopyWork *copyWork = operation_.workAs<SftpCopyWork>())
-            copyJob = copyWork->job;
-        operation_.setConnectionState(SftpConnectionState::Closed);
-        const int pendingItems = pendingUploadItemCount();
-        if (copyJob) {
-            copyJob->abort();
-            copyJob->deleteLater();
         }
-        progressBar_->hide();
-        cancelButton_->hide();
-        transferQueue_.clearAll();
-        if (transferQueueDialog_)
-            transferQueueDialog_->close();
-        clipboardEntries_.clear();
-        pendingNavigationStatus_.clear();
-        clearPendingViewState();
-        if (editingPath_)
-            finishPathEdit();
-        cancelDisplayRefresh();
-        clearDirectoryDownloadScan();
-        cancelUploadScan();
-        clearUploadDirectoryState();
-        if (deleteScan_.isActive())
-            progressBar_->hide();
-        clearDeleteScanState();
-        pendingUploads_.clear();
-        navigationHistory_.clear();
-        navigationIndex_ = -1;
-        pendingHistoryIndex_ = -1;
-        if (searchEngine_.isActive())
-            resetSearchState();
-        const QString pendingNote = pendingItems > 0
-            ? QStringLiteral("等待中的 %1 项上传已取消。").arg(pendingItems)
-            : QString();
-        if (!everReady_) {
-            setBusy(true);
-            setStatus(pendingItems > 0
-                          ? QStringLiteral("连接失败，上传已取消")
-                          : QStringLiteral("连接失败"),
-                      true);
-            QString text = message;
-            if (!pendingNote.isEmpty())
-                text = text.isEmpty() ? pendingNote : text + QStringLiteral("\n\n") + pendingNote;
-            if (!text.isEmpty()) {
-                showError(QStringLiteral("SFTP 连接失败"), text);
-                if (!guard)
-                    return;
-            }
-        } else {
-            setBusy(true);
-            setStatus(pendingItems > 0
-                          ? QStringLiteral("连接已断开，上传已取消")
-                          : QStringLiteral("连接已断开"),
-                      true);
-            if (!pendingNote.isEmpty()) {
-                showError(QStringLiteral("上传已取消"),
-                          QStringLiteral("SFTP 连接已断开，%1").arg(pendingNote));
-                if (!guard)
-                    return;
-            }
-        }
-        if (reconnectButton_) {
-            reconnectButton_->setEnabled(true);
-            reconnectButton_->show();
-        }
+#endif
+        handleConnectionClosed(message);
     });
-    connect(&ThemeManager::instance(), &ThemeManager::themeChanged, this,
-            [this]() { applyTheme(); });
+}
 
-    setBusy(true);
-    setStatus(QStringLiteral("正在连接 SFTP…"));
-    QTimer::singleShot(0, this, [this]() { startConnection(); });
+void SftpPanel::handleConnectionClosed(const QString &message)
+{
+    if (closedByUser_ || shutdownRequested_)
+        return;
+    QPointer<SftpPanel> guard(this);
+    SftpCopyJob *copyJob = nullptr;
+    if (SftpCopyWork *copyWork = operation_.workAs<SftpCopyWork>())
+        copyJob = copyWork->job;
+    operation_.setConnectionState(SftpConnectionState::Closed);
+    const int pendingItems = pendingUploadItemCount();
+    if (copyJob) {
+        copyJob->abort();
+        copyJob->deleteLater();
+    }
+    progressBar_->hide();
+    cancelButton_->hide();
+    transferQueue_.clearAll();
+    if (transferQueueDialog_)
+        transferQueueDialog_->close();
+    clipboardEntries_.clear();
+    pendingNavigationStatus_.clear();
+    clearPendingViewState();
+    if (editingPath_)
+        finishPathEdit();
+    cancelDisplayRefresh();
+    clearDirectoryDownloadScan();
+    cancelUploadScan();
+    clearUploadDirectoryState();
+    if (deleteScan_.isActive())
+        progressBar_->hide();
+    clearDeleteScanState();
+    pendingUploads_.clear();
+    navigationHistory_.clear();
+    navigationIndex_ = -1;
+    pendingHistoryIndex_ = -1;
+    if (searchEngine_.isActive())
+        resetSearchState();
+    const QString pendingNote = pendingItems > 0
+        ? QStringLiteral("等待中的 %1 项上传已取消。").arg(pendingItems)
+        : QString();
+    if (loginCancelled_) {
+        loginCancelled_ = false;
+        setBusy(true);
+        setStatus(pendingItems > 0 ? QStringLiteral("已取消登录，等待上传的任务已取消")
+                                   : QStringLiteral("已取消 SFTP 登录"));
+    } else if (!everReady_) {
+        setBusy(true);
+        setStatus(pendingItems > 0
+                      ? QStringLiteral("连接失败，上传已取消")
+                      : QStringLiteral("连接失败"),
+                  true);
+        QString text = message;
+        if (!pendingNote.isEmpty())
+            text = text.isEmpty() ? pendingNote : text + QStringLiteral("\n\n") + pendingNote;
+        if (!text.isEmpty()) {
+            showError(QStringLiteral("SFTP 连接失败"), text);
+            if (!guard)
+                return;
+        }
+    } else {
+        setBusy(true);
+        setStatus(pendingItems > 0
+                      ? QStringLiteral("连接已断开，上传已取消")
+                      : QStringLiteral("连接已断开"),
+                  true);
+        if (!pendingNote.isEmpty()) {
+            showError(QStringLiteral("上传已取消"),
+                      QStringLiteral("SFTP 连接已断开，%1").arg(pendingNote));
+            if (!guard)
+                return;
+        }
+    }
+    if (reconnectButton_) {
+        reconnectButton_->setEnabled(true);
+        reconnectButton_->show();
+    }
 }
 
 SftpPanel::~SftpPanel()

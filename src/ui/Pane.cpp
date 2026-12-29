@@ -626,7 +626,7 @@ void Pane::updateMetadata(const LaunchSpec &spec)
         displayName_ = spec.isLocal ? QStringLiteral("本地终端") : QStringLiteral("SSH 会话");
     detail_ = spec.detail;
     if (spec.isLocal) {
-        connectionLabel_ = localConnectionLabel();
+        connectionLabel_ = spec.request.wslDistribution.isEmpty() ? localConnectionLabel() : displayName_;
         if (connectionLabel_.isEmpty())
             connectionLabel_ = displayName_;
     } else {
@@ -856,6 +856,8 @@ void Pane::focusTerminal()
 
 QString Pane::tabTitle() const
 {
+    if (!request_.wslDistribution.isEmpty())
+        return displayName_;
     const QString title = view_->terminalTitle().trimmed();
     if (!title.isEmpty())
         return title;

@@ -2,8 +2,11 @@
 #include "core/BoundedIo.h"
 #include "core/Logging.h"
 #include "core/QtCompat.h"
+#include "core/PrivateFile.h"
+#include "core/ShortcutModel.h"
 
 #include <QDir>
+#include <QStandardPaths>
 #include <QFile>
 #include <QFileInfo>
 #include <QJsonDocument>
@@ -22,17 +25,17 @@ constexpr qint64 kMaxConfigFileBytes = 8 * 1024 * 1024;
 
 QString defaultConfigDir()
 {
-    const QByteArray explicitDir = qgetenv("ZERMINAL_CONFIG_DIR");
+    const QString explicitDir = qEnvironmentVariable("ZERMINAL_CONFIG_DIR");
     if (!explicitDir.isEmpty())
-        return QDir::cleanPath(QString::fromLocal8Bit(explicitDir));
+        return QDir::cleanPath(explicitDir);
 
-    const QByteArray xdg = qgetenv("XDG_CONFIG_HOME");
-    if (!xdg.isEmpty()) {
-        const QString base = QString::fromLocal8Bit(xdg);
-        if (QDir::isAbsolutePath(base))
-            return QDir::cleanPath(QDir(base).filePath(QStringLiteral("zerminal")));
-    }
-#ifdef Q_OS_MACOS
+    const QString base = qEnvironmentVariable("XDG_CONFIG_HOME");
+    if (!base.isEmpty() && QDir::isAbsolutePath(base))
+        return QDir::cleanPath(QDir(base).filePath(QStringLiteral("zerminal")));
+#ifdef Q_OS_WIN
+    return QDir(QStandardPaths::writableLocation(QStandardPaths::GenericConfigLocation))
+        .filePath(QStringLiteral("zerminal"));
+#elif defined(Q_OS_MACOS)
     return QDir::cleanPath(QDir(QDir::homePath()).filePath(
         QStringLiteral("Library/Application Support/zerminal")));
 #else
@@ -103,8 +106,19 @@ QStringList profileGroupNames(const QVector<SshProfile> &profiles)
     return groups;
 }
 
-QString expandHome(const QString &path)
+QString sshDirectory()
 {
+#ifdef Q_OS_WIN
+    const auto home = qEnvironmentVariable("USERPROFILE");
+    if (!home.isEmpty() && QDir::isAbsolutePath(home))
+        return QDir(home).filePath(QStringLiteral(".ssh"));
+#endif
+    return QDir::home().filePath(QStringLiteral(".ssh"));
+}
+
+QString expandHome(const QString &raw)
+{
+    const QString path = QDir::fromNativeSeparators(raw);
     if (path == QLatin1String("~"))
         return QDir::homePath();
     if (path.startsWith(QLatin1String("~/")))
@@ -248,14 +262,8 @@ bool save(const QString &configDir, const AppConfigData &data, QString *error)
         qCWarning(lcConfig) << "Failed to open config file:" << path << file.errorString();
         return false;
     }
-    if (!file.setPermissions(QFileDevice::ReadOwner | QFileDevice::WriteOwner)) {
-        if (error)
-            *error = QStringLiteral("无法设置配置文件权限 %1：%2").arg(path, file.errorString());
-        qCWarning(lcConfig) << "Failed to set config permissions:" << path
-                            << file.errorString();
-        file.cancelWriting();
+    if (!makePrivate(file, error))
         return false;
-    }
     const QByteArray payload = QJsonDocument(toJson(data)).toJson(QJsonDocument::Indented);
     if (file.write(payload) != payload.size()) {
         if (error)

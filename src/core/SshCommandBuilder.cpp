@@ -11,9 +11,11 @@
 #include <QStandardPaths>
 #include <QUuid>
 
+#ifndef Q_OS_WIN
 #include <sys/stat.h>
 #include <sys/un.h>
 #include <unistd.h>
+#endif
 
 namespace zerminal {
 
@@ -57,6 +59,10 @@ bool includeFileExists(const QString &path)
         || !QFileInfo(path).isFile()) {
         return false;
     }
+#ifdef Q_OS_WIN
+    // OpenSSH for Windows checks ACLs when it loads the included file.
+    return QFileInfo(path).isReadable();
+#else
     struct stat info;
     if (::stat(QFile::encodeName(path).constData(), &info) != 0)
         return false;
@@ -66,6 +72,7 @@ bool includeFileExists(const QString &path)
     if (info.st_uid != 0 && info.st_uid != ::geteuid())
         return false;
     return (info.st_mode & (S_IWGRP | S_IWOTH)) == 0;
+#endif
 }
 
 void appendConfigOption(QString *config, const QString &key, const QString &value)
@@ -81,8 +88,27 @@ void appendInvocationFlags(QStringList *args, const SshBuildOptions &options)
         args->append(QStringList{QStringLiteral("-o"), QStringLiteral("BatchMode=yes")});
 }
 
-QString posixShellQuote(const QString &value)
+QString proxyArgument(const QString &value)
 {
+#ifdef Q_OS_WIN
+    // Windows OpenSSH starts ProxyCommand with CreateProcess. Quote each
+    // argument using the Windows argv convention, including trailing slashes.
+    QString out(QLatin1Char('"'));
+    int backslashes = 0;
+    for (const QChar ch : value) {
+        if (ch == QLatin1Char('\\')) {
+            ++backslashes;
+            continue;
+        }
+        const int count = ch == QLatin1Char('"') ? 2 * backslashes + 1 : backslashes;
+        out.append(QString(count, QLatin1Char('\\')));
+        backslashes = 0;
+        out.append(ch);
+    }
+    out.append(QString(2 * backslashes, QLatin1Char('\\')));
+    out.append(QLatin1Char('"'));
+    return out;
+#else
     QString out;
     out.reserve(value.size() + 2);
     out.append(QLatin1Char('\''));
@@ -94,6 +120,7 @@ QString posixShellQuote(const QString &value)
     }
     out.append(QLatin1Char('\''));
     return out;
+#endif
 }
 
 QString buildProxyCommand(const ProxyConfig &proxy,
@@ -130,20 +157,20 @@ QString buildProxyCommand(const ProxyConfig &proxy,
     }
 
     QStringList parts;
-    parts << posixShellQuote(bridgeProgram)
+    parts << proxyArgument(bridgeProgram)
           << QStringLiteral("--proxy-bridge")
           << QStringLiteral("--type") << proxyTypeToString(proxy.type)
-          << QStringLiteral("--proxy-host") << posixShellQuote(host)
+          << QStringLiteral("--proxy-host") << proxyArgument(host)
           << QStringLiteral("--proxy-port") << QString::number(proxy.port)
           << QStringLiteral("--target-host") << QStringLiteral("%h")
           << QStringLiteral("--target-port") << QStringLiteral("%p")
           << QStringLiteral("--timeout")
           << QString::number(qBound(1, sshSettings.connectTimeout, 120));
     if (proxy.authEnabled) {
-        parts << QStringLiteral("--proxy-user") << posixShellQuote(proxy.username);
+        parts << QStringLiteral("--proxy-user") << proxyArgument(proxy.username);
         if (!options.proxyAuthFile.trimmed().isEmpty())
             parts << QStringLiteral("--auth-file")
-                  << posixShellQuote(options.proxyAuthFile.trimmed());
+                  << proxyArgument(options.proxyAuthFile.trimmed());
     }
     return parts.join(QLatin1Char(' '));
 }
@@ -192,7 +219,7 @@ QString buildJumpConfigText(const QVector<JumpHost> &jumpHosts,
             appendConfigOption(&config, QStringLiteral("BatchMode"), QStringLiteral("yes"));
         if (!options.knownHostsPath.isEmpty()) {
             appendConfigOption(&config, QStringLiteral("UserKnownHostsFile"),
-                               quoteConfigValue(options.knownHostsPath));
+                               quoteConfigValue(QDir::fromNativeSeparators(options.knownHostsPath)));
         }
     }
 
@@ -207,7 +234,8 @@ QString buildJumpConfigText(const QVector<JumpHost> &jumpHosts,
                 "\n# Keep OpenSSH defaults (known_hosts policy, agent, Host aliases, ...).\n"
                 "# Options set in the jump blocks above take precedence.\n"));
             for (const QString &path : includes)
-                config.append(QStringLiteral("Include %1\n").arg(quoteConfigValue(path)));
+                config.append(QStringLiteral("Include %1\n")
+                                  .arg(quoteConfigValue(QDir::fromNativeSeparators(path))));
         }
     }
 
@@ -242,6 +270,13 @@ QStringList SshCommandBuilder::splitArguments(const QString &text, bool *ok, QSt
 
     for (const QChar ch : text) {
         if (escaped) {
+#ifdef Q_OS_WIN
+            // Preserve native drive paths in quick connect, -i and Include.
+            // Quoted spaces and escaped quotes still follow the CLI syntax.
+            if (!ch.isSpace() && ch != QLatin1Char('"') && ch != QLatin1Char('\'')
+                && ch != QLatin1Char('\\'))
+                current.append(QLatin1Char('\\'));
+#endif
             current.append(ch);
             tokenStarted = true;
             escaped = false;
@@ -487,7 +522,7 @@ SshBuildResult SshCommandBuilder::build(const SshProfile &profile,
         if (!options.knownHostsPath.isEmpty())
             args->append(QStringList{QStringLiteral("-o"),
                                      QStringLiteral("UserKnownHostsFile=%1")
-                                         .arg(quoteConfigValue(options.knownHostsPath))});
+                                         .arg(quoteConfigValue(QDir::fromNativeSeparators(options.knownHostsPath)))});
         if (options.controlPath.isEmpty())
             return;
         args->append(QStringList{QStringLiteral("-o"),
@@ -616,7 +651,7 @@ SshBuildResult SshCommandBuilder::buildJumpAliasProbe(const SshProfile &profile,
         result.args.append(QStringList{
             QStringLiteral("-o"),
             QStringLiteral("UserKnownHostsFile=%1")
-                .arg(quoteConfigValue(options.knownHostsPath))});
+                .arg(quoteConfigValue(QDir::fromNativeSeparators(options.knownHostsPath)))});
     }
     result.args.append(aliases.at(jumpIndex));
     result.ok = true;
@@ -748,6 +783,13 @@ QString SshCommandBuilder::sharedControlPath(const SshProfile &profile,
                                              const QVector<JumpHost> &jumpHosts,
                                              const QString &sessionToken)
 {
+#ifdef Q_OS_WIN
+    // Windows OpenSSH cannot share a ControlMaster Unix-domain socket.
+    Q_UNUSED(profile)
+    Q_UNUSED(jumpHosts)
+    Q_UNUSED(sessionToken)
+    return {};
+#else
     QCryptographicHash hash(QCryptographicHash::Sha1);
     auto add = [&hash](const QString &value) {
         hash.addData(value.toUtf8());
@@ -806,6 +848,7 @@ QString SshCommandBuilder::sharedControlPath(const SshProfile &profile,
         return path;
     }
     return QString();
+#endif
 }
 
 } // namespace zerminal

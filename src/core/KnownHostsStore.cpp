@@ -7,11 +7,17 @@
 #include <QFile>
 #include <QFileInfo>
 
+#ifdef Q_OS_WIN
+#include <windows.h>
+#include <QScopeGuard>
+#include <system_error>
+#else
 #include <cerrno>
 #include <fcntl.h>
 #include <sys/file.h>
 #include <sys/stat.h>
 #include <unistd.h>
+#endif
 
 namespace zerminal {
 
@@ -42,6 +48,49 @@ bool appendEntry(const QString &knownHostsPath, const QString &host, int port,
     line.append(keyBlob.toBase64());
     line.append('\n');
 
+#ifdef Q_OS_WIN
+    const auto fail = [error, &knownHostsPath](DWORD code) {
+        if (error)
+            *error = QStringLiteral("无法更新 known_hosts 文件 %1：%2")
+                         .arg(knownHostsPath, QString::fromLocal8Bit(
+                             std::system_category().message(code).c_str()));
+        return false;
+    };
+    // Deny concurrent writers and inspect the opened object, never a symlink target.
+    HANDLE file = CreateFileW(QDir::toNativeSeparators(knownHostsPath).toStdWString().c_str(),
+                              GENERIC_READ | GENERIC_WRITE, FILE_SHARE_READ, nullptr,
+                              OPEN_ALWAYS, FILE_FLAG_OPEN_REPARSE_POINT, nullptr);
+    if (file == INVALID_HANDLE_VALUE)
+        return fail(GetLastError());
+    const auto close = qScopeGuard([file] { CloseHandle(file); });
+    BY_HANDLE_FILE_INFORMATION info{};
+    if (!GetFileInformationByHandle(file, &info))
+        return fail(GetLastError());
+    if (GetFileType(file) != FILE_TYPE_DISK ||
+        (info.dwFileAttributes & (FILE_ATTRIBUTE_DIRECTORY | FILE_ATTRIBUTE_REPARSE_POINT)))
+        return fail(ERROR_INVALID_DATA);
+    LARGE_INTEGER size{};
+    if (!GetFileSizeEx(file, &size))
+        return fail(GetLastError());
+    DWORD count = 0;
+    if (size.QuadPart) {
+        LARGE_INTEGER last = size;
+        --last.QuadPart;
+        char ch = 0;
+        if (!SetFilePointerEx(file, last, nullptr, FILE_BEGIN)
+            || !ReadFile(file, &ch, 1, &count, nullptr) || count != 1)
+            return fail(GetLastError());
+        if (ch != '\n')
+            line.prepend('\n');
+    }
+    if (!WriteFile(file, line.constData(), static_cast<DWORD>(line.size()), &count, nullptr)
+        || count != line.size() || !FlushFileBuffers(file)) {
+        const DWORD code = GetLastError();
+        if (SetFilePointerEx(file, size, nullptr, FILE_BEGIN))
+            SetEndOfFile(file);
+        return fail(code ? code : ERROR_WRITE_FAULT);
+    }
+#else
     const QByteArray nativePath = QFile::encodeName(knownHostsPath);
     UniqueFd fd;
     bool created = false;
@@ -171,6 +220,7 @@ bool appendEntry(const QString &knownHostsPath, const QString &host, int port,
             *error = QStringLiteral("关闭 known_hosts 失败：%1").arg(posixErrorString(errno));
         return false;
     }
+#endif
     return true;
 }
 

@@ -1,3 +1,4 @@
+#include "PrivateFileCheck.h"
 #include "core/ConfigStore.h"
 
 #include <QFile>
@@ -54,7 +55,6 @@ void TestConfigStore::defaultsOnFirstRun()
     QCOMPARE(data.appearance.fontFamily, QStringLiteral("JetBrains Mono"));
     QVERIFY(data.appearance.fontSize > 1);
     QCOMPARE(data.appearance.cursorStyle, CursorStyle::Block);
-    QVERIFY(data.appearance.showToolBar);
     QVERIFY(data.appearance.showStatusBar);
     QVERIFY(!data.terminal.copyOnSelect);
     QVERIFY(!data.terminal.rightClickPaste);
@@ -88,7 +88,6 @@ void TestConfigStore::roundTrip()
     data.appearance.lineHeight = 1.4;
     data.appearance.cursorStyle = CursorStyle::Bar;
     data.appearance.cursorBlink = false;
-    data.appearance.showToolBar = false;
     data.appearance.showStatusBar = false;
     data.terminal.shell = QStringLiteral("/bin/zsh");
     data.terminal.workingDirectory = QStringLiteral("~/work");
@@ -159,7 +158,6 @@ void TestConfigStore::roundTrip()
     QVERIFY(qAbs(loaded.appearance.lineHeight - 1.4) < 1e-9);
     QCOMPARE(loaded.appearance.cursorStyle, CursorStyle::Bar);
     QCOMPARE(loaded.appearance.cursorBlink, false);
-    QCOMPARE(loaded.appearance.showToolBar, false);
     QCOMPARE(loaded.appearance.showStatusBar, false);
     QCOMPARE(loaded.terminal.shell, data.terminal.shell);
     QCOMPARE(loaded.terminal.scrollbackLines, 9000);
@@ -427,12 +425,7 @@ void TestConfigStore::saveIsPrivate()
     AppConfigData data;
     QString error;
     QVERIFY2(ConfigStore::save(nested, data, &error), qPrintable(error));
-    const QFileDevice::Permissions perms =
-        QFile::permissions(ConfigStore::configFilePath(nested));
-    QVERIFY(perms.testFlag(QFileDevice::ReadOwner));
-    QVERIFY(perms.testFlag(QFileDevice::WriteOwner));
-    QVERIFY(!perms.testFlag(QFileDevice::ReadGroup));
-    QVERIFY(!perms.testFlag(QFileDevice::ReadOther));
+    QVERIFY(ownerOnly(ConfigStore::configFilePath(nested)));
 }
 
 void TestConfigStore::configDirEnvironment()
@@ -626,6 +619,9 @@ void TestConfigStore::savedSessionRoundTrip()
     firstTab.customTitle = QStringLiteral("  数据库终端  ");
     SessionTabState secondTab;
     secondTab.root = localPane;
+    secondTab.root.request = SessionRequest::local(QStringLiteral("Debian"));
+    data.terminal.defaultWslDistribution = QStringLiteral("Debian");
+    data.terminal.wslWorkingDirectory = QStringLiteral("/home/dev");
     data.savedSession.tabs = {firstTab, secondTab};
     data.savedSession.activeTab = 1;
 
@@ -646,6 +642,10 @@ void TestConfigStore::savedSessionRoundTrip()
     QVERIFY(root.children.at(1).request.isLocal);
     QVERIFY(loaded.savedSession.tabs.at(1).root.isSplit == false);
     QVERIFY(loaded.savedSession.tabs.at(1).root.request.isLocal);
+    QVERIFY(root.children.at(1).request.wslDistribution.isEmpty());
+    QCOMPARE(loaded.savedSession.tabs.at(1).root.request.wslDistribution, QStringLiteral("Debian"));
+    QCOMPARE(loaded.terminal.defaultWslDistribution, QStringLiteral("Debian"));
+    QCOMPARE(loaded.terminal.wslWorkingDirectory, QStringLiteral("/home/dev"));
     QCOMPARE(loaded.savedSession.tabs.first().customTitle, QStringLiteral("数据库终端"));
     QVERIFY(loaded.savedSession.tabs.at(1).customTitle.isEmpty());
 }
@@ -964,10 +964,10 @@ void TestConfigStore::windowHostTreeSettingsPersistAndValidate()
     QCOMPARE(loaded.window.collapsedProfileGroups,
              data.window.collapsedProfileGroups);
 
-    AppConfigData small;
-    small.window.hostTreeWidth = 20;
-    ConfigStore::normalize(&small);
-    QCOMPARE(small.window.hostTreeWidth, kHostTreeWidthMin);
+    AppConfigData narrowWindow;
+    narrowWindow.window.hostTreeWidth = 20;
+    ConfigStore::normalize(&narrowWindow);
+    QCOMPARE(narrowWindow.window.hostTreeWidth, kHostTreeWidthMin);
     AppConfigData large;
     large.window.hostTreeWidth = 2000;
     ConfigStore::normalize(&large);

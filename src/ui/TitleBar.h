@@ -28,6 +28,7 @@ public:
 
 signals:
     void newTabRequested();
+    void localEnvironmentRequested(const QString &distribution);
     void profilesRequested();
     void settingsRequested();
     void minimizeRequested();

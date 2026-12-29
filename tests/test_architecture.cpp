@@ -1,3 +1,5 @@
+#include "PrivateFileCheck.h"
+#include "TestShell.h"
 #include "app/ApplicationContext.h"
 #include "app/AutoReconnectCoordinator.h"
 #include "app/ConfigRepository.h"
@@ -1014,6 +1016,14 @@ void TestArchitecture::promptDirectoryParserCases()
     QCOMPARE(PromptDirectoryParser::extractFromLine(
                  QStringLiteral("[user@host ~/my dir]$ ls"), false),
              QStringLiteral("~/my dir"));
+    const auto rootLocation = PromptDirectoryParser::extractLocationFromLine(
+        QStringLiteral("root@DESKTOP-FNTTMRN:~/zhangteng# "), false);
+    QCOMPARE(rootLocation.user, QStringLiteral("root"));
+    QCOMPARE(rootLocation.directory, QStringLiteral("~/zhangteng"));
+    const auto bracketedLocation = PromptDirectoryParser::extractLocationFromLine(
+        QStringLiteral("[user@host ~/my dir]$ ls"), false);
+    QCOMPARE(bracketedLocation.user, QStringLiteral("user"));
+    QCOMPARE(bracketedLocation.directory, QStringLiteral("~/my dir"));
     QCOMPARE(PromptDirectoryParser::extractFromLine(
                  QStringLiteral("(venv) user@host:/opt/app$ "), false),
              QStringLiteral("/opt/app"));
@@ -1507,6 +1517,9 @@ void TestArchitecture::sshTunnelProxyAuthPromptLifecycle()
     QTemporaryDir dir;
     QVERIFY(dir.isValid());
     const QString argsLog = dir.filePath(QStringLiteral("ssh-args.log"));
+#ifdef Q_OS_WIN
+    QVERIFY(QFile::copy(testShellFixture(), dir.filePath(QStringLiteral("ssh.exe"))));
+#else
     const QString fakeSsh = dir.filePath(QStringLiteral("ssh"));
     {
         QFile script(fakeSsh);
@@ -1525,7 +1538,7 @@ sleep 10
             fakeSsh, QFileDevice::ReadOwner | QFileDevice::WriteOwner
                          | QFileDevice::ExeOwner));
     }
-
+#endif
     const bool hadPath = qEnvironmentVariableIsSet("PATH");
     const QByteArray oldPath = qgetenv("PATH");
     const bool hadArgsFile = qEnvironmentVariableIsSet("ZERMINAL_TEST_SSH_ARGS_FILE");
@@ -1540,7 +1553,7 @@ sleep 10
         else
             qunsetenv("ZERMINAL_TEST_SSH_ARGS_FILE");
     });
-    qputenv("PATH", QFile::encodeName(dir.path()) + ':' + oldPath);
+    qputenv("PATH", QFile::encodeName(dir.path()) + QDir::listSeparator().toLatin1() + oldPath);
     qputenv("ZERMINAL_TEST_SSH_ARGS_FILE", QFile::encodeName(argsLog));
     QVERIFY(!QFileInfo::exists(argsLog));
 
@@ -1664,11 +1677,14 @@ sleep 10
     QVERIFY(argsFile.open(QIODevice::ReadOnly));
     const QString argsText = QString::fromUtf8(argsFile.readAll());
     argsFile.close();
-    const QRegularExpression authRegex(QStringLiteral("--auth-file '([^']+)'"));
+    const QRegularExpression authRegex(QStringLiteral("--auth-file ['\"]([^'\"]+)['\"]"));
     const QRegularExpressionMatch authMatch = authRegex.match(argsText);
     QVERIFY2(authMatch.hasMatch(), qPrintable(argsText));
     const QString authPath = authMatch.captured(1);
     QVERIFY2(QFileInfo::exists(authPath), qPrintable(authPath));
+#ifdef Q_OS_WIN
+    QVERIFY(ownerOnly(authPath));
+#else
     const QFile::Permissions permissions = QFile::permissions(authPath);
     QVERIFY(permissions.testFlag(QFileDevice::ReadOwner));
     QVERIFY((permissions & (QFileDevice::ReadGroup | QFileDevice::WriteGroup
@@ -1676,6 +1692,7 @@ sleep 10
                             | QFileDevice::ExeOwner | QFileDevice::ExeGroup
                             | QFileDevice::ExeOther))
             == QFile::Permissions());
+#endif
     manager.stopTunnel(activeId);
     QCOMPARE(manager.state(activeId), SshTunnelManager::State::Stopped);
     QTRY_VERIFY_WITH_TIMEOUT(!QFileInfo::exists(authPath), 2000);

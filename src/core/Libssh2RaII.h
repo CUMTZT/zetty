@@ -1,12 +1,11 @@
 #pragma once
 
+#include "core/SocketCompat.h"
+
 #include <libssh2.h>
 #include <libssh2_sftp.h>
 #include <openssl/evp.h>
 
-#ifdef Q_OS_UNIX
-#include <netdb.h>
-#endif
 
 #include <memory>
 
@@ -76,7 +75,6 @@ struct EvpCipherCtxDeleter {
     }
 };
 
-#ifdef Q_OS_UNIX
 struct AddrInfoDeleter {
     void operator()(struct addrinfo *info) const noexcept
     {
@@ -85,7 +83,6 @@ struct AddrInfoDeleter {
     }
 };
 using AddrInfoPtr = std::unique_ptr<struct addrinfo, AddrInfoDeleter>;
-#endif
 
 using Libssh2SessionPtr = std::unique_ptr<LIBSSH2_SESSION, Libssh2SessionDeleter>;
 using Libssh2ChannelPtr = std::unique_ptr<LIBSSH2_CHANNEL, Libssh2ChannelDeleter>;

@@ -1,3 +1,4 @@
+#include "PrivateFileCheck.h"
 #include "core/CredentialVault.h"
 #include "core/CredentialVaultKey.h"
 #include "core/VaultCrypto.h"
@@ -369,11 +370,7 @@ void TestCredentialVault::legacyV2UnlockAndUpgradeToV3()
 
     const QString backupPath = path + QStringLiteral(".v2.bak");
     QVERIFY(QFile::exists(backupPath));
-    const QFileDevice::Permissions backupPerms = QFile::permissions(backupPath);
-    QVERIFY(backupPerms.testFlag(QFileDevice::ReadOwner));
-    QVERIFY(backupPerms.testFlag(QFileDevice::WriteOwner));
-    QVERIFY(!backupPerms.testFlag(QFileDevice::ReadGroup));
-    QVERIFY(!backupPerms.testFlag(QFileDevice::ReadOther));
+    QVERIFY(ownerOnly(backupPath));
 
     vault.lock();
     CredentialVault reopened(path);
@@ -409,11 +406,7 @@ void TestCredentialVault::filePermissionsAndPlaintext()
     QVERIFY(raw.contains("aes-256-gcm"));
     QVERIFY(raw.contains("scrypt"));
     QVERIFY(raw.contains("wrappedDek"));
-    const QFileDevice::Permissions perms = QFile::permissions(path);
-    QVERIFY(perms.testFlag(QFileDevice::ReadOwner));
-    QVERIFY(perms.testFlag(QFileDevice::WriteOwner));
-    QVERIFY(!perms.testFlag(QFileDevice::ReadGroup));
-    QVERIFY(!perms.testFlag(QFileDevice::ReadOther));
+    QVERIFY(ownerOnly(path));
 }
 
 void TestCredentialVault::whitespaceSecretsPreserved()
@@ -523,11 +516,7 @@ void TestCredentialVault::exportAndImportEncryptedBackup()
     QVERIFY(!backupRaw.contains("profile:a:password"));
     QVERIFY(backupRaw.contains("scrypt"));
     QVERIFY(backupRaw.contains("zerminal-vault-backup"));
-    const QFileDevice::Permissions perms = QFile::permissions(backupPath);
-    QVERIFY(perms.testFlag(QFileDevice::ReadOwner));
-    QVERIFY(perms.testFlag(QFileDevice::WriteOwner));
-    QVERIFY(!perms.testFlag(QFileDevice::ReadGroup));
-    QVERIFY(!perms.testFlag(QFileDevice::ReadOther));
+    QVERIFY(ownerOnly(backupPath));
 
     CredentialVault dst(dstPath);
     QVERIFY2(dst.create(QStringLiteral("dst-master-pass"), &error), qPrintable(error));
@@ -607,10 +596,8 @@ void TestCredentialVault::changeMasterPasswordWritesRollingBackup()
     QVERIFY(QFile::exists(bak0));
     QVERIFY(QFile::exists(bak1));
 
-    const QFileDevice::Permissions p0 = QFile::permissions(bak0);
-    const QFileDevice::Permissions p1 = QFile::permissions(bak1);
-    QVERIFY(!p0.testFlag(QFileDevice::ReadGroup) && !p0.testFlag(QFileDevice::ReadOther));
-    QVERIFY(!p1.testFlag(QFileDevice::ReadGroup) && !p1.testFlag(QFileDevice::ReadOther));
+    QVERIFY(ownerOnly(bak0));
+    QVERIFY(ownerOnly(bak1));
 
     CredentialVault oldBackup(bak1);
     QVERIFY2(oldBackup.unlock(QStringLiteral("master-pass-v1"), &error), qPrintable(error));

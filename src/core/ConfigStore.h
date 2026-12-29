@@ -14,7 +14,7 @@ namespace zerminal {
 /// this order:
 ///   1. $ZERMINAL_CONFIG_DIR
 ///   2. $XDG_CONFIG_HOME/zerminal
-///   3. ~/.config/zerminal
+///   3. Platform default (Windows LocalAppData, macOS Application Support, Linux ~/.config)
 namespace ConfigStore {
 
 QString defaultConfigDir();
@@ -45,6 +45,7 @@ QString normalizedProfileGroup(const QString &value);
 QStringList profileGroupSegments(const QString &value);
 QStringList profileGroupNames(const QVector<SshProfile> &profiles);
 QString expandHome(const QString &path);
+QString sshDirectory();
 QString cursorStyleToString(CursorStyle style);
 CursorStyle cursorStyleFromString(const QString &value);
 QString normalizedSshBackend(const QString &value);

@@ -31,7 +31,6 @@ struct AppearanceSettings {
     qreal lineHeight = 1.25;    // multiplier of the font line height
     CursorStyle cursorStyle = CursorStyle::Block;
     bool cursorBlink = true;
-    bool showToolBar = true;
     bool showStatusBar = true;
 };
 
@@ -84,7 +83,9 @@ struct ProxyConfig {
 };
 
 struct TerminalSettings {
-    QString shell;              // empty -> $SHELL -> login shell -> /bin/bash
+    QString defaultWslDistribution; // empty -> native local shell
+    QString wslWorkingDirectory;    // Linux path, empty -> distribution home
+    QString shell;              // empty -> platform default shell
     QString workingDirectory;   // empty -> home directory
     int scrollbackLines = 5000;
     bool copyOnSelect = false;  // legacy key: copy when clicking an existing selection
@@ -344,6 +345,8 @@ struct SshTunnel {
 /// later reconnect picks up edits to that profile.
 struct SessionRequest {
     bool isLocal = true;
+    // Keep the actual local environment across splits, reconnects and restore.
+    QString wslDistribution;
     QString profileId;
     // Optional absolute remote directory for an interactive SSH session.
     // The launcher runs a `cd` once the shell is ready and keeps it across
@@ -353,9 +356,10 @@ struct SessionRequest {
     bool hasProxyOverride = false;
     ProxyConfig proxyOverride;
 
-    static SessionRequest local()
+    static SessionRequest local(const QString &distribution = {})
     {
         SessionRequest r;
+        r.wslDistribution = distribution;
         r.isLocal = true;
         return r;
     }
@@ -378,8 +382,8 @@ struct SessionRequest {
                     && proxyOverride.authEnabled == other.proxyOverride.authEnabled
                     && proxyOverride.username == other.proxyOverride.username));
         return isLocal == other.isLocal && sameProxy
-            && (isLocal
-                || (profileId == other.profileId
+            && (isLocal ? wslDistribution == other.wslDistribution
+                        : (profileId == other.profileId
                     && remoteDirectory == other.remoteDirectory));
     }
     bool operator!=(const SessionRequest &other) const { return !(*this == other); }

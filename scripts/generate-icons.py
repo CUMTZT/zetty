@@ -75,6 +75,27 @@ def write_icns(image: QImage, path: Path) -> None:
     print("wrote", path.relative_to(ROOT))
 
 
+def write_ico(icns: Path, path: Path) -> None:
+    """Reuse the existing PNG representations for Windows Explorer."""
+    data = icns.read_bytes()
+    images = []
+    pos = 8
+    while pos < len(data):
+        kind, length = struct.unpack_from(">4sI", data, pos)
+        if kind in (b"icp4", b"icp5", b"icp6", b"ic07", b"ic08"):
+            images.append(data[pos + 8:pos + length])
+        pos += length
+    entries = []
+    offset = 6 + 16 * len(images)
+    for png in images:
+        width, height = struct.unpack_from(">II", png, 16)
+        entries.append(struct.pack("<BBBBHHII", width % 256, height % 256, 0, 0,
+                                   1, 32, len(png), offset))
+        offset += len(png)
+    path.write_bytes(struct.pack("<HHH", 0, 1, len(images)) + b"".join(entries + images))
+    print("wrote", path.relative_to(ROOT))
+
+
 def _superellipse_points(count: int = 240) -> list:
     cx, cy, a, b, exponent = APP_TILE
     points = []
@@ -185,6 +206,7 @@ def make_chevron(size: int, direction: str, color: str) -> QImage:
 def main() -> None:
     save(make_app_icon(256), ASSETS / "zerminal.png")
     write_icns(make_app_icon(1024), ASSETS / "zerminal.icns")
+    write_ico(ASSETS / "zerminal.icns", ASSETS / "zerminal.ico")
     write_app_svg(ASSETS / "zerminal.svg")
     save(make_check(48), ICONS / "check.png")
     for theme, color in (("dark", "#a0abc3"), ("light", "#566176")):

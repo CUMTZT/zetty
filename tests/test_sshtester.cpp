@@ -16,6 +16,7 @@ class TestSshTester : public QObject {
     Q_OBJECT
 
 private slots:
+#ifdef Q_OS_UNIX
     void openSshSuccess();
     void openSshFailure();
     void openSshNeedsInteraction();
@@ -24,8 +25,13 @@ private slots:
     void openSshHostKeyClassified();
     void openSshHardFailuresAreNotInteractive();
     void openSshMultiHopDiagnostics();
+#endif
+
     void builtinConnectionFailureFinishes();
+#ifdef Q_OS_UNIX
     void unreferencedJumpHostUsesOpenSsh();
+#endif
+
     void unreferencedKeyboardInteractiveJumpUsesBuiltin();
     void promptHandlerSupportsAsyncCallbacks();
 };
@@ -195,6 +201,7 @@ static QList<QVariant> waitForResult(QSignalSpy &spy)
     return spy.takeFirst();
 }
 
+#ifdef Q_OS_UNIX
 void TestSshTester::openSshSuccess()
 {
     QTemporaryDir dir;
@@ -426,6 +433,7 @@ void TestSshTester::openSshMultiHopDiagnostics()
     QVERIFY(countFile.open(QIODevice::ReadOnly));
     QCOMPARE(countFile.readAll().trimmed(), QByteArray("2"));
 }
+#endif
 
 void TestSshTester::builtinConnectionFailureFinishes()
 {
@@ -437,6 +445,7 @@ void TestSshTester::builtinConnectionFailureFinishes()
     profile.port = 1;
     profile.backend = SshBackend::Builtin;
     AppConfigData config;
+    config.ssh.connectTimeout = 2; // A filtered loopback port can time out instead of refusing.
     SshConnectionTester tester;
     QSignalSpy spy(&tester, &SshConnectionTester::finished);
     const QList<QVariant> result = runTester(tester, spy, profile, config);
@@ -450,6 +459,7 @@ void TestSshTester::builtinConnectionFailureFinishes()
     QVERIFY(result.at(2).toString().contains(QStringLiteral("建立 TCP 连接")));
 }
 
+#ifdef Q_OS_UNIX
 void TestSshTester::unreferencedJumpHostUsesOpenSsh()
 {
     QTemporaryDir dir;
@@ -485,6 +495,7 @@ void TestSshTester::unreferencedJumpHostUsesOpenSsh()
     QVERIFY(args.contains("-N"));
     QVERIFY(args.contains("ops@jump.example"));
 }
+#endif
 
 void TestSshTester::unreferencedKeyboardInteractiveJumpUsesBuiltin()
 {
@@ -493,6 +504,7 @@ void TestSshTester::unreferencedKeyboardInteractiveJumpUsesBuiltin()
     EnvironmentGuard env;
     prepareFakeSsh(&env, dir);
     AppConfigData config;
+    config.ssh.connectTimeout = 2; // A filtered loopback port can time out instead of refusing.
     JumpHost jump;
     jump.id = QStringLiteral("jump-otp");
     jump.name = QStringLiteral("OTP 堡垒机");

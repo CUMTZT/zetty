@@ -5,12 +5,10 @@
 #include "core/ConfigStore.h"
 #include "core/Libssh2RaII.h"
 #include "core/Logging.h"
-#include "core/PosixError.h"
 #include "core/ProxyClient.h"
 #include "core/SecretBuffer.h"
 #include "core/SecureMemory.h"
 #include "core/TcpConnector.h"
-#include "core/UnixFd.h"
 
 #include <QCoreApplication>
 #include <QElapsedTimer>
@@ -22,18 +20,10 @@
 
 #include <openssl/evp.h>
 
-#include <arpa/inet.h>
 #include <cerrno>
 #include <cstring>
-#include <fcntl.h>
 #include <memory>
 #include <mutex>
-#include <netdb.h>
-#include <netinet/in.h>
-#include <netinet/tcp.h>
-#include <poll.h>
-#include <sys/socket.h>
-#include <unistd.h>
 #include <utility>
 
 namespace zerminal {
@@ -49,13 +39,13 @@ bool BuiltinSshSession::cancel()
     }
     // Interrupt blocking libssh2 calls without closing a descriptor still
     // owned by the worker or a relay. Only the worker closes descriptors.
-    for (const int fd : sockets)
-        ::shutdown(fd, SHUT_RDWR);
+    for (const SocketHandle fd : sockets)
+        ::shutdown(fd, shutdownBoth);
     promptReady.notify_one();
     return true;
 }
 
-bool BuiltinSshSession::watchSocket(int fd)
+bool BuiltinSshSession::watchSocket(SocketHandle fd)
 {
     std::lock_guard<std::mutex> lock(mutex);
     if (cancelled.load())
@@ -64,11 +54,11 @@ bool BuiltinSshSession::watchSocket(int fd)
     return true;
 }
 
-void BuiltinSshSession::closeSocket(int fd)
+void BuiltinSshSession::closeSocket(SocketHandle fd)
 {
     std::lock_guard<std::mutex> lock(mutex);
     sockets.erase(fd);
-    ::close(fd);
+    closeNativeSocket(fd);
 }
 
 void BuiltinSshSession::answerPrompt(SshPromptResponse answer)
@@ -169,7 +159,7 @@ namespace builtin_ssh {
 void ensureLibssh2()
 {
     static std::once_flag once;
-    std::call_once(once, []() { libssh2_init(0); });
+    std::call_once(once, []() { ensureSocketRuntime(); libssh2_init(0); });
 }
 
 QString sessionError(LIBSSH2_SESSION *session, const QString &fallback)
@@ -193,53 +183,37 @@ QString sftpError(LIBSSH2_SESSION *session, LIBSSH2_SFTP *sftp, const QString &f
     return message;
 }
 
-bool setNonBlocking(int fd, bool enabled)
-{
-    return setSocketNonBlocking(fd, enabled);
-}
-
-#ifdef Q_OS_MACOS
-int configureSocket(int fd)
-{
-    if (fd < 0)
-        return -1;
-    const int flags = ::fcntl(fd, F_GETFD);
-    const int one = 1;
-    if (flags >= 0 && ::fcntl(fd, F_SETFD, flags | FD_CLOEXEC) == 0
-        && ::setsockopt(fd, SOL_SOCKET, SO_NOSIGPIPE, &one, sizeof(one)) == 0)
-        return fd;
-    const int saved = errno;
-    ::close(fd);
-    errno = saved;
-    return -1;
-}
-#endif
-
-int createSocket(int family, int type, int protocol)
-{
-#ifdef Q_OS_MACOS
-    std::lock_guard<std::mutex> guard(socketForkMutex);
-#endif
-    return createCloexecSocket(family, type, protocol);
-}
-
-int acceptSocket(int listener)
-{
-#ifdef Q_OS_MACOS
-    std::lock_guard<std::mutex> guard(socketForkMutex);
-    return configureSocket(::accept(listener, nullptr, nullptr));
-#else
-    return ::accept4(listener, nullptr, nullptr, SOCK_CLOEXEC);
-#endif
-}
-
-bool createSocketPair(int fds[2])
+bool createSocketPair(SocketHandle fds[2])
 {
     if (!fds)
         return false;
-    fds[0] = -1;
-    fds[1] = -1;
-#ifdef Q_OS_MACOS
+    fds[0] = invalidSocket;
+    fds[1] = invalidSocket;
+#ifdef Q_OS_WIN
+    // A jump host needs two full-duplex sockets. Verify the accepted endpoint
+    // before handing the connection to libssh2.
+    UniqueSocket listener(createSocket(AF_INET, SOCK_STREAM, IPPROTO_TCP));
+    UniqueSocket peer(createSocket(AF_INET, SOCK_STREAM, IPPROTO_TCP));
+    sockaddr_in address{};
+    address.sin_family = AF_INET;
+    address.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+    auto *addr = reinterpret_cast<sockaddr *>(&address);
+    int length = sizeof(address);
+    if (!listener.isValid() || !peer.isValid()
+        || ::bind(listener.get(), addr, length) != 0 || ::listen(listener.get(), 1) != 0
+        || ::getsockname(listener.get(), addr, &length) != 0
+        || ::connect(peer.get(), addr, length) != 0
+        || ::getsockname(peer.get(), addr, &length) != 0)
+        return false;
+    sockaddr_in remote{};
+    UniqueSocket client(::accept(listener.get(), reinterpret_cast<sockaddr *>(&remote), &length));
+    if (!client.isValid() || remote.sin_addr.s_addr != address.sin_addr.s_addr
+        || remote.sin_port != address.sin_port)
+        return false;
+    fds[0] = client.release();
+    fds[1] = peer.release();
+    return true;
+#elif defined(Q_OS_MACOS)
     std::lock_guard<std::mutex> guard(socketForkMutex);
     int pair[2] = {-1, -1};
     if (::socketpair(AF_UNIX, SOCK_STREAM, 0, pair) != 0)
@@ -248,14 +222,14 @@ bool createSocketPair(int fds[2])
     if (first < 0) {
         const int saved = errno;
         if (pair[1] >= 0)
-            ::close(pair[1]);
+            closeNativeSocket(pair[1]);
         errno = saved;
         return false;
     }
     const int second = configureSocket(pair[1]);
     if (second < 0) {
         const int saved = errno;
-        ::close(first);
+        closeNativeSocket(first);
         errno = saved;
         return false;
     }
@@ -271,10 +245,10 @@ bool createSocketPair(int fds[2])
     for (int i = 0; i < 2; ++i) {
         if (::fcntl(fds[i], F_SETFD, FD_CLOEXEC) != 0) {
             const int saved = errno;
-            ::close(fds[0]);
-            ::close(fds[1]);
-            fds[0] = -1;
-            fds[1] = -1;
+            closeNativeSocket(fds[0]);
+            closeNativeSocket(fds[1]);
+            fds[0] = invalidSocket;
+            fds[1] = invalidSocket;
             errno = saved;
             return false;
         }
@@ -284,13 +258,13 @@ bool createSocketPair(int fds[2])
 #endif
 }
 
-int connectTcp(const QString &host, int port, int timeoutMs,
+SocketHandle connectTcp(const QString &host, int port, int timeoutMs,
                const std::atomic<bool> &cancel, QString *error)
 {
     return connectTcpSocket(host, port, timeoutMs, cancel, error);
 }
 
-int createTunnelListener(const QString &address, int port, int *errorCode, QString *error)
+SocketHandle createTunnelListener(const QString &address, int port, int *errorCode, QString *error)
 {
     if (errorCode)
         *errorCode = 0;
@@ -313,31 +287,31 @@ int createTunnelListener(const QString &address, int port, int *errorCode, QStri
     if (gai != 0) {
         if (error) {
             *error = QStringLiteral("无法解析监听地址 %1：%2")
-                         .arg(bindHost, QString::fromLocal8Bit(gai_strerror(gai)));
+                         .arg(bindHost, addressErrorText(gai));
         }
-        return -1;
+        return invalidSocket;
     }
     AddrInfoPtr results(rawResults);
 
     int lastError = 0;
     QString lastMessage;
     for (struct addrinfo *ai = results.get(); ai; ai = ai->ai_next) {
-        UniqueFd fd(createSocket(ai->ai_family, ai->ai_socktype, ai->ai_protocol));
+        UniqueSocket fd(createSocket(ai->ai_family, ai->ai_socktype, ai->ai_protocol));
         if (!fd.isValid()) {
-            lastError = errno;
-            lastMessage = posixErrorString(errno);
+            lastError = socketError();
+            lastMessage = socketErrorText(lastError);
             continue;
         }
         int one = 1;
-        ::setsockopt(fd.get(), SOL_SOCKET, SO_REUSEADDR, &one, sizeof(one));
-        if (::bind(fd.get(), ai->ai_addr, ai->ai_addrlen) != 0 || ::listen(fd.get(), 16) != 0) {
-            lastError = errno;
-            lastMessage = posixErrorString(errno);
+        ::setsockopt(fd.get(), SOL_SOCKET, listenerOption, reinterpret_cast<const char *>(&one), sizeof(one));
+        if (::bind(fd.get(), ai->ai_addr, static_cast<SocketLength>(ai->ai_addrlen)) != 0 || ::listen(fd.get(), 16) != 0) {
+            lastError = socketError();
+            lastMessage = socketErrorText(lastError);
             continue;
         }
         if (!setNonBlocking(fd.get(), true)) {
-            lastError = errno;
-            lastMessage = posixErrorString(errno);
+            lastError = socketError();
+            lastMessage = socketErrorText(lastError);
             continue;
         }
         return fd.release();
@@ -345,9 +319,9 @@ int createTunnelListener(const QString &address, int port, int *errorCode, QStri
     if (errorCode)
         *errorCode = lastError;
     if (error) {
-        if (lastError == EADDRINUSE) {
+        if (lastError == socketAddressInUse) {
             *error = QStringLiteral("本地端口 %1 已被占用").arg(port);
-        } else if (lastError == EACCES) {
+        } else if (lastError == socketAccessDenied) {
             *error = QStringLiteral("本地端口 %1 无权限监听").arg(port);
         } else {
             *error = QStringLiteral("无法监听 %1:%2：%3")
@@ -356,7 +330,7 @@ int createTunnelListener(const QString &address, int port, int *errorCode, QStri
                          .arg(lastMessage.isEmpty() ? QStringLiteral("未知错误") : lastMessage);
         }
     }
-    return -1;
+    return invalidSocket;
 }
 
 QString hostKeyTypeName(const char *key, size_t keyLen)
@@ -862,14 +836,14 @@ bool BuiltinSshWorker::setupShell(int cols, int rows, QString *error)
 }
 
 
-bool BuiltinSshWorker::connectNode(int index, int relayFd, QString *error)
+bool BuiltinSshWorker::connectNode(int index, SocketHandle relayFd, QString *error)
 {
     const BuiltinSshHop &hop = hopAt(index);
     emitConnectionProgress(index, SshConnectionStage::Tcp, SshConnectionState::Running);
-    int fd = -1;
+    SocketHandle fd = invalidSocket;
     if (index > 0) {
         fd = relayFd;
-        if (fd < 0) {
+        if (fd == invalidSocket) {
             const QString message = QStringLiteral("内部错误：缺少跳板转发套接字");
             emitConnectionProgress(index, SshConnectionStage::Tcp,
                                    SshConnectionState::Failed, message);
@@ -878,8 +852,8 @@ bool BuiltinSshWorker::connectNode(int index, int relayFd, QString *error)
             return false;
         }
         if (!setNonBlocking(fd, false)) {
-            const QString message = posixErrorString(errno);
-            ::close(fd);
+            const QString message = socketErrorText();
+            closeNativeSocket(fd);
             emitConnectionProgress(index, SshConnectionStage::Tcp,
                                    SshConnectionState::Failed, message);
             if (error)
@@ -924,7 +898,7 @@ bool BuiltinSshWorker::connectNode(int index, int relayFd, QString *error)
                                SshConnectionState::Running);
         const ProxyConnectResult proxyResult =
             connectViaProxy(proxyReq, session_->cancelled);
-        if (proxyResult.fd < 0) {
+        if (proxyResult.fd == invalidSocket) {
             QString message = proxyResult.error;
             if (proxyResult.authFailed) {
                 message += QStringLiteral("（可前往设置 → 密码保险库更新代理密码）");
@@ -945,7 +919,7 @@ bool BuiltinSshWorker::connectNode(int index, int relayFd, QString *error)
         QString connectError;
         fd = connectTcp(hop.host, hop.port, plan_.connectTimeout * 1000,
                         session_->cancelled, &connectError);
-        if (fd < 0) {
+        if (fd == invalidSocket) {
             const SshConnectionStage stage = connectError.contains(QStringLiteral("无法解析"))
                 ? SshConnectionStage::Resolve : SshConnectionStage::Tcp;
             emitConnectionProgress(index, stage, SshConnectionState::Failed, connectError);
@@ -959,7 +933,7 @@ bool BuiltinSshWorker::connectNode(int index, int relayFd, QString *error)
     if (!session_->watchSocket(fd)) {
         emitConnectionProgress(index, SshConnectionStage::Tcp, SshConnectionState::Failed,
                                QStringLiteral("连接已取消"));
-        ::close(fd);
+        closeNativeSocket(fd);
         if (error)
             *error = QStringLiteral("连接已取消");
         return false;
@@ -1020,7 +994,7 @@ bool BuiltinSshWorker::connectNode(int index, int relayFd, QString *error)
 
 bool BuiltinSshWorker::connectAll(QString *error)
 {
-    UniqueFd relayFd;
+    UniqueSocket relayFd;
     for (int index = 0; index < nodeCount(); ++index) {
         if (session_->cancelled.load()) {
             if (error)
@@ -1113,7 +1087,7 @@ void BuiltinSshWorker::startConnection(BuiltinSshPlan plan, int cols, int rows)
                            SshConnectionState::Succeeded);
     emitConnectionProgress(nodeCount() - 1, SshConnectionStage::Ready,
                            SshConnectionState::Succeeded);
-    if (finalFd_ >= 0) {
+    if (finalFd_ != invalidSocket) {
         readNotifier_ = new QSocketNotifier(finalFd_, QSocketNotifier::Read, this);
         connect(readNotifier_, &QSocketNotifier::activated, this,
                 &BuiltinSshWorker::pump);
@@ -1287,7 +1261,7 @@ void BuiltinSshWorker::pump()
 
     qint64 wroteBytes = 0;
     while (!writeBuffer_.isEmpty()) {
-        const ssize_t n = libssh2_channel_write(
+        const auto n = libssh2_channel_write(
             channel_, writeBuffer_.contiguousData(),
             static_cast<size_t>(writeBuffer_.contiguousSize()));
         if (n > 0) {
@@ -1412,13 +1386,13 @@ void BuiltinSshWorker::cleanupChain()
             libssh2_session_free(it->session);
             it->session = nullptr;
         }
-        if (it->fd >= 0) {
+        if (it->fd != invalidSocket) {
             session_->closeSocket(it->fd);
-            it->fd = -1;
+            it->fd = invalidSocket;
         }
     }
     nodes_.clear();
-    finalFd_ = -1;
+    finalFd_ = invalidSocket;
     writeBuffer_.clearAndCleanse();
     if (session_)
         session_->queuedInputBytes.store(0);

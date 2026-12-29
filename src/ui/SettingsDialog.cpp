@@ -3,6 +3,10 @@
 
 #include "Version.h"
 #include "core/ConfigStore.h"
+#ifdef Q_OS_WIN
+#include "core/Wsl.h"
+#include <QSignalBlocker>
+#endif
 #include "core/CredentialVault.h"
 #include "core/QtCompat.h"
 #include "core/ShortcutModel.h"
@@ -271,7 +275,6 @@ QWidget *SettingsDialog::buildAppearancePage()
         0, ui.cursorStyleCombo->findData(
                ConfigStore::cursorStyleToString(data_.appearance.cursorStyle))));
     ui.cursorBlinkCheck->setChecked(data_.appearance.cursorBlink);
-    ui.showToolBarCheck->setChecked(data_.appearance.showToolBar);
     ui.showStatusBarCheck->setChecked(data_.appearance.showStatusBar);
     ui.fontFamilyCombo->setSizeAdjustPolicy(QComboBox::AdjustToMinimumContentsLengthWithIcon);
     ui.fontGrid->setColumnMinimumWidth(0, 72);
@@ -310,9 +313,6 @@ QWidget *SettingsDialog::buildAppearancePage()
         data_.appearance.cursorBlink = checked;
         updateFontPreview();
     });
-    connect(ui.showToolBarCheck, &QCheckBox::toggled, this, [this](bool checked) {
-        data_.appearance.showToolBar = checked;
-    });
     connect(ui.showStatusBarCheck, &QCheckBox::toggled, this, [this](bool checked) {
         data_.appearance.showStatusBar = checked;
     });
@@ -326,8 +326,45 @@ QWidget *SettingsDialog::buildTerminalPage()
     ui.setupUi(page);
     ui.sshGrid->setColumnStretch(2, 1);
 
-    ui.shellEdit->setText(data_.terminal.shell);
+#ifdef Q_OS_WIN
+    ui.shellEdit->setPlaceholderText(QStringLiteral("留空优先使用 pwsh.exe，其次 powershell.exe 或 cmd.exe"));
+    auto *environment = new QComboBox(ui.shellCard);
+    environment->setObjectName(QStringLiteral("localEnvironmentCombo"));
+    environment->setAccessibleName(QStringLiteral("默认终端"));
+    environment->addItem(QStringLiteral("Windows Shell"), QString());
+    for (const auto &name : Wsl::distributions())
+        environment->addItem(QStringLiteral("WSL · %1").arg(name), name);
+    const QString saved = data_.terminal.defaultWslDistribution;
+    if (!saved.isEmpty() && environment->findData(saved) < 0)
+        environment->addItem(QStringLiteral("WSL · %1（未安装）").arg(saved), saved);
+    environment->setCurrentIndex(saved.isEmpty() ? 0 : environment->findData(saved));
+    auto *row = new QHBoxLayout;
+    auto *label = new QLabel(QStringLiteral("默认终端"), ui.shellCard);
+    label->setProperty("role", "fieldLabel");
+    label->setBuddy(environment);
+    row->addWidget(label);
+    row->addWidget(environment, 1);
+    ui.shellCardLayout->insertLayout(0, row);
+
+    const auto updateEnvironment = [this, environment, shell = ui.shellEdit,
+                                    directory = ui.workingDirectoryEdit, hint = ui.shellHintLabel]() {
+        auto &terminal = data_.terminal;
+        terminal.defaultWslDistribution = environment->currentData().toString();
+        const bool wsl = !terminal.defaultWslDistribution.isEmpty();
+        shell->setEnabled(!wsl);
+        const QSignalBlocker blocker(directory);
+        directory->setText(wsl ? terminal.wslWorkingDirectory : terminal.workingDirectory);
+        directory->setPlaceholderText(wsl ? QStringLiteral("Linux 绝对路径，留空使用 ~")
+                                          : QStringLiteral("留空使用主目录"));
+        hint->setText(wsl ? QStringLiteral("WSL 使用发行版的登录 Shell。标签栏的下拉菜单可切换终端环境。")
+                          : QStringLiteral("默认 Shell 与启动目录在新建本地终端时生效。"));
+    };
+    updateEnvironment();
+    connect(environment, QOverload<int>::of(&QComboBox::currentIndexChanged), this, updateEnvironment);
+#else
     ui.workingDirectoryEdit->setText(data_.terminal.workingDirectory);
+#endif
+    ui.shellEdit->setText(data_.terminal.shell);
     ui.scrollbackSpin->setValue(data_.terminal.scrollbackLines);
     ui.copyOnSelectCheck->setChecked(data_.terminal.copyOnSelect);
     ui.rightClickPasteCheck->setChecked(data_.terminal.rightClickPaste);
@@ -347,7 +384,15 @@ QWidget *SettingsDialog::buildTerminalPage()
     connect(ui.shellEdit, &QLineEdit::textChanged, this,
             [this](const QString &text) { data_.terminal.shell = text.trimmed(); });
     connect(ui.workingDirectoryEdit, &QLineEdit::textChanged, this,
-            [this](const QString &text) { data_.terminal.workingDirectory = text.trimmed(); });
+            [this](const QString &text) {
+#ifdef Q_OS_WIN
+                if (!data_.terminal.defaultWslDistribution.isEmpty()) {
+                    data_.terminal.wslWorkingDirectory = text.trimmed();
+                    return;
+                }
+#endif
+                data_.terminal.workingDirectory = text.trimmed();
+            });
     connect(ui.scrollbackSpin, QOverload<int>::of(&QSpinBox::valueChanged), this,
             [this](int value) { data_.terminal.scrollbackLines = value; });
     connect(ui.copyOnSelectCheck, &QCheckBox::toggled, this,

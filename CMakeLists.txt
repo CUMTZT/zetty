@@ -59,7 +59,7 @@ endif()
 find_package(OpenSSL REQUIRED COMPONENTS Crypto)
 find_package(Threads REQUIRED)
 find_path(LIBSSH2_INCLUDE_DIR libssh2.h)
-find_library(LIBSSH2_LIBRARY ssh2)
+find_library(LIBSSH2_LIBRARY NAMES ssh2 libssh2)
 if(NOT LIBSSH2_INCLUDE_DIR OR NOT LIBSSH2_LIBRARY)
     message(FATAL_ERROR "libssh2 development files were not found. Set CMAKE_PREFIX_PATH to the kit that contains libssh2.h and the libssh2 library.")
 endif()
@@ -78,6 +78,9 @@ set(ZERMINAL_CORE_SOURCES
     src/core/Logging.h
     src/core/Logging.cpp
     src/core/Libssh2RaII.h
+    src/core/SocketCompat.h
+    src/core/PrivateFile.h
+    src/core/PrivateFile.cpp
     src/core/ConfigStore.h
     src/core/ConfigStore.cpp
     src/core/ConfigStoreInternal.h
@@ -108,7 +111,6 @@ set(ZERMINAL_CORE_SOURCES
     src/core/SessionLauncher.h
     src/core/SessionLauncher.cpp
     src/core/PtyProcess.h
-    src/core/PtyProcess.cpp
     src/core/ITerminalTransport.h
     src/core/UnicodeWidth.h
     src/core/UnicodeWidth.cpp
@@ -220,8 +222,18 @@ target_include_directories(zerminal_core
         "${LIBSSH2_INCLUDE_DIR}"
 )
 set(ZERMINAL_PLATFORM_LIBRARIES)
-if(NOT APPLE)
-    list(APPEND ZERMINAL_PLATFORM_LIBRARIES util)
+if(WIN32)
+    target_sources(zerminal_core PRIVATE src/core/PtyProcessWin.cpp src/core/Wsl.cpp src/core/Wsl.h)
+    target_compile_definitions(zerminal_core PUBLIC WIN32_LEAN_AND_MEAN NOMINMAX _WIN32_WINNT=0x0A00)
+    if(MSVC)
+        target_compile_options(zerminal_core PUBLIC /utf-8 /bigobj)
+    endif()
+    list(APPEND ZERMINAL_PLATFORM_LIBRARIES ws2_32 advapi32)
+else()
+    target_sources(zerminal_core PRIVATE src/core/PtyProcess.cpp)
+    if(NOT APPLE)
+        list(APPEND ZERMINAL_PLATFORM_LIBRARIES util)
+    endif()
 endif()
 
 target_link_libraries(zerminal_core
@@ -274,8 +286,6 @@ set(ZERMINAL_UI_SOURCES
     src/ui/HostTreeDrawer.cpp
     src/ui/HostTreeSidebar.h
     src/ui/HostTreeSidebar.cpp
-    src/ui/WorkspaceToolBar.h
-    src/ui/WorkspaceToolBar.cpp
     src/ui/WorkspaceStatusBar.h
     src/ui/WorkspaceStatusBar.cpp
     src/ui/WindowDragHelper.h
@@ -405,13 +415,21 @@ if(APPLE)
         MACOSX_BUNDLE_ICON_FILE "zerminal.icns"
     )
     install(TARGETS zerminal BUNDLE DESTINATION . RUNTIME DESTINATION bin)
+elseif(WIN32)
+    configure_file(assets/zerminal.rc.in generated/zerminal.rc @ONLY)
+    target_sources(zerminal PRIVATE "${CMAKE_CURRENT_BINARY_DIR}/generated/zerminal.rc")
+    set_target_properties(zerminal PROPERTIES WIN32_EXECUTABLE TRUE)
+    if(MSVC)
+        include(InstallRequiredSystemLibraries)
+    endif()
+    install(TARGETS zerminal RUNTIME DESTINATION bin)
 else()
     install(TARGETS zerminal RUNTIME DESTINATION bin)
     install(FILES assets/zerminal.desktop DESTINATION share/applications)
     install(FILES assets/zerminal.png DESTINATION share/icons/hicolor/256x256/apps RENAME zerminal.png)
     install(FILES assets/zerminal.svg DESTINATION share/icons/hicolor/scalable/apps)
 endif()
-install(FILES README.md docs/ARCHITECTURE.md docs/MACOS.md DESTINATION share/doc/zerminal)
+install(FILES README.md docs/ARCHITECTURE.md docs/MACOS.md docs/WINDOWS.md DESTINATION share/doc/zerminal)
 install(FILES assets/fonts/OFL.txt DESTINATION share/doc/zerminal RENAME JetBrainsMono-OFL.txt)
 install(FILES assets/fonts/LineAwesome-LICENSE.md DESTINATION share/doc/zerminal)
 install(FILES assets/icons/tabby/LICENSE DESTINATION share/doc/zerminal RENAME Tabby-Icons-LICENSE.txt)

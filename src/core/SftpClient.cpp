@@ -6,6 +6,8 @@
 #include "core/LocalStage.h"
 #include "core/SftpTransfer.h"
 #include "core/SshCommandBuilder.h"
+#include "core/SshConfigResolver.h"
+#include "core/SessionLauncher.h"
 #include "core/TempConfigFile.h"
 
 #include <QDateTime>
@@ -37,10 +39,8 @@
 #include <cerrno>
 #include <cstring>
 #include <functional>
-#include <fcntl.h>
 #include <memory>
-#include <sys/stat.h>
-#include <unistd.h>
+#include <libssh2_sftp.h>
 
 #include "core/SftpClientInternal.h"
 
@@ -180,16 +180,16 @@ quint32 modeFromPermissions(const QString &permissions)
     if (permissions.size() < 10)
         return 0;
     const QChar type = permissions.at(0);
-    mode_t mode = S_IFREG;
+    quint32 mode = LIBSSH2_SFTP_S_IFREG;
     if (type == QLatin1Char('d'))
-        mode = S_IFDIR;
+        mode = LIBSSH2_SFTP_S_IFDIR;
     else if (type == QLatin1Char('l'))
-        mode = S_IFLNK;
+        mode = LIBSSH2_SFTP_S_IFLNK;
 
-    static const mode_t bits[] = {
-        S_IRUSR, S_IWUSR, S_IXUSR,
-        S_IRGRP, S_IWGRP, S_IXGRP,
-        S_IROTH, S_IWOTH, S_IXOTH,
+    static const quint32 bits[] = {
+        LIBSSH2_SFTP_S_IRUSR, LIBSSH2_SFTP_S_IWUSR, LIBSSH2_SFTP_S_IXUSR,
+        LIBSSH2_SFTP_S_IRGRP, LIBSSH2_SFTP_S_IWGRP, LIBSSH2_SFTP_S_IXGRP,
+        LIBSSH2_SFTP_S_IROTH, LIBSSH2_SFTP_S_IWOTH, LIBSSH2_SFTP_S_IXOTH,
     };
     for (int i = 0; i < 9; ++i) {
         const QChar ch = permissions.at(i + 1);
@@ -201,11 +201,11 @@ quint32 modeFromPermissions(const QString &permissions)
                  || ((ch == QLatin1Char('s') || ch == QLatin1Char('t')) && (i == 2 || i == 5 || i == 8)))
             mode |= bits[i];
         if (i == 2 && (ch == QLatin1Char('s') || ch == QLatin1Char('S')))
-            mode |= S_ISUID;
+            mode |= 04000;
         else if (i == 5 && (ch == QLatin1Char('s') || ch == QLatin1Char('S')))
-            mode |= S_ISGID;
+            mode |= 02000;
         else if (i == 8 && (ch == QLatin1Char('t') || ch == QLatin1Char('T')))
-            mode |= S_ISVTX;
+            mode |= 01000;
     }
     return static_cast<quint32>(mode);
 }
@@ -234,7 +234,7 @@ SftpEntryList parseListing(const QByteArray &output)
 {
     SftpEntryList entries;
     const QRegularExpression re(QStringLiteral(
-        R"(^([\-dlcbps])([rwxstST\-]{9})([.+@]?)\s+\S+\s+\S+\s+\S+\s+(\d+)\s+([A-Za-z]{3})\s+(\d{1,2})\s+(\d{1,2}:\d{2}|\d{4})\s+(.+)$)"));
+        R"(^([\-dlcbps])([rwxstST\-]{9})([.+@]?)\s+\S+\s+\S+\s+\S+\s+(\d+)\s+(?:([A-Za-z]{3})\s+(\d{1,2})|(\d{1,2})\s+([A-Za-z]{3}))\s+(\d{1,2}:\d{2}|\d{4})\s+(.+)$)"));
     int start = 0;
     while (start < output.size() && entries.size() < kMaxListingEntries) {
         int end = output.indexOf('\n', start);
@@ -248,7 +248,7 @@ SftpEntryList parseListing(const QByteArray &output)
                 if (match.hasMatch()) {
                     const QString type = match.captured(1);
                     const QString permissions = match.captured(1) + match.captured(2);
-                    QString name = match.captured(8);
+                    QString name = match.captured(10);
                     SftpEntry entry;
                     if (type == QLatin1String("l")) {
                         const int arrow = name.indexOf(QStringLiteral(" -> "));
@@ -266,8 +266,10 @@ SftpEntryList parseListing(const QByteArray &output)
                         entry.permissions = modeFromPermissions(permissions);
                         entry.isDirectory = type == QLatin1String("d");
                         entry.isRegularFile = type == QLatin1String("-");
-                        entry.mtime = parseMtime(match.captured(5), match.captured(6),
-                                                 match.captured(7));
+                        // Windows OpenSSH can use day-month order.
+                        const bool dayFirst = match.capturedStart(7) >= 0;
+                        entry.mtime = parseMtime(match.captured(dayFirst ? 8 : 5),
+                                                 match.captured(dayFirst ? 7 : 6), match.captured(9));
                         entries.append(entry);
                     }
                 }
@@ -343,6 +345,65 @@ void waitForPendingRemoteCleanup(int timeoutMs)
     if (!g_shutdownBudgetActive)
         beginRemoteCleanupShutdown(timeoutMs);
     waitForPendingRemoteCleanup();
+}
+
+std::optional<BuiltinSshPlan> interactiveSftpPlan(const SftpLaunchSpec &spec,
+                                                 const QString &failure,
+                                                 const SshResolvedConfig &resolved)
+{
+    // Libssh2 cannot reproduce an arbitrary OpenSSH route or host-key policy.
+    const SshProfile &profile = spec.profile;
+    if (!spec.useSystemSftp || profile.proxy.isEnabled() || !spec.controlPath.isEmpty()
+        || !spec.jumpHosts.isEmpty() || !profile.jumpHostIds.isEmpty()
+        || !profile.extraArgs.trimmed().isEmpty()
+        || !resolved.ok || !resolved.proxyJump.isEmpty() || !resolved.proxyCommand.isEmpty()
+        || !resolved.hostKeyAlias.isEmpty() || !resolved.controlPath.isEmpty()
+        || resolved.hostName != profile.host
+        || resolved.user.isEmpty() || (!profile.user.isEmpty() && profile.user != resolved.user)
+        || resolved.port != profile.port) {
+        return std::nullopt;
+    }
+
+    // Match the login failure for this endpoint, never an SFTP file error,
+    // a host-key failure, or an authentication error from another hop.
+    const QString target = resolved.user + QLatin1Char('@') + resolved.hostName;
+    const QRegularExpression denied(
+        QStringLiteral(R"((?:^|\n)%1: Permission denied \(([^)\r\n]+)\)\.?\s*(?:\n|$))")
+            .arg(QRegularExpression::escape(target)));
+    const auto match = denied.match(failure);
+    if (!match.hasMatch()
+        || failure.contains(QStringLiteral("Host key verification failed"), Qt::CaseInsensitive)
+        || failure.contains(QStringLiteral("REMOTE HOST IDENTIFICATION HAS CHANGED"), Qt::CaseInsensitive))
+        return std::nullopt;
+    const auto advertised = match.captured(1).split(QLatin1Char(','));
+    SshProfile interactive = profile;
+    interactive.user = resolved.user;
+    interactive.name = QStringLiteral("SFTP · %1").arg(profile.name.isEmpty() ? target : profile.name);
+    interactive.authMethod = SshAuthMethod::Auto;
+    for (const QString &method : {QStringLiteral("password"), QStringLiteral("keyboard-interactive")}) {
+        if (advertised.contains(method) && resolved.interactiveAuthMethods.contains(method)) {
+            interactive.authMethod = sshAuthMethodFromString(method);
+            break;
+        }
+    }
+    if (interactive.authMethod == SshAuthMethod::Auto)
+        return std::nullopt;
+
+    AppConfigData config;
+    config.ssh = spec.sshSettings;
+    BuiltinSshPlan plan;
+    if (!SessionLauncher::buildBuiltinPlan(interactive, config, &plan))
+        return std::nullopt;
+    if (!spec.knownHostsPath.isEmpty()) {
+        plan.knownHostsPath = spec.knownHostsPath;
+    } else {
+        const QString paths = QDir::fromNativeSeparators(resolved.userKnownHostsFiles);
+        const QString standard = QDir::fromNativeSeparators(plan.knownHostsPath);
+        const QString defaultFiles = standard + QLatin1Char(' ') + standard + QLatin1Char('2');
+        if (paths != standard && paths != defaultFiles)
+            return std::nullopt;
+    }
+    return plan;
 }
 
 SftpLaunchSpec sftpLaunchSpecForSession(const LaunchSpec &launch,

@@ -563,6 +563,10 @@ void SftpPanel::applySftpSettings(const SftpSettings &settings)
 
 bool SftpPanel::canReuseEndpoint(const SftpLaunchSpec &spec) const
 {
+    if (interactivePlan_
+        && (spec.profile.proxy.isEnabled() || spec_.profile.id != spec.profile.id || spec_.profile.extraArgs != spec.profile.extraArgs
+            || spec_.controlPath != spec.controlPath || spec_.knownHostsPath != spec.knownHostsPath))
+        return false;
     if (spec_.useSystemSftp != spec.useSystemSftp
         || spec_.profile.host != spec.profile.host
         || spec_.profile.user != spec.profile.user
@@ -587,7 +591,7 @@ void SftpPanel::updateLaunchSpec(const SftpLaunchSpec &spec)
     spec_ = spec;
     if (!client_)
         return;
-    client_->updateLaunchSpec(spec);
+    client_->updateLaunchSpec(clientSpec());
     if (!retryClosed)
         return;
     operation_.setConnectionState(SftpConnectionState::Reconnecting);
@@ -630,7 +634,7 @@ void SftpPanel::setReconnectPolicy(bool enabled, int maxAttempts, int intervalMs
     spec_.reconnectMaxAttempts = qBound(1, maxAttempts, 10);
     spec_.reconnectIntervalMs = qMax(1, intervalMs);
     if (client_)
-        client_->updateLaunchSpec(spec_);
+        client_->updateLaunchSpec(clientSpec());
 }
 
 void SftpPanel::handleConnectionLost(const QString &message)

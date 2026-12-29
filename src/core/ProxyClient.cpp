@@ -1,21 +1,14 @@
 #include "core/ProxyClient.h"
 
-#include "core/PosixError.h"
 #include "core/SecureMemory.h"
 #include "core/SshValidation.h"
 #include "core/TcpConnector.h"
-#include "core/UnixFd.h"
 
 #include <QByteArray>
 #include <QElapsedTimer>
 
-#include <arpa/inet.h>
 #include <cerrno>
 #include <cstring>
-#include <netinet/in.h>
-#include <poll.h>
-#include <sys/socket.h>
-#include <unistd.h>
 
 namespace zerminal {
 
@@ -41,7 +34,7 @@ int remainingMs(const QElapsedTimer &timer, int budgetMs)
     return budgetMs - static_cast<int>(timer.elapsed());
 }
 
-bool waitFd(int fd, short events, const QElapsedTimer &timer, int budgetMs,
+bool waitFd(SocketHandle fd, short events, const QElapsedTimer &timer, int budgetMs,
             const std::atomic<bool> &cancel, QString *error)
 {
     while (!cancel.load()) {
@@ -57,12 +50,12 @@ bool waitFd(int fd, short events, const QElapsedTimer &timer, int budgetMs,
         pfd.fd = fd;
         pfd.events = events;
         pfd.revents = 0;
-        const int pr = ::poll(&pfd, 1, qMin(left, kPollSliceMs));
+        const int pr = pollSockets(&pfd, 1, qMin(left, kPollSliceMs));
         if (pr > 0)
             return true;
-        if (pr < 0 && errno != EINTR) {
+        if (pr < 0 && !socketInterrupted()) {
             if (error)
-                *error = posixErrorString(errno);
+                *error = socketErrorText();
             return false;
         }
     }
@@ -71,36 +64,36 @@ bool waitFd(int fd, short events, const QElapsedTimer &timer, int budgetMs,
     return false;
 }
 
-bool sendAll(int fd, const char *data, int length, const QElapsedTimer &timer,
+bool sendAll(SocketHandle fd, const char *data, int length, const QElapsedTimer &timer,
              int budgetMs, const std::atomic<bool> &cancel, QString *error)
 {
     int sent = 0;
     while (sent < length) {
         if (!waitFd(fd, POLLOUT, timer, budgetMs, cancel, error))
             return false;
-        const ssize_t rc = ::send(fd, data + sent, static_cast<size_t>(length - sent),
+        const auto rc = ::send(fd, data + sent, length - sent,
                                   kSocketSendFlags);
         if (rc > 0) {
             sent += static_cast<int>(rc);
             continue;
         }
-        if (rc < 0 && (errno == EINTR || errno == EAGAIN || errno == EWOULDBLOCK))
+        if (rc < 0 && (socketInterrupted() || socketWouldBlock()))
             continue;
         if (error)
-            *error = rc == 0 ? QStringLiteral("代理提前关闭连接") : posixErrorString(errno);
+            *error = rc == 0 ? QStringLiteral("代理提前关闭连接") : socketErrorText();
         return false;
     }
     return true;
 }
 
-bool recvExact(int fd, char *out, int length, const QElapsedTimer &timer,
+bool recvExact(SocketHandle fd, char *out, int length, const QElapsedTimer &timer,
                int budgetMs, const std::atomic<bool> &cancel, QString *error)
 {
     int got = 0;
     while (got < length) {
         if (!waitFd(fd, POLLIN, timer, budgetMs, cancel, error))
             return false;
-        const ssize_t rc = ::recv(fd, out + got, static_cast<size_t>(length - got), 0);
+        const auto rc = ::recv(fd, out + got, length - got, 0);
         if (rc > 0) {
             got += static_cast<int>(rc);
             continue;
@@ -110,10 +103,10 @@ bool recvExact(int fd, char *out, int length, const QElapsedTimer &timer,
                 *error = QStringLiteral("代理提前关闭连接");
             return false;
         }
-        if (errno == EINTR || errno == EAGAIN || errno == EWOULDBLOCK)
+        if (socketInterrupted() || socketWouldBlock())
             continue;
         if (error)
-            *error = posixErrorString(errno);
+            *error = socketErrorText();
         return false;
     }
     return true;
@@ -152,7 +145,7 @@ QString formatHttpAuthority(const QString &host, int port)
     return QStringLiteral("%1:%2").arg(clean, QString::number(port));
 }
 
-ProxyConnectResult handshakeSocks5(int fd, const ProxyConnectRequest &request,
+ProxyConnectResult handshakeSocks5(SocketHandle fd, const ProxyConnectRequest &request,
                                    const QElapsedTimer &timer, int budgetMs,
                                    const std::atomic<bool> &cancel)
 {
@@ -305,7 +298,7 @@ ProxyConnectResult handshakeSocks5(int fd, const ProxyConnectRequest &request,
     return result;
 }
 
-bool readHttpResponseHeaders(int fd, QByteArray *headers, const QElapsedTimer &timer,
+bool readHttpResponseHeaders(SocketHandle fd, QByteArray *headers, const QElapsedTimer &timer,
                              int budgetMs, const std::atomic<bool> &cancel,
                              QString *error)
 {
@@ -314,8 +307,8 @@ bool readHttpResponseHeaders(int fd, QByteArray *headers, const QElapsedTimer &t
     while (!cancel.load()) {
         if (!waitFd(fd, POLLIN, timer, budgetMs, cancel, error))
             return false;
-        const ssize_t peeked = ::recv(fd, peekBuf.data(),
-                                      static_cast<size_t>(kMaxHttpHeaderBytes),
+        const auto peeked = ::recv(fd, peekBuf.data(),
+                                      kMaxHttpHeaderBytes,
                                       MSG_PEEK);
         if (peeked == 0) {
             if (error)
@@ -323,10 +316,10 @@ bool readHttpResponseHeaders(int fd, QByteArray *headers, const QElapsedTimer &t
             return false;
         }
         if (peeked < 0) {
-            if (errno == EINTR || errno == EAGAIN || errno == EWOULDBLOCK)
+            if (socketInterrupted() || socketWouldBlock())
                 continue;
             if (error)
-                *error = posixErrorString(errno);
+                *error = socketErrorText();
             return false;
         }
         const int peekLen = static_cast<int>(peeked);
@@ -356,14 +349,14 @@ bool readHttpResponseHeaders(int fd, QByteArray *headers, const QElapsedTimer &t
         pfd.fd = fd;
         pfd.events = 0;
         pfd.revents = 0;
-        ::poll(&pfd, 1, qMin(left, 20));
+        pollSockets(&pfd, 1, qMin(left, 20));
     }
     if (error)
         *error = QStringLiteral("连接已取消");
     return false;
 }
 
-ProxyConnectResult handshakeHttpConnect(int fd, const ProxyConnectRequest &request,
+ProxyConnectResult handshakeHttpConnect(SocketHandle fd, const ProxyConnectRequest &request,
                                         const QElapsedTimer &timer, int budgetMs,
                                         const std::atomic<bool> &cancel)
 {
@@ -492,7 +485,7 @@ ProxyConnectResult connectViaProxy(const ProxyConnectRequest &request,
     bool resolveFailed = false;
     QString tcpError;
     const QString proxyHost = normalizeProxyHost(cfg.host);
-    UniqueFd fd(connectTcpSocket(proxyHost, cfg.port, budgetMs, cancel,
+    UniqueSocket fd(connectTcpSocket(proxyHost, cfg.port, budgetMs, cancel,
                                  &tcpError, &resolveFailed));
     if (!fd.isValid()) {
         result.failedStage = resolveFailed ? SshConnectionStage::Resolve
@@ -502,9 +495,9 @@ ProxyConnectResult connectViaProxy(const ProxyConnectRequest &request,
         return result;
     }
 
-    if (!setSocketNonBlocking(fd.get(), true)) {
+    if (!setNonBlocking(fd.get(), true)) {
         result.failedStage = SshConnectionStage::Proxy;
-        result.error = posixErrorString(errno);
+        result.error = socketErrorText();
         return result;
     }
 
@@ -514,9 +507,9 @@ ProxyConnectResult connectViaProxy(const ProxyConnectRequest &request,
     if (!hs.error.isEmpty())
         return hs;
 
-    if (!setSocketNonBlocking(fd.get(), false)) {
+    if (!setNonBlocking(fd.get(), false)) {
         result.failedStage = SshConnectionStage::Proxy;
-        result.error = posixErrorString(errno);
+        result.error = socketErrorText();
         return result;
     }
 

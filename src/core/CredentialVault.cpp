@@ -1,4 +1,5 @@
 #include "core/CredentialVault.h"
+#include "core/PrivateFile.h"
 
 #include "core/BoundedIo.h"
 #include "core/SecureMemory.h"
@@ -331,7 +332,7 @@ bool CredentialVault::writeAtomic(const QByteArray &bytes, QString *error)
             *error = QStringLiteral("无法写入密码保险库：%1").arg(file.errorString());
         return false;
     }
-    if (!file.setPermissions(QFileDevice::ReadOwner | QFileDevice::WriteOwner)) {
+    if (!makePrivate(file)) {
         if (error)
             *error = QStringLiteral("无法设置密码保险库权限：%1").arg(file.errorString());
         file.cancelWriting();
@@ -466,7 +467,7 @@ bool CredentialVault::writeBackupFile(const QString &backupPath,
             *error = QStringLiteral("无法创建保险库备份：%1").arg(backup.errorString());
         return false;
     }
-    if (!backup.setPermissions(QFileDevice::ReadOwner | QFileDevice::WriteOwner)) {
+    if (!makePrivate(backup)) {
         if (error)
             *error = QStringLiteral("无法设置备份文件权限：%1").arg(backup.errorString());
         backup.cancelWriting();
@@ -492,7 +493,7 @@ bool CredentialVault::writeRollingBackup(QString *error) const
         if (readRegularFileBounded(bak0, kMaxVaultSize, &previous, &readError)) {
             QSaveFile prevFile(bak1);
             if (prevFile.open(QIODevice::WriteOnly)) {
-                if (prevFile.setPermissions(QFileDevice::ReadOwner | QFileDevice::WriteOwner)
+                if (makePrivate(prevFile)
                     && prevFile.write(previous) == previous.size()) {
                     prevFile.commit();
                 } else {
@@ -1257,7 +1258,7 @@ bool CredentialVault::exportEncrypted(const QString &currentPassword,
             *error = QStringLiteral("无法写入备份文件：%1").arg(file.errorString());
         return false;
     }
-    if (!file.setPermissions(QFileDevice::ReadOwner | QFileDevice::WriteOwner)) {
+    if (!makePrivate(file)) {
         if (error)
             *error = QStringLiteral("无法设置备份文件权限：%1").arg(file.errorString());
         file.cancelWriting();

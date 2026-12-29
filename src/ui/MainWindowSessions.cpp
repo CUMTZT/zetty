@@ -204,8 +204,17 @@ bool MainWindow::openNewTab(const SessionRequest &request, QString *errorOut,
 
 void MainWindow::newLocalTab()
 {
+#ifdef Q_OS_WIN
+    openLocalEnvironment(data_.terminal.defaultWslDistribution);
+#else
+    openLocalEnvironment({});
+#endif
+}
+
+void MainWindow::openLocalEnvironment(const QString &distribution)
+{
     QString error;
-    if (!openNewTab(SessionRequest::local(), &error))
+    if (!openNewTab(SessionRequest::local(distribution), &error))
         showError(QStringLiteral("无法新建终端"), error);
 }
 
@@ -550,7 +559,8 @@ LaunchSpec MainWindow::fallbackLaunchSpec(const SessionRequest &request,
     spec.request = request;
     spec.isLocal = request.isLocal;
     if (request.isLocal) {
-        spec.displayName = QStringLiteral("本地终端");
+        spec.displayName = request.wslDistribution.isEmpty() ? QStringLiteral("本地终端")
+            : QStringLiteral("WSL · %1").arg(request.wslDistribution);
         spec.detail = QStringLiteral("会话恢复失败：%1").arg(reason);
         spec.backend = LaunchBackend::Process;
         return spec;
