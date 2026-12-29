@@ -72,6 +72,7 @@ private slots:
     void builtinAuthMethodsIncludeKeyboardInteractive();
     void credentialPromptServiceUsesVaultAndBlocks();
     void credentialPromptServiceFallsBackToIdentity();
+    void profileEditorBackendSwitchKeepsStableGeometry();
     void keyboardInteractivePromptAllowsEmptyResponse();
     void profileEditorResolvesSshConfigPreview();
     void socksPasswordPromptValidatesLength();
@@ -1530,6 +1531,53 @@ void TestProfileEditor::credentialPromptServiceFallsBackToIdentity()
     SshPromptResponse overrideResp = service.handleSync(req);
     QVERIFY(overrideResp.accepted);
     QCOMPARE(overrideResp.secret, QStringLiteral("host-secret"));
+}
+
+void TestProfileEditor::profileEditorBackendSwitchKeepsStableGeometry()
+{
+    JumpHost jump;
+    jump.id = QStringLiteral("j1");
+    jump.name = QStringLiteral("Ecs");
+    jump.host = QStringLiteral("47.94.215.223");
+    jump.user = QStringLiteral("root");
+    jump.port = 12022;
+
+    SshProfile profile;
+    profile.backend = SshBackend::OpenSsh;
+    ProfileEditorDialog dialog(profile, {jump}, {});
+    dialog.show();
+    QVERIFY(QTest::qWaitForWindowExposed(&dialog));
+    QApplication::processEvents();
+
+    auto *backendCombo = dialog.findChild<QComboBox *>(QStringLiteral("backendCombo"));
+    auto *hostEdit = dialog.findChild<QLineEdit *>(QStringLiteral("hostEdit"));
+    auto *portSpin = dialog.findChild<QSpinBox *>(QStringLiteral("portSpin"));
+    auto *userEdit = dialog.findChild<QLineEdit *>(QStringLiteral("userEdit"));
+    auto *jumpList = dialog.findChild<QListWidget *>(QStringLiteral("jumpList"));
+    auto *proxyCombo = dialog.findChild<QComboBox *>(QStringLiteral("proxyTypeCombo"));
+    auto *resolveBtn = dialog.findChild<QPushButton *>(QStringLiteral("resolveConfigButton"));
+    QVERIFY(backendCombo && hostEdit && portSpin && userEdit && jumpList
+            && proxyCombo && resolveBtn);
+
+    const QSize openSshSize = dialog.size();
+    const QRect openSshHost = hostEdit->geometry();
+    const QRect openSshPort = portSpin->geometry();
+    const QRect openSshUser = userEdit->geometry();
+    const QRect openSshJump = jumpList->geometry();
+    const QRect openSshProxy = proxyCombo->geometry();
+    QVERIFY(resolveBtn->isVisible());
+
+    backendCombo->setCurrentIndex(
+        backendCombo->findData(sshBackendToString(SshBackend::Builtin)));
+    QApplication::processEvents();
+
+    QVERIFY(!resolveBtn->isVisible());
+    QCOMPARE(dialog.size(), openSshSize);
+    QCOMPARE(hostEdit->geometry(), openSshHost);
+    QCOMPARE(portSpin->geometry(), openSshPort);
+    QCOMPARE(userEdit->geometry(), openSshUser);
+    QCOMPARE(jumpList->geometry(), openSshJump);
+    QCOMPARE(proxyCombo->geometry(), openSshProxy);
 }
 
 QTEST_MAIN(TestProfileEditor)

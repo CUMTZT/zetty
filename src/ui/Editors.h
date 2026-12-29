@@ -12,6 +12,7 @@ class QLineEdit;
 class QListWidget;
 class QProgressBar;
 class QPushButton;
+class QStackedWidget;
 
 namespace Ui {
 class ProfileEditorForm;
@@ -58,6 +59,8 @@ private:
     QVector<JumpHost> jumpHosts_;
     QWidget *formWidget_ = nullptr;
     Ui::ProfileEditorForm *ui_ = nullptr;
+    QStackedWidget *backendLabelStack_ = nullptr;
+    QStackedWidget *backendControlStack_ = nullptr;
     QComboBox *identityCombo_ = nullptr;
 };
 

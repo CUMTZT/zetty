@@ -28,6 +28,7 @@
 #include <QPushButton>
 #include <QSignalBlocker>
 #include <QSpinBox>
+#include <QStackedWidget>
 #include <QTreeView>
 #include <QVBoxLayout>
 
@@ -311,12 +312,48 @@ ProfileEditorDialog::ProfileEditorDialog(
     ui_->setupUi(formWidget_);
     ui_->errorLabel->hide();
     ui_->resolvedConfigLabel->setTextInteractionFlags(Qt::TextSelectableByMouse);
-    ui_->formGrid->setColumnMinimumWidth(0, 68);
+    // Keep backend-specific label/control pairs inside a single stacked row so
+    // toggling OpenSSH <-> Builtin SSH never shifts rows or dialog height.
+    backendLabelStack_ = new QStackedWidget(formWidget_);
+    backendLabelStack_->setSizePolicy(QSizePolicy::Preferred, QSizePolicy::Preferred);
+    ui_->formGrid->removeWidget(ui_->extraArgsLabel);
+    ui_->formGrid->removeWidget(ui_->authLabel);
+    backendLabelStack_->addWidget(ui_->extraArgsLabel);
+    backendLabelStack_->addWidget(ui_->authLabel);
+    ui_->formGrid->addWidget(backendLabelStack_, 7, 0);
+
+    backendControlStack_ = new QStackedWidget(formWidget_);
+    backendControlStack_->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Fixed);
+    ui_->formGrid->removeWidget(ui_->extraArgsEdit);
+    ui_->formGrid->removeWidget(ui_->authCombo);
+    backendControlStack_->addWidget(ui_->extraArgsEdit);
+    backendControlStack_->addWidget(ui_->authCombo);
+    ui_->formGrid->addWidget(backendControlStack_, 7, 1);
+
+    // Reserve space for the "解析" button when hidden so "主机" and "端口" stay fixed.
+    QSizePolicy resolvePolicy = ui_->resolveConfigButton->sizePolicy();
+    resolvePolicy.setRetainSizeWhenHidden(true);
+    ui_->resolveConfigButton->setSizePolicy(resolvePolicy);
+
+    // Lock column 0 to the widest label across all modes (including proxy fields).
+    int maxLabelWidth = 68;
+    const QLabel *rowLabels[] = {
+        ui_->nameLabel, ui_->groupLabel, ui_->backendLabel, ui_->hostLabel,
+        ui_->userLabel, ui_->identityLabel, ui_->authLabel, ui_->extraArgsLabel,
+        ui_->jumpLabel, ui_->proxyTypeLabel, ui_->proxyEndpointLabel,
+        ui_->proxyUsernameLabel,
+    };
+    for (const QLabel *label : rowLabels) {
+        if (label)
+            maxLabelWidth = qMax(maxLabelWidth, label->sizeHint().width());
+    }
+    ui_->formGrid->setColumnMinimumWidth(0, maxLabelWidth);
     ui_->portSpin->setFixedWidth(100);
     bodyLayout()->addWidget(formWidget_);
 
     ui_->formGrid->setColumnStretch(1, 1);
-    ui_->jumpLabel->setAlignment(Qt::AlignLeft | Qt::AlignTop);
+    ui_->jumpLabel->setAlignment(
+        Qt::AlignLeft | (jumpHosts_.size() <= 1 ? Qt::AlignVCenter : Qt::AlignTop));
 
     ui_->nameEdit->setText(profile.name);
     ui_->groupCombo->addItem(QStringLiteral("未分组"));
@@ -397,7 +434,24 @@ ProfileEditorDialog::ProfileEditorDialog(
     }
     ui_->jumpList->setFixedHeight(qBound(48, int(jumpHosts_.size()) * 36 + 14, 122));
     ui_->jumpHintLabel->setVisible(jumpHosts_.size() != 1);
+    ui_->jumpLayout->setSpacing(jumpHosts_.size() == 1 ? 0 : 6);
     ui_->jumpButtonsLayout->setStretch(2, 1);
+
+    // Reserve enough height for the longer backend hint string so switching
+    // backends never resizes the dialog vertically.
+    const QString openSshHint =
+        QStringLiteral("使用系统 SSH 和 ~/.ssh/config，连接时在终端中完成认证。");
+    const QString builtinHint =
+        QStringLiteral("支持密码、键盘交互/OTP、公钥与 SSH Agent。使用公钥认证时，请保留同名的 .pub 文件。");
+    const int hintWidth = 596;
+    ui_->backendHintLabel->setText(openSshHint);
+    const int openSshHeight = ui_->backendHintLabel->heightForWidth(hintWidth);
+    ui_->backendHintLabel->setText(builtinHint);
+    const int builtinHeight = ui_->backendHintLabel->heightForWidth(hintWidth);
+    ui_->backendHintLabel->setMinimumHeight(
+        qMax(ui_->backendHintLabel->fontMetrics().lineSpacing(),
+             qMax(openSshHeight, builtinHeight)));
+
     updateJumpButtons();
     updateBackendUi();
     updateProxyUi();
@@ -467,13 +521,19 @@ void ProfileEditorDialog::updateBackendUi()
     const SshBackend backend =
         sshBackendFromString(ui_->backendCombo->currentData().toString());
     const bool builtin = backend == SshBackend::Builtin;
-    ui_->authLabel->setVisible(builtin);
-    ui_->authCombo->setVisible(builtin);
+    if (backendLabelStack_) {
+        backendLabelStack_->setCurrentWidget(
+            builtin ? static_cast<QWidget *>(ui_->authLabel)
+                    : static_cast<QWidget *>(ui_->extraArgsLabel));
+    }
+    if (backendControlStack_) {
+        backendControlStack_->setCurrentWidget(
+            builtin ? static_cast<QWidget *>(ui_->authCombo)
+                    : static_cast<QWidget *>(ui_->extraArgsEdit));
+    }
     ui_->resolveConfigButton->setVisible(!builtin);
     if (builtin)
         ui_->resolvedConfigLabel->hide();
-    ui_->extraArgsLabel->setVisible(!builtin);
-    ui_->extraArgsEdit->setVisible(!builtin);
     ui_->backendHintLabel->setText(
         builtin
             ? QStringLiteral("支持密码、键盘交互/OTP、公钥与 SSH Agent。使用公钥认证时，请保留同名的 .pub 文件。")
