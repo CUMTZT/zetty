@@ -1,0 +1,117 @@
+name: Release Packages
+
+on:
+  push:
+    tags:
+      - "v*"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  linux-deb:
+    name: Linux DEB (${{ matrix.arch }})
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: amd64
+            runner: ubuntu-24.04
+          - arch: arm64
+            runner: ubuntu-24.04-arm
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install build dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y \
+            cmake ninja-build g++ pkg-config dpkg-dev desktop-file-utils \
+            libssl-dev libssh2-1-dev libgl1-mesa-dev libxkbcommon-dev \
+            libxkbcommon-x11-0 openssh-client openssh-server \
+            qt6-base-dev qt6-base-dev-tools
+
+      - name: Build and package .deb
+        env:
+          ZERMINAL_TEST_SSHD: /usr/sbin/sshd
+        run: |
+          umask 0022
+          ./scripts/package-deb.sh \
+            --arch "${{ matrix.arch }}" \
+            --qt-major 6 \
+            --build-dir "build-deb-${{ matrix.arch }}" \
+            --output-dir dist \
+            --skip-tests
+
+      - name: Generate checksum
+        run: |
+          cd dist
+          sha256sum zerminal_*_${{ matrix.arch }}.deb > "SHA256SUMS-linux-${{ matrix.arch }}.txt"
+          cat "SHA256SUMS-linux-${{ matrix.arch }}.txt"
+
+      - name: Upload DEB artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: zerminal-linux-${{ matrix.arch }}-deb
+          path: |
+            dist/zerminal_*_${{ matrix.arch }}.deb
+            dist/SHA256SUMS-linux-${{ matrix.arch }}.txt
+          if-no-files-found: error
+
+  macos-dmg:
+    name: macOS DMG (${{ matrix.arch }})
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: arm64
+            runner: macos-15
+          # Switch to macos-13 if your GitHub organization does not have macos-15-intel enabled.
+          - arch: x86_64
+            runner: macos-15-intel
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install build dependencies
+        run: brew install cmake ninja qt openssl@3 libssh2
+
+      - name: Build macOS app bundle
+        env:
+          ZERMINAL_BUILD_DIR: build-macos-${{ matrix.arch }}
+          ZERMINAL_QT_MAJOR: "6"
+          ZERMINAL_MACOS_ARCH: ${{ matrix.arch }}
+          CMAKE_BUILD_TYPE: Release
+        run: ./scripts/build.sh
+
+      - name: Package .app and .dmg
+        run: |
+          ./scripts/package-macos.sh \
+            --arch "${{ matrix.arch }}" \
+            --build-dir "build-macos-${{ matrix.arch }}" \
+            --output-dir dist \
+            --qt-major 6 \
+            --dmg
+
+      - name: Generate checksum
+        run: |
+          cd dist
+          shasum -a 256 Zerminal-*-macos-${{ matrix.arch }}.dmg > "SHA256SUMS-macos-${{ matrix.arch }}.txt"
+          cat "SHA256SUMS-macos-${{ matrix.arch }}.txt"
+
+      - name: Upload DMG artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: zerminal-macos-${{ matrix.arch }}-dmg
+          path: |
+            dist/Zerminal-*-macos-${{ matrix.arch }}.dmg
+            dist/SHA256SUMS-macos-${{ matrix.arch }}.txt
+          if-no-files-found: error
