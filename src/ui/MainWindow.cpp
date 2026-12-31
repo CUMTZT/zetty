@@ -505,7 +505,9 @@ void MainWindow::buildMacMenuBar()
     QMenu *fileMenu = macMenuBar_->addMenu(QCoreApplication::translate("zetty", "文件"));
     addShortcutAction(fileMenu, QCoreApplication::translate("zetty", "新建本地终端"), QStringLiteral("new-local"),
                       [this]() { newLocalTab(); });
-    addMainAction(fileMenu, QCoreApplication::translate("zetty", "配置与连接…"), QKeySequence(),
+    addMainAction(fileMenu,
+              QCoreApplication::translate("zetty", "配置与连接…").replace(QLatin1Char('&'), QStringLiteral("&&")),
+              QKeySequence(),
               [this]() { showProfilesMenu(); });
     addMainAction(fileMenu, QCoreApplication::translate("zetty", "快速连接…"), QKeySequence(),
               [this]() { quickConnect(); });

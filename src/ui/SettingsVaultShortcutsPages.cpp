@@ -423,7 +423,9 @@ bool promptExportEncryptedBackup(CredentialVault *vault,
     auto *cancelBtn = new QPushButton(QCoreApplication::translate("zetty", "取消"), &dialog);
     cancelBtn->setProperty("role", "small");
     cancelBtn->setAutoDefault(false);
-    auto *okBtn = new QPushButton(QCoreApplication::translate("zetty", "加密并导出"), &dialog);
+    auto *okBtn = new QPushButton(
+        QCoreApplication::translate("zetty", "加密并导出").replace(QLatin1Char('&'), QStringLiteral("&&")),
+        &dialog);
     okBtn->setProperty("role", "primarySmall");
     okBtn->setDefault(true);
     footer->addWidget(cancelBtn);
@@ -535,7 +537,9 @@ bool promptImportEncryptedBackup(CredentialVault *vault,
     auto *cancelBtn = new QPushButton(QCoreApplication::translate("zetty", "取消"), &dialog);
     cancelBtn->setProperty("role", "small");
     cancelBtn->setAutoDefault(false);
-    auto *okBtn = new QPushButton(QCoreApplication::translate("zetty", "解密并导入"), &dialog);
+    auto *okBtn = new QPushButton(
+        QCoreApplication::translate("zetty", "解密并导入").replace(QLatin1Char('&'), QStringLiteral("&&")),
+        &dialog);
     okBtn->setProperty("role", "primarySmall");
     okBtn->setDefault(true);
     footer->addWidget(cancelBtn);

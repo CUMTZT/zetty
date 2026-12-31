@@ -92,7 +92,9 @@ HomePage::HomePage(QWidget *parent)
     wslButton_->setObjectName(QStringLiteral("homeWslButton"));
     actionsLayout->addWidget(wslButton_);
 #endif
-    profilesButton_ = makeActionButton(actions, QCoreApplication::translate("zetty", "配置与连接"));
+    profilesButton_ = makeActionButton(
+        actions,
+        QCoreApplication::translate("zetty", "配置与连接").replace(QLatin1Char('&'), QStringLiteral("&&")));
     settingsButton_ = makeActionButton(actions, QCoreApplication::translate("zetty", "设置"));
     actionsLayout->addWidget(profilesButton_);
     actionsLayout->addWidget(settingsButton_);

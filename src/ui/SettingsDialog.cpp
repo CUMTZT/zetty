@@ -131,6 +131,14 @@ SettingsDialog::SettingsDialog(const AppConfigData &config, CredentialVault *vau
         navLayout->addWidget(button);
         navButtons_.append(button);
     }
+    int navWidth = 184;
+    for (QPushButton *button : navButtons_) {
+        button->ensurePolished();
+        // Reserve space for navLayout margins (12 + 12), border, and checked bold weight.
+        navWidth = qMax(navWidth, button->sizeHint().width() + 40);
+    }
+    nav->setFixedWidth(navWidth);
+    setMinimumWidth(qMax(864, navWidth + 680));
     navLayout->addStretch(1);
 
     auto *bodyRow = new QWidget(this);
@@ -149,7 +157,9 @@ SettingsDialog::SettingsDialog(const AppConfigData &config, CredentialVault *vau
     auto *cancel = new QPushButton(QCoreApplication::translate("zetty", "取消"), this);
     cancel->setProperty("role", "ghost");
     cancel->setAutoDefault(false);
-    auto *saveButton = new QPushButton(QCoreApplication::translate("zetty", "保存并应用"), this);
+    auto *saveButton = new QPushButton(
+        QCoreApplication::translate("zetty", "保存并应用").replace(QLatin1Char('&'), QStringLiteral("&&")),
+        this);
     saveButton->setProperty("role", "primary");
     saveButton->setDefault(true);
     footerLayout()->addWidget(cancel);
@@ -178,7 +188,9 @@ SettingsDialog::SettingsDialog(const AppConfigData &config, CredentialVault *vau
 
 QPushButton *SettingsDialog::makeNavButton(const QString &text, IconType icon, int pageIndex)
 {
-    auto *button = new QPushButton(QStringLiteral("  ") + text, this);
+    QString label = text;
+    label.replace(QLatin1Char('&'), QStringLiteral("&&"));
+    auto *button = new QPushButton(QStringLiteral("  ") + label, this);
     button->setAccessibleName(text);
     button->setProperty("role", "nav");
     button->setCheckable(true);
