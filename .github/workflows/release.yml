@@ -81,18 +81,46 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
+      - name: Install Qt 6 (Intel x86_64)
+        if: matrix.arch == 'x86_64'
+        uses: jurplel/install-qt-action@v4
+        with:
+          version: "6.8.*"
+          target: desktop
+          arch: clang_64
+          cache: true
+
       - name: Install build dependencies
-        run: brew install cmake ninja qt openssl@3 libssh2
+        env:
+          HOMEBREW_NO_AUTO_UPDATE: "1"
+          HOMEBREW_NO_INSTALL_UPGRADE: "1"
+        run: |
+          packages="openssl@3 libssh2"
+          if [ "${{ matrix.arch }}" = "arm64" ]; then
+            packages="qt $packages"
+          fi
+          command -v cmake >/dev/null 2>&1 || packages="$packages cmake"
+          command -v ninja >/dev/null 2>&1 || packages="$packages ninja"
+          missing=""
+          for pkg in $packages; do
+            brew list --versions "$pkg" >/dev/null 2>&1 || missing="$missing $pkg"
+          done
+          if [ -n "$missing" ]; then
+            brew install $missing
+          fi
 
       - name: Build macOS app bundle
         env:
           ZETTY_BUILD_DIR: build-macos-${{ matrix.arch }}
           ZETTY_QT_MAJOR: "6"
+          ZETTY_QT_PREFIX: ${{ matrix.arch == 'x86_64' && env.QT_ROOT_DIR || '' }}
           ZETTY_MACOS_ARCH: ${{ matrix.arch }}
           CMAKE_BUILD_TYPE: Release
         run: ./scripts/build.sh
 
       - name: Package .app and .dmg
+        env:
+          ZETTY_QT_PREFIX: ${{ matrix.arch == 'x86_64' && env.QT_ROOT_DIR || '' }}
         run: |
           ./scripts/package-macos.sh \
             --arch "${{ matrix.arch }}" \

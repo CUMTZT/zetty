@@ -18,7 +18,7 @@
     <Icon Id="AppIcon" SourceFile="@ICON_FILE@" />
     <Property Id="ARPPRODUCTICON" Value="AppIcon" />
     <Property Id="ARPCOMMENTS" Value="Zetty 现代终端" />
-    <Property Id="ARPURLINFOABOUT" Value="https://gitee.com/CUMT_ZT921104/zetty" />
+    <Property Id="ARPURLINFOABOUT" Value="https://github.com/CUMTZT/zetty" />
     <StandardDirectory Id="ProgramFiles64Folder">
       <Directory Id="INSTALLFOLDER" Name="Zetty">
 @DIRECTORY_TREE@      </Directory>
