@@ -2,7 +2,15 @@ name: CI
 
 on:
   push:
+    tags-ignore:
+      - "*"
+    paths-ignore:
+      - "README*.md"
+      - "docs/**"
   pull_request:
+    paths-ignore:
+      - "README*.md"
+      - "docs/**"
   workflow_dispatch:
 
 permissions:
