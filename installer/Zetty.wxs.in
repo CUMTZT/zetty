@@ -28,8 +28,26 @@
     </StandardDirectory>
     <StandardDirectory Id="DesktopFolder" />
 @COMPONENT_GROUPS@
+    <ComponentGroup Id="CG_ContextMenu" Directory="INSTALLFOLDER">
+      <Component Id="C_ContextMenuDirectory" Guid="{CBE9DBCF-47B0-4336-A794-A64B3E15C364}">
+        <RegistryValue Root="HKLM" Key="Software\Classes\Directory\shell\Zetty" Value="通过 Zetty 打开" Type="string" KeyPath="yes" />
+        <RegistryValue Root="HKLM" Key="Software\Classes\Directory\shell\Zetty" Name="Icon" Value="[INSTALLFOLDER]zetty.exe,0" Type="string" />
+        <RegistryValue Root="HKLM" Key="Software\Classes\Directory\shell\Zetty\command" Value="&quot;[INSTALLFOLDER]zetty.exe&quot; --dir &quot;%V\.&quot;" Type="string" />
+      </Component>
+      <Component Id="C_ContextMenuBackground" Guid="{13FF6A7B-909A-420A-91E3-698DF24B52A4}">
+        <RegistryValue Root="HKLM" Key="Software\Classes\Directory\Background\shell\Zetty" Value="通过 Zetty 打开" Type="string" KeyPath="yes" />
+        <RegistryValue Root="HKLM" Key="Software\Classes\Directory\Background\shell\Zetty" Name="Icon" Value="[INSTALLFOLDER]zetty.exe,0" Type="string" />
+        <RegistryValue Root="HKLM" Key="Software\Classes\Directory\Background\shell\Zetty\command" Value="&quot;[INSTALLFOLDER]zetty.exe&quot; --dir &quot;%V\.&quot;" Type="string" />
+      </Component>
+      <Component Id="C_ContextMenuDrive" Guid="{5F3523AD-B6F1-45CB-8768-5FAC5D74D5A2}">
+        <RegistryValue Root="HKLM" Key="Software\Classes\Drive\shell\Zetty" Value="通过 Zetty 打开" Type="string" KeyPath="yes" />
+        <RegistryValue Root="HKLM" Key="Software\Classes\Drive\shell\Zetty" Name="Icon" Value="[INSTALLFOLDER]zetty.exe,0" Type="string" />
+        <RegistryValue Root="HKLM" Key="Software\Classes\Drive\shell\Zetty\command" Value="&quot;[INSTALLFOLDER]zetty.exe&quot; --dir &quot;%V\.&quot;" Type="string" />
+      </Component>
+    </ComponentGroup>
     <Feature Id="MainFeature" Title="Zetty" Description="Zetty 终端、依赖与文档" Level="1">
-@FEATURE_REFS@    </Feature>
+@FEATURE_REFS@      <ComponentGroupRef Id="CG_ContextMenu" />
+    </Feature>
     <ui:WixUI Id="WixUI_InstallDir" InstallDirectory="INSTALLFOLDER" />
   </Package>
 </Wix>
