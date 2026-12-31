@@ -115,3 +115,55 @@ jobs:
             dist/Zerminal-*-macos-${{ matrix.arch }}.dmg
             dist/SHA256SUMS-macos-${{ matrix.arch }}.txt
           if-no-files-found: error
+
+  windows-msi:
+    name: Windows MSI (x64)
+    runs-on: windows-2022
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install Qt 6 (MSVC 2022 x64)
+        uses: jurplel/install-qt-action@v4
+        with:
+          version: "6.8.*"
+          arch: win64_msvc2022_64
+          cache: true
+
+      - name: Install OpenSSL and libssh2 via vcpkg
+        shell: pwsh
+        run: |
+          $vcpkg = Join-Path $env:VCPKG_INSTALLATION_ROOT "vcpkg.exe"
+          if (!(Test-Path -LiteralPath $vcpkg)) {
+            throw "vcpkg not found at $vcpkg"
+          }
+          & $vcpkg install openssl:x64-windows libssh2:x64-windows
+          if ($LASTEXITCODE -ne 0) { throw "vcpkg install failed ($LASTEXITCODE)" }
+
+      - name: Build and package .msi
+        shell: pwsh
+        run: |
+          .\scripts\package-windows.ps1 `
+            -QtPrefix $env:QT_ROOT_DIR `
+            -DepsPrefix (Join-Path $env:VCPKG_INSTALLATION_ROOT "installed\x64-windows") `
+            -BuildDir build-win `
+            -OutputDir dist `
+            -SkipTests
+
+      - name: Generate checksum
+        shell: pwsh
+        run: |
+          $msi = Get-ChildItem -LiteralPath dist -Filter "Zerminal-*-x64.msi" | Select-Object -First 1
+          if (!$msi) { throw "MSI not found in dist/" }
+          $hash = (Get-FileHash -Algorithm SHA256 -LiteralPath $msi.FullName).Hash.ToLowerInvariant()
+          "$hash  $($msi.Name)" | Out-File -Encoding ascii dist\SHA256SUMS-windows-x64.txt
+          Get-Content dist\SHA256SUMS-windows-x64.txt
+
+      - name: Upload MSI artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: zerminal-windows-x64-msi
+          path: |
+            dist/Zerminal-*-x64.msi
+            dist/SHA256SUMS-windows-x64.txt
+          if-no-files-found: error

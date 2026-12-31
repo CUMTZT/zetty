@@ -4,6 +4,7 @@ set -euo pipefail
 VERSION=""
 BASE_URL="${ZERMINAL_UPDATE_BASE_URL:-http://47.94.215.223:18080/zerminal}"
 NOTES=""
+NOTES_SET=0
 KEY_PATH="${ZERMINAL_UPDATE_SIGNING_KEY:-$HOME/.config/zerminal-release/update_signing_ed25519.pem}"
 PUB_PATH="${ZERMINAL_UPDATE_SIGNING_PUB:-$HOME/.config/zerminal-release/update_signing_ed25519.pub.pem}"
 REMOTE="${ZERMINAL_UPDATE_REMOTE:-root@47.94.215.223}"
@@ -11,6 +12,8 @@ REMOTE_PORT="${ZERMINAL_UPDATE_PORT:-12022}"
 REMOTE_DIR="${ZERMINAL_UPDATE_DIR:-/var/www/zerminal-updates}"
 FROM_DIR=""
 OUT_DIR=""
+MERGE_MANIFEST=""
+MERGE_REMOTE=0
 UPLOAD=1
 INIT_KEY=0
 ARTIFACTS=()
@@ -27,6 +30,9 @@ Options:
   --from-dir <dir>         Auto-discover .deb/.dmg/.msi artifacts in <dir>
   --artifact <k=path>      Explicit platform artifact (repeatable), e.g.:
                            linux-amd64-deb=/path/to/zerminal_0.1.0_amd64.deb
+                           windows-x64-msi=/path/to/Zerminal-0.1.0-x64.msi
+  --merge-manifest <file>  Preserve same-version platforms/notes from a local latest.json
+  --merge-remote           Fetch remote latest.json and preserve same-version platforms/notes
   --key <path>             Ed25519 private key path
   --pub <path>             Ed25519 public key output path
   --remote <user@host>     SSH destination (default: root@47.94.215.223)
@@ -45,9 +51,11 @@ while [ $# -gt 0 ]; do
     --init-key) INIT_KEY=1; shift ;;
     --version) VERSION="${2:?missing value for --version}"; shift 2 ;;
     --base-url) BASE_URL="${2:?missing value for --base-url}"; shift 2 ;;
-    --notes) NOTES="${2:?missing value for --notes}"; shift 2 ;;
+    --notes) NOTES="${2:?missing value for --notes}"; NOTES_SET=1; shift 2 ;;
     --from-dir) FROM_DIR="${2:?missing value for --from-dir}"; shift 2 ;;
     --artifact) ARTIFACTS+=("${2:?missing value for --artifact}"); shift 2 ;;
+    --merge-manifest) MERGE_MANIFEST="${2:?missing value for --merge-manifest}"; shift 2 ;;
+    --merge-remote) MERGE_REMOTE=1; shift ;;
     --key) KEY_PATH="${2:?missing value for --key}"; shift 2 ;;
     --pub) PUB_PATH="${2:?missing value for --pub}"; shift 2 ;;
     --remote) REMOTE="${2:?missing value for --remote}"; shift 2 ;;
@@ -104,6 +112,30 @@ else
     mkdir -p "$OUT_DIR"
 fi
 
+if [ -n "$MERGE_MANIFEST" ] && [ "$MERGE_REMOTE" -eq 1 ]; then
+    echo "Use only one of --merge-manifest or --merge-remote." >&2
+    exit 1
+fi
+if [ -n "$MERGE_MANIFEST" ] && [ ! -f "$MERGE_MANIFEST" ]; then
+    echo "Merge manifest not found: $MERGE_MANIFEST" >&2
+    exit 1
+fi
+
+ssh_opts=(-o BatchMode=yes -p "$REMOTE_PORT")
+scp_opts=(-o BatchMode=yes -P "$REMOTE_PORT")
+
+if [ "$MERGE_REMOTE" -eq 1 ]; then
+    fetched_manifest="$OUT_DIR/.existing-latest.json"
+    if ssh "${ssh_opts[@]}" "$REMOTE" "test -f '$REMOTE_DIR/latest.json' && cat '$REMOTE_DIR/latest.json'" > "$fetched_manifest"; then
+        if [ -s "$fetched_manifest" ]; then
+            MERGE_MANIFEST="$fetched_manifest"
+        fi
+    else
+        echo "==> No existing remote latest.json fetched; starting fresh manifest" >&2
+        rm -f "$fetched_manifest"
+    fi
+fi
+
 # Collect artifacts either explicitly or from --from-dir.
 declare -A MAP=()
 if [ -n "$FROM_DIR" ]; then
@@ -121,27 +153,53 @@ for entry in "${ARTIFACTS[@]}"; do
     MAP["$key"]="$path"
 done
 
+if [ "${#MAP[@]}" -eq 0 ]; then
+    echo "No artifacts supplied. Use --from-dir or --artifact <platform=path>." >&2
+    exit 1
+fi
+
 manifest="$OUT_DIR/latest.json"
 sig="$OUT_DIR/latest.json.sig"
 sums="$OUT_DIR/SHA256SUMS.txt"
 : > "$sums"
 
 # Build latest.json safely via python3 (handles JSON escaping cleanly).
-python3 - "$VERSION" "$BASE_URL" "$NOTES" "$manifest" "$sums" "${!MAP[@]}" -- "${MAP[@]}" <<'PY'
+python3 - "$VERSION" "$BASE_URL" "$NOTES" "$NOTES_SET" "$MERGE_MANIFEST" "$manifest" "$sums" "${!MAP[@]}" -- "${MAP[@]}" <<'PY'
 import datetime, hashlib, json, os, sys
 
 version = sys.argv[1]
 base_url = sys.argv[2].rstrip("/")
 notes = sys.argv[3]
-manifest_path = sys.argv[4]
-sums_path = sys.argv[5]
-rest = sys.argv[6:]
+notes_set = sys.argv[4] == "1"
+merge_path = sys.argv[5]
+manifest_path = sys.argv[6]
+sums_path = sys.argv[7]
+rest = sys.argv[8:]
 sep = rest.index("--")
 keys = rest[:sep]
 vals = rest[sep + 1:]
 
 platforms = {}
-sum_lines = []
+merged_notes = notes
+if merge_path:
+    with open(merge_path, "r", encoding="utf-8") as f:
+        existing = json.load(f)
+    if str(existing.get("version", "")).strip() == version:
+        old_platforms = existing.get("platforms", {})
+        if isinstance(old_platforms, dict):
+            platforms.update(old_platforms)
+        if not notes_set and isinstance(existing.get("notes"), str):
+            merged_notes = existing["notes"]
+        print(
+            f"==> Merged {len(platforms)} existing platform(s) from {version} manifest",
+            file=sys.stderr,
+        )
+    else:
+        print(
+            f"==> Ignoring existing manifest version '{existing.get('version', '')}' (publishing {version})",
+            file=sys.stderr,
+        )
+
 for key, path in sorted(zip(keys, vals)):
     size = os.path.getsize(path)
     h = hashlib.sha256()
@@ -156,12 +214,17 @@ for key, path in sorted(zip(keys, vals)):
         "sha256": digest,
         "size": size,
     }
-    sum_lines.append(f"{digest}  {filename}\n")
+
+platforms = dict(sorted(platforms.items()))
+sum_lines = []
+for key, meta in platforms.items():
+    if isinstance(meta, dict) and meta.get("sha256") and meta.get("file"):
+        sum_lines.append(f"{meta['sha256']}  {meta['file']}\n")
 
 doc = {
     "version": version,
     "releaseDate": datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
-    "notes": notes,
+    "notes": merged_notes,
     "platforms": platforms,
 }
 with open(manifest_path, "w", encoding="utf-8") as f:
@@ -170,6 +233,7 @@ with open(manifest_path, "w", encoding="utf-8") as f:
 with open(sums_path, "w", encoding="utf-8") as f:
     f.writelines(sum_lines)
 PY
+rm -f "$OUT_DIR/.existing-latest.json"
 
 ed25519_sign_verify() {
     local mode="$1" # sign | verify
@@ -281,9 +345,6 @@ if [ "$UPLOAD" -eq 0 ]; then
     echo "==> --no-upload specified; artifacts remain in $OUT_DIR"
     exit 0
 fi
-
-ssh_opts=(-o BatchMode=yes -p "$REMOTE_PORT")
-scp_opts=(-o BatchMode=yes -P "$REMOTE_PORT")
 
 echo "==> Ensuring remote release directory exists"
 ssh "${ssh_opts[@]}" "$REMOTE" "mkdir -p '$REMOTE_DIR/releases/$VERSION'"

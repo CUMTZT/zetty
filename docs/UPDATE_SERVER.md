@@ -44,6 +44,26 @@ Nginx 配置模板：[deploy/nginx-zerminal-updates.conf](../deploy/nginx-zermin
   --notes "首个可分发测试包"
 ```
 
+### 多平台分批增量发布（例如补充 Windows MSI）
+
+如果某版本（如 `0.1.1`）已经发布了 Linux 包，后续补发 Windows `.msi` 或 macOS `.dmg` 时，请加上 `--merge-remote`，保留同版本已有的其他平台条目与更新说明（若版本号不同则不会混入旧版本链接）：
+
+```powershell
+# 在 Windows 机器上构建 MSI（需要 Qt 6 MSVC x64 + vcpkg openssl/libssh2 + .NET 6+）
+.\scripts\package-windows.ps1 -OutputDir dist
+```
+
+将生成的 `dist\Zerminal-0.1.1-x64.msi` 拷贝到持有 Ed25519 私钥的发布机（不要把私钥复制到 Windows 构建机），执行：
+
+```bash
+./scripts/publish-update.sh \
+  --version 0.1.1 \
+  --artifact windows-x64-msi=./dist/Zerminal-0.1.1-x64.msi \
+  --merge-remote
+```
+
+也可以用 `--merge-manifest ./old-latest.json` 做本地离线合并测试（配合 `--no-upload`）。
+
 脚本保证：**先上传安装包 → 再上传临时清单与签名 → 远端原子 `mv` 生效**，客户端永远不会读到半成品清单。
 
 ## 4. 手动验证签名
