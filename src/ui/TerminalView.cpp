@@ -58,7 +58,7 @@ TerminalView::TerminalView(QWidget *parent)
     setCursor(Qt::IBeamCursor);
     setMinimumSize(120, 80);
     setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Expanding);
-    setAccessibleName(QStringLiteral("终端"));
+    setAccessibleName(QCoreApplication::translate("zetty", "终端"));
     setObjectName(QStringLiteral("terminalView"));
 
     emulator_ = new TerminalEmulator(this);
@@ -306,13 +306,13 @@ bool TerminalView::startSession(const LaunchSpec &spec)
                     QString text;
                     const QString title = sshConnectionDiagnosticTitle(progress);
                     if (progress.state == SshConnectionState::Running) {
-                        text = QStringLiteral("正在连接 · %1 · %2…")
+                        text = QCoreApplication::translate("zetty", "正在连接 · %1 · %2…")
                                    .arg(title, sshConnectionStageText(progress.stage));
                     } else if (progress.state == SshConnectionState::Succeeded) {
-                        text = QStringLiteral("正在连接 · %1 · %2完成")
+                        text = QCoreApplication::translate("zetty", "正在连接 · %1 · %2完成")
                                    .arg(title, sshConnectionStageText(progress.stage));
                     } else if (progress.state == SshConnectionState::Failed) {
-                        text = QStringLiteral("%1 · %2失败")
+                        text = QCoreApplication::translate("zetty", "%1 · %2失败")
                                    .arg(title, sshConnectionStageText(progress.stage));
                     }
                     if (!text.isEmpty()) {
@@ -324,8 +324,8 @@ bool TerminalView::startSession(const LaunchSpec &spec)
         if (started) {
             state_ = State::Starting;
             connectionStatusText_ = spec.jumpHostNames.isEmpty()
-                ? QStringLiteral("正在连接 SSH…")
-                : QStringLiteral("正在连接 SSH（%1 级跳板）…").arg(spec.jumpHostNames.size());
+                ? QCoreApplication::translate("zetty", "正在连接 SSH…")
+                : QCoreApplication::translate("zetty", "正在连接 SSH（%1 级跳板）…").arg(spec.jumpHostNames.size());
         }
     } else {
         pty_ = new PtyProcess(this);
@@ -342,8 +342,8 @@ bool TerminalView::startSession(const LaunchSpec &spec)
                 if (sharing.state == SshControlSharing::Expected) {
                     state_ = State::Starting;
                     connectionStatusText_ = spec.jumpHostNames.isEmpty()
-                        ? QStringLiteral("正在连接 SSH…")
-                        : QStringLiteral("正在连接 SSH（%1 级跳板）…")
+                        ? QCoreApplication::translate("zetty", "正在连接 SSH…")
+                        : QCoreApplication::translate("zetty", "正在连接 SSH（%1 级跳板）…")
                               .arg(spec.jumpHostNames.size());
                     beginOpenSshReadinessWatch(sharing.controlPath);
                 } else {
@@ -351,8 +351,8 @@ bool TerminalView::startSession(const LaunchSpec &spec)
                     stopOpenSshReadinessWatch();
                     connectionStatusText_ =
                         sharing.state == SshControlSharing::Disabled
-                        ? QStringLiteral("连接状态未知（未启用连接共享）")
-                        : QStringLiteral("连接状态未知（无法确认连接共享）");
+                        ? QCoreApplication::translate("zetty", "连接状态未知（未启用连接共享）")
+                        : QCoreApplication::translate("zetty", "连接状态未知（无法确认连接共享）");
                 }
             } else {
                 state_ = State::Running;
@@ -361,7 +361,7 @@ bool TerminalView::startSession(const LaunchSpec &spec)
     }
 
     if (!started)
-        markFailure(error.isEmpty() ? QStringLiteral("无法启动会话") : error);
+        markFailure(error.isEmpty() ? QCoreApplication::translate("zetty", "无法启动会话") : error);
 
     updateBlinkState();
     updateScrollBar();
@@ -390,7 +390,7 @@ void TerminalView::showDisconnected(const LaunchSpec &spec, const QString &reaso
     lastContentReset_ = emulator_->contentResetCount();
     lastAltScreen_ = emulator_->isAlternateScreen();
     lastExitMessage_ = reason.isEmpty()
-        ? QStringLiteral("该 SSH 会话未自动重连，点击重新连接")
+        ? QCoreApplication::translate("zetty", "该 SSH 会话未自动重连，点击重新连接")
         : reason;
     appendNotice(lastExitMessage_, false);
     updateBlinkState();

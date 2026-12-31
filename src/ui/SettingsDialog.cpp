@@ -3,6 +3,7 @@
 
 #include "Version.h"
 #include "core/ConfigStore.h"
+#include "core/I18n.h"
 #ifdef Q_OS_WIN
 #include "core/Wsl.h"
 #include <QSignalBlocker>
@@ -41,6 +42,7 @@
 #include <QStackedWidget>
 #include <QStyle>
 #include <QVariant>
+#include <QCoreApplication>
 
 namespace zetty {
 
@@ -49,7 +51,7 @@ using namespace settings_ui;
 SettingsDialog::SettingsDialog(const AppConfigData &config, CredentialVault *vault,
                                const QString &configDir, QWidget *parent, const QString &initialPage,
                                SshPromptHandler promptHandler, SshTunnelManager *tunnelManager)
-    : ZDialog(QStringLiteral("设置"), parent)
+    : ZDialog(QCoreApplication::translate("zetty", "设置"), parent)
     , data_(config)
     , vault_(vault)
     , vaultTransaction_(vault)
@@ -68,15 +70,15 @@ SettingsDialog::SettingsDialog(const AppConfigData &config, CredentialVault *vau
                 for (QPushButton *button :
                      findChildren<QPushButton *>(QStringLiteral("connectionTestButton"))) {
                     button->setEnabled(true);
-                    if (button->text() == QStringLiteral("测试中…"))
-                        button->setText(QStringLiteral("测试"));
+                    if (button->text() == QCoreApplication::translate("zetty", "测试中…"))
+                        button->setText(QCoreApplication::translate("zetty", "测试"));
                 }
                 if (success)
-                    ZDialog::information(this, QStringLiteral("连接成功"), message);
+                    ZDialog::information(this, QCoreApplication::translate("zetty", "连接成功"), message);
                 else if (needsInteraction)
-                    ZDialog::information(this, QStringLiteral("需要交互认证"), message);
+                    ZDialog::information(this, QCoreApplication::translate("zetty", "需要交互认证"), message);
                 else
-                    ZDialog::warning(this, QStringLiteral("连接失败"), message);
+                    ZDialog::warning(this, QCoreApplication::translate("zetty", "连接失败"), message);
             });
 
     auto *nav = new QWidget(this);
@@ -114,14 +116,14 @@ SettingsDialog::SettingsDialog(const AppConfigData &config, CredentialVault *vau
     }
 
     const QVector<QPair<QString, IconType>> navItems = {
-        {QStringLiteral("外观"), IconType::Palette},
-        {QStringLiteral("终端与启动"), IconType::Terminal},
+        {QCoreApplication::translate("zetty", "外观"), IconType::Palette},
+        {QCoreApplication::translate("zetty", "终端与启动"), IconType::Terminal},
         {QStringLiteral("SFTP"), IconType::FolderOpen},
-        {QStringLiteral("SSH 主机"), IconType::Server},
-        {QStringLiteral("跳板机"), IconType::Shield},
-        {QStringLiteral("密码保险库"), IconType::Vault},
-        {QStringLiteral("快捷键"), IconType::Keyboard},
-        {QStringLiteral("关于"), IconType::Info},
+        {QCoreApplication::translate("zetty", "SSH 主机"), IconType::Server},
+        {QCoreApplication::translate("zetty", "跳板机"), IconType::Shield},
+        {QCoreApplication::translate("zetty", "密码保险库"), IconType::Vault},
+        {QCoreApplication::translate("zetty", "快捷键"), IconType::Keyboard},
+        {QCoreApplication::translate("zetty", "关于"), IconType::Info},
     };
     for (int i = 0; i < navItems.size(); ++i) {
         QPushButton *button = makeNavButton(navItems.at(i).first, navItems.at(i).second, i);
@@ -144,10 +146,10 @@ SettingsDialog::SettingsDialog(const AppConfigData &config, CredentialVault *vau
     version->setContentsMargins(12, 0, 12, 0);
     footerLayout()->addWidget(version);
     footerLayout()->addStretch(1);
-    auto *cancel = new QPushButton(QStringLiteral("取消"), this);
+    auto *cancel = new QPushButton(QCoreApplication::translate("zetty", "取消"), this);
     cancel->setProperty("role", "ghost");
     cancel->setAutoDefault(false);
-    auto *saveButton = new QPushButton(QStringLiteral("保存并应用"), this);
+    auto *saveButton = new QPushButton(QCoreApplication::translate("zetty", "保存并应用"), this);
     saveButton->setProperty("role", "primary");
     saveButton->setDefault(true);
     footerLayout()->addWidget(cancel);
@@ -272,14 +274,21 @@ QWidget *SettingsDialog::buildAppearancePage()
         qMax(0, ui.fontFamilyCombo->findText(data_.appearance.fontFamily)));
     ui.fontSizeSpin->setValue(data_.appearance.fontSize);
     ui.lineHeightSpin->setValue(data_.appearance.lineHeight);
-    ui.cursorStyleCombo->addItem(QStringLiteral("方块"), QStringLiteral("block"));
-    ui.cursorStyleCombo->addItem(QStringLiteral("竖线"), QStringLiteral("bar"));
-    ui.cursorStyleCombo->addItem(QStringLiteral("下划线"), QStringLiteral("underline"));
+    ui.cursorStyleCombo->addItem(QCoreApplication::translate("zetty", "方块"), QStringLiteral("block"));
+    ui.cursorStyleCombo->addItem(QCoreApplication::translate("zetty", "竖线"), QStringLiteral("bar"));
+    ui.cursorStyleCombo->addItem(QCoreApplication::translate("zetty", "下划线"), QStringLiteral("underline"));
     ui.cursorStyleCombo->setCurrentIndex(qMax(
         0, ui.cursorStyleCombo->findData(
                ConfigStore::cursorStyleToString(data_.appearance.cursorStyle))));
     ui.cursorBlinkCheck->setChecked(data_.appearance.cursorBlink);
     ui.showStatusBarCheck->setChecked(data_.appearance.showStatusBar);
+    ui.languageCombo->addItem(QCoreApplication::translate("zetty", "跟随系统"), QStringLiteral("system"));
+    ui.languageCombo->addItem(QCoreApplication::translate("zetty", "简体中文"), QStringLiteral("zh_CN"));
+    ui.languageCombo->addItem(QCoreApplication::translate("zetty", "繁體中文"), QStringLiteral("zh_TW"));
+    ui.languageCombo->addItem(QStringLiteral("English"), QStringLiteral("en_US"));
+    ui.languageCombo->setCurrentIndex(qMax(
+        0, ui.languageCombo->findData(I18n::normalizeLanguage(data_.appearance.language))));
+    ui.languageCombo->setMinimumWidth(160);
     ui.fontFamilyCombo->setSizeAdjustPolicy(QComboBox::AdjustToMinimumContentsLengthWithIcon);
     ui.fontGrid->setColumnMinimumWidth(0, 72);
     ui.fontGrid->setColumnMinimumWidth(2, 60);
@@ -320,6 +329,11 @@ QWidget *SettingsDialog::buildAppearancePage()
     connect(ui.showStatusBarCheck, &QCheckBox::toggled, this, [this](bool checked) {
         data_.appearance.showStatusBar = checked;
     });
+    connect(ui.languageCombo, QOverload<int>::of(&QComboBox::currentIndexChanged), this,
+            [this, combo = ui.languageCombo](int) {
+                data_.appearance.language =
+                    I18n::normalizeLanguage(combo->currentData().toString());
+            });
     return page;
 }
 
@@ -331,19 +345,19 @@ QWidget *SettingsDialog::buildTerminalPage()
     ui.sshGrid->setColumnStretch(2, 1);
 
 #ifdef Q_OS_WIN
-    ui.shellEdit->setPlaceholderText(QStringLiteral("留空优先使用 pwsh.exe，其次 powershell.exe 或 cmd.exe"));
+    ui.shellEdit->setPlaceholderText(QCoreApplication::translate("zetty", "留空优先使用 pwsh.exe，其次 powershell.exe 或 cmd.exe"));
     auto *environment = new QComboBox(ui.shellCard);
     environment->setObjectName(QStringLiteral("localEnvironmentCombo"));
-    environment->setAccessibleName(QStringLiteral("默认终端"));
+    environment->setAccessibleName(QCoreApplication::translate("zetty", "默认终端"));
     environment->addItem(QStringLiteral("Windows Shell"), QString());
     for (const auto &name : Wsl::distributions())
         environment->addItem(QStringLiteral("WSL · %1").arg(name), name);
     const QString saved = data_.terminal.defaultWslDistribution;
     if (!saved.isEmpty() && environment->findData(saved) < 0)
-        environment->addItem(QStringLiteral("WSL · %1（未安装）").arg(saved), saved);
+        environment->addItem(QCoreApplication::translate("zetty", "WSL · %1（未安装）").arg(saved), saved);
     environment->setCurrentIndex(saved.isEmpty() ? 0 : environment->findData(saved));
     auto *row = new QHBoxLayout;
-    auto *label = new QLabel(QStringLiteral("默认终端"), ui.shellCard);
+    auto *label = new QLabel(QCoreApplication::translate("zetty", "默认终端"), ui.shellCard);
     label->setProperty("role", "fieldLabel");
     label->setBuddy(environment);
     row->addWidget(label);
@@ -358,10 +372,10 @@ QWidget *SettingsDialog::buildTerminalPage()
         shell->setEnabled(!wsl);
         const QSignalBlocker blocker(directory);
         directory->setText(wsl ? terminal.wslWorkingDirectory : terminal.workingDirectory);
-        directory->setPlaceholderText(wsl ? QStringLiteral("Linux 绝对路径，留空使用 ~")
-                                          : QStringLiteral("留空使用主目录"));
-        hint->setText(wsl ? QStringLiteral("WSL 使用发行版的登录 Shell。标签栏的下拉菜单可切换终端环境。")
-                          : QStringLiteral("默认 Shell 与启动目录在新建本地终端时生效。"));
+        directory->setPlaceholderText(wsl ? QCoreApplication::translate("zetty", "Linux 绝对路径，留空使用 ~")
+                                          : QCoreApplication::translate("zetty", "留空使用主目录"));
+        hint->setText(wsl ? QCoreApplication::translate("zetty", "WSL 使用发行版的登录 Shell。标签栏的下拉菜单可切换终端环境。")
+                          : QCoreApplication::translate("zetty", "默认 Shell 与启动目录在新建本地终端时生效。"));
     };
     updateEnvironment();
     connect(environment, QOverload<int>::of(&QComboBox::currentIndexChanged), this, updateEnvironment);
@@ -434,7 +448,7 @@ QWidget *SettingsDialog::buildTerminalPage()
 
     ui.localProxyTypeCombo->addItem(QStringLiteral("HTTP"),
                                     proxyTypeToString(ProxyType::Http));
-    ui.localProxyTypeCombo->addItem(QStringLiteral("SOCKS5（socks5h，代理端解析 DNS）"),
+    ui.localProxyTypeCombo->addItem(QCoreApplication::translate("zetty", "SOCKS5（socks5h，代理端解析 DNS）"),
                                     proxyTypeToString(ProxyType::Socks5));
     const int initialTypeIndex = ui.localProxyTypeCombo->findData(
         proxyTypeToString(data_.terminal.localProxyType));
@@ -466,9 +480,9 @@ QWidget *SettingsDialog::buildTerminalPage()
             : QStringLiteral("http");
         localProxyHintLabel->setText(
             enabled
-                ? QStringLiteral("新建本地终端将自动设置 http_proxy / https_proxy / all_proxy = %1://%2（仅对新开标签生效）。")
+                ? QCoreApplication::translate("zetty", "新建本地终端将自动设置 http_proxy / https_proxy / all_proxy = %1://%2（仅对新开标签生效）。")
                       .arg(scheme, authority)
-                : QStringLiteral("关闭后新建本地终端不注入代理环境变量。"));
+                : QCoreApplication::translate("zetty", "关闭后新建本地终端不注入代理环境变量。"));
     };
     syncLocalProxyUi();
 
@@ -509,7 +523,7 @@ QWidget *SettingsDialog::buildSftpPage()
 {
     QVBoxLayout *layout = nullptr;
     QWidget *page = makePage(QStringLiteral("SFTP"),
-                             QStringLiteral("配置 SFTP 列表默认排序、高级搜索预算和常用目录书签。"),
+                             QCoreApplication::translate("zetty", "配置 SFTP 列表默认排序、高级搜索预算和常用目录书签。"),
                              &layout);
     QFrame *card = makeCard(page);
     auto *grid = new QGridLayout(card);
@@ -518,14 +532,14 @@ QWidget *SettingsDialog::buildSftpPage()
     grid->setVerticalSpacing(10);
     grid->setColumnStretch(1, 1);
 
-    auto *sortLabel = new QLabel(QStringLiteral("列表排序"), card);
+    auto *sortLabel = new QLabel(QCoreApplication::translate("zetty", "列表排序"), card);
     auto *sortCombo = new QComboBox(card);
     sortCombo->setObjectName(QStringLiteral("sftpSortFieldCombo"));
-    sortCombo->addItem(QStringLiteral("名称"),
+    sortCombo->addItem(QCoreApplication::translate("zetty", "名称"),
                        sftpSortFieldToString(SftpSortField::Name));
-    sortCombo->addItem(QStringLiteral("大小"),
+    sortCombo->addItem(QCoreApplication::translate("zetty", "大小"),
                        sftpSortFieldToString(SftpSortField::Size));
-    sortCombo->addItem(QStringLiteral("修改时间"),
+    sortCombo->addItem(QCoreApplication::translate("zetty", "修改时间"),
                        sftpSortFieldToString(SftpSortField::Modified));
     sortCombo->setCurrentIndex(
         qMax(0, sortCombo->findData(sftpSortFieldToString(data_.sftp.sortField))));
@@ -537,14 +551,14 @@ QWidget *SettingsDialog::buildSftpPage()
     grid->addWidget(sortLabel, 0, 0);
     grid->addWidget(sortCombo, 0, 1);
 
-    auto *ascending = new QCheckBox(QStringLiteral("按升序排列"), card);
+    auto *ascending = new QCheckBox(QCoreApplication::translate("zetty", "按升序排列"), card);
     ascending->setObjectName(QStringLiteral("sftpSortAscendingCheck"));
     ascending->setChecked(data_.sftp.sortAscending);
     connect(ascending, &QCheckBox::toggled, this,
             [this](bool checked) { data_.sftp.sortAscending = checked; });
     grid->addWidget(ascending, 1, 1);
 
-    auto *directoriesFirst = new QCheckBox(QStringLiteral("目录优先"), card);
+    auto *directoriesFirst = new QCheckBox(QCoreApplication::translate("zetty", "目录优先"), card);
     directoriesFirst->setObjectName(QStringLiteral("sftpDirectoriesFirstCheck"));
     directoriesFirst->setChecked(data_.sftp.directoriesFirst);
     connect(directoriesFirst, &QCheckBox::toggled, this,
@@ -552,45 +566,45 @@ QWidget *SettingsDialog::buildSftpPage()
     grid->addWidget(directoriesFirst, 2, 1);
 
     auto *searchHint = hintLabel(
-        QStringLiteral("高级搜索在达到任一上限后停止，并提示结果可能不完整。"), card);
+        QCoreApplication::translate("zetty", "高级搜索在达到任一上限后停止，并提示结果可能不完整。"), card);
     searchHint->setWordWrap(true);
     grid->addWidget(searchHint, 3, 0, 1, 2);
 
-    auto *maxDirectoriesLabel = new QLabel(QStringLiteral("最多扫描目录"), card);
+    auto *maxDirectoriesLabel = new QLabel(QCoreApplication::translate("zetty", "最多扫描目录"), card);
     auto *maxDirectories = new QSpinBox(card);
     maxDirectories->setObjectName(QStringLiteral("sftpSearchMaxDirectoriesSpin"));
     maxDirectories->setRange(1, kSftpSearchDirectoriesLimit);
     maxDirectories->setValue(data_.sftp.searchMaxDirectories);
-    maxDirectories->setSuffix(QStringLiteral(" 个"));
+    maxDirectories->setSuffix(QCoreApplication::translate("zetty", " 个"));
     connect(maxDirectories, QOverload<int>::of(&QSpinBox::valueChanged), this,
             [this](int value) { data_.sftp.searchMaxDirectories = value; });
     grid->addWidget(maxDirectoriesLabel, 4, 0);
     grid->addWidget(maxDirectories, 4, 1);
 
-    auto *maxEntriesLabel = new QLabel(QStringLiteral("最多检查条目"), card);
+    auto *maxEntriesLabel = new QLabel(QCoreApplication::translate("zetty", "最多检查条目"), card);
     auto *maxEntries = new QSpinBox(card);
     maxEntries->setObjectName(QStringLiteral("sftpSearchMaxEntriesSpin"));
     maxEntries->setRange(1, kSftpSearchEntriesLimit);
     maxEntries->setValue(data_.sftp.searchMaxEntries);
-    maxEntries->setSuffix(QStringLiteral(" 个"));
+    maxEntries->setSuffix(QCoreApplication::translate("zetty", " 个"));
     connect(maxEntries, QOverload<int>::of(&QSpinBox::valueChanged), this,
             [this](int value) { data_.sftp.searchMaxEntries = value; });
     grid->addWidget(maxEntriesLabel, 5, 0);
     grid->addWidget(maxEntries, 5, 1);
 
-    auto *maxResultsLabel = new QLabel(QStringLiteral("最多返回结果"), card);
+    auto *maxResultsLabel = new QLabel(QCoreApplication::translate("zetty", "最多返回结果"), card);
     auto *maxResults = new QSpinBox(card);
     maxResults->setObjectName(QStringLiteral("sftpSearchMaxResultsSpin"));
     maxResults->setRange(1, kSftpSearchResultsLimit);
     maxResults->setValue(data_.sftp.searchMaxResults);
-    maxResults->setSuffix(QStringLiteral(" 条"));
+    maxResults->setSuffix(QCoreApplication::translate("zetty", " 条"));
     connect(maxResults, QOverload<int>::of(&QSpinBox::valueChanged), this,
             [this](int value) { data_.sftp.searchMaxResults = value; });
     grid->addWidget(maxResultsLabel, 6, 0);
     grid->addWidget(maxResults, 6, 1);
 
     auto *bookmarkHint = hintLabel(
-        QStringLiteral("在 SFTP 侧栏的路径栏书签菜单中添加当前目录，这里可以移除已有书签。"), card);
+        QCoreApplication::translate("zetty", "在 SFTP 侧栏的路径栏书签菜单中添加当前目录，这里可以移除已有书签。"), card);
     bookmarkHint->setWordWrap(true);
     grid->addWidget(bookmarkHint, 7, 0, 1, 2);
 
@@ -604,7 +618,7 @@ QWidget *SettingsDialog::buildSftpPage()
     }
     grid->addWidget(bookmarkList, 8, 0, 1, 2);
 
-    auto *removeBookmarks = new QPushButton(QStringLiteral("移除所选书签"), card);
+    auto *removeBookmarks = new QPushButton(QCoreApplication::translate("zetty", "移除所选书签"), card);
     removeBookmarks->setObjectName(QStringLiteral("sftpRemoveBookmarkButton"));
     removeBookmarks->setEnabled(false);
     connect(bookmarkList, &QListWidget::itemSelectionChanged, this,
@@ -632,8 +646,8 @@ QWidget *SettingsDialog::buildSftpPage()
 QWidget *SettingsDialog::buildAboutPage()
 {
     QVBoxLayout *layout = nullptr;
-    QWidget *page = makePage(QStringLiteral("关于"),
-                             QStringLiteral("Zetty 版本、配置文件与许可证信息。"),
+    QWidget *page = makePage(QCoreApplication::translate("zetty", "关于"),
+                             QCoreApplication::translate("zetty", "Zetty 版本、配置文件与许可证信息。"),
                              &layout);
     QFrame *aboutCard = makeCard(page);
     auto *aboutLayout = new QVBoxLayout(aboutCard);
@@ -644,12 +658,12 @@ QWidget *SettingsDialog::buildAboutPage()
     name->setFont(uiFont(16, QFont::DemiBold));
     aboutLayout->addWidget(name);
     auto *description = new QLabel(
-        QStringLiteral("支持本地终端、嵌套分屏、SSH 多级跳板与 SFTP 文件传输。"),
+        QCoreApplication::translate("zetty", "支持本地终端、嵌套分屏、SSH 多级跳板与 SFTP 文件传输。"),
         aboutCard);
     description->setWordWrap(true);
     aboutLayout->addWidget(description);
     auto *configPath = new QLabel(
-        QStringLiteral("配置文件：%1\n密码保险库：%2")
+        QCoreApplication::translate("zetty", "配置文件：%1\n密码保险库：%2")
             .arg(ConfigStore::configFilePath(configDir_), CredentialVault::vaultFilePath(configDir_)),
         aboutCard);
     configPath->setProperty("role", "hint");
@@ -657,7 +671,7 @@ QWidget *SettingsDialog::buildAboutPage()
     configPath->setTextInteractionFlags(Qt::TextSelectableByMouse);
     aboutLayout->addWidget(configPath);
     auto *license = new QLabel(
-        QStringLiteral("本程序内置 JetBrains Mono 字体，依据 SIL Open Font License 1.1 分发。"),
+        QCoreApplication::translate("zetty", "本程序内置 JetBrains Mono 字体，依据 SIL Open Font License 1.1 分发。"),
         aboutCard);
     license->setProperty("role", "hint");
     license->setWordWrap(true);
@@ -666,11 +680,11 @@ QWidget *SettingsDialog::buildAboutPage()
     auto *updateRow = new QHBoxLayout;
     updateRow->setContentsMargins(0, 6, 0, 0);
     updateRow->setSpacing(8);
-    auto *checkButton = new QPushButton(QStringLiteral("检查更新"), aboutCard);
+    auto *checkButton = new QPushButton(QCoreApplication::translate("zetty", "检查更新"), aboutCard);
     checkButton->setObjectName(QStringLiteral("checkUpdatesButton"));
     checkButton->setProperty("role", "small");
     checkButton->setAutoDefault(false);
-    auto *downloadButton = new QPushButton(QStringLiteral("下载新版本"), aboutCard);
+    auto *downloadButton = new QPushButton(QCoreApplication::translate("zetty", "下载新版本"), aboutCard);
     downloadButton->setObjectName(QStringLiteral("downloadUpdateButton"));
     downloadButton->setProperty("role", "primarySmall");
     downloadButton->setAutoDefault(false);
@@ -692,7 +706,7 @@ QWidget *SettingsDialog::buildAboutPage()
                 checkButton->setEnabled(false);
                 downloadButton->setVisible(false);
                 latestDownloadUrl->clear();
-                updateStatus->setText(QStringLiteral("正在检查更新…"));
+                updateStatus->setText(QCoreApplication::translate("zetty", "正在检查更新…"));
                 checker->checkForUpdates();
             });
     connect(downloadButton, &QPushButton::clicked, aboutCard,
@@ -710,10 +724,10 @@ QWidget *SettingsDialog::buildAboutPage()
                 }
                 if (!result.updateAvailable) {
                     updateStatus->setText(
-                        QStringLiteral("当前已是最新版本（%1）。").arg(result.currentVersion));
+                        QCoreApplication::translate("zetty", "当前已是最新版本（%1）。").arg(result.currentVersion));
                     return;
                 }
-                QString text = QStringLiteral("发现新版本 %1（当前 %2）")
+                QString text = QCoreApplication::translate("zetty", "发现新版本 %1（当前 %2）")
                                    .arg(result.latestVersion, result.currentVersion);
                 if (!result.notes.isEmpty())
                     text += QStringLiteral("\n%1").arg(result.notes);
@@ -721,7 +735,7 @@ QWidget *SettingsDialog::buildAboutPage()
                     *latestDownloadUrl = result.asset.url;
                     downloadButton->setVisible(true);
                 } else {
-                    text += QStringLiteral("\n当前平台暂未发布安装包。");
+                    text += QCoreApplication::translate("zetty", "\n当前平台暂未发布安装包。");
                 }
                 updateStatus->setText(text);
             });
@@ -791,7 +805,7 @@ void SettingsDialog::done(int result)
         QString rollbackError;
         if (!rollbackVaultChanges(&rollbackError) && !rollbackError.isEmpty()) {
             if (self)
-                ZDialog::warning(self.data(), QStringLiteral("无法回滚保险库修改"), rollbackError);
+                ZDialog::warning(self.data(), QCoreApplication::translate("zetty", "无法回滚保险库修改"), rollbackError);
             if (!self)
                 return;
         }
@@ -819,7 +833,7 @@ void SettingsDialog::save()
             if (shortcutKeysConflict(
                     firstKeys,
                     effectiveShortcutKeys(second.id, data_.shortcuts.value(second.id)))) {
-                conflicts.append(QStringLiteral("“%1”与“%2”").arg(first.title, second.title));
+                conflicts.append(QCoreApplication::translate("zetty", "“%1”与“%2”").arg(first.title, second.title));
                 if (conflicts.size() >= 5)
                     break;
             }
@@ -832,10 +846,10 @@ void SettingsDialog::save()
             conflicts.append(QStringLiteral("…"));
         QPointer<SettingsDialog> self(this);
         if (!ZDialog::confirm(
-                this, QStringLiteral("快捷键冲突"),
-                QStringLiteral("以下快捷键组合存在冲突：\n%1\n\n仍要保存吗？")
+                this, QCoreApplication::translate("zetty", "快捷键冲突"),
+                QCoreApplication::translate("zetty", "以下快捷键组合存在冲突：\n%1\n\n仍要保存吗？")
                     .arg(conflicts.join(QLatin1Char('\n'))),
-                QStringLiteral("仍然保存"))
+                QCoreApplication::translate("zetty", "仍然保存"))
             || !self) {
             return;
         }

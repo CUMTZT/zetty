@@ -5,6 +5,7 @@
 #include "core/SshValidation.h"
 
 #include <QProcess>
+#include <QCoreApplication>
 
 namespace zetty {
 
@@ -18,8 +19,8 @@ QString processError(const QByteArray &stderrData, int exitCode)
     if (!stderrText.isEmpty())
         return stderrText;
     if (exitCode < 0)
-        return QStringLiteral("ssh -G 被信号终止");
-    return QStringLiteral("ssh -G 失败（退出码 %1）").arg(exitCode);
+        return QCoreApplication::translate("zetty", "ssh -G 被信号终止");
+    return QCoreApplication::translate("zetty", "ssh -G 失败（退出码 %1）").arg(exitCode);
 }
 
 } // namespace
@@ -30,11 +31,11 @@ SshResolvedConfig resolveSshConfigHost(const QString &host, const QString &sshPr
     SshResolvedConfig result;
     result.host = host.trimmed();
     if (result.host.isEmpty()) {
-        result.error = QStringLiteral("主机地址为空");
+        result.error = QCoreApplication::translate("zetty", "主机地址为空");
         return result;
     }
     if (!isValidSshHost(result.host)) {
-        result.error = QStringLiteral("主机地址无效，无法用 ssh -G 解析");
+        result.error = QCoreApplication::translate("zetty", "主机地址无效，无法用 ssh -G 解析");
         return result;
     }
 
@@ -42,7 +43,7 @@ SshResolvedConfig resolveSshConfigHost(const QString &host, const QString &sshPr
         sshProgram.trimmed().isEmpty() ? SessionLauncher::findSshProgram()
                                        : sshProgram.trimmed();
     if (program.isEmpty()) {
-        result.error = QStringLiteral("未找到 ssh 命令");
+        result.error = QCoreApplication::translate("zetty", "未找到 ssh 命令");
         return result;
     }
 
@@ -58,13 +59,13 @@ SshResolvedConfig resolveSshConfigHost(const QString &host, const QString &sshPr
     args << result.host;
     process.start(program, args);
     if (!process.waitForStarted(1500)) {
-        result.error = QStringLiteral("无法启动 ssh -G：%1").arg(process.errorString());
+        result.error = QCoreApplication::translate("zetty", "无法启动 ssh -G：%1").arg(process.errorString());
         return result;
     }
     if (!process.waitForFinished(4000)) {
         process.kill();
         process.waitForFinished(1000);
-        result.error = QStringLiteral("ssh -G 解析超时");
+        result.error = QCoreApplication::translate("zetty", "ssh -G 解析超时");
         return result;
     }
     QByteArray stdoutData;

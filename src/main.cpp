@@ -1,9 +1,11 @@
 #include "Version.h"
 #include "core/ConfigStore.h"
+#include "core/I18n.h"
 #include "core/Logging.h"
 #include "core/ProxyBridge.h"
 #include "core/QtCompat.h"
 #include "ui/MainWindow.h"
+#include "ui/Theme.h"
 
 #include <QApplication>
 #include <QCommandLineOption>
@@ -37,23 +39,43 @@ void loadBundledFonts()
     }
 }
 
-QString pickUiFontFamily()
+QString pickUiFontFamily(const QString &language)
 {
     const QStringList families = availableFontFamilies();
-    const QStringList candidates = {
+    QStringList candidates;
+    if (language == QLatin1String("zh_TW")) {
+        candidates = QStringList{
 #ifdef Q_OS_WIN
-        QStringLiteral("Microsoft YaHei UI"),
-        QStringLiteral("Microsoft YaHei"),
+            QStringLiteral("Microsoft JhengHei UI"),
+            QStringLiteral("Microsoft JhengHei"),
 #endif
-        QStringLiteral("PingFang SC"),
-        QStringLiteral("Hiragino Sans GB"),
-        QStringLiteral("Heiti SC"),
-        QStringLiteral("Noto Sans CJK SC"),
-        QStringLiteral("Noto Sans SC"),
-        QStringLiteral("Source Han Sans SC"),
-        QStringLiteral("WenQuanYi Micro Hei"),
-        QStringLiteral("DejaVu Sans"),
-    };
+            QStringLiteral("PingFang TC"),
+            QStringLiteral("Noto Sans CJK TC"),
+            QStringLiteral("Noto Sans TC"),
+            QStringLiteral("Source Han Sans TC"),
+            QStringLiteral("PingFang SC"),
+            QStringLiteral("Noto Sans CJK SC"),
+            QStringLiteral("Noto Sans SC"),
+            QStringLiteral("Source Han Sans SC"),
+            QStringLiteral("WenQuanYi Micro Hei"),
+            QStringLiteral("DejaVu Sans"),
+        };
+    } else {
+        candidates = QStringList{
+#ifdef Q_OS_WIN
+            QStringLiteral("Microsoft YaHei UI"),
+            QStringLiteral("Microsoft YaHei"),
+#endif
+            QStringLiteral("PingFang SC"),
+            QStringLiteral("Hiragino Sans GB"),
+            QStringLiteral("Heiti SC"),
+            QStringLiteral("Noto Sans CJK SC"),
+            QStringLiteral("Noto Sans SC"),
+            QStringLiteral("Source Han Sans SC"),
+            QStringLiteral("WenQuanYi Micro Hei"),
+            QStringLiteral("DejaVu Sans"),
+        };
+    }
     for (const QString &candidate : candidates) {
         if (families.contains(candidate))
             return candidate;
@@ -70,7 +92,7 @@ QString formatLoadWarnings(const QStringList &warnings, int omittedWarnings)
     const int hidden = omittedWarnings + qMax(0, warnings.size() - kMaxLines);
     QString omittedNote;
     if (hidden > 0)
-        omittedNote = QStringLiteral("\n… 另有 %1 条警告").arg(hidden);
+        omittedNote = QCoreApplication::translate("zetty", "\n… 另有 %1 条警告").arg(hidden);
     if (text.size() + omittedNote.size() > kMaxChars) {
         const int budget = qMax(0, kMaxChars - omittedNote.size() - 1);
         text = text.left(budget);
@@ -113,22 +135,13 @@ int main(int argc, char **argv)
     QGuiApplication::setDesktopFileName(QStringLiteral("zetty"));
     QApplication::setWindowIcon(QIcon(QStringLiteral(":/icons/zetty.png")));
     QApplication::setStyle(QStyleFactory::create(QStringLiteral("Fusion")));
+    installInputWheelGuard(&app);
 
-    // Standard dialogs (the Qt file browser, message boxes, etc.) are part of
-    // the user-visible UI as well; use the Chinese Qt catalog when the system
-    // provides it. The zetty-specific strings are already Chinese.
-    QTranslator qtTranslator;
-#if QT_VERSION >= QT_VERSION_CHECK(6, 0, 0)
-    const QString translationsPath = QLibraryInfo::path(QLibraryInfo::TranslationsPath);
-#else
-    const QString translationsPath = QLibraryInfo::location(QLibraryInfo::TranslationsPath);
-#endif
-    if (qtTranslator.load(QStringLiteral("qtbase_zh_CN"), translationsPath)
-        || qtTranslator.load(QStringLiteral("qt_zh_CN"), translationsPath))
-        app.installTranslator(&qtTranslator);
+    // Install translators for the system locale first so CLI help/errors are localized.
+    QString activeLang = I18n::installTranslators(app, QStringLiteral("system"));
 
     loadBundledFonts();
-    if (const QString family = pickUiFontFamily(); !family.isEmpty()) {
+    if (const QString family = pickUiFontFamily(activeLang); !family.isEmpty()) {
         QFont uiFont(family);
         uiFont.setPointSizeF(10.0);
         QApplication::setFont(uiFont);
@@ -136,29 +149,29 @@ int main(int argc, char **argv)
 
     QCommandLineParser parser;
     parser.setApplicationDescription(
-        QStringLiteral("Zetty — 基于 Qt 5 / Qt 6 的现代终端，支持 OpenSSH、内置 libssh2、"
+        QCoreApplication::translate("zetty", "Zetty — 基于 Qt 5 / Qt 6 的现代终端，支持 OpenSSH、内置 libssh2、"
                        "跳板机与加密保险库。"));
     parser.addHelpOption();
     parser.addVersionOption();
     const QCommandLineOption configDirOption(
         QStringList{QStringLiteral("config-dir")},
-        QStringLiteral("使用指定的配置目录（覆盖 ZETTY_CONFIG_DIR 与默认路径）。"),
-        QStringLiteral("目录"));
+        QCoreApplication::translate("zetty", "使用指定的配置目录（覆盖 ZETTY_CONFIG_DIR 与默认路径）。"),
+        QCoreApplication::translate("zetty", "目录"));
     const QCommandLineOption profileOption(
         QStringList{QStringLiteral("profile")},
-        QStringLiteral("启动时打开指定的 SSH 主机（名称或 ID），不恢复上次布局。"),
-        QStringLiteral("主机名称或 ID"));
+        QCoreApplication::translate("zetty", "启动时打开指定的 SSH 主机（名称或 ID），不恢复上次布局。"),
+        QCoreApplication::translate("zetty", "主机名称或 ID"));
     const QCommandLineOption dirOption(
         QStringList{QStringLiteral("dir"), QStringLiteral("working-directory")},
-        QStringLiteral("启动时在指定本地目录打开终端标签页，不恢复上次布局。"),
-        QStringLiteral("目录"));
+        QCoreApplication::translate("zetty", "启动时在指定本地目录打开终端标签页，不恢复上次布局。"),
+        QCoreApplication::translate("zetty", "目录"));
     const QCommandLineOption noRestoreOption(
         QStringList{QStringLiteral("no-restore")},
-        QStringLiteral("本次启动不恢复上次的标签页和分屏布局。"));
+        QCoreApplication::translate("zetty", "本次启动不恢复上次的标签页和分屏布局。"));
     const QCommandLineOption logLevelOption(
         QStringList{QStringLiteral("log-level")},
-        QStringLiteral("日志级别：debug、info、warning 或 error（默认 info）。"),
-        QStringLiteral("级别"));
+        QCoreApplication::translate("zetty", "日志级别：debug、info、warning 或 error（默认 info）。"),
+        QCoreApplication::translate("zetty", "级别"));
     parser.addOption(configDirOption);
     parser.addOption(profileOption);
     parser.addOption(dirOption);
@@ -167,7 +180,9 @@ int main(int argc, char **argv)
     parser.process(app);
     if (parser.isSet(logLevelOption)
         && !configureLogLevel(parser.value(logLevelOption))) {
-        qWarning("zetty: 未知日志级别 %s", qPrintable(parser.value(logLevelOption)));
+        qWarning("%s",
+                 qPrintable(QCoreApplication::translate("zetty", "zetty: 未知日志级别 %1")
+                                .arg(parser.value(logLevelOption))));
         return 2;
     }
 
@@ -189,20 +204,30 @@ int main(int argc, char **argv)
         const QString configPath = ConfigStore::configFilePath(configDir);
         const QString backupPath = backupCorruptConfig(configPath);
         const QString backupText = backupPath.isEmpty()
-            ? QStringLiteral("无法备份原文件；本次使用默认配置，继续操作可能会覆盖原文件。")
-            : QStringLiteral("原文件已备份为：%1").arg(backupPath);
+            ? QCoreApplication::translate("zetty", "无法备份原文件；本次使用默认配置，继续操作可能会覆盖原文件。")
+            : QCoreApplication::translate("zetty", "原文件已备份为：%1").arg(backupPath);
         QMessageBox::warning(
-            nullptr, QStringLiteral("配置读取失败"),
-            QStringLiteral("%1\n\n%2\n本次使用默认配置启动。").arg(loadError, backupText));
+            nullptr, QCoreApplication::translate("zetty", "配置读取失败"),
+            QCoreApplication::translate("zetty", "%1\n\n%2\n本次使用默认配置启动。").arg(loadError, backupText));
         config = AppConfigData();
         ConfigStore::normalize(&config);
     } else if (!loadWarnings.isEmpty()) {
         QMessageBox::warning(
-            nullptr, QStringLiteral("配置已部分恢复"),
-            QStringLiteral("部分配置条目格式不正确，已忽略：\n\n%1")
+            nullptr, QCoreApplication::translate("zetty", "配置已部分恢复"),
+            QCoreApplication::translate("zetty", "部分配置条目格式不正确，已忽略：\n\n%1")
                 .arg(formatLoadWarnings(loadWarnings, omittedLoadWarnings)));
     }
     Q_UNUSED(firstRun);
+
+    const QString resolvedLang = I18n::resolveLanguage(config.appearance.language);
+    if (resolvedLang != activeLang) {
+        activeLang = I18n::installTranslators(app, config.appearance.language);
+        if (const QString family = pickUiFontFamily(activeLang); !family.isEmpty()) {
+            QFont uiFont(family);
+            uiFont.setPointSizeF(10.0);
+            QApplication::setFont(uiFont);
+        }
+    }
 
     QString startupDir;
     if (parser.isSet(dirOption)) {

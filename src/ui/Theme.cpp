@@ -1,8 +1,15 @@
 #include "ui/Theme.h"
 
+#include <QAbstractSlider>
+#include <QAbstractSpinBox>
 #include <QApplication>
+#include <QComboBox>
+#include <QLineEdit>
 #include <QPalette>
+#include <QPointer>
+#include <QScrollBar>
 #include <QStyle>
+#include <QWheelEvent>
 
 namespace zetty {
 
@@ -20,7 +27,7 @@ Theme makeTabbyDark()
     Theme t;
     t.id = QStringLiteral("tabby-dark");
     t.name = QStringLiteral("Tabby Dark");
-    t.description = QStringLiteral("Tabby 默认配色，中性深灰与蓝色高亮");
+    t.description = QCoreApplication::translate("zetty", "Tabby 默认配色，中性深灰与蓝色高亮");
     t.windowBg = col("#171717");
     t.titleBarBg = col("#0D0D0D");
     t.sidebarBg = col("#151515");
@@ -57,8 +64,8 @@ Theme makeMidnight()
 {
     Theme t;
     t.id = QStringLiteral("midnight");
-    t.name = QStringLiteral("午夜蓝");
-    t.description = QStringLiteral("冷静的蓝紫色调");
+    t.name = QCoreApplication::translate("zetty", "午夜蓝");
+    t.description = QCoreApplication::translate("zetty", "冷静的蓝紫色调");
     t.windowBg = col("#0f1218");
     t.titleBarBg = col("#12151c");
     t.sidebarBg = col("#141821");
@@ -96,7 +103,7 @@ Theme makeTokyoNight()
     Theme t;
     t.id = QStringLiteral("tokyo-night");
     t.name = QStringLiteral("Tokyo Night");
-    t.description = QStringLiteral("高对比蓝紫，适合长时间编码");
+    t.description = QCoreApplication::translate("zetty", "高对比蓝紫，适合长时间编码");
     t.windowBg = col("#16161e");
     t.titleBarBg = col("#1a1b26");
     t.sidebarBg = col("#16161e");
@@ -134,7 +141,7 @@ Theme makeOneDark()
     Theme t;
     t.id = QStringLiteral("one-dark");
     t.name = QStringLiteral("One Dark");
-    t.description = QStringLiteral("Atom 经典配色，柔和且耐看");
+    t.description = QCoreApplication::translate("zetty", "Atom 经典配色，柔和且耐看");
     t.windowBg = col("#21252b");
     t.titleBarBg = col("#282c34");
     t.sidebarBg = col("#21252b");
@@ -172,7 +179,7 @@ Theme makeDracula()
     Theme t;
     t.id = QStringLiteral("dracula");
     t.name = QStringLiteral("Dracula");
-    t.description = QStringLiteral("个性鲜明的紫粉配色");
+    t.description = QCoreApplication::translate("zetty", "个性鲜明的紫粉配色");
     t.windowBg = col("#21222c");
     t.titleBarBg = col("#282a36");
     t.sidebarBg = col("#21222c");
@@ -210,7 +217,7 @@ Theme makeNord()
     Theme t;
     t.id = QStringLiteral("nord");
     t.name = QStringLiteral("Nord");
-    t.description = QStringLiteral("低饱和北极蓝，安静克制");
+    t.description = QCoreApplication::translate("zetty", "低饱和北极蓝，安静克制");
     t.windowBg = col("#242933");
     t.titleBarBg = col("#2e3440");
     t.sidebarBg = col("#292e39");
@@ -247,8 +254,8 @@ Theme makeDaylight()
 {
     Theme t;
     t.id = QStringLiteral("daylight");
-    t.name = QStringLiteral("日光");
-    t.description = QStringLiteral("明亮浅色主题，适合日间办公");
+    t.name = QCoreApplication::translate("zetty", "日光");
+    t.description = QCoreApplication::translate("zetty", "明亮浅色主题，适合日间办公");
     t.light = true;
     t.windowBg = col("#F8F9FB");
     t.titleBarBg = col("#f7f9fc");
@@ -600,6 +607,90 @@ void ThemeManager::setTheme(const QString &id)
         applied_ = true;
     }
     emit themeChanged(); // notify custom-painted widgets that theme values changed
+}
+
+namespace {
+
+class InputWheelGuard final : public QObject {
+public:
+    explicit InputWheelGuard(QObject *parent = nullptr)
+        : QObject(parent)
+    {
+    }
+
+protected:
+    bool eventFilter(QObject *watched, QEvent *event) override
+    {
+        if (!event || event->type() != QEvent::Wheel || forwarding_)
+            return QObject::eventFilter(watched, event);
+
+        auto *widget = qobject_cast<QWidget *>(watched);
+        if (!widget)
+            return QObject::eventFilter(watched, event);
+
+        QWidget *targetParent = nullptr;
+        if (qobject_cast<QComboBox *>(widget) != nullptr) {
+            targetParent = widget->parentWidget();
+        } else if (qobject_cast<QAbstractSpinBox *>(widget) != nullptr) {
+            targetParent = widget->parentWidget();
+        } else if (qobject_cast<QLineEdit *>(widget) != nullptr) {
+            if (auto *spin = qobject_cast<QAbstractSpinBox *>(widget->parentWidget()))
+                targetParent = spin->parentWidget();
+        } else if (qobject_cast<QAbstractSlider *>(widget) != nullptr
+                   && qobject_cast<QScrollBar *>(widget) == nullptr) {
+            targetParent = widget->parentWidget();
+        } else {
+            return QObject::eventFilter(watched, event);
+        }
+
+        auto *wheel = static_cast<QWheelEvent *>(event);
+        if (targetParent) {
+#if QT_VERSION >= QT_VERSION_CHECK(6, 0, 0)
+            const QPointF localPos = widget->mapTo(targetParent, wheel->position().toPoint());
+            QWheelEvent forwarded(localPos, wheel->globalPosition(),
+                                  wheel->pixelDelta(), wheel->angleDelta(),
+                                  wheel->buttons(), wheel->modifiers(),
+                                  wheel->phase(), wheel->inverted(),
+                                  wheel->source());
+#else
+            const QPointF localPos = widget->mapTo(targetParent, wheel->pos());
+            QWheelEvent forwarded(localPos, wheel->globalPosF(),
+                                  wheel->pixelDelta(), wheel->angleDelta(),
+                                  wheel->delta(), wheel->orientation(),
+                                  wheel->buttons(), wheel->modifiers(),
+                                  wheel->phase(), wheel->source(),
+                                  wheel->inverted());
+#endif
+            forwarding_ = true;
+            QCoreApplication::sendEvent(targetParent, &forwarded);
+            forwarding_ = false;
+            wheel->setAccepted(forwarded.isAccepted());
+            return true;
+        }
+        wheel->ignore();
+        return true;
+    }
+
+private:
+    bool forwarding_ = false;
+};
+
+QPointer<InputWheelGuard> g_wheelGuard;
+
+} // namespace
+
+void installInputWheelGuard(QCoreApplication *app)
+{
+    if (!app)
+        return;
+    if (g_wheelGuard) {
+        if (g_wheelGuard->parent() == app)
+            return;
+        app->removeEventFilter(g_wheelGuard);
+        delete g_wheelGuard.data();
+    }
+    g_wheelGuard = new InputWheelGuard(app);
+    app->installEventFilter(g_wheelGuard);
 }
 
 } // namespace zetty

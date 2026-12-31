@@ -5,6 +5,7 @@
 #include "core/QtCompat.h"
 
 #include <QDir>
+#include <QCoreApplication>
 
 namespace zetty {
 
@@ -207,7 +208,7 @@ bool ConfigRepository::renameProfileGroup(const QString &group,
         error->clear();
     const QStringList fromSegments = ConfigStore::profileGroupSegments(group);
     if (fromSegments.isEmpty())
-        return setError(QStringLiteral("原分组路径无效。"));
+        return setError(QCoreApplication::translate("zetty", "原分组路径无效。"));
 
     // Validate the target path before ConfigStore::normalize() can silently
     // truncate it or descendants to the 8-level / 128-character limits.
@@ -220,21 +221,21 @@ bool ConfigRepository::renameProfileGroup(const QString &group,
         QString part = rawPart.trimmed();
         if (part.isEmpty() || part == QLatin1String(".") || part == QLatin1String(".."))
             continue;
-        if (part.compare(QStringLiteral("未分组"), Qt::CaseInsensitive) == 0)
+        if (part.compare(QCoreApplication::translate("zetty", "未分组"), Qt::CaseInsensitive) == 0)
             continue;
         if (part.size() > 48)
-            return setError(QStringLiteral("分组名称不能超过 48 个字符。"));
+            return setError(QCoreApplication::translate("zetty", "分组名称不能超过 48 个字符。"));
         toSegments.append(part);
         if (toSegments.size() > 8)
-            return setError(QStringLiteral("分组路径最多支持 8 层。"));
+            return setError(QCoreApplication::translate("zetty", "分组路径最多支持 8 层。"));
     }
     if (toSegments.isEmpty())
-        return setError(QStringLiteral("目标分组路径无效。"));
+        return setError(QCoreApplication::translate("zetty", "目标分组路径无效。"));
     if (toSegments.join(QLatin1Char('/')).size() > 128)
-        return setError(QStringLiteral("分组路径不能超过 128 个字符。"));
+        return setError(QCoreApplication::translate("zetty", "分组路径不能超过 128 个字符。"));
     bool samePath = fromSegments == toSegments;
     if (samePath)
-        return setError(QStringLiteral("分组名称未变化。"));
+        return setError(QCoreApplication::translate("zetty", "分组名称未变化。"));
 
     QVector<QPair<int, QString>> updates;
     for (int index = 0; index < data_.profiles.size(); ++index) {
@@ -256,17 +257,17 @@ bool ConfigRepository::renameProfileGroup(const QString &group,
             replaced.append(segments.at(i));
         if (replaced.size() > 8) {
             return setError(
-                QStringLiteral("重命名后的子分组路径超过 8 层，请缩短目标分组名称。"));
+                QCoreApplication::translate("zetty", "重命名后的子分组路径超过 8 层，请缩短目标分组名称。"));
         }
         const QString candidate = replaced.join(QLatin1Char('/'));
         if (candidate.size() > 128) {
             return setError(
-                QStringLiteral("重命名后的子分组路径超过 128 个字符，请缩短目标分组名称。"));
+                QCoreApplication::translate("zetty", "重命名后的子分组路径超过 128 个字符，请缩短目标分组名称。"));
         }
         updates.append(qMakePair(index, candidate));
     }
     if (updates.isEmpty())
-        return setError(QStringLiteral("找不到要重命名的分组。"));
+        return setError(QCoreApplication::translate("zetty", "找不到要重命名的分组。"));
 
     const AppConfigData previous = data_;
     for (const auto &update : updates)

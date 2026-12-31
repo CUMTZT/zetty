@@ -15,6 +15,7 @@
 #include <cerrno>
 #include <cstring>
 #include <limits>
+#include <QCoreApplication>
 
 namespace zetty {
 
@@ -27,7 +28,7 @@ void BuiltinSshWorker::listSftpDirectory(const QString &path, bool resolveSymlin
         return;
     if (!sftp_) {
         emit sftpDirectoryListed(path, SftpEntryList(),
-                                 QStringLiteral("SFTP 会话尚未连接"), requestId);
+                                 QCoreApplication::translate("zetty", "SFTP 会话尚未连接"), requestId);
         return;
     }
     const QByteArray encodedPath = path.toUtf8();
@@ -37,7 +38,7 @@ void BuiltinSshWorker::listSftpDirectory(const QString &path, bool resolveSymlin
     if (!handle) {
         emit sftpDirectoryListed(path, SftpEntryList(),
                                  sftpError(finalSession_, sftp_,
-                                           QStringLiteral("无法读取目录 %1").arg(path)), requestId);
+                                           QCoreApplication::translate("zetty", "无法读取目录 %1").arg(path)), requestId);
         return;
     }
 
@@ -54,7 +55,7 @@ void BuiltinSshWorker::listSftpDirectory(const QString &path, bool resolveSymlin
             if (name == QLatin1String(".") || name == QLatin1String(".."))
                 continue;
             if (entries.size() >= 200000) {
-                error = QStringLiteral("目录条目数量超过上限（200000）：%1").arg(path);
+                error = QCoreApplication::translate("zetty", "目录条目数量超过上限（200000）：%1").arg(path);
                 break;
             }
             SftpEntry entry;
@@ -75,7 +76,7 @@ void BuiltinSshWorker::listSftpDirectory(const QString &path, bool resolveSymlin
         if (count == 0)
             break;
         error = sftpError(finalSession_, sftp_,
-                          QStringLiteral("读取目录 %1 失败").arg(path));
+                          QCoreApplication::translate("zetty", "读取目录 %1 失败").arg(path));
         break;
     }
     libssh2_sftp_close(handle);
@@ -108,7 +109,7 @@ void BuiltinSshWorker::resolveSftpPath(const QString &path, SftpRequestId reques
     if (finished_ || session_->cancelled.load())
         return;
     if (!sftp_) {
-        emit sftpPathResolved(path, false, QStringLiteral("SFTP 会话尚未连接"), requestId);
+        emit sftpPathResolved(path, false, QCoreApplication::translate("zetty", "SFTP 会话尚未连接"), requestId);
         return;
     }
     const QByteArray encoded = path.toUtf8();
@@ -120,12 +121,12 @@ void BuiltinSshWorker::resolveSftpPath(const QString &path, SftpRequestId reques
         emit sftpPathResolved(
             path, false,
             sftpError(finalSession_, sftp_,
-                      QStringLiteral("无法解析符号链接 %1").arg(path)), requestId);
+                      QCoreApplication::translate("zetty", "无法解析符号链接 %1").arg(path)), requestId);
         return;
     }
     if (!(attrs.flags & LIBSSH2_SFTP_ATTR_PERMISSIONS)) {
         emit sftpPathResolved(path, false,
-                              QStringLiteral("无法确认符号链接目标类型：%1").arg(path), requestId);
+                              QCoreApplication::translate("zetty", "无法确认符号链接目标类型：%1").arg(path), requestId);
         return;
     }
     emit sftpPathResolved(path, LIBSSH2_SFTP_S_ISDIR(attrs.permissions), QString(), requestId);
@@ -142,11 +143,11 @@ void BuiltinSshWorker::uploadSftpFile(const QString &localPath, const QString &r
         emit sftpTransferFinished(false, localPath, remotePath, message, requestId);
     };
     if (sftpTransferCanceled(transferId)) {
-        fail(QStringLiteral("传输已取消"));
+        fail(QCoreApplication::translate("zetty", "传输已取消"));
         return;
     }
     if (!sftp_) {
-        fail(QStringLiteral("SFTP 会话尚未连接"));
+        fail(QCoreApplication::translate("zetty", "SFTP 会话尚未连接"));
         return;
     }
     const QByteArray encodedTarget = remotePath.toUtf8();
@@ -166,7 +167,7 @@ void BuiltinSshWorker::uploadSftpFile(const QString &localPath, const QString &r
             return true;
         }
         *statError = sftpError(finalSession_, sftp_,
-                               QStringLiteral("无法检查远端目标 %1").arg(remotePath));
+                               QCoreApplication::translate("zetty", "无法检查远端目标 %1").arg(remotePath));
         return false;
     };
 
@@ -179,19 +180,19 @@ void BuiltinSshWorker::uploadSftpFile(const QString &localPath, const QString &r
     }
     if (targetExists) {
         if (!(targetAttrs.flags & LIBSSH2_SFTP_ATTR_PERMISSIONS)) {
-            fail(QStringLiteral("无法确认远端目标类型：%1").arg(remotePath));
+            fail(QCoreApplication::translate("zetty", "无法确认远端目标类型：%1").arg(remotePath));
             return;
         }
         if (LIBSSH2_SFTP_S_ISDIR(targetAttrs.permissions)) {
-            fail(QStringLiteral("远端目标是目录，无法用文件覆盖：%1").arg(remotePath));
+            fail(QCoreApplication::translate("zetty", "远端目标是目录，无法用文件覆盖：%1").arg(remotePath));
             return;
         }
         if (!LIBSSH2_SFTP_S_ISREG(targetAttrs.permissions)) {
-            fail(QStringLiteral("远端目标不是普通文件，拒绝覆盖：%1").arg(remotePath));
+            fail(QCoreApplication::translate("zetty", "远端目标不是普通文件，拒绝覆盖：%1").arg(remotePath));
             return;
         }
         if (!allowOverwrite) {
-            fail(QStringLiteral("远端文件已存在，未确认覆盖：%1").arg(remotePath));
+            fail(QCoreApplication::translate("zetty", "远端文件已存在，未确认覆盖：%1").arg(remotePath));
             return;
         }
     }
@@ -221,7 +222,7 @@ void BuiltinSshWorker::uploadSftpFile(const QString &localPath, const QString &r
     bool success = false;
     for (int attempt = 0; attempt <= kSftpTransferMaxRetries; ++attempt) {
         if (transferCanceled()) {
-            error = QStringLiteral("传输已取消");
+            error = QCoreApplication::translate("zetty", "传输已取消");
             break;
         }
         bool attemptSuccess = true;
@@ -237,7 +238,7 @@ void BuiltinSshWorker::uploadSftpFile(const QString &localPath, const QString &r
             if (rc != 0) {
                 if (libssh2_sftp_last_error(sftp_) != LIBSSH2_FX_NO_SUCH_FILE) {
                     error = sftpError(finalSession_, sftp_,
-                                      QStringLiteral("无法检查上传临时文件 %1").arg(remotePath));
+                                      QCoreApplication::translate("zetty", "无法检查上传临时文件 %1").arg(remotePath));
                     attemptSuccess = false;
                     retryable = true;
                 }
@@ -246,7 +247,7 @@ void BuiltinSshWorker::uploadSftpFile(const QString &localPath, const QString &r
                        || !LIBSSH2_SFTP_S_ISREG(tempAttrs.permissions)
                        || static_cast<quint64>(tempAttrs.filesize)
                               > static_cast<quint64>(total)) {
-                error = QStringLiteral("上传临时文件状态异常：%1").arg(remotePath);
+                error = QCoreApplication::translate("zetty", "上传临时文件状态异常：%1").arg(remotePath);
                 attemptSuccess = false;
                 retryable = false;
             } else {
@@ -265,12 +266,12 @@ void BuiltinSshWorker::uploadSftpFile(const QString &localPath, const QString &r
                 LIBSSH2_SFTP_OPENFILE);
             if (!handle) {
                 error = sftpError(finalSession_, sftp_,
-                                  QStringLiteral("无法创建远程文件 %1").arg(remotePath));
+                                  QCoreApplication::translate("zetty", "无法创建远程文件 %1").arg(remotePath));
                 attemptSuccess = false;
                 retryable = true;
             } else if (offset > 0) {
                 if (!source.seek(offset)) {
-                    error = QStringLiteral("定位本地文件失败：%1")
+                    error = QCoreApplication::translate("zetty", "定位本地文件失败：%1")
                                 .arg(source.errorString());
                     attemptSuccess = false;
                     retryable = false;
@@ -289,7 +290,7 @@ void BuiltinSshWorker::uploadSftpFile(const QString &localPath, const QString &r
             while (!transferCanceled()) {
                 const qint64 readCount = source.read(buffer, sizeof(buffer));
                 if (readCount < 0) {
-                    error = QStringLiteral("读取本地文件失败：%1")
+                    error = QCoreApplication::translate("zetty", "读取本地文件失败：%1")
                                 .arg(source.errorString());
                     attemptSuccess = false;
                     break;
@@ -301,7 +302,7 @@ void BuiltinSshWorker::uploadSftpFile(const QString &localPath, const QString &r
                 while (remaining > 0) {
                     if (transferCanceled()) {
                         attemptSuccess = false;
-                        error = QStringLiteral("传输已取消");
+                        error = QCoreApplication::translate("zetty", "传输已取消");
                         break;
                     }
                     const ssize_t written = libssh2_sftp_write(
@@ -317,7 +318,7 @@ void BuiltinSshWorker::uploadSftpFile(const QString &localPath, const QString &r
                         continue;
                     }
                     error = sftpError(finalSession_, sftp_,
-                                      QStringLiteral("上传 %1 失败").arg(remotePath));
+                                      QCoreApplication::translate("zetty", "上传 %1 失败").arg(remotePath));
                     attemptSuccess = false;
                     retryable = true;
                     break;
@@ -331,12 +332,12 @@ void BuiltinSshWorker::uploadSftpFile(const QString &localPath, const QString &r
             }
             if (attemptSuccess && transferCanceled()) {
                 attemptSuccess = false;
-                error = QStringLiteral("传输已取消");
+                error = QCoreApplication::translate("zetty", "传输已取消");
             }
             if (attemptSuccess && done != total) {
                 attemptSuccess = false;
                 retryable = false;
-                error = QStringLiteral("本地文件在传输期间发生变化：%1").arg(localPath);
+                error = QCoreApplication::translate("zetty", "本地文件在传输期间发生变化：%1").arg(localPath);
             }
         }
 
@@ -345,7 +346,7 @@ void BuiltinSshWorker::uploadSftpFile(const QString &localPath, const QString &r
             attemptSuccess = false;
             retryable = true;
             error = sftpError(finalSession_, sftp_,
-                              QStringLiteral("关闭上传临时文件失败：%1").arg(remotePath));
+                              QCoreApplication::translate("zetty", "关闭上传临时文件失败：%1").arg(remotePath));
         }
         if (attemptSuccess) {
             success = true;
@@ -361,7 +362,7 @@ void BuiltinSshWorker::uploadSftpFile(const QString &localPath, const QString &r
     source.close();
     if (success && transferCanceled()) {
         success = false;
-        error = QStringLiteral("传输已取消");
+        error = QCoreApplication::translate("zetty", "传输已取消");
     }
     if (!success) {
         if (!keepTempOnFailure || !isTransientSftpConnectionError(error))
@@ -379,16 +380,16 @@ void BuiltinSshWorker::uploadSftpFile(const QString &localPath, const QString &r
         } else if (currentExists) {
             if (!(currentAttrs.flags & LIBSSH2_SFTP_ATTR_PERMISSIONS)) {
                 success = false;
-                error = QStringLiteral("无法确认远端目标类型：%1").arg(remotePath);
+                error = QCoreApplication::translate("zetty", "无法确认远端目标类型：%1").arg(remotePath);
             } else if (LIBSSH2_SFTP_S_ISDIR(currentAttrs.permissions)) {
                 success = false;
-                error = QStringLiteral("远端目标是目录，无法用文件覆盖：%1").arg(remotePath);
+                error = QCoreApplication::translate("zetty", "远端目标是目录，无法用文件覆盖：%1").arg(remotePath);
             } else if (!LIBSSH2_SFTP_S_ISREG(currentAttrs.permissions)) {
                 success = false;
-                error = QStringLiteral("远端目标不是普通文件，拒绝覆盖：%1").arg(remotePath);
+                error = QCoreApplication::translate("zetty", "远端目标不是普通文件，拒绝覆盖：%1").arg(remotePath);
             } else if (!allowOverwrite) {
                 success = false;
-                error = QStringLiteral("远端文件已存在，未确认覆盖：%1").arg(remotePath);
+                error = QCoreApplication::translate("zetty", "远端文件已存在，未确认覆盖：%1").arg(remotePath);
             } else {
                 LIBSSH2_SFTP_ATTRIBUTES perms;
                 std::memset(&perms, 0, sizeof(perms));
@@ -400,7 +401,7 @@ void BuiltinSshWorker::uploadSftpFile(const QString &localPath, const QString &r
                         LIBSSH2_SFTP_SETSTAT, &perms) != 0) {
                     success = false;
                     error = sftpError(finalSession_, sftp_,
-                                      QStringLiteral("无法保留远端文件权限 %1").arg(remotePath));
+                                      QCoreApplication::translate("zetty", "无法保留远端文件权限 %1").arg(remotePath));
                 } else if (libssh2_sftp_rename_ex(
                                sftp_, encodedTempRemote.constData(),
                                static_cast<unsigned int>(encodedTempRemote.size()),
@@ -410,7 +411,7 @@ void BuiltinSshWorker::uploadSftpFile(const QString &localPath, const QString &r
                                    | LIBSSH2_SFTP_RENAME_NATIVE) != 0) {
                     success = false;
                     error = sftpError(finalSession_, sftp_,
-                                      QStringLiteral("无法原子替换远端文件 %1").arg(remotePath));
+                                      QCoreApplication::translate("zetty", "无法原子替换远端文件 %1").arg(remotePath));
                 }
             }
         } else if (libssh2_sftp_rename_ex(
@@ -420,7 +421,7 @@ void BuiltinSshWorker::uploadSftpFile(const QString &localPath, const QString &r
                        static_cast<unsigned int>(encodedTarget.size()), 0) != 0) {
             success = false;
             error = sftpError(finalSession_, sftp_,
-                              QStringLiteral("无法提交上传文件 %1").arg(remotePath));
+                              QCoreApplication::translate("zetty", "无法提交上传文件 %1").arg(remotePath));
         }
     }
     if (!success) {
@@ -444,15 +445,15 @@ void BuiltinSshWorker::downloadSftpFile(const QString &remotePath, const QString
         emit sftpTransferFinished(false, localPath, remotePath, message, requestId);
     };
     if (sftpTransferCanceled(transferId)) {
-        fail(QStringLiteral("传输已取消"));
+        fail(QCoreApplication::translate("zetty", "传输已取消"));
         return;
     }
     if (!sftp_) {
-        fail(QStringLiteral("SFTP 会话尚未连接"));
+        fail(QCoreApplication::translate("zetty", "SFTP 会话尚未连接"));
         return;
     }
     if (!allowOverwrite && QFileInfo::exists(localPath)) {
-        fail(QStringLiteral("本地文件已存在，未确认覆盖：%1").arg(localPath));
+        fail(QCoreApplication::translate("zetty", "本地文件已存在，未确认覆盖：%1").arg(localPath));
         return;
     }
     const QByteArray encodedRemote = remotePath.toUtf8();
@@ -465,7 +466,7 @@ void BuiltinSshWorker::downloadSftpFile(const QString &remotePath, const QString
     QString error;
     for (int attempt = 0; attempt <= kSftpTransferMaxRetries; ++attempt) {
         if (transferCanceled()) {
-            error = QStringLiteral("传输已取消");
+            error = QCoreApplication::translate("zetty", "传输已取消");
             break;
         }
         bool attemptSuccess = true;
@@ -480,7 +481,7 @@ void BuiltinSshWorker::downloadSftpFile(const QString &remotePath, const QString
             LIBSSH2_FXF_READ, 0, LIBSSH2_SFTP_OPENFILE);
         if (!handle) {
             error = sftpError(finalSession_, sftp_,
-                              QStringLiteral("无法打开远程文件 %1").arg(remotePath));
+                              QCoreApplication::translate("zetty", "无法打开远程文件 %1").arg(remotePath));
             attemptSuccess = false;
             retryable = true;
         }
@@ -503,13 +504,13 @@ void BuiltinSshWorker::downloadSftpFile(const QString &remotePath, const QString
             const QFileInfo tempInfo(tempLocal);
             if (tempInfo.exists()) {
                 if (tempInfo.isSymLink() || !tempInfo.isFile()) {
-                    error = QStringLiteral("下载临时文件不是普通文件：%1").arg(tempLocal);
+                    error = QCoreApplication::translate("zetty", "下载临时文件不是普通文件：%1").arg(tempLocal);
                     attemptSuccess = false;
                     retryable = false;
                 } else {
                     offset = tempInfo.size();
                     if (totalKnown && offset > total) {
-                        error = QStringLiteral("下载临时文件大于远端文件：%1").arg(localPath);
+                        error = QCoreApplication::translate("zetty", "下载临时文件大于远端文件：%1").arg(localPath);
                         attemptSuccess = false;
                         retryable = false;
                     }
@@ -521,12 +522,12 @@ void BuiltinSshWorker::downloadSftpFile(const QString &remotePath, const QString
             const QIODevice::OpenMode mode = resumeFile
                 ? QIODevice::ReadWrite : (QIODevice::WriteOnly | QIODevice::Truncate);
             if (!local.open(mode)) {
-                error = QStringLiteral("无法写入本地文件：%1").arg(local.errorString());
+                error = QCoreApplication::translate("zetty", "无法写入本地文件：%1").arg(local.errorString());
                 attemptSuccess = false;
                 retryable = false;
             } else if (resumeFile) {
                 if (!local.seek(offset)) {
-                    error = QStringLiteral("无法定位本地临时文件：%1").arg(local.errorString());
+                    error = QCoreApplication::translate("zetty", "无法定位本地临时文件：%1").arg(local.errorString());
                     attemptSuccess = false;
                     retryable = false;
                 } else {
@@ -546,7 +547,7 @@ void BuiltinSshWorker::downloadSftpFile(const QString &remotePath, const QString
                 if (read > 0) {
                     const qint64 written = local.write(buffer, read);
                     if (written != read) {
-                        error = QStringLiteral("写入本地文件失败：%1")
+                        error = QCoreApplication::translate("zetty", "写入本地文件失败：%1")
                                     .arg(local.errorString());
                         attemptSuccess = false;
                         retryable = false;
@@ -566,17 +567,17 @@ void BuiltinSshWorker::downloadSftpFile(const QString &remotePath, const QString
                     continue;
                 }
                 error = sftpError(finalSession_, sftp_,
-                                  QStringLiteral("下载 %1 失败").arg(remotePath));
+                                  QCoreApplication::translate("zetty", "下载 %1 失败").arg(remotePath));
                 attemptSuccess = false;
                 retryable = true;
                 break;
             }
             if (attemptSuccess && transferCanceled()) {
                 attemptSuccess = false;
-                error = QStringLiteral("传输已取消");
+                error = QCoreApplication::translate("zetty", "传输已取消");
             }
             if (attemptSuccess && !local.flush()) {
-                error = QStringLiteral("写入本地文件失败：%1").arg(local.errorString());
+                error = QCoreApplication::translate("zetty", "写入本地文件失败：%1").arg(local.errorString());
                 attemptSuccess = false;
                 retryable = false;
             }
@@ -587,7 +588,7 @@ void BuiltinSshWorker::downloadSftpFile(const QString &remotePath, const QString
         const int closeResult = handle ? libssh2_sftp_close(handle) : 0;
         if (attemptSuccess && closeResult != 0) {
             error = sftpError(finalSession_, sftp_,
-                              QStringLiteral("关闭下载临时文件失败：%1").arg(remotePath));
+                              QCoreApplication::translate("zetty", "关闭下载临时文件失败：%1").arg(remotePath));
             attemptSuccess = false;
             retryable = true;
         }
@@ -595,7 +596,7 @@ void BuiltinSshWorker::downloadSftpFile(const QString &remotePath, const QString
             QString replaceError;
             if (!commitLocalTransferFile(tempLocal, localPath, allowOverwrite,
                                          &replaceError)) {
-                error = QStringLiteral("无法保存下载文件 %1：%2")
+                error = QCoreApplication::translate("zetty", "无法保存下载文件 %1：%2")
                             .arg(localPath, replaceError);
             } else {
                 emit sftpTransferProgress(localPath, remotePath, total, total, requestId);
@@ -621,7 +622,7 @@ void BuiltinSshWorker::createSftpDirectory(const QString &path, SftpRequestId re
         return;
     if (!sftp_) {
         emit sftpOperationFinished(QStringLiteral("mkdir"), false, path,
-                                   QStringLiteral("SFTP 会话尚未连接"), requestId);
+                                   QCoreApplication::translate("zetty", "SFTP 会话尚未连接"), requestId);
         return;
     }
     const QByteArray encodedPath = path.toUtf8();
@@ -632,7 +633,7 @@ void BuiltinSshWorker::createSftpDirectory(const QString &path, SftpRequestId re
         return;
     }
     const QString message = sftpError(
-        finalSession_, sftp_, QStringLiteral("无法创建目录 %1").arg(path));
+        finalSession_, sftp_, QCoreApplication::translate("zetty", "无法创建目录 %1").arg(path));
     LIBSSH2_SFTP_ATTRIBUTES attrs;
     std::memset(&attrs, 0, sizeof(attrs));
     if (libssh2_sftp_stat_ex(sftp_, encodedPath.constData(),
@@ -652,7 +653,7 @@ void BuiltinSshWorker::removeSftpFile(const QString &path, SftpRequestId request
         return;
     if (!sftp_) {
         emit sftpOperationFinished(QStringLiteral("unlink"), false, path,
-                                   QStringLiteral("SFTP 会话尚未连接"), requestId);
+                                   QCoreApplication::translate("zetty", "SFTP 会话尚未连接"), requestId);
         return;
     }
     const QByteArray encodedPath = path.toUtf8();
@@ -663,7 +664,7 @@ void BuiltinSshWorker::removeSftpFile(const QString &path, SftpRequestId request
     else
         emit sftpOperationFinished(QStringLiteral("unlink"), false, path,
                                    sftpError(finalSession_, sftp_,
-                                             QStringLiteral("无法删除文件 %1").arg(path)), requestId);
+                                             QCoreApplication::translate("zetty", "无法删除文件 %1").arg(path)), requestId);
 }
 
 void BuiltinSshWorker::removeSftpDirectory(const QString &path, SftpRequestId requestId)
@@ -672,7 +673,7 @@ void BuiltinSshWorker::removeSftpDirectory(const QString &path, SftpRequestId re
         return;
     if (!sftp_) {
         emit sftpOperationFinished(QStringLiteral("rmdir"), false, path,
-                                   QStringLiteral("SFTP 会话尚未连接"), requestId);
+                                   QCoreApplication::translate("zetty", "SFTP 会话尚未连接"), requestId);
         return;
     }
     const QByteArray encodedPath = path.toUtf8();
@@ -683,7 +684,7 @@ void BuiltinSshWorker::removeSftpDirectory(const QString &path, SftpRequestId re
     else
         emit sftpOperationFinished(QStringLiteral("rmdir"), false, path,
                                    sftpError(finalSession_, sftp_,
-                                             QStringLiteral("无法删除目录 %1").arg(path)), requestId);
+                                             QCoreApplication::translate("zetty", "无法删除目录 %1").arg(path)), requestId);
 }
 
 void BuiltinSshWorker::renameSftpPath(const QString &sourcePath,
@@ -694,7 +695,7 @@ void BuiltinSshWorker::renameSftpPath(const QString &sourcePath,
         return;
     if (!sftp_) {
         emit sftpOperationFinished(QStringLiteral("rename"), false, sourcePath,
-                                   QStringLiteral("SFTP 会话尚未连接"), requestId);
+                                   QCoreApplication::translate("zetty", "SFTP 会话尚未连接"), requestId);
         return;
     }
     const QByteArray encodedDestination = destinationPath.toUtf8();
@@ -706,14 +707,14 @@ void BuiltinSshWorker::renameSftpPath(const QString &sourcePath,
     if (statResult == 0) {
         emit sftpOperationFinished(
             QStringLiteral("rename"), false, sourcePath,
-            QStringLiteral("目标名称已存在，未覆盖：%1").arg(destinationPath), requestId);
+            QCoreApplication::translate("zetty", "目标名称已存在，未覆盖：%1").arg(destinationPath), requestId);
         return;
     }
     if (libssh2_sftp_last_error(sftp_) != LIBSSH2_FX_NO_SUCH_FILE) {
         emit sftpOperationFinished(
             QStringLiteral("rename"), false, sourcePath,
             sftpError(finalSession_, sftp_,
-                      QStringLiteral("无法检查目标路径 %1").arg(destinationPath)), requestId);
+                      QCoreApplication::translate("zetty", "无法检查目标路径 %1").arg(destinationPath)), requestId);
         return;
     }
     const QByteArray encodedSource = sourcePath.toUtf8();
@@ -727,7 +728,7 @@ void BuiltinSshWorker::renameSftpPath(const QString &sourcePath,
         emit sftpOperationFinished(
             QStringLiteral("rename"), false, sourcePath,
             sftpError(finalSession_, sftp_,
-                      QStringLiteral("无法重命名 %1").arg(sourcePath)), requestId);
+                      QCoreApplication::translate("zetty", "无法重命名 %1").arg(sourcePath)), requestId);
 }
 
 void BuiltinSshWorker::chmodSftpPath(const QString &path, quint32 mode,
@@ -737,7 +738,7 @@ void BuiltinSshWorker::chmodSftpPath(const QString &path, quint32 mode,
         return;
     if (!sftp_) {
         emit sftpOperationFinished(QStringLiteral("chmod"), false, path,
-                                   QStringLiteral("SFTP 会话尚未连接"), requestId);
+                                   QCoreApplication::translate("zetty", "SFTP 会话尚未连接"), requestId);
         return;
     }
     const QByteArray encodedPath = path.toUtf8();
@@ -754,7 +755,7 @@ void BuiltinSshWorker::chmodSftpPath(const QString &path, quint32 mode,
         emit sftpOperationFinished(
             QStringLiteral("chmod"), false, path,
             sftpError(finalSession_, sftp_,
-                      QStringLiteral("无法修改权限 %1").arg(path)), requestId);
+                      QCoreApplication::translate("zetty", "无法修改权限 %1").arg(path)), requestId);
 }
 
 

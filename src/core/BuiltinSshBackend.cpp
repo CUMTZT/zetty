@@ -286,7 +286,7 @@ SocketHandle createTunnelListener(const QString &address, int port, int *errorCo
         ::getaddrinfo(hostBytes.constData(), portBytes.constData(), &hints, &rawResults);
     if (gai != 0) {
         if (error) {
-            *error = QStringLiteral("无法解析监听地址 %1：%2")
+            *error = QCoreApplication::translate("zetty", "无法解析监听地址 %1：%2")
                          .arg(bindHost, addressErrorText(gai));
         }
         return invalidSocket;
@@ -320,14 +320,14 @@ SocketHandle createTunnelListener(const QString &address, int port, int *errorCo
         *errorCode = lastError;
     if (error) {
         if (lastError == socketAddressInUse) {
-            *error = QStringLiteral("本地端口 %1 已被占用").arg(port);
+            *error = QCoreApplication::translate("zetty", "本地端口 %1 已被占用").arg(port);
         } else if (lastError == socketAccessDenied) {
-            *error = QStringLiteral("本地端口 %1 无权限监听").arg(port);
+            *error = QCoreApplication::translate("zetty", "本地端口 %1 无权限监听").arg(port);
         } else {
-            *error = QStringLiteral("无法监听 %1:%2：%3")
+            *error = QCoreApplication::translate("zetty", "无法监听 %1:%2：%3")
                          .arg(bindHost)
                          .arg(port)
-                         .arg(lastMessage.isEmpty() ? QStringLiteral("未知错误") : lastMessage);
+                         .arg(lastMessage.isEmpty() ? QCoreApplication::translate("zetty", "未知错误") : lastMessage);
         }
     }
     return invalidSocket;
@@ -456,8 +456,8 @@ QString BuiltinSshWorker::hopTitle(int index) const
     const BuiltinSshHop &hop = hopAt(index);
     const QString name = hop.name.isEmpty() ? hop.host : hop.name;
     if (index < plan_.jumps.size())
-        return QStringLiteral("跳板机 %1 · %2").arg(index + 1).arg(name);
-    return QStringLiteral("目标主机 · %1").arg(name);
+        return QCoreApplication::translate("zetty", "跳板机 %1 · %2").arg(index + 1).arg(name);
+    return QCoreApplication::translate("zetty", "目标主机 · %1").arg(name);
 }
 
 QString BuiltinSshWorker::hopVaultKey(int index, CredentialVaultKey::Kind kind) const
@@ -560,7 +560,7 @@ bool BuiltinSshBackend::startWorker(const BuiltinSshPlan &plan, int cols, int ro
         error->clear();
     if (isRunning()) {
         if (error)
-            *error = QStringLiteral("内置 SSH 连接仍在进行中");
+            *error = QCoreApplication::translate("zetty", "内置 SSH 连接仍在进行中");
         return false;
     }
 
@@ -792,7 +792,7 @@ bool BuiltinSshWorker::setupShell(int cols, int rows, QString *error)
 {
     if (!finalSession_) {
         if (error)
-            *error = QStringLiteral("内部错误：没有可用的 SSH 会话");
+            *error = QCoreApplication::translate("zetty", "内部错误：没有可用的 SSH 会话");
         return false;
     }
     cols_ = qMax(1, cols);
@@ -800,7 +800,7 @@ bool BuiltinSshWorker::setupShell(int cols, int rows, QString *error)
     channel_ = libssh2_channel_open_session(finalSession_);
     if (!channel_) {
         if (error)
-            *error = sessionError(finalSession_, QStringLiteral("无法打开 SSH 会话通道"));
+            *error = sessionError(finalSession_, QCoreApplication::translate("zetty", "无法打开 SSH 会话通道"));
         return false;
     }
     if (plan_.requestPty) {
@@ -809,7 +809,7 @@ bool BuiltinSshWorker::setupShell(int cols, int rows, QString *error)
                                            static_cast<unsigned int>(term.size()), nullptr, 0,
                                            cols_, rows_, 0, 0) != 0) {
             if (error)
-                *error = sessionError(finalSession_, QStringLiteral("远程主机拒绝分配伪终端"));
+                *error = sessionError(finalSession_, QCoreApplication::translate("zetty", "远程主机拒绝分配伪终端"));
             return false;
         }
     }
@@ -823,7 +823,7 @@ bool BuiltinSshWorker::setupShell(int cols, int rows, QString *error)
     const int rc = libssh2_channel_shell(channel_);
     if (rc != 0) {
         if (error)
-            *error = sessionError(finalSession_, QStringLiteral("无法启动远程 Shell"));
+            *error = sessionError(finalSession_, QCoreApplication::translate("zetty", "无法启动远程 Shell"));
         return false;
     }
     keepAlive_ = plan_.keepAlive;
@@ -844,7 +844,7 @@ bool BuiltinSshWorker::connectNode(int index, SocketHandle relayFd, QString *err
     if (index > 0) {
         fd = relayFd;
         if (fd == invalidSocket) {
-            const QString message = QStringLiteral("内部错误：缺少跳板转发套接字");
+            const QString message = QCoreApplication::translate("zetty", "内部错误：缺少跳板转发套接字");
             emitConnectionProgress(index, SshConnectionStage::Tcp,
                                    SshConnectionState::Failed, message);
             if (error)
@@ -873,14 +873,14 @@ bool BuiltinSshWorker::connectNode(int index, SocketHandle relayFd, QString *err
             // Proxy belongs to the target profile even when connecting to jump 0.
             request.vaultKey = CredentialVaultKey::profile(
                 plan_.target.id, CredentialVaultKey::Kind::ProxyPassword);
-            request.hopTitle = QStringLiteral("代理服务器");
+            request.hopTitle = QCoreApplication::translate("zetty", "代理服务器");
             request.host = plan_.proxy.host;
             request.port = plan_.proxy.port;
             request.user = plan_.proxy.username;
             SshPromptResponse response = ask(request);
             if (!response.accepted) {
                 cleanseString(&response.secret);
-                const QString message = QStringLiteral("用户取消输入代理密码");
+                const QString message = QCoreApplication::translate("zetty", "用户取消输入代理密码");
                 emitConnectionProgress(index, SshConnectionStage::Proxy,
                                        SshConnectionState::Failed, message);
                 if (error)
@@ -901,7 +901,7 @@ bool BuiltinSshWorker::connectNode(int index, SocketHandle relayFd, QString *err
         if (proxyResult.fd == invalidSocket) {
             QString message = proxyResult.error;
             if (proxyResult.authFailed) {
-                message += QStringLiteral("（可前往设置 → 密码保险库更新代理密码）");
+                message += QCoreApplication::translate("zetty", "（可前往设置 → 密码保险库更新代理密码）");
             }
             const SshConnectionStage stage =
                 proxyResult.failedStage == SshConnectionStage::None
@@ -920,7 +920,7 @@ bool BuiltinSshWorker::connectNode(int index, SocketHandle relayFd, QString *err
         fd = connectTcp(hop.host, hop.port, plan_.connectTimeout * 1000,
                         session_->cancelled, &connectError);
         if (fd == invalidSocket) {
-            const SshConnectionStage stage = connectError.contains(QStringLiteral("无法解析"))
+            const SshConnectionStage stage = connectError.contains(QCoreApplication::translate("zetty", "无法解析"))
                 ? SshConnectionStage::Resolve : SshConnectionStage::Tcp;
             emitConnectionProgress(index, stage, SshConnectionState::Failed, connectError);
             if (error)
@@ -932,10 +932,10 @@ bool BuiltinSshWorker::connectNode(int index, SocketHandle relayFd, QString *err
 
     if (!session_->watchSocket(fd)) {
         emitConnectionProgress(index, SshConnectionStage::Tcp, SshConnectionState::Failed,
-                               QStringLiteral("连接已取消"));
+                               QCoreApplication::translate("zetty", "连接已取消"));
         closeNativeSocket(fd);
         if (error)
-            *error = QStringLiteral("连接已取消");
+            *error = QCoreApplication::translate("zetty", "连接已取消");
         return false;
     }
 
@@ -943,9 +943,9 @@ bool BuiltinSshWorker::connectNode(int index, SocketHandle relayFd, QString *err
     nodes_.push_back(Node{session, fd});
     if (!session) {
         emitConnectionProgress(index, SshConnectionStage::Handshake, SshConnectionState::Failed,
-                               QStringLiteral("无法初始化 SSH 会话"));
+                               QCoreApplication::translate("zetty", "无法初始化 SSH 会话"));
         if (error)
-            *error = QStringLiteral("%1：无法初始化 SSH 会话").arg(hopTitle(index));
+            *error = QCoreApplication::translate("zetty", "%1：无法初始化 SSH 会话").arg(hopTitle(index));
         return false;
     }
     libssh2_session_set_blocking(session, 1);
@@ -953,7 +953,7 @@ bool BuiltinSshWorker::connectNode(int index, SocketHandle relayFd, QString *err
     libssh2_session_banner_set(session, "SSH-2.0-zetty_" ZETTY_VERSION_STRING);
     emitConnectionProgress(index, SshConnectionStage::Handshake, SshConnectionState::Running);
     if (libssh2_session_handshake(session, fd) != 0) {
-        const QString message = sessionError(session, QStringLiteral("SSH 握手失败"));
+        const QString message = sessionError(session, QCoreApplication::translate("zetty", "SSH 握手失败"));
         emitConnectionProgress(index, SshConnectionStage::Handshake,
                                SshConnectionState::Failed, message);
         if (error)
@@ -972,9 +972,9 @@ bool BuiltinSshWorker::connectNode(int index, SocketHandle relayFd, QString *err
     if (!authenticateNode(index, session, error)) {
         const QString authError = error ? *error : QString();
         const SshConnectionStage stage =
-            (authError.contains(QStringLiteral("私钥文件"))
-             || authError.contains(QStringLiteral("公钥文件"))
-             || authError.contains(QStringLiteral("未配置私钥")))
+            (authError.contains(QCoreApplication::translate("zetty", "私钥文件"))
+             || authError.contains(QCoreApplication::translate("zetty", "公钥文件"))
+             || authError.contains(QCoreApplication::translate("zetty", "未配置私钥")))
             ? SshConnectionStage::LocalConfig : SshConnectionStage::Authentication;
         emitConnectionProgress(index, stage, SshConnectionState::Failed, authError);
         return false;
@@ -983,9 +983,9 @@ bool BuiltinSshWorker::connectNode(int index, SocketHandle relayFd, QString *err
                            SshConnectionState::Succeeded);
     if (session_->cancelled.load()) {
         emitConnectionProgress(index, SshConnectionStage::Authentication,
-                               SshConnectionState::Failed, QStringLiteral("连接已取消"));
+                               SshConnectionState::Failed, QCoreApplication::translate("zetty", "连接已取消"));
         if (error)
-            *error = QStringLiteral("连接已取消");
+            *error = QCoreApplication::translate("zetty", "连接已取消");
         return false;
     }
     nodes_.back().authenticated = true;
@@ -998,7 +998,7 @@ bool BuiltinSshWorker::connectAll(QString *error)
     for (int index = 0; index < nodeCount(); ++index) {
         if (session_->cancelled.load()) {
             if (error)
-                *error = QStringLiteral("连接已取消");
+                *error = QCoreApplication::translate("zetty", "连接已取消");
             return false;
         }
         if (!connectNode(index, relayFd.release(), error))
@@ -1014,7 +1014,7 @@ bool BuiltinSshWorker::connectAll(QString *error)
                 session, nextHost.constData(), nextHop.port, "127.0.0.1", 0);
             if (!channel) {
                 const QString message = sessionError(
-                    session, QStringLiteral("%1：无法为 %2 建立跳板转发通道")
+                    session, QCoreApplication::translate("zetty", "%1：无法为 %2 建立跳板转发通道")
                                  .arg(hopTitle(index), hopTitle(index + 1)));
                 emitConnectionProgress(index, SshConnectionStage::Tunnel,
                                        SshConnectionState::Failed, message);
@@ -1025,7 +1025,7 @@ bool BuiltinSshWorker::connectAll(QString *error)
             }
             auto relay = std::make_unique<Relay>(session, channel, nodes_.back().fd);
             if (!relay->start(error)) {
-                const QString message = error ? *error : QStringLiteral("无法启动跳板转发");
+                const QString message = error ? *error : QCoreApplication::translate("zetty", "无法启动跳板转发");
                 emitConnectionProgress(index, SshConnectionStage::Tunnel,
                                        SshConnectionState::Failed, message);
                 libssh2_channel_free(channel);
@@ -1033,7 +1033,7 @@ bool BuiltinSshWorker::connectAll(QString *error)
             }
             relayFd.reset(relay->takePeerFd());
             if (!relayFd.isValid()) {
-                const QString message = QStringLiteral("内部错误：无法创建跳板转发通道");
+                const QString message = QCoreApplication::translate("zetty", "内部错误：无法创建跳板转发通道");
                 emitConnectionProgress(index, SshConnectionStage::Tunnel,
                                        SshConnectionState::Failed, message);
                 if (error)
@@ -1063,7 +1063,7 @@ void BuiltinSshWorker::startConnection(BuiltinSshPlan plan, int cols, int rows)
     keepAlive_ = plan.keepAlive;
 
     if (session_->cancelled.load()) {
-        finish(255, false, QStringLiteral("连接已取消"));
+        finish(255, false, QCoreApplication::translate("zetty", "连接已取消"));
         return;
     }
     QString error;
@@ -1072,7 +1072,7 @@ void BuiltinSshWorker::startConnection(BuiltinSshPlan plan, int cols, int rows)
         return;
     }
     if (session_->cancelled.load()) {
-        finish(255, false, QStringLiteral("连接已取消"));
+        finish(255, false, QCoreApplication::translate("zetty", "连接已取消"));
         return;
     }
     emitConnectionProgress(nodeCount() - 1, SshConnectionStage::Shell,
@@ -1110,7 +1110,7 @@ void BuiltinSshWorker::startSftp(BuiltinSshPlan plan)
 {
     plan_ = plan;
     if (session_->cancelled.load()) {
-        finish(255, false, QStringLiteral("连接已取消"));
+        finish(255, false, QCoreApplication::translate("zetty", "连接已取消"));
         return;
     }
     QString error;
@@ -1119,16 +1119,16 @@ void BuiltinSshWorker::startSftp(BuiltinSshPlan plan)
         return;
     }
     if (session_->cancelled.load()) {
-        finish(255, false, QStringLiteral("连接已取消"));
+        finish(255, false, QCoreApplication::translate("zetty", "连接已取消"));
         return;
     }
     emitConnectionProgress(nodeCount() - 1, SshConnectionStage::Shell,
-                           SshConnectionState::Running, QStringLiteral("启动 SFTP"));
+                           SshConnectionState::Running, QCoreApplication::translate("zetty", "启动 SFTP"));
     libssh2_session_set_blocking(finalSession_, 1);
     sftp_ = libssh2_sftp_init(finalSession_);
     if (!sftp_) {
         const QString message = sftpError(finalSession_, sftp_,
-                                          QStringLiteral("无法启动 SFTP 子系统"));
+                                          QCoreApplication::translate("zetty", "无法启动 SFTP 子系统"));
         emitConnectionProgress(nodeCount() - 1, SshConnectionStage::Shell,
                                SshConnectionState::Failed, message);
         finish(255, false, message);
@@ -1186,7 +1186,7 @@ void BuiltinSshWorker::requestStop()
 {
     if (finished_)
         return;
-    finish(0, false, QStringLiteral("会话已关闭"));
+    finish(0, false, QCoreApplication::translate("zetty", "会话已关闭"));
 }
 
 void BuiltinSshWorker::pump()
@@ -1248,13 +1248,13 @@ void BuiltinSshWorker::pump()
         if (libssh2_channel_eof(channel_)) {
             const int status = libssh2_channel_get_exit_status(channel_);
             if (status < 0)
-                finish(255, false, QStringLiteral("SSH 会话已断开"));
+                finish(255, false, QCoreApplication::translate("zetty", "SSH 会话已断开"));
             else
-                finish(status, true, QStringLiteral("SSH 会话已结束（退出码 %1）").arg(status));
+                finish(status, true, QCoreApplication::translate("zetty", "SSH 会话已结束（退出码 %1）").arg(status));
             return;
         }
         if (readResult < 0) {
-            finish(255, false, sessionError(finalSession_, QStringLiteral("读取 SSH 会话失败")));
+            finish(255, false, sessionError(finalSession_, QCoreApplication::translate("zetty", "读取 SSH 会话失败")));
             return;
         }
     }
@@ -1276,7 +1276,7 @@ void BuiltinSshWorker::pump()
             noteBlockDirection();
             break;
         }
-        finish(255, false, sessionError(finalSession_, QStringLiteral("向 SSH 会话写入数据失败")));
+        finish(255, false, sessionError(finalSession_, QCoreApplication::translate("zetty", "向 SSH 会话写入数据失败")));
         return;
     }
     if (wroteBytes > 0)

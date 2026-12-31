@@ -379,7 +379,7 @@ QString TabPage::tabTitle() const
 {
     if (!customTitle_.isEmpty())
         return customTitle_;
-    return activePane_ ? activePane_->tabTitle() : QStringLiteral("终端");
+    return activePane_ ? activePane_->tabTitle() : QCoreApplication::translate("zetty", "终端");
 }
 
 void TabPage::setCustomTitle(const QString &title)

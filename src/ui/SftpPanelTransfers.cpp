@@ -65,7 +65,7 @@ void SftpPanel::cancelActiveTransfers()
     const int transferRemaining = transferWork ? transferWork->remaining : 0;
     if (SftpCopyWork *copyWork = operation_.workAs<SftpCopyWork>()) {
         cancelButton_->setEnabled(false);
-        setStatus(QStringLiteral("正在取消复制…"));
+        setStatus(QCoreApplication::translate("zetty", "正在取消复制…"));
         if (copyWork->job)
             copyWork->job->cancel();
         return;
@@ -75,7 +75,7 @@ void SftpPanel::cancelActiveTransfers()
         downloadWork && downloadWork->scan.isActive() && transferRemaining == 0) {
         cancelButton_->setEnabled(false);
         downloadWork->scan.requestCancel();
-        setStatus(QStringLiteral("正在取消目录下载…"));
+        setStatus(QCoreApplication::translate("zetty", "正在取消目录下载…"));
         return;
     }
     if (SftpDirectoryUploadWork *uploadWork =
@@ -89,7 +89,7 @@ void SftpPanel::cancelActiveTransfers()
         if (progressBar_)
             progressBar_->hide();
         setBusy(false);
-        setStatus(QStringLiteral("目录上传已取消"));
+        setStatus(QCoreApplication::translate("zetty", "目录上传已取消"));
         return;
     }
     if (SftpDirectoryUploadWork *uploadWork =
@@ -97,7 +97,7 @@ void SftpPanel::cancelActiveTransfers()
         uploadWork && uploadWork->planner.isActive() && transferRemaining == 0) {
         cancelButton_->setEnabled(false);
         uploadWork->planner.requestCancel();
-        setStatus(QStringLiteral("正在取消目录上传…"));
+        setStatus(QCoreApplication::translate("zetty", "正在取消目录上传…"));
         return;
     }
     if (transferWork && transferWork->remaining > 0) {
@@ -106,7 +106,7 @@ void SftpPanel::cancelActiveTransfers()
         transferWork->paused = false;
         const int canceledPending = transferQueue_.cancelAllPending();
         transferWork->remaining -= canceledPending;
-        setStatus(QStringLiteral("正在取消传输…"));
+        setStatus(QCoreApplication::translate("zetty", "正在取消传输…"));
         updateTransferControls();
         emit transferQueueChanged();
         if (transferQueue_.hasCurrent())
@@ -127,7 +127,7 @@ void SftpPanel::submitTransferBatch(const QVector<TransferTask> &tasks,
         operation_.workAs<SftpTransferWork>();
     if (transferQueue_.hasCurrent()
         || (existingTransfer && existingTransfer->remaining > 0)) {
-        setStatus(QStringLiteral("仍有传输任务进行中，无法覆盖当前队列"), true);
+        setStatus(QCoreApplication::translate("zetty", "仍有传输任务进行中，无法覆盖当前队列"), true);
         return;
     }
     SftpTransferWork::BatchKind batchKind = SftpTransferWork::BatchKind::Generic;
@@ -159,7 +159,7 @@ void SftpPanel::submitTransferBatch(const QVector<TransferTask> &tasks,
         }
         operation_.finishWork();
     } else if (operation_.hasActiveWork()) {
-        setStatus(QStringLiteral("仍有任务进行中，无法开始新的传输"), true);
+        setStatus(QCoreApplication::translate("zetty", "仍有任务进行中，无法开始新的传输"), true);
         return;
     }
     SftpTransferWork *transferWork = operation_.beginWork(SftpTransferWork{});
@@ -212,10 +212,10 @@ void SftpPanel::startNextTransferTask()
     const QString source = task.upload ? task.localPath : task.remotePath;
     const QString name = QFileInfo(source).fileName();
     setStatus(name.isEmpty()
-                  ? (task.upload ? QStringLiteral("正在上传…")
-                                 : QStringLiteral("正在下载…"))
-                  : QStringLiteral("正在%1 %2…")
-                        .arg(task.upload ? QStringLiteral("上传") : QStringLiteral("下载"),
+                  ? (task.upload ? QCoreApplication::translate("zetty", "正在上传…")
+                                 : QCoreApplication::translate("zetty", "正在下载…"))
+                  : QCoreApplication::translate("zetty", "正在%1 %2…")
+                        .arg(task.upload ? QCoreApplication::translate("zetty", "上传") : QCoreApplication::translate("zetty", "下载"),
                              name));
     if (task.upload) {
         transferWork->requestId =
@@ -255,48 +255,48 @@ void SftpPanel::finishTransferBatch(bool canceled)
     QString completionStatus;
     if (canceled) {
         if (directoryUpload)
-            completionStatus = QStringLiteral("目录上传已取消");
+            completionStatus = QCoreApplication::translate("zetty", "目录上传已取消");
         else if (directoryDownload)
-            completionStatus = QStringLiteral("目录下载已取消");
+            completionStatus = QCoreApplication::translate("zetty", "目录下载已取消");
         else
             completionStatus =
-                uploads ? QStringLiteral("上传已取消")
-                        : QStringLiteral("下载已取消");
+                uploads ? QCoreApplication::translate("zetty", "上传已取消")
+                        : QCoreApplication::translate("zetty", "下载已取消");
         if (succeeded > 0) {
-            completionStatus += QStringLiteral("（已完成 %1 个文件）")
+            completionStatus += QCoreApplication::translate("zetty", "（已完成 %1 个文件）")
                                     .arg(succeeded);
         }
     } else {
         completionStatus =
-            uploads ? QStringLiteral("上传完成")
-                    : QStringLiteral("下载完成");
+            uploads ? QCoreApplication::translate("zetty", "上传完成")
+                    : QCoreApplication::translate("zetty", "下载完成");
         if (directoryUpload) {
-            completionStatus = QStringLiteral("目录上传完成");
+            completionStatus = QCoreApplication::translate("zetty", "目录上传完成");
             if (skippedUploads > 0) {
                 completionStatus +=
-                    QStringLiteral("（跳过 %1 个符号链接或特殊文件）")
+                    QCoreApplication::translate("zetty", "（跳过 %1 个符号链接或特殊文件）")
                         .arg(skippedUploads);
             }
         } else if (directoryDownload) {
-            completionStatus = QStringLiteral("目录下载完成");
+            completionStatus = QCoreApplication::translate("zetty", "目录下载完成");
             if (skippedEntries > 0) {
                 completionStatus +=
-                    QStringLiteral("（跳过 %1 个符号链接或特殊文件）")
+                    QCoreApplication::translate("zetty", "（跳过 %1 个符号链接或特殊文件）")
                         .arg(skippedEntries);
             }
         }
         if (!errorText.isEmpty()) {
             if (directoryUpload)
-                completionStatus = QStringLiteral("目录上传失败");
+                completionStatus = QCoreApplication::translate("zetty", "目录上传失败");
             else if (directoryDownload)
-                completionStatus = QStringLiteral("目录下载失败");
+                completionStatus = QCoreApplication::translate("zetty", "目录下载失败");
             else
                 completionStatus =
-                    uploads ? QStringLiteral("上传失败")
-                            : QStringLiteral("下载失败");
+                    uploads ? QCoreApplication::translate("zetty", "上传失败")
+                            : QCoreApplication::translate("zetty", "下载失败");
             if (succeeded > 0) {
                 completionStatus +=
-                    QStringLiteral("（已完成 %1 个文件）")
+                    QCoreApplication::translate("zetty", "（已完成 %1 个文件）")
                         .arg(succeeded);
             }
         } else if (customSuccessStatus) {
@@ -304,13 +304,13 @@ void SftpPanel::finishTransferBatch(bool canceled)
         }
     }
     if (!canceled && removedCount > 0) {
-        completionStatus += QStringLiteral("（已移除 %1 个等待项）")
+        completionStatus += QCoreApplication::translate("zetty", "（已移除 %1 个等待项）")
                                 .arg(removedCount);
     }
     const bool refresh = (uploads && succeeded > 0) || directoryUpload;
     QPointer<SftpPanel> guard(this);
     if (!canceled && !errorText.isEmpty()) {
-        showError(QStringLiteral("传输失败"), errorText);
+        showError(QCoreApplication::translate("zetty", "传输失败"), errorText);
         if (!guard)
             return;
     }
@@ -341,7 +341,7 @@ void SftpPanel::updateRetryFailedButton()
         retryFailedButton_->hide();
         return;
     }
-    retryFailedButton_->setText(QStringLiteral("失败项（%1）").arg(count));
+    retryFailedButton_->setText(QCoreApplication::translate("zetty", "失败项（%1）").arg(count));
     QStringList lines;
     for (const TransferTask &task : transferQueue_.failed()) {
         const QString source = task.upload ? task.localPath : task.remotePath;
@@ -354,7 +354,7 @@ void SftpPanel::updateRetryFailedButton()
             break;
     }
     if (count > lines.size())
-        lines.append(QStringLiteral("… 另有 %1 项").arg(count - lines.size()));
+        lines.append(QCoreApplication::translate("zetty", "… 另有 %1 项").arg(count - lines.size()));
     retryFailedButton_->setToolTip(lines.join(QLatin1Char('\n')));
     retryFailedButton_->setEnabled(true);
     retryFailedButton_->show();
@@ -368,8 +368,8 @@ void SftpPanel::retryFailedTransfers(const QVector<TransferTask> &tasks)
     const QVector<TransferTask> selected = tasks;
     transferQueue_.removeFailedMatching(selected);
     const QString status = selected.size() == 1
-        ? QStringLiteral("正在重试失败项…")
-        : QStringLiteral("正在重试 %1 个失败项…").arg(selected.size());
+        ? QCoreApplication::translate("zetty", "正在重试失败项…")
+        : QCoreApplication::translate("zetty", "正在重试 %1 个失败项…").arg(selected.size());
     submitTransferBatch(selected, status, false);
     updateRetryFailedButton();
 }
@@ -388,7 +388,7 @@ void SftpPanel::showFailedTransfersMenu()
         const QString target = task.upload ? task.remotePath : task.localPath;
         const QString name = QFileInfo(source).fileName();
         QAction *action = menu->addAction(
-            (task.upload ? QStringLiteral("上传 ") : QStringLiteral("下载 "))
+            (task.upload ? QCoreApplication::translate("zetty", "上传 ") : QCoreApplication::translate("zetty", "下载 "))
             + (name.isEmpty() ? target : name));
         action->setToolTip(task.error);
         const QVector<TransferTask> selected{task};
@@ -400,7 +400,7 @@ void SftpPanel::showFailedTransfersMenu()
     }
     menu->addSeparator();
     QAction *retryAll =
-        menu->addAction(QStringLiteral("重试全部失败项（%1）").arg(count));
+        menu->addAction(QCoreApplication::translate("zetty", "重试全部失败项（%1）").arg(count));
     QPointer<SftpPanel> guard(this);
     connect(retryAll, &QAction::triggered, this, [guard]() {
         if (guard)
@@ -420,13 +420,13 @@ void SftpPanel::updateTransferControls()
         pauseButton_->setVisible(hasActiveBatch && !operation_.isClosed() && !closedByUser_
                                  && !shutdownRequested_);
         pauseButton_->setText(transferWork && transferWork->paused
-                                  ? QStringLiteral("继续")
-                                  : QStringLiteral("暂停"));
+                                  ? QCoreApplication::translate("zetty", "继续")
+                                  : QCoreApplication::translate("zetty", "暂停"));
         pauseButton_->setEnabled(hasActiveBatch
                                  && !(transferWork && transferWork->cancelRequested));
         pauseButton_->setToolTip(transferWork && transferWork->paused
-                                     ? QStringLiteral("继续传输队列")
-                                     : QStringLiteral("当前文件完成后暂停队列"));
+                                     ? QCoreApplication::translate("zetty", "继续传输队列")
+                                     : QCoreApplication::translate("zetty", "当前文件完成后暂停队列"));
     }
     if (queueButton_) {
         const bool hasQueue = hasActiveBatch || transferQueue_.hasHistory()
@@ -435,8 +435,8 @@ void SftpPanel::updateTransferControls()
                                  && !shutdownRequested_);
         const int pending = transferQueue_.activeOrPendingCount();
         queueButton_->setText(pending > 0
-                                  ? QStringLiteral("队列（%1）").arg(pending)
-                                  : QStringLiteral("队列"));
+                                  ? QCoreApplication::translate("zetty", "队列（%1）").arg(pending)
+                                  : QCoreApplication::translate("zetty", "队列"));
         queueButton_->setEnabled(!closedByUser_ && !shutdownRequested_);
     }
     updateRetryFailedButton();
@@ -456,18 +456,18 @@ void SftpPanel::setTransferPaused(bool paused)
     emit transferQueueChanged();
     if (paused) {
         if (transferQueue_.hasCurrent()) {
-            setStatus(QStringLiteral("当前文件完成后暂停队列…"));
+            setStatus(QCoreApplication::translate("zetty", "当前文件完成后暂停队列…"));
         } else {
-            setStatus(QStringLiteral("传输已暂停 · 剩余 %1 / %2")
+            setStatus(QCoreApplication::translate("zetty", "传输已暂停 · 剩余 %1 / %2")
                           .arg(transferWork->remaining)
                           .arg(transferWork->total));
         }
     } else if (transferQueue_.hasCurrent()) {
-        setStatus(QStringLiteral("继续传输队列…"));
+        setStatus(QCoreApplication::translate("zetty", "继续传输队列…"));
     } else if (operation_.isConnected()) {
         startNextTransferTask();
     } else {
-        setStatus(QStringLiteral("等待连接恢复后继续传输…"));
+        setStatus(QCoreApplication::translate("zetty", "等待连接恢复后继续传输…"));
     }
 }
 
@@ -497,7 +497,7 @@ void SftpPanel::removePendingTransfer(quint64 id)
         return;
     }
     if (transferWork->paused) {
-        setStatus(QStringLiteral("传输已暂停 · 剩余 %1 / %2")
+        setStatus(QCoreApplication::translate("zetty", "传输已暂停 · 剩余 %1 / %2")
                       .arg(transferWork->remaining)
                       .arg(transferWork->total));
     } else if (!transferQueue_.hasCurrent()) {
@@ -573,16 +573,16 @@ void SftpPanel::uploadFiles()
         return;
     if (searchEngine_.isActive()) {
         ZDialog::information(
-            this, QStringLiteral("上传"),
-            QStringLiteral("当前显示为搜索结果，请先点击“返回目录”后再上传，以便检查同名文件。"));
+            this, QCoreApplication::translate("zetty", "上传"),
+            QCoreApplication::translate("zetty", "当前显示为搜索结果，请先点击“返回目录”后再上传，以便检查同名文件。"));
         return;
     }
     QPointer<SftpPanel> guard(this);
     setBusy(true);
-    setStatus(QStringLiteral("选择要上传的文件…"));
+    setStatus(QCoreApplication::translate("zetty", "选择要上传的文件…"));
     const QStringList files = QFileDialog::getOpenFileNames(
-        this, QStringLiteral("选择要上传的文件"), QString(),
-        QStringLiteral("所有文件 (*)"));
+        this, QCoreApplication::translate("zetty", "选择要上传的文件"), QString(),
+        QCoreApplication::translate("zetty", "所有文件 (*)"));
     if (!guard)
         return;
     setBusy(false);
@@ -597,15 +597,15 @@ void SftpPanel::uploadDirectory()
         return;
     if (searchEngine_.isActive()) {
         ZDialog::information(
-            this, QStringLiteral("上传目录"),
-            QStringLiteral("当前显示为搜索结果，请先点击“返回目录”后再上传目录。"));
+            this, QCoreApplication::translate("zetty", "上传目录"),
+            QCoreApplication::translate("zetty", "当前显示为搜索结果，请先点击“返回目录”后再上传目录。"));
         return;
     }
     QPointer<SftpPanel> guard(this);
     setBusy(true);
-    setStatus(QStringLiteral("选择要上传的目录…"));
+    setStatus(QCoreApplication::translate("zetty", "选择要上传的目录…"));
     const QString directory = QFileDialog::getExistingDirectory(
-        this, QStringLiteral("选择要上传的目录"), QDir::homePath());
+        this, QCoreApplication::translate("zetty", "选择要上传的目录"), QDir::homePath());
     if (!guard)
         return;
     setBusy(false);
@@ -621,37 +621,37 @@ void SftpPanel::uploadLocalDirectoryTo(const QString &localDirectory,
         return;
     if (searchEngine_.isActive()) {
         ZDialog::information(
-            this, QStringLiteral("上传目录"),
-            QStringLiteral("当前显示为搜索结果，请先点击“返回目录”后再上传目录。"));
+            this, QCoreApplication::translate("zetty", "上传目录"),
+            QCoreApplication::translate("zetty", "当前显示为搜索结果，请先点击“返回目录”后再上传目录。"));
         return;
     }
     const QFileInfo localInfo(QDir::cleanPath(localDirectory));
     if (!localInfo.exists() || !localInfo.isDir()) {
-        showError(QStringLiteral("上传目录"),
-                  QStringLiteral("本地目录不存在或不是目录：\n%1").arg(localDirectory));
+        showError(QCoreApplication::translate("zetty", "上传目录"),
+                  QCoreApplication::translate("zetty", "本地目录不存在或不是目录：\n%1").arg(localDirectory));
         return;
     }
     const QString remoteBase = normalizedRemotePath(remoteDirectory);
     if (remoteBase != currentPath_) {
-        showError(QStringLiteral("上传目录"),
-                  QStringLiteral("请先进入目标目录后再上传目录。"));
+        showError(QCoreApplication::translate("zetty", "上传目录"),
+                  QCoreApplication::translate("zetty", "请先进入目标目录后再上传目录。"));
         return;
     }
     const QString topName = localInfo.fileName();
     if (topName.isEmpty()) {
-        showError(QStringLiteral("上传目录"),
-                  QStringLiteral("无法确定要上传的目录名称。"));
+        showError(QCoreApplication::translate("zetty", "上传目录"),
+                  QCoreApplication::translate("zetty", "无法确定要上传的目录名称。"));
         return;
     }
     if (currentDirectoryHasEntry(topName)) {
         ZDialog::information(
-            this, QStringLiteral("上传目录"),
-            QStringLiteral("远端目录中已存在同名条目：\n%1").arg(topName));
+            this, QCoreApplication::translate("zetty", "上传目录"),
+            QCoreApplication::translate("zetty", "远端目录中已存在同名条目：\n%1").arg(topName));
         return;
     }
 
     beginUploadScan({localInfo.absoluteFilePath()}, {}, remoteBase, {},
-                    QStringLiteral("正在上传目录…"));
+                    QCoreApplication::translate("zetty", "正在上传目录…"));
 }
 
 void SftpPanel::beginUploadScan(const QStringList &directories, const QStringList &files,
@@ -687,7 +687,7 @@ void SftpPanel::beginUploadScan(const QStringList &directories, const QStringLis
         progressBar_->show();
     }
     setBusy(true);
-    setStatus(QStringLiteral("正在扫描本地目录…"));
+    setStatus(QCoreApplication::translate("zetty", "正在扫描本地目录…"));
     auto *watcher = new QFutureWatcher<UploadScanResult>(this);
     uploadScanWatcher_ = watcher;
     connect(watcher, &QFutureWatcherBase::finished, watcher, &QObject::deleteLater);
@@ -717,7 +717,7 @@ void SftpPanel::beginUploadScan(const QStringList &directories, const QStringLis
             if (contextValid) {
                 self->setBusy(false);
                 if (result.canceled)
-                    self->setStatus(QStringLiteral("目录上传已取消"));
+                    self->setStatus(QCoreApplication::translate("zetty", "目录上传已取消"));
             }
             return;
         }
@@ -729,11 +729,11 @@ void SftpPanel::beginUploadScan(const QStringList &directories, const QStringLis
             if (self->progressBar_)
                 self->progressBar_->hide();
             self->setBusy(false);
-            self->setStatus(result.errorTitle == QStringLiteral("上传")
-                                ? QStringLiteral("上传失败")
-                                : QStringLiteral("目录扫描失败"),
+            self->setStatus(result.errorTitle == QCoreApplication::translate("zetty", "上传")
+                                ? QCoreApplication::translate("zetty", "上传失败")
+                                : QCoreApplication::translate("zetty", "目录扫描失败"),
                             true);
-            self->showError(result.errorTitle.isEmpty() ? QStringLiteral("上传目录")
+            self->showError(result.errorTitle.isEmpty() ? QCoreApplication::translate("zetty", "上传目录")
                                                         : result.errorTitle,
                             result.error);
             return;
@@ -780,7 +780,7 @@ void SftpPanel::beginUploadScan(const QStringList &directories, const QStringLis
                         &result.plan, &error, cancel.get())) {
                     if (cancel->load(std::memory_order_relaxed))
                         result.canceled = true;
-                    result.errorTitle = QStringLiteral("上传目录");
+                    result.errorTitle = QCoreApplication::translate("zetty", "上传目录");
                     result.error = error;
                     return result;
                 }
@@ -791,8 +791,8 @@ void SftpPanel::beginUploadScan(const QStringList &directories, const QStringLis
                     return result;
                 }
                 if (result.plan.files.size() >= LocalUploadPlanner::kMaxFiles) {
-                    result.errorTitle = QStringLiteral("上传");
-                    result.error = QStringLiteral("所选文件数量超过上限（%1）")
+                    result.errorTitle = QCoreApplication::translate("zetty", "上传");
+                    result.error = QCoreApplication::translate("zetty", "所选文件数量超过上限（%1）")
                                        .arg(LocalUploadPlanner::kMaxFiles);
                     return result;
                 }
@@ -841,11 +841,11 @@ void SftpPanel::startUploadDirectoryNext()
             clearUploadDirectoryState();
             progressBar_->hide();
             cancelButton_->hide();
-            QString status = hasDirectories ? QStringLiteral("目录上传完成")
-                                            : QStringLiteral("上传完成");
+            QString status = hasDirectories ? QCoreApplication::translate("zetty", "目录上传完成")
+                                            : QCoreApplication::translate("zetty", "上传完成");
             if (skipped > 0) {
                 status +=
-                    QStringLiteral("（跳过 %1 个符号链接或特殊文件）").arg(skipped);
+                    QCoreApplication::translate("zetty", "（跳过 %1 个符号链接或特殊文件）").arg(skipped);
             }
             setStatus(status);
             setBusy(false);
@@ -856,7 +856,7 @@ void SftpPanel::startUploadDirectoryNext()
         return;
     }
     const QString remoteDirectory = uploadWork->planner.takeNextDirectory();
-    setStatus(QStringLiteral("正在创建目录 %1")
+    setStatus(QCoreApplication::translate("zetty", "正在创建目录 %1")
                   .arg(QFileInfo(remoteDirectory).fileName()));
     uploadWork->requestId = client_->createDirectory(remoteDirectory);
 }
@@ -887,8 +887,8 @@ void SftpPanel::startUploadDirectoryFiles()
         tasks.append(task);
     }
     submitTransferBatch(tasks,
-                        hasDirectories ? QStringLiteral("正在上传目录…")
-                                       : QStringLiteral("正在上传…"),
+                        hasDirectories ? QCoreApplication::translate("zetty", "正在上传目录…")
+                                       : QCoreApplication::translate("zetty", "正在上传…"),
                         true);
 }
 
@@ -909,7 +909,7 @@ void SftpPanel::startLocalFileUploads(const QStringList &files)
     QPointer<SftpPanel> guard(this);
     const QString directory = currentPath_;
     setBusy(true);
-    setStatus(QStringLiteral("准备上传…"));
+    setStatus(QCoreApplication::translate("zetty", "准备上传…"));
     bool keepBusy = false;
     const auto resetBusy = qScopeGuard([guard, &keepBusy]() {
         if (keepBusy || !guard || !guard->operation_.isConnected())
@@ -938,8 +938,8 @@ void SftpPanel::startLocalFileUploads(const QStringList &files)
     }
     if (!duplicateNames.isEmpty()) {
         ZDialog::information(
-            this, QStringLiteral("上传"),
-            QStringLiteral("所选文件包含同名文件，无法上传到同一目录：\n%1")
+            this, QCoreApplication::translate("zetty", "上传"),
+            QCoreApplication::translate("zetty", "所选文件包含同名文件，无法上传到同一目录：\n%1")
                 .arg(limitedNameList(duplicateNames)));
         return;
     }
@@ -954,8 +954,8 @@ void SftpPanel::startLocalFileUploads(const QStringList &files)
     }
     if (!directoryConflicts.isEmpty()) {
         ZDialog::information(
-            this, QStringLiteral("上传"),
-            QStringLiteral("远端目录中存在同名目录，无法用文件覆盖：\n%1")
+            this, QCoreApplication::translate("zetty", "上传"),
+            QCoreApplication::translate("zetty", "远端目录中存在同名目录，无法用文件覆盖：\n%1")
                 .arg(limitedNameList(directoryConflicts)));
         return;
     }
@@ -966,10 +966,10 @@ void SftpPanel::startLocalFileUploads(const QStringList &files)
     }
     if (!conflicts.isEmpty()
         && !ZDialog::confirm(
-            this, QStringLiteral("上传"),
-            QStringLiteral("远端目录中已存在以下文件：\n%1\n\n继续将覆盖这些文件，上传完成前原文件不会被修改。")
+            this, QCoreApplication::translate("zetty", "上传"),
+            QCoreApplication::translate("zetty", "远端目录中已存在以下文件：\n%1\n\n继续将覆盖这些文件，上传完成前原文件不会被修改。")
                 .arg(limitedNameList(conflicts)),
-            QStringLiteral("覆盖"))) {
+            QCoreApplication::translate("zetty", "覆盖"))) {
         return;
     }
     if (!guard || !guard->operation_.isConnected()
@@ -985,8 +985,8 @@ void SftpPanel::startLocalFileUploads(const QStringList &files)
         overwriteNames.insert(name);
 
     if (files.size() > LocalUploadPlanner::kMaxFiles) {
-        showError(QStringLiteral("上传"),
-                  QStringLiteral("所选文件数量超过上限（%1）")
+        showError(QCoreApplication::translate("zetty", "上传"),
+                  QCoreApplication::translate("zetty", "所选文件数量超过上限（%1）")
                       .arg(LocalUploadPlanner::kMaxFiles));
         return;
     }
@@ -1002,7 +1002,7 @@ void SftpPanel::startLocalFileUploads(const QStringList &files)
         task.allowOverwrite = overwriteNames.contains(name);
         tasks.append(task);
     }
-    submitTransferBatch(tasks, QStringLiteral("正在上传…"), true);
+    submitTransferBatch(tasks, QCoreApplication::translate("zetty", "正在上传…"), true);
     keepBusy = true;
 }
 
@@ -1018,7 +1018,7 @@ void SftpPanel::startLocalUploads(const QStringList &files,
     QPointer<SftpPanel> guard(this);
     const QString targetDirectory = currentPath_;
     setBusy(true);
-    setStatus(QStringLiteral("准备上传…"));
+    setStatus(QCoreApplication::translate("zetty", "准备上传…"));
     bool keepBusy = false;
     const auto resetBusy = qScopeGuard([guard, &keepBusy]() {
         if (keepBusy || !guard || !guard->operation_.isConnected())
@@ -1056,8 +1056,8 @@ void SftpPanel::startLocalUploads(const QStringList &files,
     }
     if (!duplicateNames.isEmpty()) {
         ZDialog::information(
-            this, QStringLiteral("上传"),
-            QStringLiteral("所选条目包含同名文件或目录，无法上传到同一目录：\n%1")
+            this, QCoreApplication::translate("zetty", "上传"),
+            QCoreApplication::translate("zetty", "所选条目包含同名文件或目录，无法上传到同一目录：\n%1")
                 .arg(limitedNameList(duplicateNames)));
         return;
     }
@@ -1075,8 +1075,8 @@ void SftpPanel::startLocalUploads(const QStringList &files,
     }
     if (!directoryConflicts.isEmpty()) {
         ZDialog::information(
-            this, QStringLiteral("上传"),
-            QStringLiteral("远端目录中已存在同名条目，无法上传目录：\n%1")
+            this, QCoreApplication::translate("zetty", "上传"),
+            QCoreApplication::translate("zetty", "远端目录中已存在同名条目，无法上传目录：\n%1")
                 .arg(limitedNameList(directoryConflicts)));
         return;
     }
@@ -1088,8 +1088,8 @@ void SftpPanel::startLocalUploads(const QStringList &files,
     }
     if (!directoryNameConflicts.isEmpty()) {
         ZDialog::information(
-            this, QStringLiteral("上传"),
-            QStringLiteral("远端目录中存在同名目录，无法用文件覆盖：\n%1")
+            this, QCoreApplication::translate("zetty", "上传"),
+            QCoreApplication::translate("zetty", "远端目录中存在同名目录，无法用文件覆盖：\n%1")
                 .arg(limitedNameList(directoryNameConflicts)));
         return;
     }
@@ -1101,10 +1101,10 @@ void SftpPanel::startLocalUploads(const QStringList &files,
     }
     if (!conflicts.isEmpty()
         && !ZDialog::confirm(
-            this, QStringLiteral("上传"),
-            QStringLiteral("远端目录中已存在以下文件：\n%1\n\n继续将覆盖这些文件，上传完成前原文件不会被修改。")
+            this, QCoreApplication::translate("zetty", "上传"),
+            QCoreApplication::translate("zetty", "远端目录中已存在以下文件：\n%1\n\n继续将覆盖这些文件，上传完成前原文件不会被修改。")
                 .arg(limitedNameList(conflicts)),
-            QStringLiteral("覆盖"))) {
+            QCoreApplication::translate("zetty", "覆盖"))) {
         return;
     }
     if (!guard || !guard->operation_.isConnected()
@@ -1123,7 +1123,7 @@ void SftpPanel::startLocalUploads(const QStringList &files,
 
     keepBusy = true;
     beginUploadScan(directories, files, targetDirectory, overwriteNames,
-                    QStringLiteral("正在上传…"));
+                    QCoreApplication::translate("zetty", "正在上传…"));
 }
 
 void SftpPanel::uploadLocalFilesToDirectory(const QStringList &paths, const QString &directory)
@@ -1147,9 +1147,9 @@ void SftpPanel::uploadLocalFilesToDirectory(const QStringList &paths, const QStr
         return;
     if (operation_.isClosed()) {
         const int items = files.size() + directories.size();
-        setStatus(QStringLiteral("SFTP 连接已断开"), true);
-        showError(QStringLiteral("上传失败"),
-                  QStringLiteral("SFTP 连接已断开，无法上传 %1 项。\n"
+        setStatus(QCoreApplication::translate("zetty", "SFTP 连接已断开"), true);
+        showError(QCoreApplication::translate("zetty", "上传失败"),
+                  QCoreApplication::translate("zetty", "SFTP 连接已断开，无法上传 %1 项。\n"
                                  "请先重新连接当前会话。")
                       .arg(items));
         return;
@@ -1212,7 +1212,7 @@ void SftpPanel::maybeStartPendingUpload()
     }
     if (!operation_.isConnected()) {
         if (!operation_.isClosed()) {
-            setStatus(QStringLiteral("等待 SFTP 连接后上传 %1 项…")
+            setStatus(QCoreApplication::translate("zetty", "等待 SFTP 连接后上传 %1 项…")
                           .arg(pendingUploadItemCount()));
         }
         return;
@@ -1228,10 +1228,10 @@ void SftpPanel::maybeStartPendingUpload()
         const PendingUpload failed = std::move(pendingUploads_.front());
         pendingUploads_.pop_front();
         Q_UNUSED(failed)
-        setStatus(QStringLiteral("上传目标不可用"), true);
+        setStatus(QCoreApplication::translate("zetty", "上传目标不可用"), true);
         QPointer<SftpPanel> guard(this);
-        showError(QStringLiteral("上传失败"),
-                  QStringLiteral("无法确定上传目标目录，上传已取消。"));
+        showError(QCoreApplication::translate("zetty", "上传失败"),
+                  QCoreApplication::translate("zetty", "无法确定上传目标目录，上传已取消。"));
         if (!guard)
             return;
         QTimer::singleShot(0, guard.data(), [guard]() {
@@ -1243,7 +1243,7 @@ void SftpPanel::maybeStartPendingUpload()
     if (hadSearch || currentPath_ != target) {
         navigate(target);
         if (busy_)
-            setStatus(QStringLiteral("正在打开上传目标目录…"));
+            setStatus(QCoreApplication::translate("zetty", "正在打开上传目标目录…"));
         return;
     }
     const PendingUpload request = std::move(pendingUploads_.front());
@@ -1258,7 +1258,7 @@ void SftpPanel::downloadItems(QList<EntrySelection> entries)
         return;
     for (const EntrySelection &entry : entries) {
         if (!validLocalFileName(entry.name)) {
-            showError(QStringLiteral("下载"), QStringLiteral("本地文件名无效：%1").arg(entry.name));
+            showError(QCoreApplication::translate("zetty", "下载"), QCoreApplication::translate("zetty", "本地文件名无效：%1").arg(entry.name));
             return;
         }
     }
@@ -1276,18 +1276,18 @@ void SftpPanel::downloadItems(QList<EntrySelection> entries)
                                          return entry.directory;
                                      }),
                       entries.end());
-        ZDialog::information(this, QStringLiteral("下载"),
-                             QStringLiteral("暂不支持混合或批量下载目录，仅支持单独选择一个目录或文件。"));
+        ZDialog::information(this, QCoreApplication::translate("zetty", "下载"),
+                             QCoreApplication::translate("zetty", "暂不支持混合或批量下载目录，仅支持单独选择一个目录或文件。"));
     }
     if (!guard || !canOperate() || entries.isEmpty())
         return;
 
     const bool singleFile = entries.size() == 1;
     const QString destination = singleFile
-        ? QFileDialog::getSaveFileName(this, QStringLiteral("保存文件"),
+        ? QFileDialog::getSaveFileName(this, QCoreApplication::translate("zetty", "保存文件"),
                                        QDir::home().filePath(entries.first().name),
                                        QString(), nullptr, QFileDialog::DontConfirmOverwrite)
-        : QFileDialog::getExistingDirectory(this, QStringLiteral("选择下载目录"), QDir::homePath());
+        : QFileDialog::getExistingDirectory(this, QCoreApplication::translate("zetty", "选择下载目录"), QDir::homePath());
     if (!guard || !canOperate() || destination.isEmpty())
         return;
     bool singleOverwrite = false;
@@ -1295,17 +1295,17 @@ void SftpPanel::downloadItems(QList<EntrySelection> entries)
 
     if (singleFile) {
         if (QFileInfo(destination).isDir()) {
-            ZDialog::information(this, QStringLiteral("下载"),
-                                 QStringLiteral("目标位置是一个目录，请选择文件名。"));
+            ZDialog::information(this, QCoreApplication::translate("zetty", "下载"),
+                                 QCoreApplication::translate("zetty", "目标位置是一个目录，请选择文件名。"));
             return;
         }
         if (QFileInfo(destination).exists()) {
             QPointer<SftpPanel> confirmGuard(this);
             if (!ZDialog::confirm(
-                    this, QStringLiteral("下载"),
-                    QStringLiteral("目标文件已存在：\n%1\n\n继续将覆盖该文件，下载完成前原文件不会被修改。")
+                    this, QCoreApplication::translate("zetty", "下载"),
+                    QCoreApplication::translate("zetty", "目标文件已存在：\n%1\n\n继续将覆盖该文件，下载完成前原文件不会被修改。")
                         .arg(destination),
-                    QStringLiteral("覆盖"))
+                    QCoreApplication::translate("zetty", "覆盖"))
                 || !confirmGuard || !canOperate()) {
                 return;
             }
@@ -1334,26 +1334,26 @@ void SftpPanel::downloadItems(QList<EntrySelection> entries)
         }
         if (!duplicateNames.isEmpty()) {
             ZDialog::information(
-                this, QStringLiteral("下载"),
-                QStringLiteral("所选文件包含同名文件，无法批量下载到同一目录：\n%1\n\n"
+                this, QCoreApplication::translate("zetty", "下载"),
+                QCoreApplication::translate("zetty", "所选文件包含同名文件，无法批量下载到同一目录：\n%1\n\n"
                                "请分批下载，或分别选择保存位置。")
                     .arg(limitedNameList(duplicateNames)));
             return;
         }
         if (!directoryNames.isEmpty()) {
             ZDialog::information(
-                this, QStringLiteral("下载"),
-                QStringLiteral("目标目录中存在同名目录，无法写入文件：\n%1")
+                this, QCoreApplication::translate("zetty", "下载"),
+                QCoreApplication::translate("zetty", "目标目录中存在同名目录，无法写入文件：\n%1")
                     .arg(limitedNameList(directoryNames)));
             return;
         }
         if (!existingNames.isEmpty()) {
             QPointer<SftpPanel> confirmGuard(this);
             if (!ZDialog::confirm(
-                    this, QStringLiteral("下载"),
-                    QStringLiteral("目标目录中已存在以下文件：\n%1\n\n继续将覆盖这些文件，下载完成前原文件不会被修改。")
+                    this, QCoreApplication::translate("zetty", "下载"),
+                    QCoreApplication::translate("zetty", "目标目录中已存在以下文件：\n%1\n\n继续将覆盖这些文件，下载完成前原文件不会被修改。")
                         .arg(limitedNameList(existingNames)),
-                    QStringLiteral("覆盖"))
+                    QCoreApplication::translate("zetty", "覆盖"))
                 || !confirmGuard || !canOperate()) {
                 return;
             }
@@ -1376,7 +1376,7 @@ void SftpPanel::downloadItems(QList<EntrySelection> entries)
         task.allowOverwrite = overwrite;
         tasks.append(task);
     }
-    submitTransferBatch(tasks, QStringLiteral("正在下载…"), true);
+    submitTransferBatch(tasks, QCoreApplication::translate("zetty", "正在下载…"), true);
 }
 
 void SftpPanel::downloadDirectory(const EntrySelection &entry)
@@ -1385,24 +1385,24 @@ void SftpPanel::downloadDirectory(const EntrySelection &entry)
         return;
     if (searchEngine_.isActive()) {
         ZDialog::information(
-            this, QStringLiteral("下载目录"),
-            QStringLiteral("当前显示为搜索结果，请先点击“返回目录”后再下载目录。"));
+            this, QCoreApplication::translate("zetty", "下载目录"),
+            QCoreApplication::translate("zetty", "当前显示为搜索结果，请先点击“返回目录”后再下载目录。"));
         return;
     }
     if (!validLocalFileName(entry.name)) {
-        showError(QStringLiteral("下载目录"), QStringLiteral("本地目录名无效：%1").arg(entry.name));
+        showError(QCoreApplication::translate("zetty", "下载目录"), QCoreApplication::translate("zetty", "本地目录名无效：%1").arg(entry.name));
         return;
     }
     QPointer<SftpPanel> guard(this);
     const QString parent = QFileDialog::getExistingDirectory(
-        this, QStringLiteral("选择下载目录"), QDir::homePath());
+        this, QCoreApplication::translate("zetty", "选择下载目录"), QDir::homePath());
     if (!guard || !canOperate() || parent.isEmpty())
         return;
     const QString target = QDir(parent).filePath(entry.name);
     if (QFileInfo::exists(target)) {
         ZDialog::information(
-            this, QStringLiteral("下载目录"),
-            QStringLiteral("本地目标已存在：\n%1\n\n请选择其他位置或先移除现有条目。")
+            this, QCoreApplication::translate("zetty", "下载目录"),
+            QCoreApplication::translate("zetty", "本地目标已存在：\n%1\n\n请选择其他位置或先移除现有条目。")
                 .arg(target));
         return;
     }
@@ -1414,20 +1414,20 @@ void SftpPanel::downloadDirectoryTo(const QString &remotePath, const QString &lo
     if (!canOperate() || remotePath.isEmpty() || localPath.isEmpty())
         return;
     if (searchEngine_.isActive()) {
-        showError(QStringLiteral("下载目录"),
-                  QStringLiteral("当前显示为搜索结果，请先返回目录后再下载目录。"));
+        showError(QCoreApplication::translate("zetty", "下载目录"),
+                  QCoreApplication::translate("zetty", "当前显示为搜索结果，请先返回目录后再下载目录。"));
         return;
     }
     const QString target = QDir::cleanPath(localPath);
     const QFileInfo targetInfo(target);
     if (targetInfo.exists()) {
-        showError(QStringLiteral("下载目录"),
-                  QStringLiteral("本地目标已存在：\n%1").arg(target));
+        showError(QCoreApplication::translate("zetty", "下载目录"),
+                  QCoreApplication::translate("zetty", "本地目标已存在：\n%1").arg(target));
         return;
     }
     if (!targetInfo.dir().exists()) {
-        showError(QStringLiteral("下载目录"),
-                  QStringLiteral("本地目标目录不存在：\n%1").arg(targetInfo.dir().path()));
+        showError(QCoreApplication::translate("zetty", "下载目录"),
+                  QCoreApplication::translate("zetty", "本地目标目录不存在：\n%1").arg(targetInfo.dir().path()));
         return;
     }
     SftpDirectoryDownloadWork *downloadWork = operation_.beginWork(
@@ -1440,7 +1440,7 @@ void SftpPanel::downloadDirectoryTo(const QString &remotePath, const QString &lo
     progressBar_->setRange(0, 0);
     progressBar_->show();
     setBusy(true);
-    setStatus(QStringLiteral("正在扫描目录…"));
+    setStatus(QCoreApplication::translate("zetty", "正在扫描目录…"));
     requestNextDirectoryDownload();
 }
 
@@ -1456,7 +1456,7 @@ void SftpPanel::requestNextDirectoryDownload()
     }
     const SftpDirectoryDownloadScan::DirectoryItem directory =
         downloadWork->scan.takeNextDirectory();
-    setStatus(QStringLiteral("正在扫描目录… 已发现 %1 个文件")
+    setStatus(QCoreApplication::translate("zetty", "正在扫描目录… 已发现 %1 个文件")
                   .arg(downloadWork->scan.files().size()));
     downloadWork->requestId =
         client_->listDirectory(directory.remotePath, false);
@@ -1474,7 +1474,7 @@ void SftpPanel::handleDirectoryDownloadListing(
         progressBar_->hide();
         cancelButton_->hide();
         setBusy(false);
-        setStatus(QStringLiteral("目录下载已取消"));
+        setStatus(QCoreApplication::translate("zetty", "目录下载已取消"));
         return;
     }
     if (!error.isEmpty()) {
@@ -1484,7 +1484,7 @@ void SftpPanel::handleDirectoryDownloadListing(
     if (downloadWork->scan.processListing(path, entries)
         == SftpDirectoryDownloadScan::ListingStatus::LimitExceeded) {
         abortDirectoryDownload(
-            QStringLiteral("目录条目数量超过上限（%1）")
+            QCoreApplication::translate("zetty", "目录条目数量超过上限（%1）")
                 .arg(SftpDirectoryDownloadScan::kMaxEntries));
         return;
     }
@@ -1500,7 +1500,7 @@ void SftpPanel::finishDirectoryDownloadScan()
     for (const QString &directory : downloadWork->scan.localDirectories()) {
         if (!QDir().mkpath(directory)) {
             abortDirectoryDownload(
-                QStringLiteral("无法创建本地目录：%1").arg(directory));
+                QCoreApplication::translate("zetty", "无法创建本地目录：%1").arg(directory));
             return;
         }
     }
@@ -1514,9 +1514,9 @@ void SftpPanel::finishDirectoryDownloadScan()
         operation_.finishWork();
         progressBar_->hide();
         cancelButton_->hide();
-        QString status = QStringLiteral("目录下载完成");
+        QString status = QCoreApplication::translate("zetty", "目录下载完成");
         if (skipped > 0) {
-            status += QStringLiteral("（跳过 %1 个符号链接或特殊文件）").arg(skipped);
+            status += QCoreApplication::translate("zetty", "（跳过 %1 个符号链接或特殊文件）").arg(skipped);
         }
         setStatus(status);
         setBusy(false);
@@ -1532,7 +1532,7 @@ void SftpPanel::finishDirectoryDownloadScan()
         task.totalSize = file.size;
         tasks.append(task);
     }
-    submitTransferBatch(tasks, QStringLiteral("正在下载目录…"), true);
+    submitTransferBatch(tasks, QCoreApplication::translate("zetty", "正在下载目录…"), true);
 }
 
 void SftpPanel::abortDirectoryDownload(const QString &error)
@@ -1545,8 +1545,8 @@ void SftpPanel::abortDirectoryDownload(const QString &error)
     progressBar_->hide();
     cancelButton_->hide();
     setBusy(false);
-    setStatus(QStringLiteral("目录下载失败"), true);
-    showError(QStringLiteral("下载目录"), error);
+    setStatus(QCoreApplication::translate("zetty", "目录下载失败"), true);
+    showError(QCoreApplication::translate("zetty", "下载目录"), error);
 }
 
 void SftpPanel::clearDirectoryDownloadScan()

@@ -188,7 +188,7 @@ SftpPanel::SftpPanel(const SftpLaunchSpec &spec, SftpPromptHandler promptHandler
             [this]() { applyTheme(); });
 
     setBusy(true);
-    setStatus(QStringLiteral("正在连接 SFTP…"));
+    setStatus(QCoreApplication::translate("zetty", "正在连接 SFTP…"));
     QTimer::singleShot(0, this, [this]() { startConnection(); });
 }
 
@@ -299,22 +299,22 @@ void SftpPanel::createClient()
                     QString uploadFailure;
                     if (failedBatches > 0) {
                         uploadFailure =
-                            QStringLiteral("无法打开上传目标目录：\n%1\n\n%2")
+                            QCoreApplication::translate("zetty", "无法打开上传目标目录：\n%1\n\n%2")
                                 .arg(failedPath, error);
                         if (failedBatches > 1) {
                             uploadFailure +=
-                                QStringLiteral("\n\n已取消 %1 个上传批次（共 %2 项），"
+                                QCoreApplication::translate("zetty", "\n\n已取消 %1 个上传批次（共 %2 项），"
                                                "不会改投到其它目录。")
                                     .arg(failedBatches)
                                     .arg(failedItems);
                         } else {
                             uploadFailure +=
-                                QStringLiteral("\n\n已取消该上传批次（共 %1 项），"
+                                QCoreApplication::translate("zetty", "\n\n已取消该上传批次（共 %1 项），"
                                                "不会改投到其它目录。")
                                     .arg(failedItems);
                         }
-                        guard->setStatus(QStringLiteral("上传目标不可用"), true);
-                        guard->showError(QStringLiteral("上传失败"), uploadFailure);
+                        guard->setStatus(QCoreApplication::translate("zetty", "上传目标不可用"), true);
+                        guard->showError(QCoreApplication::translate("zetty", "上传失败"), uploadFailure);
                         if (!guard)
                             return;
                     }
@@ -326,14 +326,14 @@ void SftpPanel::createClient()
                         guard->navigate(fallback);
                         if (!uploadFailure.isEmpty()) {
                             guard->pendingNavigationStatus_ =
-                                QStringLiteral("上传已取消：目标目录不可用");
+                                QCoreApplication::translate("zetty", "上传已取消：目标目录不可用");
                         }
                         return;
                     }
                     if (!uploadFailure.isEmpty())
                         return;
-                    guard->setStatus(QStringLiteral("读取目录失败"), true);
-                    guard->showError(QStringLiteral("无法读取目录"), error);
+                    guard->setStatus(QCoreApplication::translate("zetty", "读取目录失败"), true);
+                    guard->showError(QCoreApplication::translate("zetty", "无法读取目录"), error);
                     return;
                 }
                 initialListingFallbacks_.clear();
@@ -369,7 +369,7 @@ void SftpPanel::createClient()
                          std::make_shared<QVector<SftpEntry>>(entries), true);
                 updateBreadcrumb();
                 if (pendingNavigationStatus_.isEmpty())
-                    setStatus(QStringLiteral("已连接 · %1 项").arg(entries.size()));
+                    setStatus(QCoreApplication::translate("zetty", "已连接 · %1 项").arg(entries.size()));
                 else {
                     setStatus(pendingNavigationStatus_);
                     pendingNavigationStatus_.clear();
@@ -390,8 +390,8 @@ void SftpPanel::createClient()
                 operation_.finishWork();
                 setBusy(false);
                 if (!error.isEmpty()) {
-                    setStatus(QStringLiteral("无法解析符号链接"), true);
-                    showError(QStringLiteral("无法解析符号链接"), error);
+                    setStatus(QCoreApplication::translate("zetty", "无法解析符号链接"), true);
+                    showError(QCoreApplication::translate("zetty", "无法解析符号链接"), error);
                     return;
                 }
                 const int sourceRow = findSourceRowForRemotePath(path);
@@ -420,8 +420,8 @@ void SftpPanel::createClient()
                 }
                 const QString name = QFileInfo(remote).fileName();
                 const QString direction = transferWork->uploads
-                    ? QStringLiteral("上传") : QStringLiteral("下载");
-                QString status = QStringLiteral("%1失败，正在重试 %2/%3")
+                    ? QCoreApplication::translate("zetty", "上传") : QCoreApplication::translate("zetty", "下载");
+                QString status = QCoreApplication::translate("zetty", "%1失败，正在重试 %2/%3")
                                      .arg(direction)
                                      .arg(attempt)
                                      .arg(maxAttempts);
@@ -447,9 +447,9 @@ void SftpPanel::createClient()
                 Q_UNUSED(local);
                 const QString name = QFileInfo(remote).fileName();
                 const QString direction = transferWork->uploads
-                    ? QStringLiteral("正在上传") : QStringLiteral("正在下载");
+                    ? QCoreApplication::translate("zetty", "正在上传") : QCoreApplication::translate("zetty", "正在下载");
                 const QString queueSuffix =
-                    transferWork->paused ? QStringLiteral(" · 队列已暂停") : QString();
+                    transferWork->paused ? QCoreApplication::translate("zetty", " · 队列已暂停") : QString();
                 if (total > 0) {
                     const qint64 bounded = qBound<qint64>(0, done, total);
                     const int percent = static_cast<int>(100.0 * bounded / total);
@@ -504,7 +504,7 @@ void SftpPanel::createClient()
                                                  : TransferTask::State::Failed;
                     if (!cancelRequested) {
                         if (finalError.isEmpty())
-                            finalError = QStringLiteral("传输失败");
+                            finalError = QCoreApplication::translate("zetty", "传输失败");
                         transferWork->error = finalError;
                     }
                 }
@@ -512,18 +512,18 @@ void SftpPanel::createClient()
                 --transferWork->remaining;
                 if (transferWork->remaining > 0) {
                     if (transferWork->cancelRequested) {
-                        setStatus(QStringLiteral("正在取消传输 · 剩余 %1 / %2")
+                        setStatus(QCoreApplication::translate("zetty", "正在取消传输 · 剩余 %1 / %2")
                                       .arg(transferWork->remaining)
                                       .arg(transferWork->total));
                     } else if (transferWork->paused) {
-                        setStatus(QStringLiteral("传输已暂停 · 剩余 %1 / %2")
+                        setStatus(QCoreApplication::translate("zetty", "传输已暂停 · 剩余 %1 / %2")
                                       .arg(transferWork->remaining)
                                       .arg(transferWork->total));
                     } else if (transferWork->total > 1) {
-                        setStatus(QStringLiteral("%1 · 剩余 %2 / %3")
+                        setStatus(QCoreApplication::translate("zetty", "%1 · 剩余 %2 / %3")
                                       .arg(transferWork->uploads
-                                               ? QStringLiteral("上传中")
-                                               : QStringLiteral("下载中"))
+                                               ? QCoreApplication::translate("zetty", "上传中")
+                                               : QCoreApplication::translate("zetty", "下载中"))
                                       .arg(transferWork->remaining)
                                       .arg(transferWork->total));
                     }
@@ -600,20 +600,20 @@ void SftpPanel::createClient()
                         progressBar_->hide();
                         cancelButton_->hide();
                         setBusy(false);
-                        setStatus(QStringLiteral("目录上传已取消"));
+                        setStatus(QCoreApplication::translate("zetty", "目录上传已取消"));
                         return;
                     }
                     if (!success) {
                         const QString message =
                             error.isEmpty()
-                                ? QStringLiteral("无法创建远端目录：%1").arg(path)
+                                ? QCoreApplication::translate("zetty", "无法创建远端目录：%1").arg(path)
                                 : error;
                         clearUploadDirectoryState();
                         progressBar_->hide();
                         cancelButton_->hide();
                         setBusy(false);
-                        setStatus(QStringLiteral("目录上传失败"), true);
-                        showError(QStringLiteral("上传目录"), message);
+                        setStatus(QCoreApplication::translate("zetty", "目录上传失败"), true);
+                        showError(QCoreApplication::translate("zetty", "上传目录"), message);
                         return;
                     }
                     startUploadDirectoryNext();
@@ -655,12 +655,12 @@ void SftpPanel::createClient()
                         && !moveDestination.isEmpty() && canOperate()) {
                         const QString retryDestination = moveDestination;
                         const QString message = error.isEmpty()
-                            ? QStringLiteral("无法移动 %1").arg(path)
+                            ? QCoreApplication::translate("zetty", "无法移动 %1").arg(path)
                             : error;
                         const bool retry = ZDialog::confirm(
-                            this, QStringLiteral("移动失败"),
-                            message + QStringLiteral("\n\n是否重试移动？"),
-                            QStringLiteral("重试"));
+                            this, QCoreApplication::translate("zetty", "移动失败"),
+                            message + QCoreApplication::translate("zetty", "\n\n是否重试移动？"),
+                            QCoreApplication::translate("zetty", "重试"));
                         if (!guard)
                             return;
                         if (retry && guard->canOperate() && guard->client_) {
@@ -679,23 +679,23 @@ void SftpPanel::createClient()
                         return;
                     const QString failureTitle =
                         action == QLatin1String("chmod")
-                        ? QStringLiteral("修改权限失败")
-                        : (moved ? QStringLiteral("移动失败")
-                                 : QStringLiteral("SFTP 操作失败"));
+                        ? QCoreApplication::translate("zetty", "修改权限失败")
+                        : (moved ? QCoreApplication::translate("zetty", "移动失败")
+                                 : QCoreApplication::translate("zetty", "SFTP 操作失败"));
                     guard->showError(failureTitle, error);
                     return;
                 }
                 if (!guard)
                     return;
                 if (action == QLatin1String("mkdir"))
-                    setStatus(QStringLiteral("目录已创建"));
+                    setStatus(QCoreApplication::translate("zetty", "目录已创建"));
                 else if (action == QLatin1String("rename")) {
-                    setStatus(moved ? QStringLiteral("已移动") : QStringLiteral("已重命名"));
+                    setStatus(moved ? QCoreApplication::translate("zetty", "已移动") : QCoreApplication::translate("zetty", "已重命名"));
                 }
                 else if (action == QLatin1String("chmod"))
-                    setStatus(QStringLiteral("权限已修改"));
+                    setStatus(QCoreApplication::translate("zetty", "权限已修改"));
                 else
-                    setStatus(QStringLiteral("已删除"));
+                    setStatus(QCoreApplication::translate("zetty", "已删除"));
                 navigate(currentPath_);
             });
     connect(client_, &SftpClient::connectionLost, this,
@@ -714,7 +714,7 @@ void SftpPanel::createClient()
             && !closedByUser_ && !shutdownRequested_ && spec_.controlPath.isEmpty()
             && !spec_.profile.proxy.isEnabled() && spec_.jumpHosts.isEmpty() && spec_.profile.extraArgs.trimmed().isEmpty()
             && message.contains(QStringLiteral(": Permission denied ("))) {
-            setStatus(QStringLiteral("正在检查 SFTP 登录方式…"));
+            setStatus(QCoreApplication::translate("zetty", "正在检查 SFTP 登录方式…"));
             auto *watcher = new QFutureWatcher<SshResolvedConfig>(client_);
             connect(watcher, &QFutureWatcherBase::finished, this, [this, watcher, message]() {
                 watcher->deleteLater();
@@ -728,7 +728,7 @@ void SftpPanel::createClient()
                 client_->disconnect(this);
                 client_->deleteLater();
                 createClient();
-                setStatus(QStringLiteral("正在使用内置 SFTP 单独登录…"));
+                setStatus(QCoreApplication::translate("zetty", "正在使用内置 SFTP 单独登录…"));
                 startConnection();
             });
             watcher->setFuture(QtConcurrent::run([profile = spec_.profile]() {
@@ -779,36 +779,36 @@ void SftpPanel::handleConnectionClosed(const QString &message)
     if (searchEngine_.isActive())
         resetSearchState();
     const QString pendingNote = pendingItems > 0
-        ? QStringLiteral("等待中的 %1 项上传已取消。").arg(pendingItems)
+        ? QCoreApplication::translate("zetty", "等待中的 %1 项上传已取消。").arg(pendingItems)
         : QString();
     if (loginCancelled_) {
         loginCancelled_ = false;
         setBusy(true);
-        setStatus(pendingItems > 0 ? QStringLiteral("已取消登录，等待上传的任务已取消")
-                                   : QStringLiteral("已取消 SFTP 登录"));
+        setStatus(pendingItems > 0 ? QCoreApplication::translate("zetty", "已取消登录，等待上传的任务已取消")
+                                   : QCoreApplication::translate("zetty", "已取消 SFTP 登录"));
     } else if (!everReady_) {
         setBusy(true);
         setStatus(pendingItems > 0
-                      ? QStringLiteral("连接失败，上传已取消")
-                      : QStringLiteral("连接失败"),
+                      ? QCoreApplication::translate("zetty", "连接失败，上传已取消")
+                      : QCoreApplication::translate("zetty", "连接失败"),
                   true);
         QString text = message;
         if (!pendingNote.isEmpty())
             text = text.isEmpty() ? pendingNote : text + QStringLiteral("\n\n") + pendingNote;
         if (!text.isEmpty()) {
-            showError(QStringLiteral("SFTP 连接失败"), text);
+            showError(QCoreApplication::translate("zetty", "SFTP 连接失败"), text);
             if (!guard)
                 return;
         }
     } else {
         setBusy(true);
         setStatus(pendingItems > 0
-                      ? QStringLiteral("连接已断开，上传已取消")
-                      : QStringLiteral("连接已断开"),
+                      ? QCoreApplication::translate("zetty", "连接已断开，上传已取消")
+                      : QCoreApplication::translate("zetty", "连接已断开"),
                   true);
         if (!pendingNote.isEmpty()) {
-            showError(QStringLiteral("上传已取消"),
-                      QStringLiteral("SFTP 连接已断开，%1").arg(pendingNote));
+            showError(QCoreApplication::translate("zetty", "上传已取消"),
+                      QCoreApplication::translate("zetty", "SFTP 连接已断开，%1").arg(pendingNote));
             if (!guard)
                 return;
         }

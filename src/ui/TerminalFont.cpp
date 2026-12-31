@@ -3,6 +3,7 @@
 #include "core/UnicodeWidth.h"
 
 #include <QFontMetricsF>
+#include <QCoreApplication>
 
 namespace zetty {
 
@@ -34,7 +35,7 @@ int cjkFallbackPixelSize(const QFont &baseFont, int basePixelSize)
     while (size > 6) {
         QFont candidate = baseFont;
         candidate.setPixelSize(size);
-        if (QFontMetricsF(candidate).tightBoundingRect(QStringLiteral("中")).height()
+        if (QFontMetricsF(candidate).tightBoundingRect(QCoreApplication::translate("zetty", "中")).height()
             <= basePixelSize) {
             break;
         }

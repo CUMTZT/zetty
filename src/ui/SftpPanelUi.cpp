@@ -55,58 +55,58 @@ void SftpPanel::buildUi(const QString &host)
     const QSize buttonSize(28, 28);
     refreshButton_ = new IconButton(IconType::Refresh, IconButton::Variant::Normal,
                                     buttonSize, header_);
-    refreshButton_->setToolTip(QStringLiteral("刷新 (F5)"));
-    refreshButton_->setAccessibleName(QStringLiteral("刷新"));
+    refreshButton_->setToolTip(QCoreApplication::translate("zetty", "刷新 (F5)"));
+    refreshButton_->setAccessibleName(QCoreApplication::translate("zetty", "刷新"));
     headerLayout->addWidget(refreshButton_);
 
     filterButton_ = new IconButton(IconType::Filter, IconButton::Variant::Normal,
                                    buttonSize, header_);
-    filterButton_->setToolTip(QStringLiteral("筛选"));
-    filterButton_->setAccessibleName(QStringLiteral("筛选"));
+    filterButton_->setToolTip(QCoreApplication::translate("zetty", "筛选"));
+    filterButton_->setAccessibleName(QCoreApplication::translate("zetty", "筛选"));
     filterButton_->setCheckable(true);
     headerLayout->addWidget(filterButton_);
 
     searchButton_ = new IconButton(IconType::Search, IconButton::Variant::Normal,
                                    buttonSize, header_);
-    searchButton_->setToolTip(QStringLiteral("高级搜索（正则/通配符和子目录）"));
-    searchButton_->setAccessibleName(QStringLiteral("高级搜索"));
+    searchButton_->setToolTip(QCoreApplication::translate("zetty", "高级搜索（正则/通配符和子目录）"));
+    searchButton_->setAccessibleName(QCoreApplication::translate("zetty", "高级搜索"));
     headerLayout->addWidget(searchButton_);
 
     newDirButton_ = new IconButton(IconType::Plus, IconButton::Variant::Normal,
                                    buttonSize, header_);
-    newDirButton_->setToolTip(QStringLiteral("新建目录"));
-    newDirButton_->setAccessibleName(QStringLiteral("新建目录"));
+    newDirButton_->setToolTip(QCoreApplication::translate("zetty", "新建目录"));
+    newDirButton_->setAccessibleName(QCoreApplication::translate("zetty", "新建目录"));
     headerLayout->addWidget(newDirButton_);
 
     newFileButton_ = new IconButton(IconType::File, IconButton::Variant::Normal,
                                     buttonSize, header_);
-    newFileButton_->setToolTip(QStringLiteral("新建文件"));
-    newFileButton_->setAccessibleName(QStringLiteral("新建文件"));
+    newFileButton_->setToolTip(QCoreApplication::translate("zetty", "新建文件"));
+    newFileButton_->setAccessibleName(QCoreApplication::translate("zetty", "新建文件"));
     headerLayout->addWidget(newFileButton_);
 
     uploadButton_ = new IconButton(IconType::Upload, IconButton::Variant::Normal,
                                    buttonSize, header_);
-    uploadButton_->setToolTip(QStringLiteral("上传文件"));
-    uploadButton_->setAccessibleName(QStringLiteral("上传文件"));
+    uploadButton_->setToolTip(QCoreApplication::translate("zetty", "上传文件"));
+    uploadButton_->setAccessibleName(QCoreApplication::translate("zetty", "上传文件"));
     headerLayout->addWidget(uploadButton_);
 
     uploadDirButton_ = new IconButton(IconType::UploadFolder, IconButton::Variant::Normal,
                                       buttonSize, header_);
     uploadDirButton_->setObjectName(QStringLiteral("sftpUploadDirButton"));
-    uploadDirButton_->setToolTip(QStringLiteral("上传目录"));
-    uploadDirButton_->setAccessibleName(QStringLiteral("上传目录"));
+    uploadDirButton_->setToolTip(QCoreApplication::translate("zetty", "上传目录"));
+    uploadDirButton_->setAccessibleName(QCoreApplication::translate("zetty", "上传目录"));
     headerLayout->addWidget(uploadDirButton_);
 
     downloadButton_ = new IconButton(IconType::Download, IconButton::Variant::Normal,
                                      buttonSize, header_);
-    downloadButton_->setToolTip(QStringLiteral("下载所选文件或目录"));
-    downloadButton_->setAccessibleName(QStringLiteral("下载所选文件或目录"));
+    downloadButton_->setToolTip(QCoreApplication::translate("zetty", "下载所选文件或目录"));
+    downloadButton_->setAccessibleName(QCoreApplication::translate("zetty", "下载所选文件或目录"));
     headerLayout->addWidget(downloadButton_);
 
     closeButton_ = new IconButton(IconType::Close, IconButton::Variant::Normal,
                                   buttonSize, header_);
-    closeButton_->setToolTip(QStringLiteral("关闭 SFTP"));
-    closeButton_->setAccessibleName(QStringLiteral("关闭 SFTP"));
+    closeButton_->setToolTip(QCoreApplication::translate("zetty", "关闭 SFTP"));
+    closeButton_->setAccessibleName(QCoreApplication::translate("zetty", "关闭 SFTP"));
     headerLayout->addWidget(closeButton_);
     root->addWidget(header_);
 
@@ -121,8 +121,8 @@ void SftpPanel::buildUi(const QString &host)
                                  QSize(24, 24), crumbBar_);
     backButton_->setFocusPolicy(Qt::NoFocus);
     backButton_->setCursor(Qt::PointingHandCursor);
-    backButton_->setAccessibleName(QStringLiteral("后退"));
-    backButton_->setToolTip(QStringLiteral("后退 (Alt+←)"));
+    backButton_->setAccessibleName(QCoreApplication::translate("zetty", "后退"));
+    backButton_->setToolTip(QCoreApplication::translate("zetty", "后退 (Alt+←)"));
     backButton_->setEnabled(false);
     connect(backButton_, &QAbstractButton::clicked, this,
             [this]() { navigateHistory(-1); });
@@ -131,8 +131,8 @@ void SftpPanel::buildUi(const QString &host)
                                     QSize(24, 24), crumbBar_);
     forwardButton_->setFocusPolicy(Qt::NoFocus);
     forwardButton_->setCursor(Qt::PointingHandCursor);
-    forwardButton_->setAccessibleName(QStringLiteral("前进"));
-    forwardButton_->setToolTip(QStringLiteral("前进 (Alt+→)"));
+    forwardButton_->setAccessibleName(QCoreApplication::translate("zetty", "前进"));
+    forwardButton_->setToolTip(QCoreApplication::translate("zetty", "前进 (Alt+→)"));
     forwardButton_->setEnabled(false);
     connect(forwardButton_, &QAbstractButton::clicked, this,
             [this]() { navigateHistory(1); });
@@ -142,9 +142,9 @@ void SftpPanel::buildUi(const QString &host)
     openTerminalButton_->setObjectName(QStringLiteral("sftpOpenTerminalButton"));
     openTerminalButton_->setFocusPolicy(Qt::NoFocus);
     openTerminalButton_->setCursor(Qt::PointingHandCursor);
-    openTerminalButton_->setAccessibleName(QStringLiteral("在当前终端切换目录"));
+    openTerminalButton_->setAccessibleName(QCoreApplication::translate("zetty", "在当前终端切换目录"));
     openTerminalButton_->setToolTip(
-        QStringLiteral("在当前终端切换目录（当前终端不可用或处于全屏程序时将在新标签页打开）"));
+        QCoreApplication::translate("zetty", "在当前终端切换目录（当前终端不可用或处于全屏程序时将在新标签页打开）"));
     openTerminalButton_->setEnabled(false);
     openTerminalButton_->hide();
     connect(openTerminalButton_, &QAbstractButton::clicked, this, [this]() {
@@ -156,8 +156,8 @@ void SftpPanel::buildUi(const QString &host)
     bookmarkButton_->setObjectName(QStringLiteral("sftpBookmarkButton"));
     bookmarkButton_->setFocusPolicy(Qt::NoFocus);
     bookmarkButton_->setCursor(Qt::PointingHandCursor);
-    bookmarkButton_->setAccessibleName(QStringLiteral("常用目录书签"));
-    bookmarkButton_->setToolTip(QStringLiteral("常用目录书签"));
+    bookmarkButton_->setAccessibleName(QCoreApplication::translate("zetty", "常用目录书签"));
+    bookmarkButton_->setToolTip(QCoreApplication::translate("zetty", "常用目录书签"));
     bookmarkButton_->setEnabled(false);
     bookmarkButton_->hide();
     connect(bookmarkButton_, &QAbstractButton::clicked, this,
@@ -170,20 +170,20 @@ void SftpPanel::buildUi(const QString &host)
     auto *pathEditLayout = new QHBoxLayout(pathEditBar_);
     pathEditLayout->setContentsMargins(10, 2, 10, 4);
     pathEditLayout->setSpacing(6);
-    pathEditPrompt_ = new QLabel(QStringLiteral("路径"), pathEditBar_);
+    pathEditPrompt_ = new QLabel(QCoreApplication::translate("zetty", "路径"), pathEditBar_);
     pathEditPrompt_->setObjectName(QStringLiteral("sftpPathPrompt"));
     pathEditPrompt_->setProperty("role", QStringLiteral("hint"));
     pathEditLayout->addWidget(pathEditPrompt_);
     pathEdit_ = new QLineEdit(pathEditBar_);
     pathEdit_->setObjectName(QStringLiteral("sftpPathEdit"));
     pathEdit_->setClearButtonEnabled(false);
-    pathEdit_->setPlaceholderText(QStringLiteral("输入远程路径，回车跳转，Esc 取消"));
+    pathEdit_->setPlaceholderText(QCoreApplication::translate("zetty", "输入远程路径，回车跳转，Esc 取消"));
     pathEdit_->installEventFilter(this);
     pathEditPrompt_->setBuddy(pathEdit_);
     pathClearAction_ = pathEdit_->addAction(
         makeIcon(IconType::Close, theme().textSecondary, 14),
         QLineEdit::TrailingPosition);
-    pathClearAction_->setToolTip(QStringLiteral("清空路径"));
+    pathClearAction_->setToolTip(QCoreApplication::translate("zetty", "清空路径"));
     pathClearAction_->setVisible(false);
     connect(pathClearAction_, &QAction::triggered, this, [this]() {
         pathEdit_->clear();
@@ -209,7 +209,7 @@ void SftpPanel::buildUi(const QString &host)
 
     filterEdit_ = new QLineEdit(this);
     filterEdit_->setObjectName(QStringLiteral("sftpFilter"));
-    filterEdit_->setPlaceholderText(QStringLiteral("按文件名筛选"));
+    filterEdit_->setPlaceholderText(QCoreApplication::translate("zetty", "按文件名筛选"));
     filterEdit_->hide();
     root->addWidget(filterEdit_);
 
@@ -238,7 +238,7 @@ void SftpPanel::buildUi(const QString &host)
     searchSummaryLabel_->setProperty("role", "hint");
     searchSummaryLabel_->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Preferred);
     summaryLayout->addWidget(searchSummaryLabel_, 1);
-    searchReturnButton_ = new QPushButton(QStringLiteral("返回目录"), searchSummaryBar_);
+    searchReturnButton_ = new QPushButton(QCoreApplication::translate("zetty", "返回目录"), searchSummaryBar_);
     searchReturnButton_->setProperty("role", "small");
     searchReturnButton_->setAutoDefault(false);
     summaryLayout->addWidget(searchReturnButton_);
@@ -286,22 +286,22 @@ void SftpPanel::buildUi(const QString &host)
     statusLabel_->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Preferred);
     statusLabel_->setObjectName(QStringLiteral("sftpStatus"));
     footerLayout->addWidget(statusLabel_, 1);
-    loadMoreButton_ = new QPushButton(QStringLiteral("加载更多"), footer);
+    loadMoreButton_ = new QPushButton(QCoreApplication::translate("zetty", "加载更多"), footer);
     loadMoreButton_->setObjectName(QStringLiteral("sftpLoadMoreButton"));
     loadMoreButton_->setProperty("role", "small");
     loadMoreButton_->setFixedHeight(24);
     loadMoreButton_->setFocusPolicy(Qt::NoFocus);
     loadMoreButton_->setCursor(Qt::PointingHandCursor);
-    loadMoreButton_->setAccessibleName(QStringLiteral("加载更多目录条目"));
+    loadMoreButton_->setAccessibleName(QCoreApplication::translate("zetty", "加载更多目录条目"));
     loadMoreButton_->hide();
     footerLayout->addWidget(loadMoreButton_);
-    reconnectButton_ = new QPushButton(QStringLiteral("重新连接"), footer);
+    reconnectButton_ = new QPushButton(QCoreApplication::translate("zetty", "重新连接"), footer);
     reconnectButton_->setObjectName(QStringLiteral("sftpReconnectButton"));
     reconnectButton_->setProperty("role", "small");
     reconnectButton_->setFixedHeight(24);
     reconnectButton_->setFocusPolicy(Qt::NoFocus);
     reconnectButton_->setCursor(Qt::PointingHandCursor);
-    reconnectButton_->setAccessibleName(QStringLiteral("重新连接 SFTP"));
+    reconnectButton_->setAccessibleName(QCoreApplication::translate("zetty", "重新连接 SFTP"));
     reconnectButton_->hide();
     footerLayout->addWidget(reconnectButton_);
     retryFailedButton_ = new QPushButton(footer);
@@ -312,23 +312,23 @@ void SftpPanel::buildUi(const QString &host)
     retryFailedButton_->setCursor(Qt::PointingHandCursor);
     retryFailedButton_->hide();
     footerLayout->addWidget(retryFailedButton_);
-    queueButton_ = new QPushButton(QStringLiteral("队列"), footer);
+    queueButton_ = new QPushButton(QCoreApplication::translate("zetty", "队列"), footer);
     queueButton_->setObjectName(QStringLiteral("sftpQueueButton"));
     queueButton_->setProperty("role", "small");
     queueButton_->setFixedHeight(24);
     queueButton_->setFocusPolicy(Qt::NoFocus);
     queueButton_->setCursor(Qt::PointingHandCursor);
-    queueButton_->setAccessibleName(QStringLiteral("打开传输队列"));
+    queueButton_->setAccessibleName(QCoreApplication::translate("zetty", "打开传输队列"));
     queueButton_->hide();
     footerLayout->addWidget(queueButton_);
-    pauseButton_ = new QPushButton(QStringLiteral("暂停"), footer);
+    pauseButton_ = new QPushButton(QCoreApplication::translate("zetty", "暂停"), footer);
     pauseButton_->setObjectName(QStringLiteral("sftpPauseButton"));
     pauseButton_->setProperty("role", "small");
     pauseButton_->setFixedHeight(24);
     pauseButton_->setFocusPolicy(Qt::NoFocus);
     pauseButton_->setCursor(Qt::PointingHandCursor);
-    pauseButton_->setToolTip(QStringLiteral("当前文件完成后暂停队列"));
-    pauseButton_->setAccessibleName(QStringLiteral("暂停传输队列"));
+    pauseButton_->setToolTip(QCoreApplication::translate("zetty", "当前文件完成后暂停队列"));
+    pauseButton_->setAccessibleName(QCoreApplication::translate("zetty", "暂停传输队列"));
     pauseButton_->hide();
     footerLayout->addWidget(pauseButton_);
     progressBar_ = new QProgressBar(footer);
@@ -338,14 +338,14 @@ void SftpPanel::buildUi(const QString &host)
     progressBar_->setFixedHeight(4);
     progressBar_->hide();
     footerLayout->addWidget(progressBar_);
-    cancelButton_ = new QPushButton(QStringLiteral("取消"), footer);
+    cancelButton_ = new QPushButton(QCoreApplication::translate("zetty", "取消"), footer);
     cancelButton_->setObjectName(QStringLiteral("sftpCancelButton"));
     cancelButton_->setProperty("role", "small");
     cancelButton_->setFixedHeight(24);
     cancelButton_->setFocusPolicy(Qt::NoFocus);
     cancelButton_->setCursor(Qt::PointingHandCursor);
-    cancelButton_->setToolTip(QStringLiteral("取消当前传输"));
-    cancelButton_->setAccessibleName(QStringLiteral("取消当前传输"));
+    cancelButton_->setToolTip(QCoreApplication::translate("zetty", "取消当前传输"));
+    cancelButton_->setAccessibleName(QCoreApplication::translate("zetty", "取消当前传输"));
     cancelButton_->hide();
     footerLayout->addWidget(cancelButton_);
     root->addWidget(footer);
@@ -446,8 +446,8 @@ void SftpPanel::buildUi(const QString &host)
             QAction *download = menu->addAction(
                 makeIcon(IconType::Download, t.textSecondary, 16),
                 multipleSelected
-                    ? QStringLiteral("下载所选 (%1)").arg(selectedEntries.size())
-                    : (entry.directory ? QStringLiteral("下载目录…") : QStringLiteral("下载")));
+                    ? QCoreApplication::translate("zetty", "下载所选 (%1)").arg(selectedEntries.size())
+                    : (entry.directory ? QCoreApplication::translate("zetty", "下载目录…") : QCoreApplication::translate("zetty", "下载")));
             if (multipleSelected) {
                 connect(download, &QAction::triggered, this,
                         [this, selectedEntries]() { downloadItems(selectedEntries); });
@@ -459,7 +459,7 @@ void SftpPanel::buildUi(const QString &host)
                 && editManager_) {
                 QAction *edit = menu->addAction(
                     makeIcon(IconType::Edit, t.textSecondary, 16),
-                    QStringLiteral("编辑"));
+                    QCoreApplication::translate("zetty", "编辑"));
                 connect(edit, &QAction::triggered, this, [this, entry]() {
                     editManager_->editFile(entry.remotePath,
                                            static_cast<quint64>(qMax<qint64>(0, entry.size)),
@@ -468,14 +468,14 @@ void SftpPanel::buildUi(const QString &host)
             }
             if (!searchEngine_.isActive() && !multipleSelected) {
                 QAction *rename = menu->addAction(makeIcon(IconType::Edit, t.textSecondary, 16),
-                                                 QStringLiteral("重命名"));
+                                                 QCoreApplication::translate("zetty", "重命名"));
                 connect(rename, &QAction::triggered, this, [this, entry]() {
                     QTimer::singleShot(0, this, [this, entry]() {
                         renameItem(entry);
                     });
                 });
                 QAction *move = menu->addAction(makeIcon(IconType::Folder, t.textSecondary, 16),
-                                                QStringLiteral("移动到…"));
+                                                QCoreApplication::translate("zetty", "移动到…"));
                 connect(move, &QAction::triggered, this, [this, entry]() {
                     QTimer::singleShot(0, this, [this, entry]() {
                         beginPathEdit(true, entry.remotePath, entry.directory);
@@ -496,8 +496,8 @@ void SftpPanel::buildUi(const QString &host)
                     QAction *permissions = menu->addAction(
                         makeIcon(IconType::Lock, t.textSecondary, 16),
                         multipleSelected
-                            ? QStringLiteral("修改权限… (%1)").arg(permissionTargets.size())
-                            : QStringLiteral("修改权限…"));
+                            ? QCoreApplication::translate("zetty", "修改权限… (%1)").arg(permissionTargets.size())
+                            : QCoreApplication::translate("zetty", "修改权限…"));
                     const QList<EntrySelection> permissionEntries =
                         multipleSelected ? selectedEntries : permissionTargets;
                     connect(permissions, &QAction::triggered, this,
@@ -510,15 +510,15 @@ void SftpPanel::buildUi(const QString &host)
             }
             QAction *copy = menu->addAction(
                 makeIcon(IconType::Copy, t.textSecondary, 16),
-                multipleSelected ? QStringLiteral("复制所选 (%1)").arg(selectedEntries.size())
-                                 : QStringLiteral("复制"));
+                multipleSelected ? QCoreApplication::translate("zetty", "复制所选 (%1)").arg(selectedEntries.size())
+                                 : QCoreApplication::translate("zetty", "复制"));
             connect(copy, &QAction::triggered, this,
                     [this, selectedEntries]() { copyEntries(selectedEntries); });
             QAction *copyPath = menu->addAction(
                 makeIcon(IconType::Copy, t.textSecondary, 16),
                 multipleSelected
-                    ? QStringLiteral("复制路径 (%1)").arg(selectedEntries.size())
-                    : QStringLiteral("复制路径"));
+                    ? QCoreApplication::translate("zetty", "复制路径 (%1)").arg(selectedEntries.size())
+                    : QCoreApplication::translate("zetty", "复制路径"));
             connect(copyPath, &QAction::triggered, this,
                     [this, selectedEntries]() {
                         QStringList paths;
@@ -530,14 +530,14 @@ void SftpPanel::buildUi(const QString &host)
         } else if (!currentPath_.isEmpty()) {
             QAction *copyCurrentPath = menu->addAction(
                 makeIcon(IconType::Copy, t.textSecondary, 16),
-                QStringLiteral("复制当前路径"));
+                QCoreApplication::translate("zetty", "复制当前路径"));
             connect(copyCurrentPath, &QAction::triggered, this,
                     [this]() { copyRemotePaths({currentPath_}); });
         }
         if (!currentPath_.isEmpty()) {
             QAction *switchTerminalDir = menu->addAction(
                 makeIcon(IconType::Terminal, t.textSecondary, 16),
-                QStringLiteral("在当前终端切换目录"));
+                QCoreApplication::translate("zetty", "在当前终端切换目录"));
             switchTerminalDir->setEnabled(canOpenTerminal());
             connect(switchTerminalDir, &QAction::triggered, this,
                     [this]() {
@@ -546,7 +546,7 @@ void SftpPanel::buildUi(const QString &host)
                     });
             QAction *openTerminal = menu->addAction(
                 makeIcon(IconType::Terminal, t.textSecondary, 16),
-                QStringLiteral("在新标签页终端中打开当前目录"));
+                QCoreApplication::translate("zetty", "在新标签页终端中打开当前目录"));
             openTerminal->setEnabled(canOpenTerminal());
             connect(openTerminal, &QAction::triggered, this,
                     [this]() {
@@ -556,7 +556,7 @@ void SftpPanel::buildUi(const QString &host)
         }
         if (canPaste) {
             QAction *paste = menu->addAction(makeIcon(IconType::Paste, t.textSecondary, 16),
-                                             QStringLiteral("粘贴"));
+                                             QCoreApplication::translate("zetty", "粘贴"));
             connect(paste, &QAction::triggered, this, [this]() {
                 QTimer::singleShot(0, this, [this]() { pasteClipboard(); });
             });
@@ -565,8 +565,8 @@ void SftpPanel::buildUi(const QString &host)
             QAction *remove = menu->addAction(
                 makeIcon(IconType::Trash, t.textSecondary, 16),
                 multipleSelected
-                    ? QStringLiteral("删除所选 (%1)").arg(selectedEntries.size())
-                    : QStringLiteral("删除"));
+                    ? QCoreApplication::translate("zetty", "删除所选 (%1)").arg(selectedEntries.size())
+                    : QCoreApplication::translate("zetty", "删除"));
             if (multipleSelected) {
                 connect(remove, &QAction::triggered, this,
                         [this, selectedEntries]() { deleteItems(selectedEntries); });

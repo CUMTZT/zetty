@@ -90,7 +90,7 @@ SftpSettings SftpPanel::currentSettings() const
 
 void SftpPanel::appendSortMenu(QMenu *menu)
 {
-    QMenu *sortMenu = menu->addMenu(QStringLiteral("排序"));
+    QMenu *sortMenu = menu->addMenu(QCoreApplication::translate("zetty", "排序"));
     auto *fieldGroup = new QActionGroup(sortMenu);
     fieldGroup->setExclusive(true);
     auto addField = [this, sortMenu, fieldGroup](const QString &label, SortColumn column) {
@@ -101,12 +101,12 @@ void SftpPanel::appendSortMenu(QMenu *menu)
         connect(action, &QAction::triggered, this,
                 [this, column]() { setSort(column, sortAscending_); });
     };
-    addField(QStringLiteral("名称"), SortColumn::Name);
-    addField(QStringLiteral("大小"), SortColumn::Size);
-    addField(QStringLiteral("修改时间"), SortColumn::Modified);
+    addField(QCoreApplication::translate("zetty", "名称"), SortColumn::Name);
+    addField(QCoreApplication::translate("zetty", "大小"), SortColumn::Size);
+    addField(QCoreApplication::translate("zetty", "修改时间"), SortColumn::Modified);
 
     sortMenu->addSeparator();
-    QAction *directoriesFirst = sortMenu->addAction(QStringLiteral("目录优先"));
+    QAction *directoriesFirst = sortMenu->addAction(QCoreApplication::translate("zetty", "目录优先"));
     directoriesFirst->setCheckable(true);
     directoriesFirst->setChecked(directoriesFirst_);
     connect(directoriesFirst, &QAction::toggled, this,
@@ -123,8 +123,8 @@ void SftpPanel::appendSortMenu(QMenu *menu)
         connect(action, &QAction::triggered, this,
                 [this, ascending]() { setSort(sortColumn_, ascending); });
     };
-    addOrder(QStringLiteral("升序"), true);
-    addOrder(QStringLiteral("降序"), false);
+    addOrder(QCoreApplication::translate("zetty", "升序"), true);
+    addOrder(QCoreApplication::translate("zetty", "降序"), false);
 }
 
 void SftpPanel::setSort(SortColumn column, bool ascending)
@@ -255,11 +255,11 @@ bool SftpPanel::confirmCloseWithPendingEdits()
     if (!editManager_ || !editManager_->hasPendingEdits())
         return true;
     return ZDialog::confirm(
-        this, QStringLiteral("关闭 SFTP"),
-        QStringLiteral("仍有 %1 个文件的本地修改尚未上传完成。\n"
+        this, QCoreApplication::translate("zetty", "关闭 SFTP"),
+        QCoreApplication::translate("zetty", "仍有 %1 个文件的本地修改尚未上传完成。\n"
                        "关闭侧栏后将停止自动上传并清理临时文件。\n\n继续关闭？")
             .arg(editManager_->pendingEditCount()),
-        QStringLiteral("继续关闭"));
+        QCoreApplication::translate("zetty", "继续关闭"));
 }
 
 void SftpPanel::requestUserClose()
@@ -438,9 +438,9 @@ bool SftpPanel::eventFilter(QObject *watched, QEvent *event)
                                                   : displayEntries_.size();
             if (total > kSftpSelectAllMaterializeLimit) {
                 setStatus(displayShowsSearch_
-                              ? QStringLiteral("搜索结果过多（%1 项），请缩小搜索条件后再全选")
+                              ? QCoreApplication::translate("zetty", "搜索结果过多（%1 项），请缩小搜索条件后再全选")
                                     .arg(total)
-                              : QStringLiteral("目录条目过多（%1 项），请先筛选后再全选")
+                              : QCoreApplication::translate("zetty", "目录条目过多（%1 项），请先筛选后再全选")
                                     .arg(total),
                           true);
                 return true;

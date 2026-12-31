@@ -32,6 +32,7 @@ struct AppearanceSettings {
     CursorStyle cursorStyle = CursorStyle::Block;
     bool cursorBlink = true;
     bool showStatusBar = true;
+    QString language = QStringLiteral("system"); // system | zh_CN | zh_TW | en_US
 };
 
 enum class ProxyType {

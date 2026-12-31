@@ -9,6 +9,7 @@
 #include <QScopeGuard>
 
 #include <utility>
+#include <QCoreApplication>
 
 namespace zetty {
 
@@ -202,7 +203,7 @@ bool CredentialPromptService::saveVaultSecret(const QString &key, const QString 
     QString error;
     const bool ok = vault_.setSecret(key, secret, &error);
     if (!ok && !error.isEmpty() && !cancelled() && dialogParent_) {
-        ZDialog::warning(dialogParent_.data(), QStringLiteral("无法保存到密码保险库"), error);
+        ZDialog::warning(dialogParent_.data(), QCoreApplication::translate("zetty", "无法保存到密码保险库"), error);
     }
     return ok;
 }

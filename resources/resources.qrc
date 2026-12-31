@@ -28,4 +28,8 @@
         <file alias="window-restore.png">../assets/icons/tabby/window-restore.png</file>
         <file alias="window-close.png">../assets/icons/tabby/window-close.png</file>
     </qresource>
+    <qresource prefix="/i18n">
+        <file alias="zetty_en_US.qm">../i18n/zetty_en_US.qm</file>
+        <file alias="zetty_zh_TW.qm">../i18n/zetty_zh_TW.qm</file>
+    </qresource>
 </RCC>

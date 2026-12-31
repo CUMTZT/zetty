@@ -61,7 +61,7 @@ void SftpPanel::copyEntries(const QList<EntrySelection> &entries)
     clipboardEntries_ = entries;
     const QString pasteShortcut =
         QKeySequence(QKeySequence::Paste).toString(QKeySequence::NativeText);
-    setStatus(QStringLiteral("已复制 %1 项，%2 粘贴")
+    setStatus(QCoreApplication::translate("zetty", "已复制 %1 项，%2 粘贴")
                   .arg(entries.size())
                   .arg(pasteShortcut));
 }
@@ -75,8 +75,8 @@ void SftpPanel::copyRemotePaths(const QStringList &paths)
         return;
     clipboard->setText(paths.join(QLatin1Char('\n')));
     setStatus(paths.size() > 1
-                  ? QStringLiteral("已复制 %1 个路径").arg(paths.size())
-                  : QStringLiteral("已复制路径"));
+                  ? QCoreApplication::translate("zetty", "已复制 %1 个路径").arg(paths.size())
+                  : QCoreApplication::translate("zetty", "已复制路径"));
 }
 
 void SftpPanel::copySelectedEntries()
@@ -92,8 +92,8 @@ void SftpPanel::pasteClipboard()
         return;
     if (searchEngine_.isActive()) {
         ZDialog::information(
-            this, QStringLiteral("复制"),
-            QStringLiteral("当前显示为搜索结果，请先返回目录后再粘贴。"));
+            this, QCoreApplication::translate("zetty", "复制"),
+            QCoreApplication::translate("zetty", "当前显示为搜索结果，请先返回目录后再粘贴。"));
         return;
     }
 
@@ -115,8 +115,8 @@ void SftpPanel::pasteClipboard()
                 ? entry.remotePath
                 : entry.remotePath + QLatin1Char('/');
             if (currentPath_ == entry.remotePath || currentPath_.startsWith(prefix)) {
-                showError(QStringLiteral("复制"),
-                          QStringLiteral("不能把目录复制到自身或子目录：\n%1")
+                showError(QCoreApplication::translate("zetty", "复制"),
+                          QCoreApplication::translate("zetty", "不能把目录复制到自身或子目录：\n%1")
                               .arg(entry.remotePath));
                 return;
             }
@@ -132,10 +132,10 @@ void SftpPanel::pasteClipboard()
     }
     if (sources.isEmpty()) {
         ZDialog::information(
-            this, QStringLiteral("复制"),
+            this, QCoreApplication::translate("zetty", "复制"),
             skipped > 0
-                ? QStringLiteral("所选项目均为符号链接或特殊文件，暂不支持复制。")
-                : QStringLiteral("所选项目中没有可复制的普通文件或目录。"));
+                ? QCoreApplication::translate("zetty", "所选项目均为符号链接或特殊文件，暂不支持复制。")
+                : QCoreApplication::translate("zetty", "所选项目中没有可复制的普通文件或目录。"));
         return;
     }
 
@@ -161,7 +161,7 @@ void SftpPanel::startCopyJob(const QVector<SftpCopyJob::Source> &sources, int sk
                     const int percent = static_cast<int>(100.0 * bounded / total);
                     progressBar_->setRange(0, 100);
                     progressBar_->setValue(percent);
-                    QString label = QStringLiteral("正在复制");
+                    QString label = QCoreApplication::translate("zetty", "正在复制");
                     if (!name.isEmpty())
                         label += QLatin1Char(' ') + name;
                     setStatus(QStringLiteral("%1 · %2% · %3 / %4")
@@ -170,8 +170,8 @@ void SftpPanel::startCopyJob(const QVector<SftpCopyJob::Source> &sources, int sk
                                        formatSize(static_cast<quint64>(total))));
                 } else {
                     progressBar_->setRange(0, 0);
-                    setStatus(name.isEmpty() ? QStringLiteral("正在复制")
-                                             : QStringLiteral("正在复制 %1").arg(name));
+                    setStatus(name.isEmpty() ? QCoreApplication::translate("zetty", "正在复制")
+                                             : QCoreApplication::translate("zetty", "正在复制 %1").arg(name));
                 }
             });
     connect(job, &SftpCopyJob::finished, this,
@@ -185,25 +185,25 @@ void SftpPanel::startCopyJob(const QVector<SftpCopyJob::Source> &sources, int sk
                 cancelButton_->hide();
                 setBusy(false);
                 if (!success) {
-                    setStatus(QStringLiteral("复制失败"), true);
+                    setStatus(QCoreApplication::translate("zetty", "复制失败"), true);
                     QPointer<SftpPanel> guard(this);
-                    if (!message.contains(QStringLiteral("未能自动清理"))
+                    if (!message.contains(QCoreApplication::translate("zetty", "未能自动清理"))
                         && canOperate()) {
                         const bool retry = ZDialog::confirm(
-                            this, QStringLiteral("复制失败"),
-                            message + QStringLiteral("\n\n是否重试复制？"),
-                            QStringLiteral("重试"));
+                            this, QCoreApplication::translate("zetty", "复制失败"),
+                            message + QCoreApplication::translate("zetty", "\n\n是否重试复制？"),
+                            QCoreApplication::translate("zetty", "重试"));
                         if (!guard)
                             return;
                         if (retry) {
                             if (guard->canOperate())
                                 guard->startCopyJob(sources, skippedCount);
                             else
-                                guard->showError(QStringLiteral("复制"), message);
+                                guard->showError(QCoreApplication::translate("zetty", "复制"), message);
                             return;
                         }
                     } else {
-                        showError(QStringLiteral("复制"), message);
+                        showError(QCoreApplication::translate("zetty", "复制"), message);
                     }
                     return;
                 }
@@ -224,15 +224,15 @@ void SftpPanel::startCopyJob(const QVector<SftpCopyJob::Source> &sources, int sk
                 progressBar_->hide();
                 cancelButton_->hide();
                 setBusy(false);
-                setStatus(QStringLiteral("复制已取消"));
-                if (message.contains(QStringLiteral("未能自动清理")))
-                    showError(QStringLiteral("取消复制"), message);
+                setStatus(QCoreApplication::translate("zetty", "复制已取消"));
+                if (message.contains(QCoreApplication::translate("zetty", "未能自动清理")))
+                    showError(QCoreApplication::translate("zetty", "取消复制"), message);
             });
 
     progressBar_->setRange(0, 0);
     progressBar_->show();
     setBusy(true);
-    setStatus(QStringLiteral("正在复制…"));
+    setStatus(QCoreApplication::translate("zetty", "正在复制…"));
     cancelButton_->setEnabled(true);
     cancelButton_->show();
     job->start();
@@ -280,7 +280,7 @@ void SftpPanel::startDeleteScan(const QList<EntrySelection> &entries)
     setBusy(true);
     progressBar_->setRange(0, 0);
     progressBar_->show();
-    setStatus(QStringLiteral("正在检查目录…"));
+    setStatus(QCoreApplication::translate("zetty", "正在检查目录…"));
     requestNextDeleteScanDirectory();
 }
 
@@ -296,7 +296,7 @@ void SftpPanel::requestNextDeleteScanDirectory()
     SftpDeleteWork *deleteWork = operation_.workAs<SftpDeleteWork>();
     if (!deleteWork)
         return;
-    setStatus(QStringLiteral("正在检查目录…"));
+    setStatus(QCoreApplication::translate("zetty", "正在检查目录…"));
     deleteWork->scanRequestId = client_->listDirectory(nextDir, false);
 }
 
@@ -309,18 +309,18 @@ void SftpPanel::handleDeleteDirectoryListing(
         clearDeleteScanState();
         progressBar_->hide();
         setBusy(false);
-        setStatus(QStringLiteral("检查目录失败"), true);
-        showError(QStringLiteral("删除"),
-                  QStringLiteral("无法读取目录 %1：\n%2").arg(path, error));
+        setStatus(QCoreApplication::translate("zetty", "检查目录失败"), true);
+        showError(QCoreApplication::translate("zetty", "删除"),
+                  QCoreApplication::translate("zetty", "无法读取目录 %1：\n%2").arg(path, error));
         return;
     }
     if (!deleteScan_.processListing(path, entries)) {
         clearDeleteScanState();
         progressBar_->hide();
         setBusy(false);
-        setStatus(QStringLiteral("检查目录失败"), true);
-        showError(QStringLiteral("删除"),
-                  QStringLiteral("待删除项目数量超过上限（%1）。")
+        setStatus(QCoreApplication::translate("zetty", "检查目录失败"), true);
+        showError(QCoreApplication::translate("zetty", "删除"),
+                  QCoreApplication::translate("zetty", "待删除项目数量超过上限（%1）。")
                       .arg(SftpDeleteScan::kMaxEntries));
         return;
     }
@@ -345,11 +345,11 @@ void SftpPanel::finishDeleteScan()
             guard->progressBar_->hide();
         if (guard->operation_.isConnected() && !guard->closedByUser_ && !guard->shutdownRequested_) {
             guard->setBusy(false);
-            guard->setStatus(QStringLiteral("已取消"));
+            guard->setStatus(QCoreApplication::translate("zetty", "已取消"));
         }
         return;
     }
-    guard->setStatus(QStringLiteral("正在删除…"));
+    guard->setStatus(QCoreApplication::translate("zetty", "正在删除…"));
     guard->beginDeletePlan(files, directories, entries.size(), true);
 }
 
@@ -372,30 +372,30 @@ bool SftpPanel::confirmDeleteEntries(const QList<EntrySelection> &entries,
     if (entries.size() == 1) {
         const EntrySelection &entry = entries.first();
         if (entry.isSymlink) {
-            question = QStringLiteral("删除链接 %1？（不会删除链接目标）")
+            question = QCoreApplication::translate("zetty", "删除链接 %1？（不会删除链接目标）")
                            .arg(entry.remotePath);
         } else if (entry.directory) {
-            question = QStringLiteral("删除目录 %1？").arg(entry.remotePath);
+            question = QCoreApplication::translate("zetty", "删除目录 %1？").arg(entry.remotePath);
             if (nonEmptyDirectories > 0) {
-                question += QStringLiteral("\n\n目录非空，将递归删除其中全部内容，且无法恢复。");
+                question += QCoreApplication::translate("zetty", "\n\n目录非空，将递归删除其中全部内容，且无法恢复。");
             }
         } else {
-            question = QStringLiteral("删除文件 %1？").arg(entry.remotePath);
+            question = QCoreApplication::translate("zetty", "删除文件 %1？").arg(entry.remotePath);
         }
     } else {
         QStringList paths;
         for (const EntrySelection &entry : entries)
             paths.append(entry.remotePath);
-        question = QStringLiteral("删除所选的 %1 个项目？\n\n%2")
+        question = QCoreApplication::translate("zetty", "删除所选的 %1 个项目？\n\n%2")
                        .arg(entries.size())
                        .arg(limitedNameList(paths));
         if (nonEmptyDirectories > 0) {
-            question += QStringLiteral("\n\n其中 %1 个目录非空，将递归删除其全部内容，且无法恢复。")
+            question += QCoreApplication::translate("zetty", "\n\n其中 %1 个目录非空，将递归删除其全部内容，且无法恢复。")
                             .arg(nonEmptyDirectories);
         }
     }
-    return ZDialog::confirm(this, QStringLiteral("删除"), question,
-                            QStringLiteral("删除"));
+    return ZDialog::confirm(this, QCoreApplication::translate("zetty", "删除"), question,
+                            QCoreApplication::translate("zetty", "删除"));
 }
 
 void SftpPanel::beginDeletePlan(const QStringList &files, QStringList directories,
@@ -413,7 +413,7 @@ void SftpPanel::beginDeletePlan(const QStringList &files, QStringList directorie
     if (showProgress) {
         progressBar_->setRange(0, 0);
         progressBar_->show();
-        setStatus(QStringLiteral("正在删除…"));
+        setStatus(QCoreApplication::translate("zetty", "正在删除…"));
     } else {
         progressBar_->hide();
     }
@@ -482,16 +482,16 @@ void SftpPanel::finishDeleteBatch()
     progressBar_->hide();
     setBusy(false);
     if (!errors.isEmpty()) {
-        setStatus(QStringLiteral("部分删除失败"), true);
+        setStatus(QCoreApplication::translate("zetty", "部分删除失败"), true);
     } else if (total > 1) {
-        setStatus(QStringLiteral("已删除 %1 项").arg(total));
+        setStatus(QCoreApplication::translate("zetty", "已删除 %1 项").arg(total));
     } else {
-        setStatus(QStringLiteral("已删除"));
+        setStatus(QCoreApplication::translate("zetty", "已删除"));
     }
     QPointer<SftpPanel> guard(this);
     if (!errors.isEmpty()) {
-        showError(QStringLiteral("删除失败"),
-                  QStringLiteral("以下项目删除失败：\n%1")
+        showError(QCoreApplication::translate("zetty", "删除失败"),
+                  QCoreApplication::translate("zetty", "以下项目删除失败：\n%1")
                       .arg(limitedNameList(errors, 8)));
     }
     if (guard)
@@ -517,8 +517,8 @@ void SftpPanel::changePermissions(const QList<EntrySelection> &entries)
     if (targets.isEmpty()) {
         if (!entries.isEmpty()) {
             ZDialog::information(
-                this, QStringLiteral("修改权限"),
-                QStringLiteral("符号链接不支持修改权限，未修改链接目标。"));
+                this, QCoreApplication::translate("zetty", "修改权限"),
+                QCoreApplication::translate("zetty", "符号链接不支持修改权限，未修改链接目标。"));
         }
         return;
     }
@@ -538,7 +538,7 @@ void SftpPanel::changePermissions(const QList<EntrySelection> &entries)
     for (const EntrySelection &entry : targets)
         paths.append(entry.remotePath);
 
-    ZDialog dialog(QStringLiteral("修改权限"));
+    ZDialog dialog(QCoreApplication::translate("zetty", "修改权限"));
     dialog.setCenterAnchor(this);
     dialog.setFixedWidth(430);
 
@@ -550,7 +550,7 @@ void SftpPanel::changePermissions(const QList<EntrySelection> &entries)
     if (targets.size() == 1) {
         pathLabel->setText(targets.first().remotePath);
     } else {
-        pathLabel->setText(QStringLiteral("将修改 %1 个项目：\n%2")
+        pathLabel->setText(QCoreApplication::translate("zetty", "将修改 %1 个项目：\n%2")
                                .arg(targets.size())
                                .arg(limitedNameList(paths, 8)));
     }
@@ -558,23 +558,23 @@ void SftpPanel::changePermissions(const QList<EntrySelection> &entries)
     auto *modeEdit = new QLineEdit(&dialog);
     modeEdit->setObjectName(QStringLiteral("sftpPermissionsEdit"));
     modeEdit->setMaxLength(4);
-    modeEdit->setPlaceholderText(QStringLiteral("例如 644 或 0755"));
+    modeEdit->setPlaceholderText(QCoreApplication::translate("zetty", "例如 644 或 0755"));
     if (sameMode)
         modeEdit->setText(commonModeText);
     modeEdit->selectAll();
 
-    QString hintText = QStringLiteral(
+    QString hintText = QCoreApplication::translate("zetty",
         "使用 3–4 位八进制数字，例如 644、0755 或 1777。");
     if (targets.size() == 1) {
-        hintText += QStringLiteral("当前权限：%1 (%2)")
+        hintText += QCoreApplication::translate("zetty", "当前权限：%1 (%2)")
                         .arg(commonModeText, modeString(targets.first().permissions));
     } else if (sameMode) {
-        hintText += QStringLiteral("所选项目当前权限相同：%1").arg(commonModeText);
+        hintText += QCoreApplication::translate("zetty", "所选项目当前权限相同：%1").arg(commonModeText);
     } else {
-        hintText += QStringLiteral("所选项目当前权限不同，将统一设置为输入值。");
+        hintText += QCoreApplication::translate("zetty", "所选项目当前权限不同，将统一设置为输入值。");
     }
     if (skippedSymlinks > 0) {
-        hintText += QStringLiteral("\n已跳过 %1 个符号链接，不会修改链接目标。")
+        hintText += QCoreApplication::translate("zetty", "\n已跳过 %1 个符号链接，不会修改链接目标。")
                         .arg(skippedSymlinks);
     }
     auto *hint = new QLabel(hintText, &dialog);
@@ -591,10 +591,10 @@ void SftpPanel::changePermissions(const QList<EntrySelection> &entries)
     dialog.bodyLayout()->addWidget(hint);
     dialog.bodyLayout()->addWidget(error);
 
-    auto *cancel = new QPushButton(QStringLiteral("取消"), &dialog);
+    auto *cancel = new QPushButton(QCoreApplication::translate("zetty", "取消"), &dialog);
     cancel->setProperty("role", "small");
     cancel->setAutoDefault(false);
-    auto *modify = new QPushButton(QStringLiteral("修改"), &dialog);
+    auto *modify = new QPushButton(QCoreApplication::translate("zetty", "修改"), &dialog);
     modify->setProperty("role", "primarySmall");
     modify->setDefault(true);
     dialog.footerLayout()->addStretch(1);
@@ -609,7 +609,7 @@ void SftpPanel::changePermissions(const QList<EntrySelection> &entries)
         bool ok = false;
         const uint value = octalMode.match(text).hasMatch() ? text.toUInt(&ok, 8) : 0;
         if (!ok || value > 07777) {
-            error->setText(QStringLiteral("请输入 3–4 位八进制权限，例如 644 或 0755。"));
+            error->setText(QCoreApplication::translate("zetty", "请输入 3–4 位八进制权限，例如 644 或 0755。"));
             error->show();
             modeEdit->setFocus();
             return;
@@ -641,8 +641,8 @@ void SftpPanel::changePermissions(const QList<EntrySelection> &entries)
     setBusy(true);
     progressBar_->hide();
     setStatus(targets.size() > 1
-                  ? QStringLiteral("正在修改 %1 项权限…").arg(targets.size())
-                  : QStringLiteral("正在修改权限…"));
+                  ? QCoreApplication::translate("zetty", "正在修改 %1 项权限…").arg(targets.size())
+                  : QCoreApplication::translate("zetty", "正在修改权限…"));
     for (const EntrySelection &target : targets) {
         if (!guard)
             return;
@@ -682,15 +682,15 @@ void SftpPanel::finishPermissionBatch()
     const bool failed = failedCount > 0;
     QString status;
     if (failed) {
-        status = succeeded > 0 ? QStringLiteral("部分权限修改失败")
-                               : QStringLiteral("修改权限失败");
+        status = succeeded > 0 ? QCoreApplication::translate("zetty", "部分权限修改失败")
+                               : QCoreApplication::translate("zetty", "修改权限失败");
     } else if (total > 1) {
-        status = QStringLiteral("已修改 %1 项权限").arg(total);
+        status = QCoreApplication::translate("zetty", "已修改 %1 项权限").arg(total);
     } else {
-        status = QStringLiteral("权限已修改");
+        status = QCoreApplication::translate("zetty", "权限已修改");
     }
     if (skipped > 0)
-        status += QStringLiteral("（跳过 %1 个符号链接）").arg(skipped);
+        status += QCoreApplication::translate("zetty", "（跳过 %1 个符号链接）").arg(skipped);
 
     setBusy(false);
     setStatus(status, failed);
@@ -699,18 +699,18 @@ void SftpPanel::finishPermissionBatch()
         QString message;
         if (succeeded > 0) {
             message =
-                QStringLiteral("已成功修改 %1 项，以下项目修改失败：\n%2")
+                QCoreApplication::translate("zetty", "已成功修改 %1 项，以下项目修改失败：\n%2")
                     .arg(succeeded)
                     .arg(limitedNameList(errors, 8));
         } else {
-            message = QStringLiteral("以下项目修改失败：\n%1")
+            message = QCoreApplication::translate("zetty", "以下项目修改失败：\n%1")
                           .arg(limitedNameList(errors, 8));
         }
         if (skipped > 0) {
-            message += QStringLiteral("\n\n已跳过 %1 个符号链接，未修改链接目标。")
+            message += QCoreApplication::translate("zetty", "\n\n已跳过 %1 个符号链接，未修改链接目标。")
                            .arg(skipped);
         }
-        showError(QStringLiteral("修改权限失败"), message);
+        showError(QCoreApplication::translate("zetty", "修改权限失败"), message);
     }
     if (!guard)
         return;
@@ -836,9 +836,9 @@ void SftpPanel::commitInlineRename(int sourceRow, const QString &editedName)
     QString validationError;
     if (newName.contains(QLatin1Char('/')) || newName == QLatin1String(".")
         || newName == QLatin1String("..")) {
-        validationError = QStringLiteral("名称不能包含 /，也不能是 . 或 ..");
+        validationError = QCoreApplication::translate("zetty", "名称不能包含 /，也不能是 . 或 ..");
     } else if (currentDirectoryHasEntry(newName, originalName)) {
-        validationError = QStringLiteral("目标名称已存在，未覆盖。");
+        validationError = QCoreApplication::translate("zetty", "目标名称已存在，未覆盖。");
     }
     if (!validationError.isEmpty()) {
         if (creatingPlaceholder)
@@ -846,9 +846,9 @@ void SftpPanel::commitInlineRename(int sourceRow, const QString &editedName)
         else
             revertAndFinish();
         const QString title = creatingFile
-            ? QStringLiteral("新建文件")
-            : (creatingPlaceholder ? QStringLiteral("新建目录")
-                                   : QStringLiteral("重命名"));
+            ? QCoreApplication::translate("zetty", "新建文件")
+            : (creatingPlaceholder ? QCoreApplication::translate("zetty", "新建目录")
+                                   : QCoreApplication::translate("zetty", "重命名"));
         QTimer::singleShot(0, this, [this, title, validationError]() {
             showError(title, validationError);
         });
@@ -904,8 +904,8 @@ void SftpPanel::createDirectory()
         return;
     if (searchEngine_.isActive()) {
         ZDialog::information(
-            this, QStringLiteral("新建目录"),
-            QStringLiteral("当前显示为搜索结果，请先点击“返回目录”后再新建目录。"));
+            this, QCoreApplication::translate("zetty", "新建目录"),
+            QCoreApplication::translate("zetty", "当前显示为搜索结果，请先点击“返回目录”后再新建目录。"));
         return;
     }
     if (renamingIndex_.isValid())
@@ -914,7 +914,7 @@ void SftpPanel::createDirectory()
     auto nameExists = [this](const QString &name) {
         return currentDirectoryHasEntry(name);
     };
-    const QString baseName = QStringLiteral("新建目录");
+    const QString baseName = QCoreApplication::translate("zetty", "新建目录");
     QString name = baseName;
     int suffix = 2;
     while (nameExists(name))
@@ -940,8 +940,8 @@ void SftpPanel::createFile()
         return;
     if (searchEngine_.isActive()) {
         ZDialog::information(
-            this, QStringLiteral("新建文件"),
-            QStringLiteral("当前显示为搜索结果，请先点击“返回目录”后再新建文件。"));
+            this, QCoreApplication::translate("zetty", "新建文件"),
+            QCoreApplication::translate("zetty", "当前显示为搜索结果，请先点击“返回目录”后再新建文件。"));
         return;
     }
     if (renamingIndex_.isValid())
@@ -950,7 +950,7 @@ void SftpPanel::createFile()
     auto nameExists = [this](const QString &name) {
         return currentDirectoryHasEntry(name);
     };
-    const QString baseName = QStringLiteral("新建文件");
+    const QString baseName = QCoreApplication::translate("zetty", "新建文件");
     QString name = baseName;
     int suffix = 2;
     while (nameExists(name))
@@ -976,26 +976,26 @@ void SftpPanel::startNewFileUpload(const QString &remotePath, const QString &fil
         newFileTempDir_ = std::make_unique<QTemporaryDir>();
         if (!newFileTempDir_->isValid()) {
             newFileTempDir_.reset();
-            setStatus(QStringLiteral("新建文件失败"), true);
-            showError(QStringLiteral("新建文件"),
-                      QStringLiteral("无法创建本地临时目录。"));
+            setStatus(QCoreApplication::translate("zetty", "新建文件失败"), true);
+            showError(QCoreApplication::translate("zetty", "新建文件"),
+                      QCoreApplication::translate("zetty", "无法创建本地临时目录。"));
             return;
         }
     }
     const QString directory =
         QDir(newFileTempDir_->path()).filePath(QString::number(++newFileCounter_));
     if (!QDir().mkpath(directory)) {
-        setStatus(QStringLiteral("新建文件失败"), true);
-        showError(QStringLiteral("新建文件"),
-                  QStringLiteral("无法创建本地临时文件。"));
+        setStatus(QCoreApplication::translate("zetty", "新建文件失败"), true);
+        showError(QCoreApplication::translate("zetty", "新建文件"),
+                  QCoreApplication::translate("zetty", "无法创建本地临时文件。"));
         return;
     }
     const QString localPath = QDir(directory).filePath(fileName);
     QFile file(localPath);
     if (!file.open(QIODevice::WriteOnly | QIODevice::Truncate)) {
-        setStatus(QStringLiteral("新建文件失败"), true);
-        showError(QStringLiteral("新建文件"),
-                  QStringLiteral("无法创建本地临时文件：%1").arg(file.errorString()));
+        setStatus(QCoreApplication::translate("zetty", "新建文件失败"), true);
+        showError(QCoreApplication::translate("zetty", "新建文件"),
+                  QCoreApplication::translate("zetty", "无法创建本地临时文件：%1").arg(file.errorString()));
         return;
     }
     file.close();
@@ -1007,8 +1007,8 @@ void SftpPanel::startNewFileUpload(const QString &remotePath, const QString &fil
     task.upload = true;
     task.localPath = localPath;
     task.remotePath = remotePath;
-    submitTransferBatch({task}, QStringLiteral("正在创建文件…"), true,
-                        QStringLiteral("文件已创建"));
+    submitTransferBatch({task}, QCoreApplication::translate("zetty", "正在创建文件…"), true,
+                        QCoreApplication::translate("zetty", "文件已创建"));
 }
 
 void SftpPanel::beginPathEdit(bool moving, const QString &sourcePath,
@@ -1031,12 +1031,12 @@ void SftpPanel::beginPathEdit(bool moving, const QString &sourcePath,
     moveSourcePath_ = moving ? sourcePath : QString();
     moveSourceName_ = moving ? QFileInfo(sourcePath).fileName() : QString();
     moveSourceIsDirectory_ = moving && sourceIsDirectory;
-    pathEditPrompt_->setText(moving ? QStringLiteral("移动到") : QStringLiteral("路径"));
+    pathEditPrompt_->setText(moving ? QCoreApplication::translate("zetty", "移动到") : QCoreApplication::translate("zetty", "路径"));
     pathEdit_->setPlaceholderText(
-        moving ? QStringLiteral("输入目标目录，回车移动，Esc 取消")
-               : QStringLiteral("输入远程路径，回车跳转，Esc 取消"));
-    pathEdit_->setToolTip(moving ? QStringLiteral("移动到的远程目录")
-                                 : QStringLiteral("远程路径，支持 ~ 和相对路径"));
+        moving ? QCoreApplication::translate("zetty", "输入目标目录，回车移动，Esc 取消")
+               : QCoreApplication::translate("zetty", "输入远程路径，回车跳转，Esc 取消"));
+    pathEdit_->setToolTip(moving ? QCoreApplication::translate("zetty", "移动到的远程目录")
+                                 : QCoreApplication::translate("zetty", "远程路径，支持 ~ 和相对路径"));
     pathEdit_->setText(currentPath_.isEmpty() ? homePath_ : currentPath_);
     crumbBar_->hide();
     pathEditBar_->show();
@@ -1086,8 +1086,8 @@ void SftpPanel::commitPathEdit()
         if (sourceIsDirectory
             && (destination == sourcePath
                 || destination.startsWith(sourcePath + QLatin1Char('/')))) {
-            showError(QStringLiteral("移动到"),
-                      QStringLiteral("不能把目录移动到自身或子目录。"));
+            showError(QCoreApplication::translate("zetty", "移动到"),
+                      QCoreApplication::translate("zetty", "不能把目录移动到自身或子目录。"));
             return;
         }
         const QString targetPath = joinRemotePath(destination, sourceName);

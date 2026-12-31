@@ -45,8 +45,8 @@ using namespace settings_ui;
 QWidget *SettingsDialog::buildVaultPage()
 {
     QVBoxLayout *layout = nullptr;
-    QWidget *page = makePage(QStringLiteral("密码保险库"),
-                             QStringLiteral("用主密码保护本机保存的 SSH 密码和私钥口令。主密码不会被保存。"),
+    QWidget *page = makePage(QCoreApplication::translate("zetty", "密码保险库"),
+                             QCoreApplication::translate("zetty", "用主密码保护本机保存的 SSH 密码和私钥口令。主密码不会被保存。"),
                              &layout);
     vaultContainer_ = new QWidget(page);
     vaultLayout_ = new QVBoxLayout(vaultContainer_);
@@ -97,7 +97,7 @@ void SettingsDialog::rebuildShortcuts()
                     updateShortcutConflictMarkers();
                 });
         row->addWidget(edit, 0, Qt::AlignVCenter);
-        auto *reset = new QPushButton(QStringLiteral("恢复默认"), card);
+        auto *reset = new QPushButton(QCoreApplication::translate("zetty", "恢复默认"), card);
         reset->setProperty("role", "small");
         reset->setAutoDefault(false);
         connect(reset, &QPushButton::clicked, this, [this, id = spec.id]() { resetShortcut(id); });
@@ -132,7 +132,7 @@ void SettingsDialog::updateShortcutConflictMarkers()
                 break;
             }
         }
-        edit->setToolTip(conflict ? QStringLiteral("与“%1”冲突").arg(conflictTitle)
+        edit->setToolTip(conflict ? QCoreApplication::translate("zetty", "与“%1”冲突").arg(conflictTitle)
                                   : QString());
         if (auto *line = edit->findChild<QLineEdit *>()) {
             if (line->property("shortcutConflict").toBool() != conflict) {
@@ -153,8 +153,8 @@ void SettingsDialog::resetShortcut(const QString &actionId)
 QWidget *SettingsDialog::buildShortcutsPage()
 {
     QVBoxLayout *layout = nullptr;
-    QWidget *page = makePage(QStringLiteral("快捷键"),
-                             QStringLiteral("点击快捷键输入框后按下新组合键；清空可恢复默认。Esc 取消当前输入。"),
+    QWidget *page = makePage(QCoreApplication::translate("zetty", "快捷键"),
+                             QCoreApplication::translate("zetty", "点击快捷键输入框后按下新组合键；清空可恢复默认。Esc 取消当前输入。"),
                              &layout);
     shortcutsContainer_ = new QWidget(page);
     shortcutsLayout_ = new QVBoxLayout(shortcutsContainer_);
@@ -174,48 +174,48 @@ QString SettingsDialog::vaultEntryLabel(const QString &key) const
     QString kind;
     switch (parts.kind) {
     case CredentialVaultKey::Kind::Password:
-        kind = QStringLiteral("密码");
+        kind = QCoreApplication::translate("zetty", "密码");
         break;
     case CredentialVaultKey::Kind::Passphrase:
-        kind = QStringLiteral("密钥口令");
+        kind = QCoreApplication::translate("zetty", "密钥口令");
         break;
     case CredentialVaultKey::Kind::SocksPassword:
-        kind = QStringLiteral("SOCKS5 密码");
+        kind = QCoreApplication::translate("zetty", "SOCKS5 密码");
         break;
     case CredentialVaultKey::Kind::ProxyPassword:
-        kind = QStringLiteral("代理密码");
+        kind = QCoreApplication::translate("zetty", "代理密码");
         break;
     }
     switch (parts.owner) {
     case CredentialVaultKey::Owner::Profile:
         for (const SshProfile &profile : data_.profiles) {
             if (profile.id == parts.id) {
-                return QStringLiteral("SSH 主机 · %1 · %2").arg(profile.name, kind);
+                return QCoreApplication::translate("zetty", "SSH 主机 · %1 · %2").arg(profile.name, kind);
             }
         }
-        return QStringLiteral("SSH 主机 · （已删除的主机）· %1").arg(kind);
+        return QCoreApplication::translate("zetty", "SSH 主机 · （已删除的主机）· %1").arg(kind);
     case CredentialVaultKey::Owner::Jump:
         for (const JumpHost &jump : data_.jumpHosts) {
             if (jump.id == parts.id)
-                return QStringLiteral("跳板机 · %1 · %2").arg(jump.name, kind);
+                return QCoreApplication::translate("zetty", "跳板机 · %1 · %2").arg(jump.name, kind);
         }
-        return QStringLiteral("跳板机 · （已删除的跳板机）· %1").arg(kind);
+        return QCoreApplication::translate("zetty", "跳板机 · （已删除的跳板机）· %1").arg(kind);
     case CredentialVaultKey::Owner::Tunnel:
         for (const SshTunnel &tunnel : data_.tunnels) {
             if (tunnel.id == parts.id) {
-                return QStringLiteral("隧道 · %1 · %2")
+                return QCoreApplication::translate("zetty", "隧道 · %1 · %2")
                     .arg(tunnel.name.isEmpty() ? tunnelTypeToString(tunnel.type)
                                                : tunnel.name,
                          kind);
             }
         }
-        return QStringLiteral("隧道 · （已删除的隧道）· %1").arg(kind);
+        return QCoreApplication::translate("zetty", "隧道 · （已删除的隧道）· %1").arg(kind);
     case CredentialVaultKey::Owner::Identity:
         for (const CredentialIdentity &identity : data_.credentialIdentities) {
             if (identity.id == parts.id)
-                return QStringLiteral("共享身份 · %1 · %2").arg(identity.name, kind);
+                return QCoreApplication::translate("zetty", "共享身份 · %1 · %2").arg(identity.name, kind);
         }
-        return QStringLiteral("共享身份 · （已删除的身份）· %1").arg(kind);
+        return QCoreApplication::translate("zetty", "共享身份 · （已删除的身份）· %1").arg(kind);
     }
     return key;
 }
@@ -309,7 +309,7 @@ void updateBackupStrengthBar(const QString &text, QProgressBar *bar, QLabel *lab
         return;
     if (text.isEmpty()) {
         bar->setValue(0);
-        label->setText(QStringLiteral("未输入"));
+        label->setText(QCoreApplication::translate("zetty", "未输入"));
         bar->setStyleSheet(QString());
         return;
     }
@@ -320,19 +320,19 @@ void updateBackupStrengthBar(const QString &text, QProgressBar *bar, QLabel *lab
     switch (score) {
     case 0:
     case 1:
-        labelText = score == 0 ? QStringLiteral("过短") : QStringLiteral("弱");
+        labelText = score == 0 ? QCoreApplication::translate("zetty", "过短") : QCoreApplication::translate("zetty", "弱");
         chunkColor = QStringLiteral("#d9534f");
         break;
     case 2:
-        labelText = QStringLiteral("一般");
+        labelText = QCoreApplication::translate("zetty", "一般");
         chunkColor = QStringLiteral("#f0ad4e");
         break;
     case 3:
-        labelText = QStringLiteral("良好");
+        labelText = QCoreApplication::translate("zetty", "良好");
         chunkColor = QStringLiteral("#5bc0de");
         break;
     default:
-        labelText = QStringLiteral("强");
+        labelText = QCoreApplication::translate("zetty", "强");
         chunkColor = QStringLiteral("#5cb85c");
         break;
     }
@@ -351,7 +351,7 @@ bool promptExportEncryptedBackup(CredentialVault *vault,
 {
     if (!vault || exportPath.isEmpty())
         return false;
-    ZDialog dialog(QStringLiteral("导出加密备份"), nullptr);
+    ZDialog dialog(QCoreApplication::translate("zetty", "导出加密备份"), nullptr);
     dialog.setCenterAnchor(anchor);
 
     auto *errorLabel = new QLabel(&dialog);
@@ -360,11 +360,11 @@ bool promptExportEncryptedBackup(CredentialVault *vault,
     errorLabel->setStyleSheet(QStringLiteral("color: #d9534f;"));
     dialog.bodyLayout()->addWidget(errorLabel);
 
-    auto *heading = new QLabel(QStringLiteral("设置备份文件加密密码"), &dialog);
+    auto *heading = new QLabel(QCoreApplication::translate("zetty", "设置备份文件加密密码"), &dialog);
     heading->setFont(uiFont(16, QFont::DemiBold));
     dialog.bodyLayout()->addWidget(heading);
     dialog.bodyLayout()->addWidget(hintLabel(
-        QStringLiteral("备份将使用独立 v3 信封加密（scrypt + 逐条目 AES-256-GCM）保存到：\n%1")
+        QCoreApplication::translate("zetty", "备份将使用独立 v3 信封加密（scrypt + 逐条目 AES-256-GCM）保存到：\n%1")
             .arg(exportPath),
         &dialog));
 
@@ -378,15 +378,15 @@ bool promptExportEncryptedBackup(CredentialVault *vault,
     auto *currentEdit = new QLineEdit(formWidget);
     currentEdit->setEchoMode(QLineEdit::Password);
     currentEdit->setMaxLength(1024);
-    currentEdit->setPlaceholderText(QStringLiteral("验证当前主密码"));
+    currentEdit->setPlaceholderText(QCoreApplication::translate("zetty", "验证当前主密码"));
     auto *exportEdit = new QLineEdit(formWidget);
     exportEdit->setEchoMode(QLineEdit::Password);
     exportEdit->setMaxLength(1024);
-    exportEdit->setPlaceholderText(QStringLiteral("至少 8 个字符（可与主密码不同）"));
+    exportEdit->setPlaceholderText(QCoreApplication::translate("zetty", "至少 8 个字符（可与主密码不同）"));
     auto *confirmEdit = new QLineEdit(formWidget);
     confirmEdit->setEchoMode(QLineEdit::Password);
     confirmEdit->setMaxLength(1024);
-    confirmEdit->setPlaceholderText(QStringLiteral("再次输入备份密码"));
+    confirmEdit->setPlaceholderText(QCoreApplication::translate("zetty", "再次输入备份密码"));
 
     auto *strengthRow = new QWidget(formWidget);
     auto *strengthLayout = new QHBoxLayout(strengthRow);
@@ -397,7 +397,7 @@ bool promptExportEncryptedBackup(CredentialVault *vault,
     strengthBar->setValue(0);
     strengthBar->setTextVisible(false);
     strengthBar->setFixedHeight(6);
-    auto *strengthLabel = new QLabel(QStringLiteral("未输入"), strengthRow);
+    auto *strengthLabel = new QLabel(QCoreApplication::translate("zetty", "未输入"), strengthRow);
     strengthLabel->setProperty("role", "hint");
     strengthLabel->setMinimumWidth(48);
     strengthLabel->setAlignment(Qt::AlignRight | Qt::AlignVCenter);
@@ -408,22 +408,22 @@ bool promptExportEncryptedBackup(CredentialVault *vault,
                          updateBackupStrengthBar(text, strengthBar, strengthLabel);
                      });
 
-    form->addWidget(new QLabel(QStringLiteral("当前主密码"), formWidget), 0, 0);
+    form->addWidget(new QLabel(QCoreApplication::translate("zetty", "当前主密码"), formWidget), 0, 0);
     form->addWidget(currentEdit, 0, 1);
-    form->addWidget(new QLabel(QStringLiteral("备份密码"), formWidget), 1, 0);
+    form->addWidget(new QLabel(QCoreApplication::translate("zetty", "备份密码"), formWidget), 1, 0);
     form->addWidget(exportEdit, 1, 1);
     form->addWidget(strengthRow, 2, 1);
-    form->addWidget(new QLabel(QStringLiteral("确认备份密码"), formWidget), 3, 0);
+    form->addWidget(new QLabel(QCoreApplication::translate("zetty", "确认备份密码"), formWidget), 3, 0);
     form->addWidget(confirmEdit, 3, 1);
     dialog.bodyLayout()->addWidget(formWidget);
     dialog.bodyLayout()->addStretch(1);
 
     auto *footer = new QHBoxLayout;
     footer->addStretch(1);
-    auto *cancelBtn = new QPushButton(QStringLiteral("取消"), &dialog);
+    auto *cancelBtn = new QPushButton(QCoreApplication::translate("zetty", "取消"), &dialog);
     cancelBtn->setProperty("role", "small");
     cancelBtn->setAutoDefault(false);
-    auto *okBtn = new QPushButton(QStringLiteral("加密并导出"), &dialog);
+    auto *okBtn = new QPushButton(QCoreApplication::translate("zetty", "加密并导出"), &dialog);
     okBtn->setProperty("role", "primarySmall");
     okBtn->setDefault(true);
     footer->addWidget(cancelBtn);
@@ -442,20 +442,20 @@ bool promptExportEncryptedBackup(CredentialVault *vault,
                          QString confirmPw = confirmEdit->text();
                          StringCleanser confirmCleanser(&confirmPw);
                          if (currentPw.isEmpty()) {
-                             errorLabel->setText(QStringLiteral("请输入当前主密码。"));
+                             errorLabel->setText(QCoreApplication::translate("zetty", "请输入当前主密码。"));
                              errorLabel->setVisible(true);
                              currentEdit->setFocus();
                              return;
                          }
                          if (exportPw.size() < CredentialVault::minimumMasterPasswordLength()) {
-                             errorLabel->setText(QStringLiteral("备份密码至少需要 %1 个字符。")
+                             errorLabel->setText(QCoreApplication::translate("zetty", "备份密码至少需要 %1 个字符。")
                                                      .arg(CredentialVault::minimumMasterPasswordLength()));
                              errorLabel->setVisible(true);
                              exportEdit->setFocus();
                              return;
                          }
                          if (exportPw != confirmPw) {
-                             errorLabel->setText(QStringLiteral("两次输入的备份密码不一致。"));
+                             errorLabel->setText(QCoreApplication::translate("zetty", "两次输入的备份密码不一致。"));
                              errorLabel->setVisible(true);
                              confirmEdit->selectAll();
                              confirmEdit->setFocus();
@@ -464,7 +464,7 @@ bool promptExportEncryptedBackup(CredentialVault *vault,
                          QString error;
                          if (!vault->exportEncrypted(currentPw, exportPw, exportPath,
                                                      exportedCount, &error)) {
-                             errorLabel->setText(error.isEmpty() ? QStringLiteral("导出失败。") : error);
+                             errorLabel->setText(error.isEmpty() ? QCoreApplication::translate("zetty", "导出失败。") : error);
                              errorLabel->setVisible(true);
                              return;
                          }
@@ -489,7 +489,7 @@ bool promptImportEncryptedBackup(CredentialVault *vault,
 {
     if (!vault || importPath.isEmpty())
         return false;
-    ZDialog dialog(QStringLiteral("导入加密备份"), nullptr);
+    ZDialog dialog(QCoreApplication::translate("zetty", "导入加密备份"), nullptr);
     dialog.setCenterAnchor(anchor);
 
     auto *errorLabel = new QLabel(&dialog);
@@ -498,11 +498,11 @@ bool promptImportEncryptedBackup(CredentialVault *vault,
     errorLabel->setStyleSheet(QStringLiteral("color: #d9534f;"));
     dialog.bodyLayout()->addWidget(errorLabel);
 
-    auto *heading = new QLabel(QStringLiteral("验证并合并备份凭据"), &dialog);
+    auto *heading = new QLabel(QCoreApplication::translate("zetty", "验证并合并备份凭据"), &dialog);
     heading->setFont(uiFont(16, QFont::DemiBold));
     dialog.bodyLayout()->addWidget(heading);
     dialog.bodyLayout()->addWidget(hintLabel(
-        QStringLiteral("将在内存中完整解密并校验备份文件后再原子写入当前保险库：\n%1")
+        QCoreApplication::translate("zetty", "将在内存中完整解密并校验备份文件后再原子写入当前保险库：\n%1")
             .arg(importPath),
         &dialog));
 
@@ -516,26 +516,26 @@ bool promptImportEncryptedBackup(CredentialVault *vault,
     auto *passwordEdit = new QLineEdit(formWidget);
     passwordEdit->setEchoMode(QLineEdit::Password);
     passwordEdit->setMaxLength(1024);
-    passwordEdit->setPlaceholderText(QStringLiteral("备份文件加密密码"));
+    passwordEdit->setPlaceholderText(QCoreApplication::translate("zetty", "备份文件加密密码"));
     auto *policyCombo = new QComboBox(formWidget);
-    policyCombo->addItem(QStringLiteral("跳过已有条目（推荐）"),
+    policyCombo->addItem(QCoreApplication::translate("zetty", "跳过已有条目（推荐）"),
                          static_cast<int>(CredentialVault::ImportMergePolicy::SkipExisting));
-    policyCombo->addItem(QStringLiteral("覆盖已有条目"),
+    policyCombo->addItem(QCoreApplication::translate("zetty", "覆盖已有条目"),
                          static_cast<int>(CredentialVault::ImportMergePolicy::OverwriteExisting));
 
-    form->addWidget(new QLabel(QStringLiteral("备份密码"), formWidget), 0, 0);
+    form->addWidget(new QLabel(QCoreApplication::translate("zetty", "备份密码"), formWidget), 0, 0);
     form->addWidget(passwordEdit, 0, 1);
-    form->addWidget(new QLabel(QStringLiteral("冲突策略"), formWidget), 1, 0);
+    form->addWidget(new QLabel(QCoreApplication::translate("zetty", "冲突策略"), formWidget), 1, 0);
     form->addWidget(policyCombo, 1, 1);
     dialog.bodyLayout()->addWidget(formWidget);
     dialog.bodyLayout()->addStretch(1);
 
     auto *footer = new QHBoxLayout;
     footer->addStretch(1);
-    auto *cancelBtn = new QPushButton(QStringLiteral("取消"), &dialog);
+    auto *cancelBtn = new QPushButton(QCoreApplication::translate("zetty", "取消"), &dialog);
     cancelBtn->setProperty("role", "small");
     cancelBtn->setAutoDefault(false);
-    auto *okBtn = new QPushButton(QStringLiteral("解密并导入"), &dialog);
+    auto *okBtn = new QPushButton(QCoreApplication::translate("zetty", "解密并导入"), &dialog);
     okBtn->setProperty("role", "primarySmall");
     okBtn->setDefault(true);
     footer->addWidget(cancelBtn);
@@ -550,7 +550,7 @@ bool promptImportEncryptedBackup(CredentialVault *vault,
                          QString importPw = passwordEdit->text();
                          StringCleanser pwCleanser(&importPw);
                          if (importPw.isEmpty()) {
-                             errorLabel->setText(QStringLiteral("请输入备份密码。"));
+                             errorLabel->setText(QCoreApplication::translate("zetty", "请输入备份密码。"));
                              errorLabel->setVisible(true);
                              passwordEdit->setFocus();
                              return;
@@ -558,7 +558,7 @@ bool promptImportEncryptedBackup(CredentialVault *vault,
                          QString error;
                          if (prepareMutation && !prepareMutation(&error)) {
                              errorLabel->setText(error.isEmpty()
-                                                     ? QStringLiteral("保险库已发生变化，请重试。")
+                                                     ? QCoreApplication::translate("zetty", "保险库已发生变化，请重试。")
                                                      : error);
                              errorLabel->setVisible(true);
                              return;
@@ -568,7 +568,7 @@ bool promptImportEncryptedBackup(CredentialVault *vault,
                          if (!vault->importEncrypted(importPath, importPw, policy,
                                                      resultOut, &error)) {
                              errorLabel->setText(error.isEmpty()
-                                                     ? QStringLiteral("备份密码错误或文件已损坏。")
+                                                     ? QCoreApplication::translate("zetty", "备份密码错误或文件已损坏。")
                                                      : error);
                              errorLabel->setVisible(true);
                              passwordEdit->selectAll();
@@ -593,8 +593,8 @@ bool promptCredentialIdentityDialog(CredentialIdentity *identity,
     if (!identity)
         return false;
     const bool isNew = identity->id.isEmpty();
-    ZDialog dialog(isNew ? QStringLiteral("新建共享凭据身份")
-                         : QStringLiteral("编辑共享凭据身份"),
+    ZDialog dialog(isNew ? QCoreApplication::translate("zetty", "新建共享凭据身份")
+                         : QCoreApplication::translate("zetty", "编辑共享凭据身份"),
                    nullptr);
     dialog.setCenterAnchor(anchor);
 
@@ -613,50 +613,50 @@ bool promptCredentialIdentityDialog(CredentialIdentity *identity,
 
     auto *nameEdit = new QLineEdit(identity->name, formWidget);
     nameEdit->setObjectName(QStringLiteral("identityNameEdit"));
-    nameEdit->setPlaceholderText(QStringLiteral("例如 公司生产 SSH 账号"));
+    nameEdit->setPlaceholderText(QCoreApplication::translate("zetty", "例如 公司生产 SSH 账号"));
     auto *userEdit = new QLineEdit(identity->username, formWidget);
     userEdit->setObjectName(QStringLiteral("identityUsernameEdit"));
-    userEdit->setPlaceholderText(QStringLiteral("可选，仅作说明与展示"));
+    userEdit->setPlaceholderText(QCoreApplication::translate("zetty", "可选，仅作说明与展示"));
     auto *passwordEdit = new QLineEdit(formWidget);
     passwordEdit->setObjectName(QStringLiteral("identityPasswordEdit"));
     passwordEdit->setEchoMode(QLineEdit::Password);
     passwordEdit->setMaxLength(1024);
     passwordEdit->setPlaceholderText(
         vault && vault->isUnlocked()
-            ? QStringLiteral("留空保持不变（保存到保险库）")
-            : QStringLiteral("解锁保险库后可在此设置密码"));
+            ? QCoreApplication::translate("zetty", "留空保持不变（保存到保险库）")
+            : QCoreApplication::translate("zetty", "解锁保险库后可在此设置密码"));
     auto *passphraseEdit = new QLineEdit(formWidget);
     passphraseEdit->setObjectName(QStringLiteral("identityPassphraseEdit"));
     passphraseEdit->setEchoMode(QLineEdit::Password);
     passphraseEdit->setMaxLength(1024);
     passphraseEdit->setPlaceholderText(
         vault && vault->isUnlocked()
-            ? QStringLiteral("留空保持不变（保存到保险库）")
-            : QStringLiteral("解锁保险库后可在此设置密钥口令"));
+            ? QCoreApplication::translate("zetty", "留空保持不变（保存到保险库）")
+            : QCoreApplication::translate("zetty", "解锁保险库后可在此设置密钥口令"));
     const bool vaultReady = vault && vault->isUnlocked();
     passwordEdit->setEnabled(vaultReady);
     passphraseEdit->setEnabled(vaultReady);
 
-    form->addWidget(new QLabel(QStringLiteral("名称"), formWidget), 0, 0);
+    form->addWidget(new QLabel(QCoreApplication::translate("zetty", "名称"), formWidget), 0, 0);
     form->addWidget(nameEdit, 0, 1);
-    form->addWidget(new QLabel(QStringLiteral("用户名"), formWidget), 1, 0);
+    form->addWidget(new QLabel(QCoreApplication::translate("zetty", "用户名"), formWidget), 1, 0);
     form->addWidget(userEdit, 1, 1);
-    form->addWidget(new QLabel(QStringLiteral("SSH 密码"), formWidget), 2, 0);
+    form->addWidget(new QLabel(QCoreApplication::translate("zetty", "SSH 密码"), formWidget), 2, 0);
     form->addWidget(passwordEdit, 2, 1);
-    form->addWidget(new QLabel(QStringLiteral("私钥口令"), formWidget), 3, 0);
+    form->addWidget(new QLabel(QCoreApplication::translate("zetty", "私钥口令"), formWidget), 3, 0);
     form->addWidget(passphraseEdit, 3, 1);
     dialog.bodyLayout()->addWidget(formWidget);
     dialog.bodyLayout()->addWidget(hintLabel(
-        QStringLiteral("多个主机或跳板机可绑定同一身份；连接时若主机无独立凭据，将自动复用该身份的加密凭据。"),
+        QCoreApplication::translate("zetty", "多个主机或跳板机可绑定同一身份；连接时若主机无独立凭据，将自动复用该身份的加密凭据。"),
         &dialog));
     dialog.bodyLayout()->addStretch(1);
 
     auto *footer = new QHBoxLayout;
     footer->addStretch(1);
-    auto *cancelBtn = new QPushButton(QStringLiteral("取消"), &dialog);
+    auto *cancelBtn = new QPushButton(QCoreApplication::translate("zetty", "取消"), &dialog);
     cancelBtn->setProperty("role", "small");
     cancelBtn->setAutoDefault(false);
-    auto *saveBtn = new QPushButton(QStringLiteral("保存"), &dialog);
+    auto *saveBtn = new QPushButton(QCoreApplication::translate("zetty", "保存"), &dialog);
     saveBtn->setProperty("role", "primarySmall");
     saveBtn->setDefault(true);
     footer->addWidget(cancelBtn);
@@ -671,7 +671,7 @@ bool promptCredentialIdentityDialog(CredentialIdentity *identity,
                       passphraseEdit, errorLabel]() {
                          const QString name = nameEdit->text().trimmed();
                          if (name.isEmpty()) {
-                             errorLabel->setText(QStringLiteral("请输入身份名称。"));
+                             errorLabel->setText(QCoreApplication::translate("zetty", "请输入身份名称。"));
                              errorLabel->setVisible(true);
                              nameEdit->setFocus();
                              return;
@@ -688,7 +688,7 @@ bool promptCredentialIdentityDialog(CredentialIdentity *identity,
                              QString error;
                              if (prepareMutation && !prepareMutation(&error)) {
                                  errorLabel->setText(error.isEmpty()
-                                                         ? QStringLiteral("保险库已发生变化，请重试。")
+                                                         ? QCoreApplication::translate("zetty", "保险库已发生变化，请重试。")
                                                          : error);
                                  errorLabel->setVisible(true);
                                  return;
@@ -699,7 +699,7 @@ bool promptCredentialIdentityDialog(CredentialIdentity *identity,
                                          targetId, CredentialVaultKey::Kind::Password),
                                      pw, &error)) {
                                  errorLabel->setText(error.isEmpty()
-                                                         ? QStringLiteral("保存密码失败。")
+                                                         ? QCoreApplication::translate("zetty", "保存密码失败。")
                                                          : error);
                                  errorLabel->setVisible(true);
                                  return;
@@ -710,7 +710,7 @@ bool promptCredentialIdentityDialog(CredentialIdentity *identity,
                                          targetId, CredentialVaultKey::Kind::Passphrase),
                                      pp, &error)) {
                                  errorLabel->setText(error.isEmpty()
-                                                         ? QStringLiteral("保存密钥口令失败。")
+                                                         ? QCoreApplication::translate("zetty", "保存密钥口令失败。")
                                                          : error);
                                  errorLabel->setVisible(true);
                                  return;
@@ -767,29 +767,29 @@ void SettingsDialog::rebuildVault()
     layout->setContentsMargins(16, 14, 16, 14);
     layout->setSpacing(8);
     auto *title = new QLabel(
-        !exists ? QStringLiteral("尚未创建密码保险库")
-                : (unlocked ? QStringLiteral("保险库已解锁") : QStringLiteral("保险库已锁定")),
+        !exists ? QCoreApplication::translate("zetty", "尚未创建密码保险库")
+                : (unlocked ? QCoreApplication::translate("zetty", "保险库已解锁") : QCoreApplication::translate("zetty", "保险库已锁定")),
         statusCard);
     title->setFont(uiFont(16, QFont::DemiBold));
     layout->addWidget(title);
     const QString formatSummary = !unlocked
         ? QString()
         : (vault_->needsUpgrade()
-               ? QStringLiteral("v%1 · PBKDF2-SHA256 + AES-256-GCM（建议升级到 v3）")
+               ? QCoreApplication::translate("zetty", "v%1 · PBKDF2-SHA256 + AES-256-GCM（建议升级到 v3）")
                      .arg(vault_->formatVersion())
-               : QStringLiteral("v%1 · %2 + AES-256-GCM（信封加密 · 逐条目独立加密）")
+               : QCoreApplication::translate("zetty", "v%1 · %2 + AES-256-GCM（信封加密 · 逐条目独立加密）")
                      .arg(vault_->formatVersion())
                      .arg(vault_->kdfName()));
     auto *description = new QLabel(
-        !exists ? QStringLiteral("创建主密码后，可在内置 SSH 的密码输入提示中勾选“保存到密码保险库”。"
+        !exists ? QCoreApplication::translate("zetty", "创建主密码后，可在内置 SSH 的密码输入提示中勾选“保存到密码保险库”。"
                                  "保险库文件位于本机，使用 scrypt + 逐条目 AES-256-GCM 信封加密。")
-                : (unlocked ? QStringLiteral("解锁期间仅在内存保留数据密钥，凭据按需解密并立即擦除。格式：%1。")
+                : (unlocked ? QCoreApplication::translate("zetty", "解锁期间仅在内存保留数据密钥，凭据按需解密并立即擦除。格式：%1。")
                                   .arg(formatSummary)
-                            : QStringLiteral("输入主密码解锁后，才能在内置 SSH 连接中自动使用已保存的凭据。")),
+                            : QCoreApplication::translate("zetty", "输入主密码解锁后，才能在内置 SSH 连接中自动使用已保存的凭据。")),
         statusCard);
     description->setWordWrap(true);
     layout->addWidget(description);
-    auto *fileLabel = new QLabel(QStringLiteral("保险库文件：%1").arg(vault_->filePath()), statusCard);
+    auto *fileLabel = new QLabel(QCoreApplication::translate("zetty", "保险库文件：%1").arg(vault_->filePath()), statusCard);
     fileLabel->setProperty("role", "hint");
     fileLabel->setWordWrap(true);
     fileLabel->setTextInteractionFlags(Qt::TextSelectableByMouse);
@@ -801,7 +801,7 @@ void SettingsDialog::rebuildVault()
     buttonsLayout->setSpacing(8);
     buttonsLayout->addStretch(1);
     if (!exists) {
-        auto *create = new QPushButton(QStringLiteral("创建保险库"), buttons);
+        auto *create = new QPushButton(QCoreApplication::translate("zetty", "创建保险库"), buttons);
         create->setProperty("role", "primarySmall");
         create->setAutoDefault(false);
         connect(create, &QPushButton::clicked, this, [this]() {
@@ -810,7 +810,7 @@ void SettingsDialog::rebuildVault()
                 return;
             QString baselineError;
             if (!self->prepareVaultMutation(&baselineError)) {
-                ZDialog::warning(self.data(), QStringLiteral("保险库已发生变化"), baselineError);
+                ZDialog::warning(self.data(), QCoreApplication::translate("zetty", "保险库已发生变化"), baselineError);
                 if (self)
                     self->rebuildVault();
                 return;
@@ -824,7 +824,7 @@ void SettingsDialog::rebuildVault()
         });
         buttonsLayout->addWidget(create);
     } else if (!unlocked) {
-        auto *unlock = new QPushButton(QStringLiteral("解锁"), buttons);
+        auto *unlock = new QPushButton(QCoreApplication::translate("zetty", "解锁"), buttons);
         unlock->setProperty("role", "primarySmall");
         unlock->setAutoDefault(false);
         connect(unlock, &QPushButton::clicked, this, [this]() {
@@ -837,7 +837,7 @@ void SettingsDialog::rebuildVault()
         buttonsLayout->addWidget(unlock);
     } else {
         if (vault_->needsUpgrade()) {
-            auto *upgrade = new QPushButton(QStringLiteral("升级到 v3"), buttons);
+            auto *upgrade = new QPushButton(QCoreApplication::translate("zetty", "升级到 v3"), buttons);
             upgrade->setProperty("role", "primarySmall");
             upgrade->setAutoDefault(false);
             connect(upgrade, &QPushButton::clicked, this, [this]() {
@@ -846,7 +846,7 @@ void SettingsDialog::rebuildVault()
                     return;
                 QString baselineError;
                 if (!self->prepareVaultMutation(&baselineError)) {
-                    ZDialog::warning(self.data(), QStringLiteral("保险库已发生变化"),
+                    ZDialog::warning(self.data(), QCoreApplication::translate("zetty", "保险库已发生变化"),
                                      baselineError);
                     if (self)
                         self->rebuildVault();
@@ -861,7 +861,7 @@ void SettingsDialog::rebuildVault()
             });
             buttonsLayout->addWidget(upgrade);
         }
-        auto *change = new QPushButton(QStringLiteral("修改主密码"), buttons);
+        auto *change = new QPushButton(QCoreApplication::translate("zetty", "修改主密码"), buttons);
         change->setProperty("role", "small");
         change->setAutoDefault(false);
         connect(change, &QPushButton::clicked, this, [this]() {
@@ -870,7 +870,7 @@ void SettingsDialog::rebuildVault()
                 return;
             QString baselineError;
             if (!self->prepareVaultMutation(&baselineError)) {
-                ZDialog::warning(self.data(), QStringLiteral("保险库已发生变化"), baselineError);
+                ZDialog::warning(self.data(), QCoreApplication::translate("zetty", "保险库已发生变化"), baselineError);
                 if (self)
                     self->rebuildVault();
                 return;
@@ -883,7 +883,7 @@ void SettingsDialog::rebuildVault()
             }
         });
         buttonsLayout->addWidget(change);
-        auto *lock = new QPushButton(QStringLiteral("立即锁定"), buttons);
+        auto *lock = new QPushButton(QCoreApplication::translate("zetty", "立即锁定"), buttons);
         lock->setProperty("role", "small");
         lock->setAutoDefault(false);
         connect(lock, &QPushButton::clicked, this, [this]() {
@@ -895,7 +895,7 @@ void SettingsDialog::rebuildVault()
     layout->addWidget(buttons);
     vaultLayout_->addWidget(statusCard);
 
-    vaultLayout_->addWidget(sectionLabel(QStringLiteral("安全策略"), vaultContainer_));
+    vaultLayout_->addWidget(sectionLabel(QCoreApplication::translate("zetty", "安全策略"), vaultContainer_));
     QFrame *policyCard = makeCard(vaultContainer_);
     auto *policyGrid = new QGridLayout(policyCard);
     policyGrid->setContentsMargins(16, 12, 16, 12);
@@ -903,20 +903,20 @@ void SettingsDialog::rebuildVault()
     policyGrid->setVerticalSpacing(10);
     policyGrid->setColumnStretch(0, 1);
 
-    auto *autoLockLabel = new QLabel(QStringLiteral("空闲自动锁定"), policyCard);
+    auto *autoLockLabel = new QLabel(QCoreApplication::translate("zetty", "空闲自动锁定"), policyCard);
     auto *autoLockCombo = new QComboBox(policyCard);
     autoLockCombo->setObjectName(QStringLiteral("vaultAutoLockCombo"));
     autoLockCombo->setMinimumWidth(150);
     populateDurationCombo(
         autoLockCombo,
-        {{QStringLiteral("从不锁定"), 0},
-         {QStringLiteral("5 分钟"), 5},
-         {QStringLiteral("15 分钟"), 15},
-         {QStringLiteral("30 分钟"), 30},
-         {QStringLiteral("60 分钟"), 60},
-         {QStringLiteral("120 分钟"), 120}},
+        {{QCoreApplication::translate("zetty", "从不锁定"), 0},
+         {QCoreApplication::translate("zetty", "5 分钟"), 5},
+         {QCoreApplication::translate("zetty", "15 分钟"), 15},
+         {QCoreApplication::translate("zetty", "30 分钟"), 30},
+         {QCoreApplication::translate("zetty", "60 分钟"), 60},
+         {QCoreApplication::translate("zetty", "120 分钟"), 120}},
         data_.vault.autoLockMinutes,
-        QStringLiteral("%1 分钟"));
+        QCoreApplication::translate("zetty", "%1 分钟"));
     connect(autoLockCombo, QOverload<int>::of(&QComboBox::currentIndexChanged), this,
             [this, autoLockCombo](int index) {
                 data_.vault.autoLockMinutes = autoLockCombo->itemData(index).toInt();
@@ -924,19 +924,19 @@ void SettingsDialog::rebuildVault()
     policyGrid->addWidget(autoLockLabel, 0, 0);
     policyGrid->addWidget(autoLockCombo, 0, 1);
 
-    auto *clipboardLabel = new QLabel(QStringLiteral("复制凭据后自动清空剪贴板"), policyCard);
+    auto *clipboardLabel = new QLabel(QCoreApplication::translate("zetty", "复制凭据后自动清空剪贴板"), policyCard);
     auto *clipboardCombo = new QComboBox(policyCard);
     clipboardCombo->setObjectName(QStringLiteral("vaultClipboardClearCombo"));
     clipboardCombo->setMinimumWidth(150);
     populateDurationCombo(
         clipboardCombo,
-        {{QStringLiteral("不自动清空"), 0},
-         {QStringLiteral("10 秒"), 10},
-         {QStringLiteral("30 秒"), 30},
-         {QStringLiteral("60 秒"), 60},
-         {QStringLiteral("120 秒"), 120}},
+        {{QCoreApplication::translate("zetty", "不自动清空"), 0},
+         {QCoreApplication::translate("zetty", "10 秒"), 10},
+         {QCoreApplication::translate("zetty", "30 秒"), 30},
+         {QCoreApplication::translate("zetty", "60 秒"), 60},
+         {QCoreApplication::translate("zetty", "120 秒"), 120}},
         data_.vault.clipboardClearSeconds,
-        QStringLiteral("%1 秒"));
+        QCoreApplication::translate("zetty", "%1 秒"));
     connect(clipboardCombo, QOverload<int>::of(&QComboBox::currentIndexChanged), this,
             [this, clipboardCombo](int index) {
                 data_.vault.clipboardClearSeconds = clipboardCombo->itemData(index).toInt();
@@ -945,7 +945,7 @@ void SettingsDialog::rebuildVault()
     policyGrid->addWidget(clipboardCombo, 1, 1);
 
     auto *indicatorCheck = new QCheckBox(
-        QStringLiteral("在底部状态栏显示保险库锁定状态"), policyCard);
+        QCoreApplication::translate("zetty", "在底部状态栏显示保险库锁定状态"), policyCard);
     indicatorCheck->setObjectName(QStringLiteral("vaultStatusBarIndicatorCheck"));
     indicatorCheck->setChecked(data_.vault.showStatusBarIndicator);
     connect(indicatorCheck, &QCheckBox::toggled, this, [this](bool checked) {
@@ -959,10 +959,10 @@ void SettingsDialog::rebuildVault()
         backupLayout->setContentsMargins(0, 6, 0, 0);
         backupLayout->setSpacing(8);
         auto *backupHint = hintLabel(
-            QStringLiteral("独立加密备份（.zvault）可用于换机迁移或防误删。"),
+            QCoreApplication::translate("zetty", "独立加密备份（.zvault）可用于换机迁移或防误删。"),
             backupRow);
         backupLayout->addWidget(backupHint, 1);
-        auto *exportBtn = new QPushButton(QStringLiteral("导出加密备份…"), backupRow);
+        auto *exportBtn = new QPushButton(QCoreApplication::translate("zetty", "导出加密备份…"), backupRow);
         exportBtn->setObjectName(QStringLiteral("vaultExportButton"));
         exportBtn->setProperty("role", "small");
         exportBtn->setAutoDefault(false);
@@ -974,9 +974,9 @@ void SettingsDialog::rebuildVault()
                 .arg(QDate::currentDate().toString(QStringLiteral("yyyyMMdd")));
             const QString path = QFileDialog::getSaveFileName(
                 self.data(),
-                QStringLiteral("导出加密保险库备份"),
+                QCoreApplication::translate("zetty", "导出加密保险库备份"),
                 defaultName,
-                QStringLiteral("Zetty 加密备份 (*.zvault);;所有文件 (*)"));
+                QCoreApplication::translate("zetty", "Zetty 加密备份 (*.zvault);;所有文件 (*)"));
             if (path.isEmpty() || !self)
                 return;
             int exportedCount = 0;
@@ -985,13 +985,13 @@ void SettingsDialog::rebuildVault()
                 && self) {
                 ZDialog::information(
                     self.data(),
-                    QStringLiteral("导出成功"),
-                    QStringLiteral("已加密导出 %1 条凭据到：\n%2")
+                    QCoreApplication::translate("zetty", "导出成功"),
+                    QCoreApplication::translate("zetty", "已加密导出 %1 条凭据到：\n%2")
                         .arg(exportedCount)
                         .arg(path));
             }
         });
-        auto *importBtn = new QPushButton(QStringLiteral("导入加密备份…"), backupRow);
+        auto *importBtn = new QPushButton(QCoreApplication::translate("zetty", "导入加密备份…"), backupRow);
         importBtn->setObjectName(QStringLiteral("vaultImportButton"));
         importBtn->setProperty("role", "small");
         importBtn->setAutoDefault(false);
@@ -1001,9 +1001,9 @@ void SettingsDialog::rebuildVault()
                 return;
             const QString path = QFileDialog::getOpenFileName(
                 self.data(),
-                QStringLiteral("导入加密保险库备份"),
+                QCoreApplication::translate("zetty", "导入加密保险库备份"),
                 QString(),
-                QStringLiteral("Zetty 加密备份 (*.zvault *.json);;所有文件 (*)"));
+                QCoreApplication::translate("zetty", "Zetty 加密备份 (*.zvault *.json);;所有文件 (*)"));
             if (path.isEmpty() || !self)
                 return;
             CredentialVault::ImportResult result;
@@ -1019,8 +1019,8 @@ void SettingsDialog::rebuildVault()
                 self->rebuildVault();
                 ZDialog::information(
                     self.data(),
-                    QStringLiteral("导入完成"),
-                    QStringLiteral("新增 %1 条，覆盖 %2 条，跳过 %3 条。")
+                    QCoreApplication::translate("zetty", "导入完成"),
+                    QCoreApplication::translate("zetty", "新增 %1 条，覆盖 %2 条，跳过 %3 条。")
                         .arg(result.added)
                         .arg(result.overwritten)
                         .arg(result.skipped));
@@ -1037,8 +1037,8 @@ void SettingsDialog::rebuildVault()
     auto *identHeaderLayout = new QHBoxLayout(identHeader);
     identHeaderLayout->setContentsMargins(0, 6, 0, 0);
     identHeaderLayout->setSpacing(8);
-    identHeaderLayout->addWidget(sectionLabel(QStringLiteral("共享凭据身份"), identHeader), 1);
-    auto *addIdentityBtn = new QPushButton(QStringLiteral("新建身份"), identHeader);
+    identHeaderLayout->addWidget(sectionLabel(QCoreApplication::translate("zetty", "共享凭据身份"), identHeader), 1);
+    auto *addIdentityBtn = new QPushButton(QCoreApplication::translate("zetty", "新建身份"), identHeader);
     addIdentityBtn->setObjectName(QStringLiteral("vaultAddIdentityButton"));
     addIdentityBtn->setProperty("role", "small");
     addIdentityBtn->setAutoDefault(false);
@@ -1064,7 +1064,7 @@ void SettingsDialog::rebuildVault()
 
     if (data_.credentialIdentities.isEmpty()) {
         vaultLayout_->addWidget(hintLabel(
-            QStringLiteral("尚未创建共享凭据身份。创建后可在 SSH 主机或跳板机编辑页中绑定，多台主机共用同一份加密凭据。"),
+            QCoreApplication::translate("zetty", "尚未创建共享凭据身份。创建后可在 SSH 主机或跳板机编辑页中绑定，多台主机共用同一份加密凭据。"),
             vaultContainer_));
     } else {
         for (int i = 0; i < data_.credentialIdentities.size(); ++i) {
@@ -1080,7 +1080,7 @@ void SettingsDialog::rebuildVault()
             if (!ci.username.isEmpty())
                 summary += QStringLiteral(" · %1").arg(ci.username);
             if (refs > 0)
-                summary += QStringLiteral("（%1 个引用）").arg(refs);
+                summary += QCoreApplication::translate("zetty", "（%1 个引用）").arg(refs);
             auto *label = new QLabel(summary, row);
             label->setWordWrap(true);
             rowLayout->addWidget(label, 1);
@@ -1091,12 +1091,12 @@ void SettingsDialog::rebuildVault()
                 const bool hasPp = vault_->contains(CredentialVaultKey::identity(
                     identityId, CredentialVaultKey::Kind::Passphrase));
                 if (hasPw)
-                    rowLayout->addWidget(chipLabel(QStringLiteral("密码"), row), 0, Qt::AlignVCenter);
+                    rowLayout->addWidget(chipLabel(QCoreApplication::translate("zetty", "密码"), row), 0, Qt::AlignVCenter);
                 if (hasPp)
-                    rowLayout->addWidget(chipLabel(QStringLiteral("口令"), row), 0, Qt::AlignVCenter);
+                    rowLayout->addWidget(chipLabel(QCoreApplication::translate("zetty", "口令"), row), 0, Qt::AlignVCenter);
             }
 
-            auto *editBtn = new QPushButton(QStringLiteral("编辑"), row);
+            auto *editBtn = new QPushButton(QCoreApplication::translate("zetty", "编辑"), row);
             editBtn->setProperty("role", "small");
             editBtn->setAutoDefault(false);
             connect(editBtn, &QPushButton::clicked, this, [this, identityId]() {
@@ -1134,16 +1134,16 @@ void SettingsDialog::rebuildVault()
 
             auto *removeBtn = new IconButton(IconType::Trash, IconButton::Variant::Danger,
                                              QSize(28, 28), row);
-            removeBtn->setToolTip(QStringLiteral("删除共享凭据身份"));
-            removeBtn->setAccessibleName(QStringLiteral("删除共享凭据身份"));
+            removeBtn->setToolTip(QCoreApplication::translate("zetty", "删除共享凭据身份"));
+            removeBtn->setAccessibleName(QCoreApplication::translate("zetty", "删除共享凭据身份"));
             connect(removeBtn, &QAbstractButton::clicked, this, [this, identityId]() {
                 QPointer<SettingsDialog> self(this);
                 const int refCount = countIdentityReferences(data_, identityId);
                 const QString msg = refCount > 0
-                    ? QStringLiteral("有 %1 个主机/跳板机正在绑定此身份。删除后将解除绑定（可在下方孤儿条目中清理其旧凭据）。确定删除吗？")
+                    ? QCoreApplication::translate("zetty", "有 %1 个主机/跳板机正在绑定此身份。删除后将解除绑定（可在下方孤儿条目中清理其旧凭据）。确定删除吗？")
                           .arg(refCount)
-                    : QStringLiteral("确定删除此共享凭据身份吗？");
-                if (!confirm(this, QStringLiteral("删除共享凭据身份"), msg, QStringLiteral("删除"))
+                    : QCoreApplication::translate("zetty", "确定删除此共享凭据身份吗？");
+                if (!confirm(this, QCoreApplication::translate("zetty", "删除共享凭据身份"), msg, QCoreApplication::translate("zetty", "删除"))
                     || !self) {
                     return;
                 }
@@ -1160,11 +1160,11 @@ void SettingsDialog::rebuildVault()
     }
 
     if (exists && unlocked) {
-        vaultLayout_->addWidget(sectionLabel(QStringLiteral("已保存的凭据"), vaultContainer_));
+        vaultLayout_->addWidget(sectionLabel(QCoreApplication::translate("zetty", "已保存的凭据"), vaultContainer_));
         const QStringList allKeys = vault_->keys();
         if (allKeys.isEmpty()) {
             vaultLayout_->addWidget(hintLabel(
-                QStringLiteral("保险库为空。连接内置 SSH 主机或跳板机、或启动需要认证的 SOCKS5 隧道时，"
+                QCoreApplication::translate("zetty", "保险库为空。连接内置 SSH 主机或跳板机、或启动需要认证的 SOCKS5 隧道时，"
                                "在凭据提示中勾选“保存到密码保险库”即可添加。"),
                 vaultContainer_));
         } else {
@@ -1179,12 +1179,12 @@ void SettingsDialog::rebuildVault()
                 orphanLayout->setContentsMargins(14, 10, 10, 10);
                 orphanLayout->setSpacing(10);
                 auto *orphanHint = new QLabel(
-                    QStringLiteral("检测到 %1 条未关联现有配置（已删除主机/跳板机/隧道）的孤儿凭据。")
+                    QCoreApplication::translate("zetty", "检测到 %1 条未关联现有配置（已删除主机/跳板机/隧道）的孤儿凭据。")
                         .arg(orphanKeys.size()),
                     orphanBanner);
                 orphanHint->setWordWrap(true);
                 orphanLayout->addWidget(orphanHint, 1);
-                auto *cleanButton = new QPushButton(QStringLiteral("清理孤儿条目"), orphanBanner);
+                auto *cleanButton = new QPushButton(QCoreApplication::translate("zetty", "清理孤儿条目"), orphanBanner);
                 cleanButton->setObjectName(QStringLiteral("vaultCleanOrphansButton"));
                 cleanButton->setProperty("role", "small");
                 cleanButton->setAutoDefault(false);
@@ -1194,21 +1194,21 @@ void SettingsDialog::rebuildVault()
                         return;
                     QString baselineError;
                     if (!self->prepareVaultMutation(&baselineError)) {
-                        ZDialog::warning(self.data(), QStringLiteral("保险库已发生变化"),
+                        ZDialog::warning(self.data(), QCoreApplication::translate("zetty", "保险库已发生变化"),
                                          baselineError);
                         if (self)
                             self->rebuildVault();
                         return;
                     }
-                    if (!confirm(this, QStringLiteral("清理孤儿凭据"),
-                                 QStringLiteral("确定删除这 %1 条已失去关联配置的凭据吗？此操作无法撤销。")
+                    if (!confirm(this, QCoreApplication::translate("zetty", "清理孤儿凭据"),
+                                 QCoreApplication::translate("zetty", "确定删除这 %1 条已失去关联配置的凭据吗？此操作无法撤销。")
                                      .arg(orphanKeys.size()),
-                                 QStringLiteral("全部删除"))
+                                 QCoreApplication::translate("zetty", "全部删除"))
                         || !self) {
                         return;
                     }
                     if (!self->prepareVaultMutation(&baselineError)) {
-                        ZDialog::warning(self.data(), QStringLiteral("保险库已发生变化"),
+                        ZDialog::warning(self.data(), QCoreApplication::translate("zetty", "保险库已发生变化"),
                                          baselineError);
                         if (self)
                             self->rebuildVault();
@@ -1223,8 +1223,8 @@ void SettingsDialog::rebuildVault()
                     if (removed > 0)
                         self->finishVaultMutation();
                     if (!lastError.isEmpty() && removed < orphanKeys.size()) {
-                        ZDialog::warning(self.data(), QStringLiteral("部分清理失败"),
-                                         QStringLiteral("已清理 %1/%2 条：%3")
+                        ZDialog::warning(self.data(), QCoreApplication::translate("zetty", "部分清理失败"),
+                                         QCoreApplication::translate("zetty", "已清理 %1/%2 条：%3")
                                              .arg(removed)
                                              .arg(orphanKeys.size())
                                              .arg(lastError));
@@ -1242,17 +1242,17 @@ void SettingsDialog::rebuildVault()
             filterLayout->setSpacing(8);
             auto *search = new QLineEdit(filterBar);
             search->setObjectName(QStringLiteral("vaultEntrySearch"));
-            search->setPlaceholderText(QStringLiteral("搜索主机、跳板机、隧道或凭据类型…"));
+            search->setPlaceholderText(QCoreApplication::translate("zetty", "搜索主机、跳板机、隧道或凭据类型…"));
             search->setClearButtonEnabled(true);
             search->setText(vaultSearchText_);
             auto *filterCombo = new QComboBox(filterBar);
             filterCombo->setObjectName(QStringLiteral("vaultEntryFilter"));
-            filterCombo->addItem(QStringLiteral("全部 (%1)").arg(allKeys.size()), 0);
-            filterCombo->addItem(QStringLiteral("主机"), 1);
-            filterCombo->addItem(QStringLiteral("跳板机"), 2);
-            filterCombo->addItem(QStringLiteral("隧道"), 3);
-            filterCombo->addItem(QStringLiteral("共享身份"), 4);
-            filterCombo->addItem(QStringLiteral("孤儿条目 (%1)").arg(orphanKeys.size()), 5);
+            filterCombo->addItem(QCoreApplication::translate("zetty", "全部 (%1)").arg(allKeys.size()), 0);
+            filterCombo->addItem(QCoreApplication::translate("zetty", "主机"), 1);
+            filterCombo->addItem(QCoreApplication::translate("zetty", "跳板机"), 2);
+            filterCombo->addItem(QCoreApplication::translate("zetty", "隧道"), 3);
+            filterCombo->addItem(QCoreApplication::translate("zetty", "共享身份"), 4);
+            filterCombo->addItem(QCoreApplication::translate("zetty", "孤儿条目 (%1)").arg(orphanKeys.size()), 5);
             const int savedFilter = qBound(0, vaultFilterIndex_, 5);
             filterCombo->setCurrentIndex(savedFilter);
             filterLayout->addWidget(search, 1);
@@ -1285,7 +1285,7 @@ void SettingsDialog::rebuildVault()
         }
     } else if (exists) {
         vaultLayout_->addWidget(hintLabel(
-            QStringLiteral("解锁后可查看和管理已保存的凭据条目（不会显示明文）。"), vaultContainer_));
+            QCoreApplication::translate("zetty", "解锁后可查看和管理已保存的凭据条目（不会显示明文）。"), vaultContainer_));
     }
 }
 
@@ -1332,22 +1332,22 @@ void SettingsDialog::rebuildVaultEntries()
         label->setWordWrap(true);
         rowLayout->addWidget(label, 1);
         if (orphan) {
-            auto *tag = chipLabel(QStringLiteral("孤儿"), row);
+            auto *tag = chipLabel(QCoreApplication::translate("zetty", "孤儿"), row);
             rowLayout->addWidget(tag, 0, Qt::AlignVCenter);
         }
 
         auto *copy = new IconButton(IconType::Copy, IconButton::Variant::Normal,
                                     QSize(28, 28), row);
-        copy->setToolTip(QStringLiteral("复制凭据到剪贴板"));
-        copy->setAccessibleName(QStringLiteral("复制凭据"));
+        copy->setToolTip(QCoreApplication::translate("zetty", "复制凭据到剪贴板"));
+        copy->setAccessibleName(QCoreApplication::translate("zetty", "复制凭据"));
         connect(copy, &QAbstractButton::clicked, this, [this, key]() {
             if (!vault_ || !vault_->isUnlocked())
                 return;
             SecretBuffer secretBuf;
             QString error;
             if (!vault_->readSecret(key, &secretBuf, &error)) {
-                ZDialog::warning(this, QStringLiteral("读取失败"),
-                                 error.isEmpty() ? QStringLiteral("无法解密此凭据。") : error);
+                ZDialog::warning(this, QCoreApplication::translate("zetty", "读取失败"),
+                                 error.isEmpty() ? QCoreApplication::translate("zetty", "无法解密此凭据。") : error);
                 return;
             }
             const QByteArray digest = QCryptographicHash::hash(
@@ -1364,10 +1364,10 @@ void SettingsDialog::rebuildVaultEntries()
             if (vaultFeedbackLabel_) {
                 vaultFeedbackLabel_->setText(
                     clearSeconds > 0
-                        ? QStringLiteral("已复制“%1”，将在 %2 秒后自动清空剪贴板（若内容未被覆盖）。")
+                        ? QCoreApplication::translate("zetty", "已复制“%1”，将在 %2 秒后自动清空剪贴板（若内容未被覆盖）。")
                               .arg(vaultEntryLabel(key))
                               .arg(clearSeconds)
-                        : QStringLiteral("已复制“%1”。").arg(vaultEntryLabel(key)));
+                        : QCoreApplication::translate("zetty", "已复制“%1”。").arg(vaultEntryLabel(key)));
                 vaultFeedbackLabel_->setVisible(true);
             }
         });
@@ -1375,28 +1375,28 @@ void SettingsDialog::rebuildVaultEntries()
 
         auto *remove = new IconButton(IconType::Trash, IconButton::Variant::Danger,
                                       QSize(28, 28), row);
-        remove->setToolTip(QStringLiteral("删除此凭据"));
-        remove->setAccessibleName(QStringLiteral("删除凭据"));
+        remove->setToolTip(QCoreApplication::translate("zetty", "删除此凭据"));
+        remove->setAccessibleName(QCoreApplication::translate("zetty", "删除凭据"));
         connect(remove, &QAbstractButton::clicked, this, [this, key]() {
             QPointer<SettingsDialog> self(this);
             if (!self)
                 return;
             QString baselineError;
             if (!self->prepareVaultMutation(&baselineError)) {
-                ZDialog::warning(self.data(), QStringLiteral("保险库已发生变化"),
+                ZDialog::warning(self.data(), QCoreApplication::translate("zetty", "保险库已发生变化"),
                                  baselineError);
                 if (self)
                     self->rebuildVault();
                 return;
             }
-            if (!confirm(this, QStringLiteral("删除已保存的凭据"),
-                         QStringLiteral("确定从密码保险库中删除“%1”吗？").arg(vaultEntryLabel(key)),
-                         QStringLiteral("删除"))
+            if (!confirm(this, QCoreApplication::translate("zetty", "删除已保存的凭据"),
+                         QCoreApplication::translate("zetty", "确定从密码保险库中删除“%1”吗？").arg(vaultEntryLabel(key)),
+                         QCoreApplication::translate("zetty", "删除"))
                 || !self) {
                 return;
             }
             if (!self->prepareVaultMutation(&baselineError)) {
-                ZDialog::warning(self.data(), QStringLiteral("保险库已发生变化"),
+                ZDialog::warning(self.data(), QCoreApplication::translate("zetty", "保险库已发生变化"),
                                  baselineError);
                 if (self)
                     self->rebuildVault();
@@ -1405,7 +1405,7 @@ void SettingsDialog::rebuildVaultEntries()
             QString error;
             if (!self->vault_->removeSecret(key, &error)) {
                 if (!error.isEmpty())
-                    ZDialog::warning(self.data(), QStringLiteral("删除失败"), error);
+                    ZDialog::warning(self.data(), QCoreApplication::translate("zetty", "删除失败"), error);
                 if (!self)
                     return;
                 self->rebuildVault();
@@ -1423,7 +1423,7 @@ void SettingsDialog::rebuildVaultEntries()
 
     if (shown == 0) {
         vaultEntriesLayout_->addWidget(
-            hintLabel(QStringLiteral("没有匹配的凭据条目。"), vaultEntriesContainer_));
+            hintLabel(QCoreApplication::translate("zetty", "没有匹配的凭据条目。"), vaultEntriesContainer_));
     }
 }
 

@@ -3,6 +3,7 @@
 #include "core/SftpRetryPolicy.h"
 
 #include <QTimer>
+#include <QCoreApplication>
 
 namespace zetty {
 
@@ -78,7 +79,7 @@ void AutoReconnectCoordinator::schedule(QObject *key)
     if (it->attempts >= maxAttempts) {
         if (callbacks_.setStatus) {
             callbacks_.setStatus(
-                key, QStringLiteral("自动重连失败，已停止重试"));
+                key, QCoreApplication::translate("zetty", "自动重连失败，已停止重试"));
         }
         if (!keyGuard)
             return;
@@ -93,7 +94,7 @@ void AutoReconnectCoordinator::schedule(QObject *key)
     if (callbacks_.setStatus) {
         callbacks_.setStatus(
             key,
-            QStringLiteral("连接中断 · 自动重连中（第 %1/%2 次，%3 秒后）")
+            QCoreApplication::translate("zetty", "连接中断 · 自动重连中（第 %1/%2 次，%3 秒后）")
                 .arg(attempt)
                 .arg(maxAttempts)
                 .arg(delay));

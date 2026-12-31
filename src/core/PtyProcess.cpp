@@ -136,7 +136,7 @@ QByteArray waitStatusMessage(int status, int *exitCode, bool *normalExit)
             *exitCode = code;
         if (normalExit)
             *normalExit = true;
-        return QStringLiteral("退出码 %1").arg(code).toUtf8();
+        return QCoreApplication::translate("zetty", "退出码 %1").arg(code).toUtf8();
     }
     if (WIFSIGNALED(status)) {
         const int signal = WTERMSIG(status);
@@ -144,13 +144,13 @@ QByteArray waitStatusMessage(int status, int *exitCode, bool *normalExit)
             *exitCode = 128 + signal;
         if (normalExit)
             *normalExit = false;
-        return QStringLiteral("进程被信号 %1 终止").arg(signal).toUtf8();
+        return QCoreApplication::translate("zetty", "进程被信号 %1 终止").arg(signal).toUtf8();
     }
     if (exitCode)
         *exitCode = -1;
     if (normalExit)
         *normalExit = false;
-    return QStringLiteral("进程已结束").toUtf8();
+    return QCoreApplication::translate("zetty", "进程已结束").toUtf8();
 }
 
 } // namespace
@@ -177,7 +177,7 @@ bool PtyProcess::start(const LaunchSpec &spec, int cols, int rows, QString *erro
 
     if (spec.program.trimmed().isEmpty()) {
         if (error)
-            *error = QStringLiteral("没有可执行的程序");
+            *error = QCoreApplication::translate("zetty", "没有可执行的程序");
         return false;
     }
 
@@ -231,7 +231,7 @@ bool PtyProcess::start(const LaunchSpec &spec, int cols, int rows, QString *erro
     child = forkpty(&master, nullptr, nullptr, &ws);
     if (child < 0) {
         if (error) {
-            *error = QStringLiteral("无法创建伪终端：%1")
+            *error = QCoreApplication::translate("zetty", "无法创建伪终端：%1")
                          .arg(posixErrorString(errno));
         }
         return false;
@@ -243,7 +243,7 @@ bool PtyProcess::start(const LaunchSpec &spec, int cols, int rows, QString *erro
     master = ::posix_openpt(O_RDWR | O_NOCTTY | O_CLOEXEC);
     if (master < 0) {
         if (error) {
-            *error = QStringLiteral("无法创建伪终端：%1")
+            *error = QCoreApplication::translate("zetty", "无法创建伪终端：%1")
                          .arg(posixErrorString(errno));
         }
         return false;
@@ -252,7 +252,7 @@ bool PtyProcess::start(const LaunchSpec &spec, int cols, int rows, QString *erro
         const int saved = errno;
         ::close(master);
         if (error) {
-            *error = QStringLiteral("无法创建伪终端：%1")
+            *error = QCoreApplication::translate("zetty", "无法创建伪终端：%1")
                          .arg(posixErrorString(saved));
         }
         return false;
@@ -262,7 +262,7 @@ bool PtyProcess::start(const LaunchSpec &spec, int cols, int rows, QString *erro
         const int saved = errno;
         ::close(master);
         if (error) {
-            *error = QStringLiteral("无法创建伪终端：%1")
+            *error = QCoreApplication::translate("zetty", "无法创建伪终端：%1")
                          .arg(posixErrorString(saved));
         }
         return false;
@@ -293,7 +293,7 @@ bool PtyProcess::start(const LaunchSpec &spec, int cols, int rows, QString *erro
         const int saved = errno;
         ::close(master);
         if (error) {
-            *error = QStringLiteral("无法创建伪终端：%1")
+            *error = QCoreApplication::translate("zetty", "无法创建伪终端：%1")
                          .arg(posixErrorString(saved));
         }
         return false;
@@ -306,12 +306,12 @@ bool PtyProcess::start(const LaunchSpec &spec, int cols, int rows, QString *erro
 #endif
         std::signal(SIGPIPE, SIG_DFL);
         if (!workingDir.isEmpty() && ::chdir(workingDir.constData()) != 0) {
-            const char *msg = "[Zetty] 无法进入工作目录\n";
+            const char *msg = "[Zetty] chdir failed\n";
             (void)!::write(STDERR_FILENO, msg, std::strlen(msg));
             _exit(127);
         }
         ::execve(program.constData(), argv.data(), envp.data());
-        const char *msg = "[Zetty] 无法启动程序\n";
+        const char *msg = "[Zetty] execve failed\n";
         (void)!::write(STDERR_FILENO, msg, std::strlen(msg));
         _exit(127);
     }

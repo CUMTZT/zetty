@@ -7,6 +7,7 @@
 #include <cerrno>
 
 #include <vector>
+#include <QCoreApplication>
 
 namespace zetty {
 
@@ -80,8 +81,8 @@ SocketHandle connectTcpSocket(const QString &host, int port, int timeoutMs,
             if (!ready) {
                 if (lastError.isEmpty()) {
                     lastError = cancel.load()
-                        ? QStringLiteral("连接已取消")
-                        : QStringLiteral("连接超时（%1 秒）")
+                        ? QCoreApplication::translate("zetty", "连接已取消")
+                        : QCoreApplication::translate("zetty", "连接超时（%1 秒）")
                               .arg(qMax(1, (budgetMs + 999) / 1000));
                 }
                 continue;
@@ -106,11 +107,11 @@ SocketHandle connectTcpSocket(const QString &host, int port, int timeoutMs,
 
     if (error) {
         if (cancel.load())
-            *error = QStringLiteral("连接已取消");
+            *error = QCoreApplication::translate("zetty", "连接已取消");
         else if (!lastError.isEmpty())
             *error = lastError;
         else
-            *error = QStringLiteral("无法建立 TCP 连接");
+            *error = QCoreApplication::translate("zetty", "无法建立 TCP 连接");
     }
     return invalidSocket;
 }

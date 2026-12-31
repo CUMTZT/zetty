@@ -41,8 +41,8 @@ public:
         setFixedSize(18, 26);
         setFocusPolicy(Qt::NoFocus);
         setCursor(Qt::SizeAllCursor);
-        setToolTip(QStringLiteral("拖动以调整分屏（拖到其他窗格的上/下/左/右边缘）"));
-        setAccessibleName(QStringLiteral("拖动以调整分屏"));
+        setToolTip(QCoreApplication::translate("zetty", "拖动以调整分屏（拖到其他窗格的上/下/左/右边缘）"));
+        setAccessibleName(QCoreApplication::translate("zetty", "拖动以调整分屏"));
     }
 
 signals:
@@ -146,16 +146,16 @@ PaneStatusBar::PaneStatusBar(QWidget *parent)
     layout->insertWidget(0, dragHandle_);
     reconnect_ = new IconButton(IconType::Reconnect, IconButton::Variant::Normal,
                                 QSize(28, 28), this);
-    reconnect_->setToolTip(QStringLiteral("重新连接当前会话"));
-    reconnect_->setAccessibleName(QStringLiteral("重新连接"));
+    reconnect_->setToolTip(QCoreApplication::translate("zetty", "重新连接当前会话"));
+    reconnect_->setAccessibleName(QCoreApplication::translate("zetty", "重新连接"));
     layout->addWidget(reconnect_);
     openFolder_ = new IconButton(IconType::FolderOpen, IconButton::Variant::Normal,
                                 QSize(28, 28), this);
     openFolder_->setObjectName(QStringLiteral("paneOpenFolderButton"));
     openFolder_->setFocusPolicy(Qt::NoFocus);
     openFolder_->setCursor(Qt::PointingHandCursor);
-    openFolder_->setToolTip(QStringLiteral("在文件管理器中打开当前目录"));
-    openFolder_->setAccessibleName(QStringLiteral("在文件管理器中打开当前目录"));
+    openFolder_->setToolTip(QCoreApplication::translate("zetty", "在文件管理器中打开当前目录"));
+    openFolder_->setAccessibleName(QCoreApplication::translate("zetty", "在文件管理器中打开当前目录"));
     openFolder_->hide();
     layout->addWidget(openFolder_);
     sftp_ = new QPushButton(this);
@@ -167,33 +167,33 @@ PaneStatusBar::PaneStatusBar(QWidget *parent)
     sftp_->setFixedHeight(24);
     sftp_->setCursor(Qt::PointingHandCursor);
     sftp_->setFocusPolicy(Qt::NoFocus);
-    sftp_->setToolTip(QStringLiteral("SFTP 文件传输"));
-    sftp_->setAccessibleName(QStringLiteral("SFTP 文件传输"));
+    sftp_->setToolTip(QCoreApplication::translate("zetty", "SFTP 文件传输"));
+    sftp_->setAccessibleName(QCoreApplication::translate("zetty", "SFTP 文件传输"));
     sftp_->hide();
     layout->addWidget(sftp_);
     splitRight_ = new IconButton(IconType::SplitRight, IconButton::Variant::Normal,
                                  QSize(28, 28), this);
-    splitRight_->setToolTip(QStringLiteral("向右分割 (%1)")
+    splitRight_->setToolTip(QCoreApplication::translate("zetty", "向右分割 (%1)")
                                 .arg(shortcutTextFor(QStringLiteral("split-right"), shortcuts_)));
-    splitRight_->setAccessibleName(QStringLiteral("向右分割"));
+    splitRight_->setAccessibleName(QCoreApplication::translate("zetty", "向右分割"));
     layout->addWidget(splitRight_);
     splitDown_ = new IconButton(IconType::SplitDown, IconButton::Variant::Normal,
                                 QSize(28, 28), this);
-    splitDown_->setToolTip(QStringLiteral("向下分割 (%1)")
+    splitDown_->setToolTip(QCoreApplication::translate("zetty", "向下分割 (%1)")
                                .arg(shortcutTextFor(QStringLiteral("split-down"), shortcuts_)));
-    splitDown_->setAccessibleName(QStringLiteral("向下分割"));
+    splitDown_->setAccessibleName(QCoreApplication::translate("zetty", "向下分割"));
     layout->addWidget(splitDown_);
     maximize_ = new IconButton(IconType::Maximize, IconButton::Variant::Normal,
                                QSize(28, 28), this);
-    maximize_->setToolTip(QStringLiteral("最大化窗格"));
-    maximize_->setAccessibleName(QStringLiteral("最大化窗格"));
+    maximize_->setToolTip(QCoreApplication::translate("zetty", "最大化窗格"));
+    maximize_->setAccessibleName(QCoreApplication::translate("zetty", "最大化窗格"));
     maximize_->hide();
     layout->addWidget(maximize_);
     close_ = new IconButton(IconType::Close, IconButton::Variant::Normal,
                             QSize(28, 28), this);
-    close_->setToolTip(QStringLiteral("关闭窗格 (%1)")
+    close_->setToolTip(QCoreApplication::translate("zetty", "关闭窗格 (%1)")
                            .arg(shortcutTextFor(QStringLiteral("close-pane"), shortcuts_)));
-    close_->setAccessibleName(QStringLiteral("关闭窗格"));
+    close_->setAccessibleName(QCoreApplication::translate("zetty", "关闭窗格"));
     close_->hide();
     layout->addWidget(close_);
 
@@ -315,7 +315,7 @@ void PaneStatusBar::setMaximized(bool maximized)
 void PaneStatusBar::updateMaximizeTooltip()
 {
     const QString label =
-        maximized_ ? QStringLiteral("还原窗格") : QStringLiteral("最大化窗格");
+        maximized_ ? QCoreApplication::translate("zetty", "还原窗格") : QCoreApplication::translate("zetty", "最大化窗格");
     const QString shortcut =
         shortcutTextFor(QStringLiteral("toggle-maximize-pane"), shortcuts_);
     maximize_->setToolTip(shortcut.isEmpty()
@@ -328,13 +328,13 @@ void PaneStatusBar::setShortcutConfig(const QMap<QString, ShortcutState> &shortc
 {
     shortcuts_ = shortcuts;
     if (splitRight_)
-        splitRight_->setToolTip(QStringLiteral("向右分割 (%1)")
+        splitRight_->setToolTip(QCoreApplication::translate("zetty", "向右分割 (%1)")
                                     .arg(shortcutTextFor(QStringLiteral("split-right"), shortcuts_)));
     if (splitDown_)
-        splitDown_->setToolTip(QStringLiteral("向下分割 (%1)")
+        splitDown_->setToolTip(QCoreApplication::translate("zetty", "向下分割 (%1)")
                                    .arg(shortcutTextFor(QStringLiteral("split-down"), shortcuts_)));
     if (close_)
-        close_->setToolTip(QStringLiteral("关闭窗格 (%1)")
+        close_->setToolTip(QCoreApplication::translate("zetty", "关闭窗格 (%1)")
                                .arg(shortcutTextFor(QStringLiteral("close-pane"), shortcuts_)));
     if (maximize_)
         updateMaximizeTooltip();

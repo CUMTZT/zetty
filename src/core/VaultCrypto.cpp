@@ -7,6 +7,7 @@
 #include <openssl/rand.h>
 
 #include <cstring>
+#include <QCoreApplication>
 
 namespace zetty {
 namespace vault_crypto {
@@ -22,7 +23,7 @@ bool isPowerOfTwo(quint64 value)
 
 QString opensslGenericError()
 {
-    return QStringLiteral("加密操作失败");
+    return QCoreApplication::translate("zetty", "加密操作失败");
 }
 
 QByteArray randomBytes(int length)
@@ -50,20 +51,20 @@ bool validateScryptParams(const ScryptParams &params, QString *error)
         return false;
     };
     if (params.dkLen != kKeyLen)
-        return fail(QStringLiteral("密码保险库的 KDF 输出长度无效"));
+        return fail(QCoreApplication::translate("zetty", "密码保险库的 KDF 输出长度无效"));
     if (params.n < 1024 || params.n > 1048576 || !isPowerOfTwo(params.n))
-        return fail(QStringLiteral("密码保险库的 scrypt N 参数无效"));
+        return fail(QCoreApplication::translate("zetty", "密码保险库的 scrypt N 参数无效"));
     if (params.r < 1 || params.r > 32)
-        return fail(QStringLiteral("密码保险库的 scrypt r 参数无效"));
+        return fail(QCoreApplication::translate("zetty", "密码保险库的 scrypt r 参数无效"));
     if (params.p < 1 || params.p > 8)
-        return fail(QStringLiteral("密码保险库的 scrypt p 参数无效"));
+        return fail(QCoreApplication::translate("zetty", "密码保险库的 scrypt p 参数无效"));
     // Guard against overflow and DoS before asking OpenSSL to allocate memory.
     const quint64 nr = params.n * params.r;
     if (nr > kMaxScryptMemoryBytes / 128ULL)
-        return fail(QStringLiteral("密码保险库的 scrypt 内存参数超出安全上限"));
+        return fail(QCoreApplication::translate("zetty", "密码保险库的 scrypt 内存参数超出安全上限"));
     const quint64 totalMem = 128ULL * nr;
     if (totalMem > kMaxScryptMemoryBytes)
-        return fail(QStringLiteral("密码保险库的 scrypt 内存参数超出安全上限"));
+        return fail(QCoreApplication::translate("zetty", "密码保险库的 scrypt 内存参数超出安全上限"));
     return true;
 }
 
@@ -80,7 +81,7 @@ bool deriveKeyPbkdf2(const QString &password, const QByteArray &salt,
 {
     if (!key || salt.isEmpty() || iterations <= 0) {
         if (error)
-            *error = QStringLiteral("保险库参数无效");
+            *error = QCoreApplication::translate("zetty", "保险库参数无效");
         return false;
     }
     QByteArray pass = password.toUtf8();
@@ -94,7 +95,7 @@ bool deriveKeyPbkdf2(const QString &password, const QByteArray &salt,
     if (ok != 1) {
         key->clear();
         if (error)
-            *error = QStringLiteral("无法派生保险库密钥（%1）").arg(opensslGenericError());
+            *error = QCoreApplication::translate("zetty", "无法派生保险库密钥（%1）").arg(opensslGenericError());
         return false;
     }
     return true;
@@ -106,7 +107,7 @@ bool deriveKeyScrypt(const QString &password, const QByteArray &salt,
 {
     if (!key || salt.isEmpty()) {
         if (error)
-            *error = QStringLiteral("保险库参数无效");
+            *error = QCoreApplication::translate("zetty", "保险库参数无效");
         return false;
     }
     if (!validateScryptParams(params, error))
@@ -124,7 +125,7 @@ bool deriveKeyScrypt(const QString &password, const QByteArray &salt,
     if (ok != 1) {
         key->clear();
         if (error)
-            *error = QStringLiteral("无法派生保险库密钥（%1）").arg(opensslGenericError());
+            *error = QCoreApplication::translate("zetty", "无法派生保险库密钥（%1）").arg(opensslGenericError());
         return false;
     }
     return true;
@@ -194,7 +195,7 @@ bool aeadEncryptAes256Gcm(const SecretBuffer &key, const QByteArray &iv,
     EVP_CIPHER_CTX_free(ctx);
     if (!ok) {
         if (error)
-            *error = QStringLiteral("无法加密保险库（%1）").arg(opensslGenericError());
+            *error = QCoreApplication::translate("zetty", "无法加密保险库（%1）").arg(opensslGenericError());
         return false;
     }
     *cipherText = out;
@@ -210,7 +211,7 @@ bool aeadDecryptAes256Gcm(const SecretBuffer &key, const QByteArray &iv,
     if (key.size() != kKeyLen || iv.size() != kIvLen || tag.size() != kTagLen
         || !plain) {
         if (error)
-            *error = QStringLiteral("主密码错误或保险库已损坏");
+            *error = QCoreApplication::translate("zetty", "主密码错误或保险库已损坏");
         return false;
     }
     QByteArray out(cipherText.size() + kTagLen, '\0');
@@ -267,7 +268,7 @@ bool aeadDecryptAes256Gcm(const SecretBuffer &key, const QByteArray &iv,
     if (!ok) {
         OPENSSL_cleanse(out.data(), static_cast<size_t>(out.size()));
         if (error)
-            *error = QStringLiteral("主密码错误或保险库已损坏");
+            *error = QCoreApplication::translate("zetty", "主密码错误或保险库已损坏");
         return false;
     }
     *plain = out;

@@ -76,7 +76,7 @@ public:
             error->clear();
         if (started_) {
             if (error)
-                *error = QStringLiteral("SFTP 会话已经启动");
+                *error = QCoreApplication::translate("zetty", "SFTP 会话已经启动");
             return false;
         }
         QString program = spec_.sftpProgram;
@@ -84,7 +84,7 @@ public:
             program = QStandardPaths::findExecutable(QStringLiteral("sftp"));
         if (program.isEmpty()) {
             if (error)
-                *error = QStringLiteral("未找到 sftp 命令，请先安装 OpenSSH 客户端");
+                *error = QCoreApplication::translate("zetty", "未找到 sftp 命令，请先安装 OpenSSH 客户端");
             return false;
         }
 
@@ -111,7 +111,7 @@ public:
         QStringList args = build.args;
         if (args.isEmpty()) {
             if (error)
-                *error = QStringLiteral("生成 SFTP 命令失败");
+                *error = QCoreApplication::translate("zetty", "生成 SFTP 命令失败");
             return false;
         }
         const QString target = args.takeLast();
@@ -324,7 +324,7 @@ public:
                 const SftpRequestId requestId = job.requestId;
                 QTimer::singleShot(0, this, [this, localPath, remotePath, requestId]() {
                     emit transferFinished(false, localPath, remotePath,
-                                          QStringLiteral("传输已取消"), requestId);
+                                          QCoreApplication::translate("zetty", "传输已取消"), requestId);
                 });
             }
         }
@@ -557,11 +557,11 @@ private:
     void enqueue(const Job &job)
     {
         if (!started_ || stopping_) {
-            emitFailure(job, QStringLiteral("SFTP 会话尚未连接"));
+            emitFailure(job, QCoreApplication::translate("zetty", "SFTP 会话尚未连接"));
             return;
         }
         if (!batchSafe(job.path) || !batchSafe(job.localPath) || !batchSafe(job.remotePath)) {
-            emitFailure(job, QStringLiteral("路径包含非法字符"));
+            emitFailure(job, QCoreApplication::translate("zetty", "路径包含非法字符"));
             return;
         }
         queue_.enqueue(job);
@@ -883,7 +883,7 @@ private:
             && currentJob_.transferId <= transferCancelUpTo_;
         if (transferCanceled) {
             success = false;
-            error = QStringLiteral("传输已取消");
+            error = QCoreApplication::translate("zetty", "传输已取消");
             if (currentJob_.type == JobType::UploadStage
                 && !currentJob_.stagedLocalPath.isEmpty()
                 && localUploadStages_.contains(currentJob_.stagedLocalPath)) {
@@ -938,7 +938,7 @@ private:
                                                      currentJob_.allowOverwrite,
                                                      &replaceError)) {
                             success = false;
-                            error = QStringLiteral("无法保存下载文件 %1：%2")
+                            error = QCoreApplication::translate("zetty", "无法保存下载文件 %1：%2")
                                         .arg(currentJob_.localPath, replaceError);
                             QFile::remove(downloadTemp);
                         }
@@ -972,11 +972,11 @@ private:
                     || message.contains(QStringLiteral("Host key verification failed"),
                                         Qt::CaseInsensitive)) {
                     if (spec_.controlPath.isEmpty()) {
-                        message += QStringLiteral(
+                        message += QCoreApplication::translate("zetty",
                             "\n\n提示：系统 SFTP 需要独立的批处理认证。请检查私钥、ssh-agent 和 known_hosts，"
                             "或改用内置 SSH。");
                     } else {
-                        message += QStringLiteral(
+                        message += QCoreApplication::translate("zetty",
                             "\n\n提示：请先连接该主机的终端后再打开 SFTP，并检查私钥与 known_hosts。");
                     }
                 }
@@ -1029,14 +1029,14 @@ private:
                             parsed = watcher->result();
                         } catch (const std::exception &) {
                             emit directoryListed(listJob.path, SftpEntryList(),
-                                                 QStringLiteral("解析目录列表失败"),
+                                                 QCoreApplication::translate("zetty", "解析目录列表失败"),
                                                  listJob.requestId);
                             jobActive_ = false;
                             runNext();
                             return;
                         } catch (...) {
                             emit directoryListed(listJob.path, SftpEntryList(),
-                                                 QStringLiteral("解析目录列表失败"),
+                                                 QCoreApplication::translate("zetty", "解析目录列表失败"),
                                                  listJob.requestId);
                             jobActive_ = false;
                             runNext();
@@ -1142,7 +1142,7 @@ private:
                 queueCleanupTemp();
                 emit transferFinished(
                     false, currentJob_.localPath, currentJob_.remotePath,
-                    QStringLiteral("远端目标是目录，无法用文件覆盖：%1")
+                    QCoreApplication::translate("zetty", "远端目标是目录，无法用文件覆盖：%1")
                         .arg(currentJob_.remotePath),
                     currentJob_.requestId);
                 break;
@@ -1151,7 +1151,7 @@ private:
                 queueCleanupTemp();
                 emit transferFinished(
                     false, currentJob_.localPath, currentJob_.remotePath,
-                    QStringLiteral("远端目标不是普通文件，拒绝覆盖：%1")
+                    QCoreApplication::translate("zetty", "远端目标不是普通文件，拒绝覆盖：%1")
                         .arg(currentJob_.remotePath),
                     currentJob_.requestId);
                 break;
@@ -1160,7 +1160,7 @@ private:
                 queueCleanupTemp();
                 emit transferFinished(
                     false, currentJob_.localPath, currentJob_.remotePath,
-                    QStringLiteral("远端文件已存在，未确认覆盖：%1")
+                    QCoreApplication::translate("zetty", "远端文件已存在，未确认覆盖：%1")
                         .arg(currentJob_.remotePath),
                     currentJob_.requestId);
                 break;
@@ -1236,7 +1236,7 @@ private:
                 else
                     emit operationFinished(
                         QStringLiteral("mkdir"), false, currentJob_.path,
-                        QStringLiteral("远端路径已存在且不是目录：%1")
+                        QCoreApplication::translate("zetty", "远端路径已存在且不是目录：%1")
                             .arg(currentJob_.path),
                         currentJob_.requestId);
                 break;
@@ -1282,7 +1282,7 @@ private:
             if (targetExists) {
                 emit operationFinished(
                     QStringLiteral("rename"), false, currentJob_.path,
-                    QStringLiteral("目标名称已存在，未覆盖：%1")
+                    QCoreApplication::translate("zetty", "目标名称已存在，未覆盖：%1")
                         .arg(currentJob_.remotePath),
                     currentJob_.requestId);
                 break;

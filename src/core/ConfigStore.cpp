@@ -15,6 +15,7 @@
 #include <QUuid>
 
 #include <algorithm>
+#include <QCoreApplication>
 
 namespace zetty {
 namespace ConfigStore {
@@ -64,7 +65,7 @@ QString normalizedProfileGroup(const QString &value)
         QString part = rawPart.trimmed();
         if (part.isEmpty() || part == QLatin1String(".") || part == QLatin1String(".."))
             continue;
-        if (part.compare(QStringLiteral("未分组"), Qt::CaseInsensitive) == 0)
+        if (part.compare(QCoreApplication::translate("zetty", "未分组"), Qt::CaseInsensitive) == 0)
             continue;
         if (part.size() > 48)
             part = part.left(48);
@@ -209,7 +210,7 @@ bool load(const QString &configDir, AppConfigData *out, QString *error, bool *fi
     QString readError;
     if (!readRegularFileBounded(path, kMaxConfigFileBytes, &raw, &readError)) {
         if (error) {
-            *error = QStringLiteral("无法读取配置文件 %1：%2").arg(path, readError);
+            *error = QCoreApplication::translate("zetty", "无法读取配置文件 %1：%2").arg(path, readError);
         }
         qCWarning(lcConfig) << "Failed to read config file:" << path << readError;
         return false;
@@ -220,9 +221,9 @@ bool load(const QString &configDir, AppConfigData *out, QString *error, bool *fi
     if (parseError.error != QJsonParseError::NoError || !doc.isObject()) {
         const QString detail = parseError.error != QJsonParseError::NoError
             ? parseError.errorString()
-            : QStringLiteral("根节点不是 JSON 对象");
+            : QCoreApplication::translate("zetty", "根节点不是 JSON 对象");
         if (error) {
-            *error = QStringLiteral("配置文件 %1 格式无效：%2")
+            *error = QCoreApplication::translate("zetty", "配置文件 %1 格式无效：%2")
                          .arg(path, detail);
         }
         qCWarning(lcConfig) << "Invalid config JSON:" << path << detail;
@@ -249,7 +250,7 @@ bool save(const QString &configDir, const AppConfigData &data, QString *error)
 
     if (!QDir().mkpath(configDir)) {
         if (error)
-            *error = QStringLiteral("无法创建配置目录 %1").arg(configDir);
+            *error = QCoreApplication::translate("zetty", "无法创建配置目录 %1").arg(configDir);
         qCWarning(lcConfig) << "Failed to create config directory:" << configDir;
         return false;
     }
@@ -258,7 +259,7 @@ bool save(const QString &configDir, const AppConfigData &data, QString *error)
     QSaveFile file(path);
     if (!file.open(QIODevice::WriteOnly)) {
         if (error)
-            *error = QStringLiteral("无法写入配置文件 %1：%2").arg(path, file.errorString());
+            *error = QCoreApplication::translate("zetty", "无法写入配置文件 %1：%2").arg(path, file.errorString());
         qCWarning(lcConfig) << "Failed to open config file:" << path << file.errorString();
         return false;
     }
@@ -267,7 +268,7 @@ bool save(const QString &configDir, const AppConfigData &data, QString *error)
     const QByteArray payload = QJsonDocument(toJson(data)).toJson(QJsonDocument::Indented);
     if (file.write(payload) != payload.size()) {
         if (error)
-            *error = QStringLiteral("写入配置文件失败：%1").arg(file.errorString());
+            *error = QCoreApplication::translate("zetty", "写入配置文件失败：%1").arg(file.errorString());
         qCWarning(lcConfig) << "Failed to write config file:" << path
                             << file.errorString();
         file.cancelWriting();
@@ -275,7 +276,7 @@ bool save(const QString &configDir, const AppConfigData &data, QString *error)
     }
     if (!file.commit()) {
         if (error)
-            *error = QStringLiteral("保存配置文件失败：%1").arg(file.errorString());
+            *error = QCoreApplication::translate("zetty", "保存配置文件失败：%1").arg(file.errorString());
         qCWarning(lcConfig) << "Failed to commit config file:" << path
                             << file.errorString();
         return false;

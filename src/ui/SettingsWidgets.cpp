@@ -14,6 +14,7 @@
 #include <QVariant>
 
 #include <cmath>
+#include <QCoreApplication>
 
 namespace zetty {
 
@@ -51,16 +52,16 @@ QString authDisplayName(SshAuthMethod authMethod)
 {
     switch (authMethod) {
     case SshAuthMethod::Password:
-        return QStringLiteral("密码认证");
+        return QCoreApplication::translate("zetty", "密码认证");
     case SshAuthMethod::KeyboardInteractive:
-        return QStringLiteral("键盘交互 / OTP");
+        return QCoreApplication::translate("zetty", "键盘交互 / OTP");
     case SshAuthMethod::PublicKey:
-        return QStringLiteral("公钥认证");
+        return QCoreApplication::translate("zetty", "公钥认证");
     case SshAuthMethod::Agent:
         return QStringLiteral("SSH Agent");
     case SshAuthMethod::Auto:
     default:
-        return QStringLiteral("自动认证");
+        return QCoreApplication::translate("zetty", "自动认证");
     }
 }
 
@@ -211,13 +212,13 @@ void FontPreviewWidget::paintEvent(QPaintEvent *)
     drawSegments(baseline + lineHeight, {
         {QStringLiteral("$ "), t.terminalPalette[2]},
         {QStringLiteral("echo "), fg},
-        {QStringLiteral("\"你好，世界\""), t.terminalPalette[3]},
+        {QCoreApplication::translate("zetty", "\"你好，世界\""), t.terminalPalette[3]},
     }, font, static_cast<int>(rightLimit));
     drawSegments(baseline + lineHeight * 2.0, {
-        {QStringLiteral("你好，世界"), fg},
+        {QCoreApplication::translate("zetty", "你好，世界"), fg},
     }, font, static_cast<int>(rightLimit));
     if (cursorVisible_) {
-        const qreal x = left + fm.horizontalAdvance(QStringLiteral("你好，世界 "));
+        const qreal x = left + fm.horizontalAdvance(QCoreApplication::translate("zetty", "你好，世界 "));
         const qreal y = baseline + lineHeight * 2 - fm.ascent();
         const qreal w = fm.horizontalAdvance(QLatin1Char('M'));
         const qreal h = fm.height();

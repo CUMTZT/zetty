@@ -1,4 +1,5 @@
 #include "core/ProxyBridge.h"
+#include <QCoreApplication>
 #include "core/PrivateFile.h"
 
 #include "core/ByteQueue.h"
@@ -87,7 +88,7 @@ bool readAndUnlinkAuthFile(const QByteArray &pathBytes, SecretBuffer *password,
     const QString path = QString::fromUtf8(pathBytes);
     const auto fail = [error] {
         if (error)
-            *error = QStringLiteral("无法安全读取代理凭据文件");
+            *error = QCoreApplication::translate("zetty", "无法安全读取代理凭据文件");
         return false;
     };
     if (!QFileInfo(path).fileName().startsWith(QStringLiteral("zetty-proxy-auth-")))
@@ -147,7 +148,7 @@ bool readAndUnlinkAuthFile(const QByteArray &pathBytes, SecretBuffer *password,
     UniqueFd fd(::open(pathBytes.constData(), openFlags));
     if (!fd.isValid()) {
         if (error) {
-            *error = QStringLiteral("无法打开代理凭据文件：%1")
+            *error = QCoreApplication::translate("zetty", "无法打开代理凭据文件：%1")
                          .arg(posixErrorString(errno));
         }
         cleanup();
@@ -157,21 +158,21 @@ bool readAndUnlinkAuthFile(const QByteArray &pathBytes, SecretBuffer *password,
     struct stat info;
     if (::fstat(fd.get(), &info) != 0) {
         if (error)
-            *error = QStringLiteral("无法检查代理凭据文件状态");
+            *error = QCoreApplication::translate("zetty", "无法检查代理凭据文件状态");
         cleanup();
         return false;
     }
     if (!S_ISREG(info.st_mode) || info.st_uid != ::geteuid()
         || (info.st_mode & 0077) != 0) {
         if (error) {
-            *error = QStringLiteral("代理凭据文件权限或属主不安全");
+            *error = QCoreApplication::translate("zetty", "代理凭据文件权限或属主不安全");
         }
         cleanup();
         return false;
     }
     if (info.st_size < 0 || info.st_size > kMaxAuthFileBytes) {
         if (error)
-            *error = QStringLiteral("代理凭据文件大小超出限制");
+            *error = QCoreApplication::translate("zetty", "代理凭据文件大小超出限制");
         cleanup();
         return false;
     }
@@ -185,7 +186,7 @@ bool readAndUnlinkAuthFile(const QByteArray &pathBytes, SecretBuffer *password,
         if (rc > 0) {
             if (raw.size() + rc > kMaxAuthFileBytes) {
                 if (error)
-                    *error = QStringLiteral("代理凭据文件大小超出限制");
+                    *error = QCoreApplication::translate("zetty", "代理凭据文件大小超出限制");
                 cleanup();
                 return false;
             }
@@ -197,7 +198,7 @@ bool readAndUnlinkAuthFile(const QByteArray &pathBytes, SecretBuffer *password,
         if (errno == EINTR)
             continue;
         if (error) {
-            *error = QStringLiteral("读取代理凭据文件失败：%1")
+            *error = QCoreApplication::translate("zetty", "读取代理凭据文件失败：%1")
                          .arg(posixErrorString(errno));
         }
         cleanup();
@@ -235,14 +236,14 @@ std::shared_ptr<QFile> materializeProxyAuthFile(const SecretBuffer &password,
     file->setAutoRemove(true);
     if (!file->open()) {
         if (error) {
-            *error = QStringLiteral("无法创建代理凭据临时文件：%1")
+            *error = QCoreApplication::translate("zetty", "无法创建代理凭据临时文件：%1")
                          .arg(file->errorString());
         }
         return {};
     }
     if (!makePrivate(*file)) {
         if (error) {
-            *error = QStringLiteral("无法设置代理凭据临时文件权限：%1")
+            *error = QCoreApplication::translate("zetty", "无法设置代理凭据临时文件权限：%1")
                          .arg(file->errorString());
         }
         return {};
@@ -251,7 +252,7 @@ std::shared_ptr<QFile> materializeProxyAuthFile(const SecretBuffer &password,
         const qint64 written = file->write(password.constData(), password.size());
         if (written != password.size()) {
             if (error) {
-                *error = QStringLiteral("无法写入代理凭据临时文件：%1")
+                *error = QCoreApplication::translate("zetty", "无法写入代理凭据临时文件：%1")
                              .arg(file->errorString());
             }
             return {};
@@ -259,7 +260,7 @@ std::shared_ptr<QFile> materializeProxyAuthFile(const SecretBuffer &password,
     }
     if (!file->flush()) {
         if (error) {
-            *error = QStringLiteral("无法刷新代理凭据临时文件：%1")
+            *error = QCoreApplication::translate("zetty", "无法刷新代理凭据临时文件：%1")
                          .arg(file->errorString());
         }
         return {};
@@ -286,7 +287,7 @@ int runProxyBridge(int argc, char **argv)
 
     auto requireValue = [&](int *index, const char *flag, QByteArray *out) -> bool {
         if (*index + 1 >= argc || !argv[*index + 1]) {
-            writeStderr(QStringLiteral("参数 %1 缺少值").arg(QString::fromUtf8(flag)));
+            writeStderr(QCoreApplication::translate("zetty", "参数 %1 缺少值").arg(QString::fromUtf8(flag)));
             return false;
         }
         *out = QByteArray(argv[++(*index)]);
@@ -312,7 +313,7 @@ int runProxyBridge(int argc, char **argv)
             bool ok = false;
             req.config.port = val.toInt(&ok);
             if (!ok || !isValidSshPort(req.config.port)) {
-                writeStderr(QStringLiteral("代理端口无效"));
+                writeStderr(QCoreApplication::translate("zetty", "代理端口无效"));
                 return 2;
             }
         } else if (std::strcmp(arg, "--target-host") == 0) {
@@ -325,7 +326,7 @@ int runProxyBridge(int argc, char **argv)
             bool ok = false;
             req.targetPort = val.toInt(&ok);
             if (!ok || !isValidSshPort(req.targetPort)) {
-                writeStderr(QStringLiteral("目标端口无效"));
+                writeStderr(QCoreApplication::translate("zetty", "目标端口无效"));
                 return 2;
             }
         } else if (std::strcmp(arg, "--proxy-user") == 0) {
@@ -343,12 +344,12 @@ int runProxyBridge(int argc, char **argv)
             bool ok = false;
             const int seconds = val.toInt(&ok);
             if (!ok || seconds < 1 || seconds > 120) {
-                writeStderr(QStringLiteral("超时时间无效"));
+                writeStderr(QCoreApplication::translate("zetty", "超时时间无效"));
                 return 2;
             }
             req.timeoutMs = seconds * 1000;
         } else {
-            writeStderr(QStringLiteral("未知参数：%1").arg(QString::fromUtf8(arg)));
+            writeStderr(QCoreApplication::translate("zetty", "未知参数：%1").arg(QString::fromUtf8(arg)));
             return 2;
         }
     }
@@ -431,7 +432,7 @@ int runProxyBridge(int argc, char **argv)
     if (!setNonBlocking(proxyFd.get(), true)
         || !setNonBlocking(STDIN_FILENO, true)
         || !setNonBlocking(STDOUT_FILENO, true)) {
-        writeStderr(QStringLiteral("无法设置非阻塞 I/O：%1").arg(posixErrorString(errno)));
+        writeStderr(QCoreApplication::translate("zetty", "无法设置非阻塞 I/O：%1").arg(posixErrorString(errno)));
         return 1;
     }
 

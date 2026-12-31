@@ -49,8 +49,8 @@ void MainWindow::showError(const QString &title, const QString &message)
 void MainWindow::showAbout()
 {
     ZDialog::about(
-        this, QStringLiteral("关于 Zetty"),
-        QStringLiteral("Zetty %1\n\nQt 5 / Qt 6 现代终端：自定义 VT 终端渲染、"
+        this, QCoreApplication::translate("zetty", "关于 Zetty"),
+        QCoreApplication::translate("zetty", "Zetty %1\n\nQt 5 / Qt 6 现代终端：自定义 VT 终端渲染、"
                        "嵌套分屏、双 SSH 后端、SFTP 与加密密码保险库。")
             .arg(QStringLiteral(ZETTY_VERSION_STRING)));
 }
@@ -138,7 +138,7 @@ void MainWindow::quickConnect()
     QString error;
     if (!self->openNewTab(SessionRequest::ssh(profile.id), &error)) {
         self->configRepository_.removeEphemeralProfile(profile.id);
-        self->showError(QStringLiteral("无法快速连接"), error);
+        self->showError(QCoreApplication::translate("zetty", "无法快速连接"), error);
     }
 }
 
@@ -253,6 +253,7 @@ QString MainWindow::activeTerminalControlPath(const SshProfile &profile,
 void MainWindow::applySettingsData(const AppConfigData &data)
 {
     const int previousBaseFontSize = data_.appearance.fontSize;
+    const QString previousLanguage = data_.appearance.language;
     configRepository_.applySettings(data);
     if (data_.appearance.fontSize != previousBaseFontSize)
         zoomDelta_ = 0;
@@ -279,6 +280,11 @@ void MainWindow::applySettingsData(const AppConfigData &data)
     refreshShortcutBindings();
     refreshWorkspaceStatusBar();
     saveNow(true);
+    if (data_.appearance.language != previousLanguage) {
+        ZDialog::information(
+            this, QCoreApplication::translate("zetty", "语言设置已保存"),
+            QCoreApplication::translate("zetty", "新的界面语言将在重启 Zetty 后生效。"));
+    }
 }
 
 void MainWindow::pruneEphemeralProfiles()

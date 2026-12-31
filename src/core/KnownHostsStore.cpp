@@ -1,4 +1,5 @@
 #include "core/KnownHostsStore.h"
+#include <QCoreApplication>
 
 #include "core/PosixError.h"
 #include "core/UnixFd.h"
@@ -28,13 +29,13 @@ bool appendEntry(const QString &knownHostsPath, const QString &host, int port,
 {
     if (knownHostsPath.isEmpty()) {
         if (error)
-            *error = QStringLiteral("没有配置 known_hosts 路径，无法保存主机密钥");
+            *error = QCoreApplication::translate("zetty", "没有配置 known_hosts 路径，无法保存主机密钥");
         return false;
     }
     const QString dir = QFileInfo(knownHostsPath).absolutePath();
     if (!QDir().mkpath(dir)) {
         if (error)
-            *error = QStringLiteral("无法创建 known_hosts 目录 %1").arg(dir);
+            *error = QCoreApplication::translate("zetty", "无法创建 known_hosts 目录 %1").arg(dir);
         return false;
     }
     const QString hostField = port == 22
@@ -51,7 +52,7 @@ bool appendEntry(const QString &knownHostsPath, const QString &host, int port,
 #ifdef Q_OS_WIN
     const auto fail = [error, &knownHostsPath](DWORD code) {
         if (error)
-            *error = QStringLiteral("无法更新 known_hosts 文件 %1：%2")
+            *error = QCoreApplication::translate("zetty", "无法更新 known_hosts 文件 %1：%2")
                          .arg(knownHostsPath, QString::fromLocal8Bit(
                              std::system_category().message(code).c_str()));
         return false;
@@ -104,7 +105,7 @@ bool appendEntry(const QString &knownHostsPath, const QString &host, int port,
         }
         if (errno != EEXIST) {
             if (error)
-                *error = QStringLiteral("无法写入 known_hosts：%1")
+                *error = QCoreApplication::translate("zetty", "无法写入 known_hosts：%1")
                              .arg(posixErrorString(errno));
             return false;
         }
@@ -118,13 +119,13 @@ bool appendEntry(const QString &knownHostsPath, const QString &host, int port,
         if (errno == ENOENT && attempt == 0)
             continue;
         if (error)
-            *error = QStringLiteral("无法写入 known_hosts：%1")
+            *error = QCoreApplication::translate("zetty", "无法写入 known_hosts：%1")
                          .arg(posixErrorString(errno));
         return false;
     }
     if (!fd) {
         if (error)
-            *error = QStringLiteral("无法写入 known_hosts");
+            *error = QCoreApplication::translate("zetty", "无法写入 known_hosts");
         return false;
     }
     int lockResult = 0;
@@ -133,24 +134,24 @@ bool appendEntry(const QString &knownHostsPath, const QString &host, int port,
     } while (lockResult != 0 && errno == EINTR);
     if (lockResult != 0) {
         if (error)
-            *error = QStringLiteral("无法锁定 known_hosts：%1").arg(posixErrorString(errno));
+            *error = QCoreApplication::translate("zetty", "无法锁定 known_hosts：%1").arg(posixErrorString(errno));
         return false;
     }
     struct stat st {};
     if (::fstat(fd.get(), &st) != 0) {
         if (error)
-            *error = QStringLiteral("无法检查 known_hosts：%1").arg(posixErrorString(errno));
+            *error = QCoreApplication::translate("zetty", "无法检查 known_hosts：%1").arg(posixErrorString(errno));
         return false;
     }
     if (!S_ISREG(st.st_mode)) {
         if (error)
-            *error = QStringLiteral("known_hosts 不是普通文件：%1").arg(knownHostsPath);
+            *error = QCoreApplication::translate("zetty", "known_hosts 不是普通文件：%1").arg(knownHostsPath);
         return false;
     }
     const off_t originalSize = st.st_size;
     if (created && ::fchmod(fd.get(), S_IRUSR | S_IWUSR) != 0) {
         if (error)
-            *error = QStringLiteral("设置 known_hosts 权限失败：%1")
+            *error = QCoreApplication::translate("zetty", "设置 known_hosts 权限失败：%1")
                          .arg(posixErrorString(errno));
         return false;
     }
@@ -165,7 +166,7 @@ bool appendEntry(const QString &knownHostsPath, const QString &host, int port,
         if (readBytes != 1) {
             const int saved = readBytes == 0 ? EIO : errno;
             if (error)
-                *error = QStringLiteral("读取 known_hosts 失败：%1")
+                *error = QCoreApplication::translate("zetty", "读取 known_hosts 失败：%1")
                              .arg(posixErrorString(saved));
             return false;
         }
@@ -190,14 +191,14 @@ bool appendEntry(const QString &knownHostsPath, const QString &host, int port,
             const int saved = errno;
             restoreSize();
             if (error)
-                *error = QStringLiteral("写入 known_hosts 失败：%1")
+                *error = QCoreApplication::translate("zetty", "写入 known_hosts 失败：%1")
                              .arg(posixErrorString(saved));
             return false;
         }
         if (written == 0) {
             restoreSize();
             if (error)
-                *error = QStringLiteral("写入 known_hosts 失败：%1")
+                *error = QCoreApplication::translate("zetty", "写入 known_hosts 失败：%1")
                              .arg(posixErrorString(EIO));
             return false;
         }
@@ -212,12 +213,12 @@ bool appendEntry(const QString &knownHostsPath, const QString &host, int port,
         const int saved = errno;
         restoreSize();
         if (error)
-            *error = QStringLiteral("同步 known_hosts 失败：%1").arg(posixErrorString(saved));
+            *error = QCoreApplication::translate("zetty", "同步 known_hosts 失败：%1").arg(posixErrorString(saved));
         return false;
     }
     if (fd.reset() != 0) {
         if (error)
-            *error = QStringLiteral("关闭 known_hosts 失败：%1").arg(posixErrorString(errno));
+            *error = QCoreApplication::translate("zetty", "关闭 known_hosts 失败：%1").arg(posixErrorString(errno));
         return false;
     }
 #endif

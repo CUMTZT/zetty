@@ -5,6 +5,7 @@
 #include <QFileInfo>
 #include <QSettings>
 #include <windows.h>
+#include <QCoreApplication>
 
 namespace zetty::Wsl {
 
@@ -45,13 +46,13 @@ bool prepareLaunch(LaunchSpec &spec, const QString &linuxDirectory, QString *err
     const QString name = spec.request.wslDistribution;
     spec.program = program();
     if (spec.program.isEmpty() || !distributions().contains(name, Qt::CaseInsensitive)) {
-        *error = QStringLiteral("未找到 WSL 发行版“%1”。请检查 WSL 安装，或在设置中选择其他终端。").arg(name);
+        *error = QCoreApplication::translate("zetty", "未找到 WSL 发行版“%1”。请检查 WSL 安装，或在设置中选择其他终端。").arg(name);
         return false;
     }
     const QString path = linuxDirectory.isEmpty() ? QStringLiteral("~") : linuxDirectory;
     if ((!path.startsWith(QLatin1Char('/')) && path != QLatin1String("~"))
         || path.contains(QChar(0)) || path.contains(QLatin1Char('\n')) || path.contains(QLatin1Char('\r'))) {
-        *error = QStringLiteral("WSL 启动目录应为 Linux 绝对路径，例如 /home，或留空使用主目录。");
+        *error = QCoreApplication::translate("zetty", "WSL 启动目录应为 Linux 绝对路径，例如 /home，或留空使用主目录。");
         return false;
     }
     spec.args = QStringList{QStringLiteral("--distribution"), name, QStringLiteral("--cd"), path};

@@ -5,6 +5,7 @@
 #include <QElapsedTimer>
 
 #include <cerrno>
+#include <QCoreApplication>
 
 namespace zetty {
 
@@ -31,13 +32,13 @@ void BuiltinSshWorker::startTunnel(BuiltinSshPlan plan, SshTunnel tunnel)
     socksUsername_ = socksAuthEnabled_ ? tunnel_.socksUsername.trimmed() : QString();
     socksPassword_.clear();
     if (socksAuthEnabled_ && socksUsername_.toUtf8().size() > 255) {
-        finish(255, false, QStringLiteral("SOCKS5 用户名不能超过 255 字节"));
+        finish(255, false, QCoreApplication::translate("zetty", "SOCKS5 用户名不能超过 255 字节"));
         return;
     }
     keepAlive_ = plan.keepAlive;
 
     if (session_->cancelled.load()) {
-        finish(255, false, QStringLiteral("连接已取消"));
+        finish(255, false, QCoreApplication::translate("zetty", "连接已取消"));
         return;
     }
     QString error;
@@ -46,7 +47,7 @@ void BuiltinSshWorker::startTunnel(BuiltinSshPlan plan, SshTunnel tunnel)
         return;
     }
     if (session_->cancelled.load()) {
-        finish(255, false, QStringLiteral("连接已取消"));
+        finish(255, false, QCoreApplication::translate("zetty", "连接已取消"));
         return;
     }
     if (socksAuthEnabled_) {
@@ -55,8 +56,8 @@ void BuiltinSshWorker::startTunnel(BuiltinSshPlan plan, SshTunnel tunnel)
         request.vaultKey = CredentialVaultKey::tunnel(
             tunnel_.id, CredentialVaultKey::Kind::SocksPassword);
         request.hopTitle = tunnel_.name.trimmed().isEmpty()
-            ? QStringLiteral("SOCKS5 动态隧道")
-            : QStringLiteral("SOCKS5 动态隧道 · %1").arg(tunnel_.name.trimmed());
+            ? QCoreApplication::translate("zetty", "SOCKS5 动态隧道")
+            : QCoreApplication::translate("zetty", "SOCKS5 动态隧道 · %1").arg(tunnel_.name.trimmed());
         request.host = tunnel_.listenAddress.trimmed().isEmpty()
             ? QStringLiteral("127.0.0.1") : tunnel_.listenAddress.trimmed();
         request.port = tunnel_.listenPort;
@@ -64,21 +65,21 @@ void BuiltinSshWorker::startTunnel(BuiltinSshPlan plan, SshTunnel tunnel)
         SshPromptResponse response = ask(request);
         StringCleanser responseCleanser(&response.secret);
         if (!response.accepted) {
-            finish(255, false, QStringLiteral("用户取消输入 SOCKS5 密码"));
+            finish(255, false, QCoreApplication::translate("zetty", "用户取消输入 SOCKS5 密码"));
             return;
         }
         if (response.secret.isEmpty()) {
-            finish(255, false, QStringLiteral("SOCKS5 密码不能为空"));
+            finish(255, false, QCoreApplication::translate("zetty", "SOCKS5 密码不能为空"));
             return;
         }
         if (response.secret.toUtf8().size() > 255) {
-            finish(255, false, QStringLiteral("SOCKS5 密码不能超过 255 字节"));
+            finish(255, false, QCoreApplication::translate("zetty", "SOCKS5 密码不能超过 255 字节"));
             return;
         }
         socksPassword_ = response.secret;
     }
     emitConnectionProgress(nodeCount() - 1, SshConnectionStage::Tunnel,
-                           SshConnectionState::Running, QStringLiteral("启动隧道"));
+                           SshConnectionState::Running, QCoreApplication::translate("zetty", "启动隧道"));
     if (!setupTunnelForwarding(&error)) {
         emitConnectionProgress(nodeCount() - 1, SshConnectionStage::Tunnel,
                                SshConnectionState::Failed, error);
@@ -94,20 +95,20 @@ void BuiltinSshWorker::startTunnel(BuiltinSshPlan plan, SshTunnel tunnel)
     QString loopError;
     if (!runTunnelLoop(&loopError)) {
         if (session_->cancelled.load())
-            finish(0, false, QStringLiteral("隧道已关闭"));
+            finish(0, false, QCoreApplication::translate("zetty", "隧道已关闭"));
         else
-            finish(255, false, loopError.isEmpty() ? QStringLiteral("隧道连接已断开")
+            finish(255, false, loopError.isEmpty() ? QCoreApplication::translate("zetty", "隧道连接已断开")
                                                    : loopError);
         return;
     }
-    finish(0, false, QStringLiteral("隧道已关闭"));
+    finish(0, false, QCoreApplication::translate("zetty", "隧道已关闭"));
 }
 
 bool BuiltinSshWorker::setupTunnelForwarding(QString *error)
 {
     if (!finalSession_ || finalFd_ == invalidSocket) {
         if (error)
-            *error = QStringLiteral("内部错误：没有可用的 SSH 会话");
+            *error = QCoreApplication::translate("zetty", "内部错误：没有可用的 SSH 会话");
         return false;
     }
     if (tunnel_.type == TunnelType::Remote) {
@@ -124,12 +125,12 @@ bool BuiltinSshWorker::setupTunnelForwarding(QString *error)
         if (!tunnelForwardListener_) {
             if (error) {
                 if (lastError == LIBSSH2_ERROR_REQUEST_DENIED) {
-                    *error = QStringLiteral("远端端口 %1 可能已被占用或不被允许转发")
+                    *error = QCoreApplication::translate("zetty", "远端端口 %1 可能已被占用或不被允许转发")
                                  .arg(tunnel_.listenPort);
                 } else {
                     *error = sessionError(
                         finalSession_,
-                        QStringLiteral("无法在远端监听端口 %1").arg(tunnel_.listenPort));
+                        QCoreApplication::translate("zetty", "无法在远端监听端口 %1").arg(tunnel_.listenPort));
                 }
             }
             return false;
@@ -142,11 +143,11 @@ bool BuiltinSshWorker::setupTunnelForwarding(QString *error)
                                  &tunnelTargetAddresses_, &resolveError)) {
             if (error) {
                 *error = session_->cancelled.load()
-                    ? QStringLiteral("连接已取消")
-                    : QStringLiteral("无法解析本地转发目标 %1:%2：%3")
+                    ? QCoreApplication::translate("zetty", "连接已取消")
+                    : QCoreApplication::translate("zetty", "无法解析本地转发目标 %1:%2：%3")
                           .arg(tunnel_.targetHost)
                           .arg(tunnel_.targetPort)
-                          .arg(resolveError.isEmpty() ? QStringLiteral("解析失败")
+                          .arg(resolveError.isEmpty() ? QCoreApplication::translate("zetty", "解析失败")
                                                       : resolveError);
             }
             return false;
@@ -156,7 +157,7 @@ bool BuiltinSshWorker::setupTunnelForwarding(QString *error)
     if (tunnel_.type != TunnelType::Local && tunnel_.type != TunnelType::Dynamic) {
         if (error) {
             const QString typeText = tunnelTypeToString(tunnel_.type);
-            *error = QStringLiteral("未知的隧道类型：%1")
+            *error = QCoreApplication::translate("zetty", "未知的隧道类型：%1")
                          .arg(typeText.isEmpty() ? QStringLiteral("unknown")
                                                  : typeText);
         }
@@ -171,7 +172,7 @@ bool BuiltinSshWorker::setupTunnelForwarding(QString *error)
     if (!session_->watchSocket(fd)) {
         closeNativeSocket(fd);
         if (error)
-            *error = QStringLiteral("连接已取消");
+            *error = QCoreApplication::translate("zetty", "连接已取消");
         return false;
     }
     tunnelListenFd_ = fd;
@@ -182,7 +183,7 @@ bool BuiltinSshWorker::runTunnelLoop(QString *error)
 {
     if (!finalSession_ || finalFd_ == invalidSocket) {
         if (error)
-            *error = QStringLiteral("内部错误：没有可用的 SSH 会话");
+            *error = QCoreApplication::translate("zetty", "内部错误：没有可用的 SSH 会话");
         return false;
     }
     setNonBlocking(finalFd_, true);
@@ -284,7 +285,7 @@ bool BuiltinSshWorker::runTunnelLoop(QString *error)
         }
         if (finalIndex < 0) {
             if (error)
-                *error = QStringLiteral("内部错误：SSH 会话套接字已关闭");
+                *error = QCoreApplication::translate("zetty", "内部错误：SSH 会话套接字已关闭");
             return false;
         }
 
@@ -296,7 +297,7 @@ bool BuiltinSshWorker::runTunnelLoop(QString *error)
             if (session_->cancelled.load())
                 break;
             if (error) {
-                *error = QStringLiteral("隧道网络轮询失败：%1")
+                *error = QCoreApplication::translate("zetty", "隧道网络轮询失败：%1")
                              .arg(socketErrorText());
             }
             return false;
@@ -306,14 +307,14 @@ bool BuiltinSshWorker::runTunnelLoop(QString *error)
         if (fds[static_cast<size_t>(finalIndex)].revents
             & (POLLERR | POLLHUP | POLLNVAL)) {
             if (error)
-                *error = QStringLiteral("SSH 隧道连接已断开");
+                *error = QCoreApplication::translate("zetty", "SSH 隧道连接已断开");
             return false;
         }
         if (listenIndex >= 0
             && (fds[static_cast<size_t>(listenIndex)].revents
                 & (POLLERR | POLLHUP | POLLNVAL))) {
             if (error)
-                *error = QStringLiteral("本地隧道监听已失效");
+                *error = QCoreApplication::translate("zetty", "本地隧道监听已失效");
             return false;
         }
     }
@@ -385,7 +386,7 @@ void BuiltinSshWorker::dispatchTunnelChannelOpens()
             continue;
         }
         if (active->channelOpenTimer.elapsed() >= timeoutMs) {
-            tunnelFatalError_ = QStringLiteral("建立隧道转发通道超时");
+            tunnelFatalError_ = QCoreApplication::translate("zetty", "建立隧道转发通道超时");
             return;
         }
         const TunnelOpenState state = pumpTunnelChannelOpen(*active);

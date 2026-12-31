@@ -3,6 +3,7 @@
 
 #include <QJsonArray>
 #include <QJsonValue>
+#include <QCoreApplication>
 
 namespace zetty {
 namespace ConfigStore {
@@ -149,7 +150,7 @@ SessionNodeState sessionNodeFromJson(const QJsonValue &value, int depth, bool *o
     *ok = false;
     if (depth > 24 || !value.isObject()) {
         appendConfigWarning(warnings, omittedWarnings,
-                            QStringLiteral("已忽略格式不正确的会话布局节点"));
+                            QCoreApplication::translate("zetty", "已忽略格式不正确的会话布局节点"));
         return node;
     }
     const QJsonObject o = value.toObject();
@@ -162,7 +163,7 @@ SessionNodeState sessionNodeFromJson(const QJsonValue &value, int depth, bool *o
     }
     if (type != QLatin1String("split")) {
         appendConfigWarning(warnings, omittedWarnings,
-                            QStringLiteral("已忽略未知的会话布局节点类型"));
+                            QCoreApplication::translate("zetty", "已忽略未知的会话布局节点类型"));
         return node;
     }
     node.isSplit = true;
@@ -214,6 +215,7 @@ QJsonObject toJson(const AppConfigData &data)
                      cursorStyleToString(data.appearance.cursorStyle));
     appearance.insert(QStringLiteral("cursorBlink"), data.appearance.cursorBlink);
     appearance.insert(QStringLiteral("showStatusBar"), data.appearance.showStatusBar);
+    appearance.insert(QStringLiteral("language"), data.appearance.language);
     root.insert(QStringLiteral("appearance"), appearance);
 
     QJsonObject terminal;
@@ -406,6 +408,8 @@ AppConfigData fromJson(const QJsonObject &object, QStringList *warnings,
     data.appearance.cursorBlink = readBool(appearance, "cursorBlink", true);
     data.appearance.showStatusBar =
         readBool(appearance, "showStatusBar", data.appearance.showStatusBar);
+    data.appearance.language =
+        readString(appearance, "language", data.appearance.language);
 
     const QJsonObject terminal = object.value(QStringLiteral("terminal")).toObject();
     data.terminal.defaultWslDistribution = readString(terminal, "defaultWslDistribution");
@@ -505,7 +509,7 @@ AppConfigData fromJson(const QJsonObject &object, QStringList *warnings,
         for (const QJsonValue &value : identitiesValue.toArray()) {
             if (!value.isObject()) {
                 appendConfigWarning(warnings, omittedWarnings,
-                                    QStringLiteral("已忽略一个格式不正确的凭据身份条目"));
+                                    QCoreApplication::translate("zetty", "已忽略一个格式不正确的凭据身份条目"));
                 continue;
             }
             const QJsonObject o = value.toObject();
@@ -525,7 +529,7 @@ AppConfigData fromJson(const QJsonObject &object, QStringList *warnings,
         const QJsonArray array = jumpsValue.toArray();
         for (const QJsonValue &value : array) {
             if (!value.isObject()) {
-                appendConfigWarning(warnings, omittedWarnings, QStringLiteral("已忽略一个格式不正确的跳板机条目"));
+                appendConfigWarning(warnings, omittedWarnings, QCoreApplication::translate("zetty", "已忽略一个格式不正确的跳板机条目"));
                 continue;
             }
             const QJsonObject o = value.toObject();
@@ -548,7 +552,7 @@ AppConfigData fromJson(const QJsonObject &object, QStringList *warnings,
         const QJsonArray array = profilesValue.toArray();
         for (const QJsonValue &value : array) {
             if (!value.isObject()) {
-                appendConfigWarning(warnings, omittedWarnings, QStringLiteral("已忽略一个格式不正确的 SSH 主机条目"));
+                appendConfigWarning(warnings, omittedWarnings, QCoreApplication::translate("zetty", "已忽略一个格式不正确的 SSH 主机条目"));
                 continue;
             }
             const QJsonObject o = value.toObject();
@@ -588,7 +592,7 @@ AppConfigData fromJson(const QJsonObject &object, QStringList *warnings,
         const QJsonArray array = tunnelsValue.toArray();
         for (const QJsonValue &value : array) {
             if (!value.isObject()) {
-                appendConfigWarning(warnings, omittedWarnings, QStringLiteral("已忽略一个格式不正确的 SSH 隧道条目"));
+                appendConfigWarning(warnings, omittedWarnings, QCoreApplication::translate("zetty", "已忽略一个格式不正确的 SSH 隧道条目"));
                 continue;
             }
             const QJsonObject o = value.toObject();

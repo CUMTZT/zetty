@@ -73,6 +73,8 @@ configure_file(
 set(ZETTY_CORE_SOURCES
     src/core/Models.h
     src/core/QtCompat.h
+    src/core/I18n.h
+    src/core/I18n.cpp
     src/core/UnixFd.h
     src/core/Result.h
     src/core/Logging.h

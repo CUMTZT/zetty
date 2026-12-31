@@ -18,6 +18,7 @@
 #include <QStackedWidget>
 #include <QTimer>
 #include <QVariantAnimation>
+#include <QCoreApplication>
 
 namespace zetty {
 
@@ -198,23 +199,23 @@ void MainWindow::refreshWorkspaceStatusBar()
     info.zoomPercent = zoomPercent();
     switch (view->state()) {
     case TerminalView::State::Running:
-        info.stateText = QStringLiteral("已连接");
+        info.stateText = QCoreApplication::translate("zetty", "已连接");
         break;
     case TerminalView::State::Starting:
     case TerminalView::State::Unknown:
-        info.stateText = QStringLiteral("连接中");
+        info.stateText = QCoreApplication::translate("zetty", "连接中");
         break;
     case TerminalView::State::Disconnected:
-        info.stateText = QStringLiteral("已断开");
+        info.stateText = QCoreApplication::translate("zetty", "已断开");
         info.canReconnect = true;
         break;
     case TerminalView::State::Exited:
-        info.stateText = QStringLiteral("已退出");
+        info.stateText = QCoreApplication::translate("zetty", "已退出");
         info.canReconnect = true;
         break;
     case TerminalView::State::Idle:
     default:
-        info.stateText = QStringLiteral("未连接");
+        info.stateText = QCoreApplication::translate("zetty", "未连接");
         info.canReconnect = true;
         break;
     }
@@ -240,7 +241,7 @@ void MainWindow::refreshWorkspaceStatusBar()
     if (request.isLocal) {
         info.sessionText = pane->displayName().trimmed();
         if (info.sessionText.isEmpty())
-            info.sessionText = QStringLiteral("本地终端");
+            info.sessionText = QCoreApplication::translate("zetty", "本地终端");
     } else {
         const QString host = effectiveProfile.host.trimmed();
         const QString user = effectiveProfile.user.trimmed();
@@ -252,7 +253,7 @@ void MainWindow::refreshWorkspaceStatusBar()
             info.sessionText = pane->displayName();
         }
         info.backendText = (hasProfile && effectiveProfile.backend == SshBackend::Builtin)
-            ? QStringLiteral("内置 SSH")
+            ? QCoreApplication::translate("zetty", "内置 SSH")
             : QStringLiteral("OpenSSH");
         info.profileId = request.profileId;
         info.backendEditable = false;
@@ -277,8 +278,8 @@ void MainWindow::refreshWorkspaceStatusBar()
     if (activeProxy.isEnabled()) {
         info.proxyText = proxyBadgeText(activeProxy);
         info.proxyTooltip = proxyOverride
-            ? QStringLiteral("临时代理覆盖 · 点击打开临时代理重连")
-            : QStringLiteral("主机代理 · 点击打开临时代理重连");
+            ? QCoreApplication::translate("zetty", "临时代理覆盖 · 点击打开临时代理重连")
+            : QCoreApplication::translate("zetty", "主机代理 · 点击打开临时代理重连");
     }
     workspaceStatusBar_->setSession(info);
 }
@@ -648,8 +649,8 @@ void MainWindow::createProfile(const QString &initialGroup)
     if (profile.id.isEmpty())
         profile.id = ConfigStore::newId();
     if (!configRepository_.addProfile(profile)) {
-        showError(QStringLiteral("无法新建 SSH 主机"),
-                  QStringLiteral("SSH 主机配置无效或标识冲突。"));
+        showError(QCoreApplication::translate("zetty", "无法新建 SSH 主机"),
+                  QCoreApplication::translate("zetty", "SSH 主机配置无效或标识冲突。"));
         return;
     }
     scheduleSave();
@@ -659,8 +660,8 @@ void MainWindow::editProfile(const QString &profileId)
 {
     const SshProfile *found = configRepository_.findProfile(profileId);
     if (!found) {
-        showError(QStringLiteral("无法编辑 SSH 主机"),
-                  QStringLiteral("该 SSH 主机配置已不存在。"));
+        showError(QCoreApplication::translate("zetty", "无法编辑 SSH 主机"),
+                  QCoreApplication::translate("zetty", "该 SSH 主机配置已不存在。"));
         return;
     }
     const SshProfile current = *found;
@@ -672,8 +673,8 @@ void MainWindow::editProfile(const QString &profileId)
     if (dialog.exec() != QDialog::Accepted || !self)
         return;
     if (!configRepository_.updateProfile(profileId, dialog.profile())) {
-        showError(QStringLiteral("无法保存 SSH 主机"),
-                  QStringLiteral("SSH 主机配置无效或标识冲突。"));
+        showError(QCoreApplication::translate("zetty", "无法保存 SSH 主机"),
+                  QCoreApplication::translate("zetty", "SSH 主机配置无效或标识冲突。"));
         return;
     }
     scheduleSave();
@@ -683,13 +684,13 @@ void MainWindow::duplicateProfile(const QString &profileId)
 {
     const SshProfile *found = configRepository_.findProfile(profileId);
     if (!found) {
-        showError(QStringLiteral("无法复制 SSH 主机"),
-                  QStringLiteral("该 SSH 主机配置已不存在。"));
+        showError(QCoreApplication::translate("zetty", "无法复制 SSH 主机"),
+                  QCoreApplication::translate("zetty", "该 SSH 主机配置已不存在。"));
         return;
     }
     SshProfile copy = *found;
     copy.id = ConfigStore::newId();
-    const QString baseName = QStringLiteral("%1 (副本)")
+    const QString baseName = QCoreApplication::translate("zetty", "%1 (副本)")
                                  .arg(copy.name.isEmpty() ? copy.host : copy.name);
     QString name = baseName;
     int suffix = 2;
@@ -707,8 +708,8 @@ void MainWindow::duplicateProfile(const QString &profileId)
     }
     copy.name = name;
     if (!configRepository_.addProfile(copy)) {
-        showError(QStringLiteral("无法复制 SSH 主机"),
-                  QStringLiteral("SSH 主机配置无效。"));
+        showError(QCoreApplication::translate("zetty", "无法复制 SSH 主机"),
+                  QCoreApplication::translate("zetty", "SSH 主机配置无效。"));
         return;
     }
     scheduleSave();
@@ -731,23 +732,23 @@ void MainWindow::deleteProfile(const QString &profileId)
     }
     QString text;
     if (referencedTunnels > 0) {
-        text = QStringLiteral(
+        text = QCoreApplication::translate("zetty",
             "SSH 主机“%1”正被 %2 条 SSH 隧道引用。删除主机会同时删除这些隧道%3；"
             "已经打开的会话不会立即断开，但重启后将不再恢复该主机的窗格。是否继续？")
                    .arg(profile.name)
                    .arg(referencedTunnels)
                    .arg(activeTunnels > 0
-                            ? QStringLiteral("，其中 %1 条正在运行的隧道将在保存后停止")
+                            ? QCoreApplication::translate("zetty", "，其中 %1 条正在运行的隧道将在保存后停止")
                                   .arg(activeTunnels)
                             : QString());
     } else {
-        text = QStringLiteral(
+        text = QCoreApplication::translate("zetty",
             "确定删除 SSH 主机“%1”吗？已经打开的会话不会立即断开，但重启后将不再恢复该主机的窗格。")
                    .arg(profile.name);
     }
     QPointer<MainWindow> self(this);
-    if (!ZDialog::confirm(this, QStringLiteral("删除 SSH 主机"), text,
-                          QStringLiteral("删除"))
+    if (!ZDialog::confirm(this, QCoreApplication::translate("zetty", "删除 SSH 主机"), text,
+                          QCoreApplication::translate("zetty", "删除"))
         || !self) {
         return;
     }
@@ -765,7 +766,7 @@ void MainWindow::renameProfileGroup(const QString &group)
     const QStringList existing = profileGroupPathsWithParents(data_.profiles);
     QPointer<MainWindow> self(this);
     QString renamed;
-    if (!requestProfileGroupName(QStringLiteral("重命名分组"), current,
+    if (!requestProfileGroupName(QCoreApplication::translate("zetty", "重命名分组"), current,
                                  existing, current, &renamed, this)
         || !self) {
         return;
@@ -775,7 +776,7 @@ void MainWindow::renameProfileGroup(const QString &group)
     QString error;
     if (!configRepository_.renameProfileGroup(current, renamed, &error)) {
         if (!error.isEmpty())
-            showError(QStringLiteral("无法重命名分组"), error);
+            showError(QCoreApplication::translate("zetty", "无法重命名分组"), error);
         return;
     }
 
@@ -814,8 +815,8 @@ void MainWindow::openProfileTabWithProxy(const QString &profileId)
 {
     const SshProfile *found = configRepository_.findProfile(profileId);
     if (!found) {
-        showError(QStringLiteral("无法通过临时代理连接"),
-                  QStringLiteral("该 SSH 主机配置已不存在。"));
+        showError(QCoreApplication::translate("zetty", "无法通过临时代理连接"),
+                  QCoreApplication::translate("zetty", "该 SSH 主机配置已不存在。"));
         return;
     }
     const SshProfile profile = *found;
@@ -843,7 +844,7 @@ void MainWindow::openProfileTabWithProxy(const QString &profileId)
     request.proxyOverride = dialog.proxy();
     QString error;
     if (!self->openNewTab(request, &error)) {
-        self->showError(QStringLiteral("无法通过临时代理连接"), error);
+        self->showError(QCoreApplication::translate("zetty", "无法通过临时代理连接"), error);
         return;
     }
     self->configRepository_.rememberRecentProfile(profileId);

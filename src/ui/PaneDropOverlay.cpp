@@ -8,6 +8,7 @@
 #include <QPainter>
 #include <QPainterPath>
 #include <QVariantAnimation>
+#include <QCoreApplication>
 
 namespace zetty {
 
@@ -268,7 +269,7 @@ void PaneDropOverlay::paintEvent(QPaintEvent *)
             previewRect_.adjusted(1.0, 1.0, -1.0, -1.0), 6.0, 6.0);
 
         if (previewRect_.width() >= 110.0 && previewRect_.height() >= 48.0) {
-            const QString label = QStringLiteral("松开以放置");
+            const QString label = QCoreApplication::translate("zetty", "松开以放置");
             const QFont font = uiFont(12, QFont::DemiBold);
             painter.setFont(font);
             const QFontMetricsF metrics(font);

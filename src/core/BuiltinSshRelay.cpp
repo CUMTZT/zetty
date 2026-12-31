@@ -3,6 +3,7 @@
 #include "core/ByteQueue.h"
 
 #include <cerrno>
+#include <QCoreApplication>
 
 namespace zetty {
 namespace builtin_ssh {
@@ -28,14 +29,14 @@ bool Relay::start(QString *error)
     SocketHandle fds[2] = {invalidSocket, invalidSocket};
     if (!createSocketPair(fds)) {
         if (error)
-            *error = QStringLiteral("无法创建跳板转发套接字：%1")
+            *error = QCoreApplication::translate("zetty", "无法创建跳板转发套接字：%1")
                          .arg(socketErrorText());
         return false;
     }
     for (const SocketHandle fd : fds) {
         if (!setNonBlocking(fd, true)) {
             if (error)
-                *error = QStringLiteral("无法配置跳板转发套接字：%1")
+                *error = QCoreApplication::translate("zetty", "无法配置跳板转发套接字：%1")
                              .arg(socketErrorText());
             closeNativeSocket(fds[0]);
             closeNativeSocket(fds[1]);
@@ -48,7 +49,7 @@ bool Relay::start(QString *error)
         thread_ = std::thread([this]() { run(); });
     } catch (const std::exception &) {
         if (error)
-            *error = QStringLiteral("无法启动跳板转发线程");
+            *error = QCoreApplication::translate("zetty", "无法启动跳板转发线程");
         closeNativeSocket(clientFd_);
         closeNativeSocket(peerFd_);
         clientFd_ = invalidSocket;

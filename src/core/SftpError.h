@@ -2,6 +2,7 @@
 
 #include "core/SftpTypes.h"
 
+#include <QCoreApplication>
 #include <QString>
 
 namespace zetty {
@@ -51,6 +52,8 @@ inline SftpError classifySftpError(const QString &message, int explicitSftpStatu
 
     if (text.contains(QStringLiteral("已取消"))
         || text.contains(QStringLiteral("用户取消"))
+        || text.contains(QStringLiteral("使用者取消"))
+        || text.contains(QCoreApplication::translate("zetty", "已取消").toLower())
         || text.contains(QStringLiteral("cancelled"))
         || text.contains(QStringLiteral("canceled"))) {
         err.code = SftpErrorCode::Cancelled;
@@ -59,6 +62,7 @@ inline SftpError classifySftpError(const QString &message, int explicitSftpStatu
     if (text.contains(QStringLiteral("host key"))
         || text.contains(QStringLiteral("remote host identification"))
         || text.contains(QStringLiteral("主机密钥"))
+        || text.contains(QStringLiteral("主機金鑰"))
         || text.contains(QStringLiteral("known_hosts"))) {
         err.code = SftpErrorCode::HostKeyFailed;
         return err;
@@ -67,9 +71,14 @@ inline SftpError classifySftpError(const QString &message, int explicitSftpStatu
         || text.contains(QStringLiteral("unable to authenticate"))
         || text.contains(QStringLiteral("too many authentication failures"))
         || text.contains(QStringLiteral("认证失败"))
+        || text.contains(QStringLiteral("驗證失敗"))
+        || text.contains(QStringLiteral("認證失敗"))
         || text.contains(QStringLiteral("密码认证失败"))
+        || text.contains(QStringLiteral("密碼驗證失敗"))
         || text.contains(QStringLiteral("公钥认证失败"))
-        || text.contains(QStringLiteral("键盘交互认证失败"))) {
+        || text.contains(QStringLiteral("公鑰驗證失敗"))
+        || text.contains(QStringLiteral("键盘交互认证失败"))
+        || text.contains(QStringLiteral("鍵盤互動驗證失敗"))) {
         err.code = SftpErrorCode::AuthFailed;
         return err;
     }
@@ -96,7 +105,8 @@ inline SftpError classifySftpError(const QString &message, int explicitSftpStatu
     if (isTransientSftpConnectionError(message)) {
         err.code = (text.contains(QStringLiteral("timeout"))
                     || text.contains(QStringLiteral("timed out"))
-                    || text.contains(QStringLiteral("超时")))
+                    || text.contains(QStringLiteral("超时"))
+                    || text.contains(QStringLiteral("逾時")))
             ? SftpErrorCode::Timeout
             : SftpErrorCode::ConnectionLost;
         return err;

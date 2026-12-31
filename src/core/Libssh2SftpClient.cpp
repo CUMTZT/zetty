@@ -154,7 +154,7 @@ public:
             error->clear();
         if (backend_->isRunning()) {
             if (error)
-                *error = QStringLiteral("内置 SSH 连接仍在进行中");
+                *error = QCoreApplication::translate("zetty", "内置 SSH 连接仍在进行中");
             return false;
         }
         stopping_ = false;
@@ -197,7 +197,7 @@ public:
             error->clear();
         if (stopping_) {
             if (error)
-                *error = QStringLiteral("SFTP 会话已停止");
+                *error = QCoreApplication::translate("zetty", "SFTP 会话已停止");
             return false;
         }
         if (!everReady_ && !backend_->isRunning())
@@ -208,7 +208,7 @@ public:
         backendStopWait_ = false;
         reconnectAttempt_ = 0;
         reconnectAnnounced_ = everReady_;
-        lastConnectionError_ = QStringLiteral("手动重新连接");
+        lastConnectionError_ = QCoreApplication::translate("zetty", "手动重新连接");
         if (backend_->isRunning()) {
             backendStopWait_ = true;
             backend_->stop();
@@ -233,7 +233,7 @@ public:
         while (!transferQueue_.isEmpty()) {
             const PendingTransfer pending = transferQueue_.dequeue();
             emit transferFinished(false, pending.localPath, pending.remotePath,
-                                  QStringLiteral("传输已取消"), pending.requestId);
+                                  QCoreApplication::translate("zetty", "传输已取消"), pending.requestId);
         }
         if (currentTransfer_) {
             if (backend_->isRunning()) {
@@ -242,7 +242,7 @@ public:
                 const PendingTransfer pending = *currentTransfer_;
                 currentTransfer_.reset();
                 emit transferFinished(false, pending.localPath, pending.remotePath,
-                                      QStringLiteral("传输已取消"), pending.requestId);
+                                      QCoreApplication::translate("zetty", "传输已取消"), pending.requestId);
             }
         }
     }

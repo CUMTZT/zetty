@@ -6,6 +6,7 @@
 #include <QTemporaryDir>
 
 #include <limits>
+#include <QCoreApplication>
 
 namespace zetty {
 
@@ -58,10 +59,10 @@ QString SftpCopyJob::availableCopyName(const QString &name, bool directory,
 
     QString candidate = name;
     if (used && used->contains(candidate)) {
-        candidate = base + QStringLiteral(" (副本)") + extension;
+        candidate = base + QCoreApplication::translate("zetty", " (副本)") + extension;
         int index = 2;
         while (used->contains(candidate)) {
-            candidate = QStringLiteral("%1 (副本 %2)%3")
+            candidate = QCoreApplication::translate("zetty", "%1 (副本 %2)%3")
                             .arg(base)
                             .arg(index++)
                             .arg(extension);
@@ -82,13 +83,13 @@ void SftpCopyJob::start()
     if (phase_ != Phase::Idle)
         return;
     if (!client_ || sources_.isEmpty()) {
-        finish(false, QStringLiteral("没有可复制的项目"));
+        finish(false, QCoreApplication::translate("zetty", "没有可复制的项目"));
         return;
     }
 
     temp_ = std::make_unique<QTemporaryDir>();
     if (!temp_->isValid()) {
-        finish(false, QStringLiteral("无法创建本地临时目录"));
+        finish(false, QCoreApplication::translate("zetty", "无法创建本地临时目录"));
         return;
     }
 
@@ -109,7 +110,7 @@ void SftpCopyJob::start()
         if (source.remotePath.isEmpty() || source.targetPath.isEmpty())
             continue;
         if (files_.size() + directories_.size() >= kMaxCopyEntries) {
-            finish(false, QStringLiteral("复制项目数量超过上限（%1）").arg(kMaxCopyEntries));
+            finish(false, QCoreApplication::translate("zetty", "复制项目数量超过上限（%1）").arg(kMaxCopyEntries));
             return;
         }
         if (source.directory) {
@@ -119,7 +120,7 @@ void SftpCopyJob::start()
         } else {
             if (source.size < 0
                 || source.size > kMaxCopyTotalBytes - totalScannedBytes_) {
-                finish(false, QStringLiteral("复制内容总大小超过上限"));
+                finish(false, QCoreApplication::translate("zetty", "复制内容总大小超过上限"));
                 return;
             }
             totalScannedBytes_ += source.size;
@@ -134,7 +135,7 @@ void SftpCopyJob::start()
 
     if (!pendingDirectories_.isEmpty()) {
         phase_ = Phase::Scanning;
-        emit statusChanged(QStringLiteral("正在扫描源目录…"));
+        emit statusChanged(QCoreApplication::translate("zetty", "正在扫描源目录…"));
         requestNextDirectory();
     } else {
         beginDownloads();
@@ -180,7 +181,7 @@ void SftpCopyJob::requestNextDirectory()
     scanCurrentTarget_ = directory.target;
     scanCurrentDepth_ = directory.depth;
     if (!client_) {
-        finish(false, QStringLiteral("SFTP 连接已关闭"));
+        finish(false, QCoreApplication::translate("zetty", "SFTP 连接已关闭"));
         return;
     }
     scanRequestId_ = client_->listDirectory(directory.source, false);
@@ -218,7 +219,7 @@ void SftpCopyJob::handleDirectoryListed(const QString &path,
             continue;
         }
         if (files_.size() + directories_.size() >= kMaxCopyEntries) {
-            finish(false, QStringLiteral("复制项目数量超过上限（%1）").arg(kMaxCopyEntries));
+            finish(false, QCoreApplication::translate("zetty", "复制项目数量超过上限（%1）").arg(kMaxCopyEntries));
             return;
         }
         const QString childSource = joinRemoteChildPath(source, entry.name);
@@ -229,7 +230,7 @@ void SftpCopyJob::handleDirectoryListed(const QString &path,
         }
         if (entry.isDirectory) {
             if (depth + 1 > kMaxCopyDepth) {
-                finish(false, QStringLiteral("复制目录嵌套过深（超过 %1 层）")
+                finish(false, QCoreApplication::translate("zetty", "复制目录嵌套过深（超过 %1 层）")
                                    .arg(kMaxCopyDepth));
                 return;
             }
@@ -239,7 +240,7 @@ void SftpCopyJob::handleDirectoryListed(const QString &path,
         } else {
             const qint64 size = clampToQint64(entry.size);
             if (size < 0 || size > kMaxCopyTotalBytes - totalScannedBytes_) {
-                finish(false, QStringLiteral("复制内容总大小超过上限"));
+                finish(false, QCoreApplication::translate("zetty", "复制内容总大小超过上限"));
                 return;
             }
             totalScannedBytes_ += size;
@@ -266,7 +267,7 @@ void SftpCopyJob::beginDownloads()
     downloadRemaining_ = files_.size();
     firstError_.clear();
     QPointer<SftpCopyJob> self(this);
-    emit self->statusChanged(QStringLiteral("正在下载待复制文件（共 %1 个）")
+    emit self->statusChanged(QCoreApplication::translate("zetty", "正在下载待复制文件（共 %1 个）")
                                  .arg(files_.size()));
     if (!self || self->phase_ != Phase::Downloading)
         return;
@@ -275,7 +276,7 @@ void SftpCopyJob::beginDownloads()
         if (!self)
             return;
         if (!self->client_) {
-            self->finish(false, QStringLiteral("SFTP 连接已关闭"));
+            self->finish(false, QCoreApplication::translate("zetty", "SFTP 连接已关闭"));
             return;
         }
         const SftpRequestId requestId =
@@ -315,11 +316,11 @@ void SftpCopyJob::handleTransferFinished(bool success, const QString &localPath,
     }
     if (phase_ == Phase::Downloading) {
         if (!success && firstError_.isEmpty()) {
-            firstError_ = errorOr(error, QStringLiteral("无法下载文件：%1").arg(remotePath));
+            firstError_ = errorOr(error, QCoreApplication::translate("zetty", "无法下载文件：%1").arg(remotePath));
         }
         if (--downloadRemaining_ > 0) {
             if (!cancelRequested_) {
-                emit statusChanged(QStringLiteral("正在下载待复制文件 · 剩余 %1 / %2")
+                emit statusChanged(QCoreApplication::translate("zetty", "正在下载待复制文件 · 剩余 %1 / %2")
                                        .arg(downloadRemaining_)
                                        .arg(files_.size()));
             }
@@ -338,11 +339,11 @@ void SftpCopyJob::handleTransferFinished(bool success, const QString &localPath,
         if (success) {
             createdFiles_.append(remotePath);
         } else if (firstError_.isEmpty()) {
-            firstError_ = errorOr(error, QStringLiteral("无法写入文件：%1").arg(remotePath));
+            firstError_ = errorOr(error, QCoreApplication::translate("zetty", "无法写入文件：%1").arg(remotePath));
         }
         if (--uploadRemaining_ > 0) {
             if (!cancelRequested_) {
-                emit statusChanged(QStringLiteral("正在上传复制文件 · 剩余 %1 / %2")
+                emit statusChanged(QCoreApplication::translate("zetty", "正在上传复制文件 · 剩余 %1 / %2")
                                        .arg(uploadRemaining_)
                                        .arg(files_.size()));
             }
@@ -352,9 +353,9 @@ void SftpCopyJob::handleTransferFinished(bool success, const QString &localPath,
             beginFailureCleanup();
             return;
         }
-        QString message = QStringLiteral("复制完成");
+        QString message = QCoreApplication::translate("zetty", "复制完成");
         if (skipped_ > 0) {
-            message += QStringLiteral("（跳过 %1 个符号链接或特殊文件）").arg(skipped_);
+            message += QCoreApplication::translate("zetty", "（跳过 %1 个符号链接或特殊文件）").arg(skipped_);
         }
         finish(true, message);
     }
@@ -371,7 +372,7 @@ void SftpCopyJob::beginCreateDirectories()
     phase_ = Phase::CreatingDirectories;
     pendingMkdirs_.assign(directories_);
     firstError_.clear();
-    emit statusChanged(QStringLiteral("正在创建目标目录…"));
+    emit statusChanged(QCoreApplication::translate("zetty", "正在创建目标目录…"));
     requestNextMkdir();
 }
 
@@ -388,7 +389,7 @@ void SftpCopyJob::requestNextMkdir()
         return;
     }
     if (!client_) {
-        finish(false, QStringLiteral("SFTP 连接已关闭"));
+        finish(false, QCoreApplication::translate("zetty", "SFTP 连接已关闭"));
         return;
     }
     const Directory directory = pendingMkdirs_.takeNext();
@@ -418,7 +419,7 @@ void SftpCopyJob::handleOperationFinished(const QString &action, bool success,
     if (success) {
         createdDirectories_.append(path);
     } else if (firstError_.isEmpty()) {
-        firstError_ = errorOr(error, QStringLiteral("无法创建目录：%1").arg(path));
+        firstError_ = errorOr(error, QCoreApplication::translate("zetty", "无法创建目录：%1").arg(path));
     }
     if (cancelRequested_ || !firstError_.isEmpty()) {
         beginFailureCleanup();
@@ -440,7 +441,7 @@ void SftpCopyJob::beginFailureCleanup()
     phase_ = Phase::Cleaning;
     cleanupFailed_ = false;
     QPointer<SftpCopyJob> self(this);
-    emit self->statusChanged(QStringLiteral("正在清理未完成的复制…"));
+    emit self->statusChanged(QCoreApplication::translate("zetty", "正在清理未完成的复制…"));
     if (!self || self->phase_ != Phase::Cleaning)
         return;
     const QStringList createdFiles = createdFiles_;
@@ -449,7 +450,7 @@ void SftpCopyJob::beginFailureCleanup()
         if (!self)
             return;
         if (!self->client_) {
-            self->finish(false, QStringLiteral("SFTP 连接已关闭"));
+            self->finish(false, QCoreApplication::translate("zetty", "SFTP 连接已关闭"));
             return;
         }
         const SftpRequestId requestId = self->client_->removeFile(file);
@@ -462,7 +463,7 @@ void SftpCopyJob::beginFailureCleanup()
         if (!self)
             return;
         if (!self->client_) {
-            self->finish(false, QStringLiteral("SFTP 连接已关闭"));
+            self->finish(false, QCoreApplication::translate("zetty", "SFTP 连接已关闭"));
             return;
         }
         const SftpRequestId requestId =
@@ -480,9 +481,9 @@ void SftpCopyJob::finishFailure()
         finishCanceled();
         return;
     }
-    QString message = firstError_.isEmpty() ? QStringLiteral("复制失败") : firstError_;
+    QString message = firstError_.isEmpty() ? QCoreApplication::translate("zetty", "复制失败") : firstError_;
     if (cleanupFailed_) {
-        message += QStringLiteral("\n部分已创建的目标未能自动清理，请检查远端目录。");
+        message += QCoreApplication::translate("zetty", "\n部分已创建的目标未能自动清理，请检查远端目录。");
     }
     finish(false, message);
 }
@@ -493,9 +494,9 @@ void SftpCopyJob::finishCanceled()
         return;
     phase_ = Phase::Finished;
     const int skipped = skipped_;
-    QString message = QStringLiteral("已取消复制");
+    QString message = QCoreApplication::translate("zetty", "已取消复制");
     if (cleanupFailed_) {
-        message += QStringLiteral(
+        message += QCoreApplication::translate("zetty",
             "\n部分已创建的目标未能自动清理，请检查远端目录。");
     }
     cleanup();
@@ -507,9 +508,9 @@ void SftpCopyJob::beginUploads()
     if (phase_ == Phase::Finished)
         return;
     if (files_.isEmpty()) {
-        QString message = QStringLiteral("复制完成");
+        QString message = QCoreApplication::translate("zetty", "复制完成");
         if (skipped_ > 0) {
-            message += QStringLiteral("（跳过 %1 个符号链接或特殊文件）").arg(skipped_);
+            message += QCoreApplication::translate("zetty", "（跳过 %1 个符号链接或特殊文件）").arg(skipped_);
         }
         finish(true, message);
         return;
@@ -518,7 +519,7 @@ void SftpCopyJob::beginUploads()
     uploadRemaining_ = files_.size();
     firstError_.clear();
     QPointer<SftpCopyJob> self(this);
-    emit self->statusChanged(QStringLiteral("正在上传复制文件（共 %1 个）")
+    emit self->statusChanged(QCoreApplication::translate("zetty", "正在上传复制文件（共 %1 个）")
                                  .arg(files_.size()));
     if (!self || self->phase_ != Phase::Uploading)
         return;
@@ -527,7 +528,7 @@ void SftpCopyJob::beginUploads()
         if (!self)
             return;
         if (!self->client_) {
-            self->finish(false, QStringLiteral("SFTP 连接已关闭"));
+            self->finish(false, QCoreApplication::translate("zetty", "SFTP 连接已关闭"));
             return;
         }
         const SftpRequestId requestId =

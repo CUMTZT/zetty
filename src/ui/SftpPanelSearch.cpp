@@ -92,25 +92,25 @@ void SftpPanel::openAdvancedSearch()
     if (!canOperate() || searchEngine_.isActive())
         return;
 
-    ZDialog dialog(QStringLiteral("高级搜索"));
+    ZDialog dialog(QCoreApplication::translate("zetty", "高级搜索"));
     dialog.setCenterAnchor(this);
     dialog.setFixedWidth(460);
 
-    auto *scope = new QLabel(QStringLiteral("搜索位置：%1").arg(currentPath_), &dialog);
+    auto *scope = new QLabel(QCoreApplication::translate("zetty", "搜索位置：%1").arg(currentPath_), &dialog);
     scope->setTextFormat(Qt::PlainText);
     scope->setProperty("role", "hint");
     scope->setWordWrap(true);
     scope->setTextInteractionFlags(Qt::TextSelectableByMouse);
 
     auto *edit = new QLineEdit(&dialog);
-    edit->setPlaceholderText(QStringLiteral("文件名、*.py 或正则表达式"));
+    edit->setPlaceholderText(QCoreApplication::translate("zetty", "文件名、*.py 或正则表达式"));
     edit->setClearButtonEnabled(false);
     edit->setText(filterText_);
     edit->selectAll();
     QAction *clearSearch = edit->addAction(
         makeIcon(IconType::Close, theme().textSecondary, 14),
         QLineEdit::TrailingPosition);
-    clearSearch->setToolTip(QStringLiteral("清空搜索内容"));
+    clearSearch->setToolTip(QCoreApplication::translate("zetty", "清空搜索内容"));
     clearSearch->setVisible(!filterText_.isEmpty());
     connect(clearSearch, &QAction::triggered, edit, [edit]() {
         edit->clear();
@@ -120,8 +120,8 @@ void SftpPanel::openAdvancedSearch()
         clearSearch->setVisible(!text.isEmpty());
     });
 
-    auto *regexBox = new QCheckBox(QStringLiteral("使用正则表达式"), &dialog);
-    auto *recursiveBox = new QCheckBox(QStringLiteral("递归搜索子文件夹"), &dialog);
+    auto *regexBox = new QCheckBox(QCoreApplication::translate("zetty", "使用正则表达式"), &dialog);
+    auto *recursiveBox = new QCheckBox(QCoreApplication::translate("zetty", "递归搜索子文件夹"), &dialog);
     recursiveBox->setChecked(true);
     auto *options = new QHBoxLayout;
     options->setContentsMargins(0, 0, 0, 0);
@@ -131,7 +131,7 @@ void SftpPanel::openAdvancedSearch()
     options->addStretch(1);
 
     auto *hint = new QLabel(
-        QStringLiteral("不区分大小写；普通模式按文件名包含匹配，正则模式也兼容 *.py 这类通配符。"),
+        QCoreApplication::translate("zetty", "不区分大小写；普通模式按文件名包含匹配，正则模式也兼容 *.py 这类通配符。"),
         &dialog);
     hint->setProperty("role", "hint");
     hint->setWordWrap(true);
@@ -147,10 +147,10 @@ void SftpPanel::openAdvancedSearch()
     dialog.bodyLayout()->addWidget(hint);
     dialog.bodyLayout()->addWidget(error);
 
-    auto *cancel = new QPushButton(QStringLiteral("取消"), &dialog);
+    auto *cancel = new QPushButton(QCoreApplication::translate("zetty", "取消"), &dialog);
     cancel->setProperty("role", "small");
     cancel->setAutoDefault(false);
-    auto *search = new QPushButton(QStringLiteral("搜索"), &dialog);
+    auto *search = new QPushButton(QCoreApplication::translate("zetty", "搜索"), &dialog);
     search->setProperty("role", "primarySmall");
     search->setDefault(true);
     dialog.footerLayout()->addStretch(1);
@@ -164,7 +164,7 @@ void SftpPanel::openAdvancedSearch()
     connect(search, &QPushButton::clicked, &dialog, [&]() {
         pattern = edit->text().trimmed();
         if (pattern.isEmpty()) {
-            error->setText(QStringLiteral("请输入要搜索的文件名或正则表达式。"));
+            error->setText(QCoreApplication::translate("zetty", "请输入要搜索的文件名或正则表达式。"));
             error->show();
             edit->setFocus();
             return;
@@ -178,14 +178,14 @@ void SftpPanel::openAdvancedSearch()
                     QRegularExpression::wildcardToRegularExpression(pattern),
                     QRegularExpression::CaseInsensitiveOption);
                 if (!glob.isValid()) {
-                    error->setText(QStringLiteral("通配符表达式无效：%1").arg(glob.errorString()));
+                    error->setText(QCoreApplication::translate("zetty", "通配符表达式无效：%1").arg(glob.errorString()));
                     error->show();
                     edit->setFocus();
                     return;
                 }
                 mode = SearchMode::Glob;
             } else {
-                error->setText(QStringLiteral("正则表达式无效：%1\n可改用 .*\\.py 或 *.py。")
+                error->setText(QCoreApplication::translate("zetty", "正则表达式无效：%1\n可改用 .*\\.py 或 *.py。")
                                    .arg(expression.errorString()));
                 error->show();
                 edit->setFocus();
@@ -228,11 +228,11 @@ void SftpPanel::startSearch(const QString &pattern, SearchMode mode, bool recurs
     displayShowsSearch_ = false;
 
     searchSummaryBar_->show();
-    searchReturnButton_->setText(QStringLiteral("停止搜索"));
+    searchReturnButton_->setText(QCoreApplication::translate("zetty", "停止搜索"));
     searchReturnButton_->setEnabled(true);
     updateSearchSummary();
     setBusy(true);
-    setStatus(QStringLiteral("正在搜索…"));
+    setStatus(QCoreApplication::translate("zetty", "正在搜索…"));
     requestNextSearchDirectory();
 }
 
@@ -243,7 +243,7 @@ void SftpPanel::requestNextSearchDirectory()
     if (searchEngine_.isCancelRequested()) {
         resetSearchState();
         setBusy(false);
-        setStatus(QStringLiteral("已停止搜索"));
+        setStatus(QCoreApplication::translate("zetty", "已停止搜索"));
         return;
     }
     QString path;
@@ -267,7 +267,7 @@ void SftpPanel::handleSearchDirectoryListed(const QString &path,
     if (searchEngine_.isCancelRequested()) {
         resetSearchState();
         setBusy(false);
-        setStatus(QStringLiteral("已停止搜索"));
+        setStatus(QCoreApplication::translate("zetty", "已停止搜索"));
         return;
     }
     if (!error.isEmpty()) {
@@ -275,8 +275,8 @@ void SftpPanel::handleSearchDirectoryListed(const QString &path,
             const QString rootError = error;
             resetSearchState();
             setBusy(false);
-            setStatus(QStringLiteral("搜索失败"), true);
-            showError(QStringLiteral("搜索失败"), rootError);
+            setStatus(QCoreApplication::translate("zetty", "搜索失败"), true);
+            showError(QCoreApplication::translate("zetty", "搜索失败"), rootError);
             return;
         }
         searchEngine_.recordFailedDirectory();
@@ -285,7 +285,7 @@ void SftpPanel::handleSearchDirectoryListed(const QString &path,
         return;
     }
     updateSearchSummary();
-    setStatus(QStringLiteral("正在搜索… 已找到 %1 项")
+    setStatus(QCoreApplication::translate("zetty", "正在搜索… 已找到 %1 项")
                   .arg(searchEngine_.hits().size()));
     requestNextSearchDirectory();
 }
@@ -308,23 +308,23 @@ void SftpPanel::finishSearch()
     renderNextPage();
     tree_->scrollToTop();
 
-    searchReturnButton_->setText(QStringLiteral("返回目录"));
+    searchReturnButton_->setText(QCoreApplication::translate("zetty", "返回目录"));
     searchReturnButton_->setEnabled(true);
     updateSearchSummary();
     if (searchEngine_.isTruncated()) {
-        QString status = QStringLiteral("搜索达到上限，结果可能不完整 · %1 项")
+        QString status = QCoreApplication::translate("zetty", "搜索达到上限，结果可能不完整 · %1 项")
                              .arg(searchEngine_.hits().size());
         if (searchEngine_.failedDirs() > 0) {
-            status += QStringLiteral("，%1 个目录无法访问")
+            status += QCoreApplication::translate("zetty", "，%1 个目录无法访问")
                           .arg(searchEngine_.failedDirs());
         }
         setStatus(status, true);
     } else if (searchEngine_.failedDirs() > 0) {
-        setStatus(QStringLiteral("搜索完成 · %1 项，%2 个目录无法访问")
+        setStatus(QCoreApplication::translate("zetty", "搜索完成 · %1 项，%2 个目录无法访问")
                       .arg(searchEngine_.hits().size())
                       .arg(searchEngine_.failedDirs()));
     } else {
-        setStatus(QStringLiteral("搜索完成 · %1 项").arg(searchEngine_.hits().size()));
+        setStatus(QCoreApplication::translate("zetty", "搜索完成 · %1 项").arg(searchEngine_.hits().size()));
     }
     setBusy(false);
 }
@@ -338,7 +338,7 @@ void SftpPanel::resetSearchState()
     if (searchSummaryBar_)
         searchSummaryBar_->hide();
     if (searchReturnButton_) {
-        searchReturnButton_->setText(QStringLiteral("返回目录"));
+        searchReturnButton_->setText(QCoreApplication::translate("zetty", "返回目录"));
         searchReturnButton_->setEnabled(true);
     }
 }
@@ -363,14 +363,14 @@ void SftpPanel::cancelSearch()
         return;
     searchEngine_.requestCancel();
     if (searchReturnButton_) {
-        searchReturnButton_->setText(QStringLiteral("正在停止…"));
+        searchReturnButton_->setText(QCoreApplication::translate("zetty", "正在停止…"));
         searchReturnButton_->setEnabled(false);
     }
     updateSearchSummary();
     if (searchEngine_.pendingPath().isEmpty()) {
         resetSearchState();
         setBusy(false);
-        setStatus(QStringLiteral("已停止搜索"));
+        setStatus(QCoreApplication::translate("zetty", "已停止搜索"));
     }
 }
 
@@ -388,25 +388,25 @@ void SftpPanel::updateSearchSummary()
         return;
     QString text;
     if (searchEngine_.isCancelRequested()) {
-        text = QStringLiteral("正在停止搜索 “%1”…").arg(searchEngine_.pattern());
+        text = QCoreApplication::translate("zetty", "正在停止搜索 “%1”…").arg(searchEngine_.pattern());
     } else if (searchEngine_.isRunning()) {
-        text = QStringLiteral("正在搜索 “%1”… 已找到 %2 项")
+        text = QCoreApplication::translate("zetty", "正在搜索 “%1”… 已找到 %2 项")
                    .arg(searchEngine_.pattern(),
                         QString::number(searchEngine_.hits().size()));
     } else {
-        text = QStringLiteral("搜索 “%1” · %2 项")
+        text = QCoreApplication::translate("zetty", "搜索 “%1” · %2 项")
                    .arg(searchEngine_.pattern(),
                         QString::number(searchEngine_.hits().size()));
         if (searchEngine_.mode() == SearchMode::Regex)
-            text += QStringLiteral(" · 正则");
+            text += QCoreApplication::translate("zetty", " · 正则");
         else if (searchEngine_.mode() == SearchMode::Glob)
-            text += QStringLiteral(" · 通配符");
+            text += QCoreApplication::translate("zetty", " · 通配符");
         if (searchEngine_.isRecursive())
-            text += QStringLiteral(" · 递归");
+            text += QCoreApplication::translate("zetty", " · 递归");
         if (searchEngine_.isTruncated() && !searchEngine_.limitReason().isEmpty())
             text += QStringLiteral(" · %1").arg(searchEngine_.limitReason());
         if (searchEngine_.failedDirs() > 0) {
-            text += QStringLiteral(" · %1 个目录无法访问")
+            text += QCoreApplication::translate("zetty", " · %1 个目录无法访问")
                         .arg(searchEngine_.failedDirs());
         }
     }
@@ -426,7 +426,7 @@ void SftpPanel::updateBreadcrumb()
         delete entry;
     }
     crumbBar_->setToolTip(
-        QStringLiteral("双击当前路径或空白处编辑路径（Ctrl+L）\n%1").arg(currentPath_));
+        QCoreApplication::translate("zetty", "双击当前路径或空白处编辑路径（Ctrl+L）\n%1").arg(currentPath_));
     crumbLayout_->addWidget(backButton_);
     crumbLayout_->addWidget(forwardButton_);
     backButton_->setEnabled(navigationIndex_ > 0);
@@ -439,7 +439,7 @@ void SftpPanel::updateBreadcrumb()
         button->setProperty("current", current);
         button->setCursor(Qt::PointingHandCursor);
         button->setFocusPolicy(Qt::NoFocus);
-        button->setToolTip(current ? QStringLiteral("双击编辑路径\n%1").arg(path) : path);
+        button->setToolTip(current ? QCoreApplication::translate("zetty", "双击编辑路径\n%1").arg(path) : path);
         const QFontMetrics metrics(uiFont(12, QFont::DemiBold));
         const QString text = metrics.elidedText(label, Qt::ElideMiddle, 72);
         button->setText(QString(text).replace(QLatin1Char('&'), QStringLiteral("&&")));
@@ -459,8 +459,8 @@ void SftpPanel::updateBreadcrumb()
     if (hidden) {
         auto *more = new IconButton(IconType::More, IconButton::Variant::Normal,
                                     QSize(26, 26), crumbBar_);
-        more->setAccessibleName(QStringLiteral("上级目录"));
-        more->setToolTip(QStringLiteral("上级目录"));
+        more->setAccessibleName(QCoreApplication::translate("zetty", "上级目录"));
+        more->setToolTip(QCoreApplication::translate("zetty", "上级目录"));
         ancestors = new QMenu(more);
         connect(more, &QAbstractButton::clicked, ancestors, [more, ancestors]() {
             ancestors->popup(more->mapToGlobal(QPoint(0, more->height())));
@@ -521,12 +521,12 @@ void SftpPanel::showBookmarkMenu()
     const bool canToggle = canBookmarkCurrent() && !limitReached;
     QAction *toggle = menu->addAction(
         makeIcon(bookmarked ? IconType::Trash : IconType::Plus, t.textSecondary, 16),
-        bookmarked ? QStringLiteral("移除当前目录书签")
-                   : (limitReached ? QStringLiteral("书签数量已达上限")
-                                   : QStringLiteral("添加当前目录书签")));
+        bookmarked ? QCoreApplication::translate("zetty", "移除当前目录书签")
+                   : (limitReached ? QCoreApplication::translate("zetty", "书签数量已达上限")
+                                   : QCoreApplication::translate("zetty", "添加当前目录书签")));
     toggle->setEnabled(canToggle);
     if (limitReached)
-        toggle->setToolTip(QStringLiteral("最多保存 %1 个书签").arg(kSftpBookmarksLimit));
+        toggle->setToolTip(QCoreApplication::translate("zetty", "最多保存 %1 个书签").arg(kSftpBookmarksLimit));
     connect(toggle, &QAction::triggered, this,
             [this]() { toggleCurrentDirectoryBookmark(); });
     menu->popup(bookmarkButton_->mapToGlobal(QPoint(0, bookmarkButton_->height())));
@@ -541,13 +541,13 @@ void SftpPanel::toggleCurrentDirectoryBookmark()
         bookmarks_.removeAll(currentPath_);
     } else {
         if (bookmarks_.size() >= kSftpBookmarksLimit) {
-            setStatus(QStringLiteral("书签数量已达上限"), true);
+            setStatus(QCoreApplication::translate("zetty", "书签数量已达上限"), true);
             return;
         }
         bookmarks_.append(currentPath_);
     }
-    setStatus(remove ? QStringLiteral("已移除当前目录书签")
-                     : QStringLiteral("已添加当前目录书签"));
+    setStatus(remove ? QCoreApplication::translate("zetty", "已移除当前目录书签")
+                     : QCoreApplication::translate("zetty", "已添加当前目录书签"));
     emit settingsChanged(currentSettings());
 }
 

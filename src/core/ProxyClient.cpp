@@ -9,6 +9,7 @@
 
 #include <cerrno>
 #include <cstring>
+#include <QCoreApplication>
 
 namespace zetty {
 
@@ -41,7 +42,7 @@ bool waitFd(SocketHandle fd, short events, const QElapsedTimer &timer, int budge
         const int left = remainingMs(timer, budgetMs);
         if (left <= 0) {
             if (error) {
-                *error = QStringLiteral("代理握手超时（%1 秒）")
+                *error = QCoreApplication::translate("zetty", "代理握手超时（%1 秒）")
                              .arg(qMax(1, (budgetMs + 999) / 1000));
             }
             return false;
@@ -60,7 +61,7 @@ bool waitFd(SocketHandle fd, short events, const QElapsedTimer &timer, int budge
         }
     }
     if (error)
-        *error = QStringLiteral("连接已取消");
+        *error = QCoreApplication::translate("zetty", "连接已取消");
     return false;
 }
 
@@ -80,7 +81,7 @@ bool sendAll(SocketHandle fd, const char *data, int length, const QElapsedTimer 
         if (rc < 0 && (socketInterrupted() || socketWouldBlock()))
             continue;
         if (error)
-            *error = rc == 0 ? QStringLiteral("代理提前关闭连接") : socketErrorText();
+            *error = rc == 0 ? QCoreApplication::translate("zetty", "代理提前关闭连接") : socketErrorText();
         return false;
     }
     return true;
@@ -100,7 +101,7 @@ bool recvExact(SocketHandle fd, char *out, int length, const QElapsedTimer &time
         }
         if (rc == 0) {
             if (error)
-                *error = QStringLiteral("代理提前关闭连接");
+                *error = QCoreApplication::translate("zetty", "代理提前关闭连接");
             return false;
         }
         if (socketInterrupted() || socketWouldBlock())
@@ -116,23 +117,23 @@ QString socks5ReplyError(unsigned char code)
 {
     switch (code) {
     case 0x01:
-        return QStringLiteral("SOCKS5 代理发生常规故障");
+        return QCoreApplication::translate("zetty", "SOCKS5 代理发生常规故障");
     case 0x02:
-        return QStringLiteral("SOCKS5 代理规则拒绝了连接");
+        return QCoreApplication::translate("zetty", "SOCKS5 代理规则拒绝了连接");
     case 0x03:
-        return QStringLiteral("通过 SOCKS5 代理目标网络不可达");
+        return QCoreApplication::translate("zetty", "通过 SOCKS5 代理目标网络不可达");
     case 0x04:
-        return QStringLiteral("通过 SOCKS5 代理目标主机不可达");
+        return QCoreApplication::translate("zetty", "通过 SOCKS5 代理目标主机不可达");
     case 0x05:
-        return QStringLiteral("通过 SOCKS5 代理目标拒绝连接");
+        return QCoreApplication::translate("zetty", "通过 SOCKS5 代理目标拒绝连接");
     case 0x06:
-        return QStringLiteral("SOCKS5 代理连接 TTL 已过期");
+        return QCoreApplication::translate("zetty", "SOCKS5 代理连接 TTL 已过期");
     case 0x07:
-        return QStringLiteral("SOCKS5 代理不支持 CONNECT 命令");
+        return QCoreApplication::translate("zetty", "SOCKS5 代理不支持 CONNECT 命令");
     case 0x08:
-        return QStringLiteral("SOCKS5 代理不支持该地址类型");
+        return QCoreApplication::translate("zetty", "SOCKS5 代理不支持该地址类型");
     default:
-        return QStringLiteral("SOCKS5 代理返回错误码 0x%1")
+        return QCoreApplication::translate("zetty", "SOCKS5 代理返回错误码 0x%1")
             .arg(QString::number(code, 16));
     }
 }
@@ -169,18 +170,18 @@ ProxyConnectResult handshakeSocks5(SocketHandle fd, const ProxyConnectRequest &r
         return result;
     }
     if (methodReply[0] != 0x05) {
-        result.error = QStringLiteral("代理响应不是有效的 SOCKS5 协议");
+        result.error = QCoreApplication::translate("zetty", "代理响应不是有效的 SOCKS5 协议");
         return result;
     }
     if (methodReply[1] == 0xFF) {
         result.authFailed = useAuth;
         result.error = useAuth
-            ? QStringLiteral("SOCKS5 代理不支持用户名/密码认证")
-            : QStringLiteral("SOCKS5 代理拒绝无认证连接（可能需要用户名/密码）");
+            ? QCoreApplication::translate("zetty", "SOCKS5 代理不支持用户名/密码认证")
+            : QCoreApplication::translate("zetty", "SOCKS5 代理拒绝无认证连接（可能需要用户名/密码）");
         return result;
     }
     if (methodReply[1] != (useAuth ? 0x02 : 0x00)) {
-        result.error = QStringLiteral("SOCKS5 代理协商了不支持的认证方式（0x%1）")
+        result.error = QCoreApplication::translate("zetty", "SOCKS5 代理协商了不支持的认证方式（0x%1）")
                            .arg(QString::number(methodReply[1], 16));
         return result;
     }
@@ -188,12 +189,12 @@ ProxyConnectResult handshakeSocks5(SocketHandle fd, const ProxyConnectRequest &r
     if (useAuth) {
         const QByteArray userBytes = request.config.username.toUtf8();
         if (userBytes.isEmpty() || userBytes.size() > 255) {
-            result.error = QStringLiteral("SOCKS5 用户名长度必须为 1–255 字节");
+            result.error = QCoreApplication::translate("zetty", "SOCKS5 用户名长度必须为 1–255 字节");
             return result;
         }
         const int passLen = request.password.size();
         if (passLen > 255) {
-            result.error = QStringLiteral("SOCKS5 密码长度不能超过 255 字节");
+            result.error = QCoreApplication::translate("zetty", "SOCKS5 密码长度不能超过 255 字节");
             return result;
         }
         QByteArray authPacket;
@@ -217,7 +218,7 @@ ProxyConnectResult handshakeSocks5(SocketHandle fd, const ProxyConnectRequest &r
         }
         if (authReply[0] != 0x01 || authReply[1] != 0x00) {
             result.authFailed = true;
-            result.error = QStringLiteral("SOCKS5 代理认证失败，请检查用户名和密码");
+            result.error = QCoreApplication::translate("zetty", "SOCKS5 代理认证失败，请检查用户名和密码");
             return result;
         }
     }
@@ -240,7 +241,7 @@ ProxyConnectResult handshakeSocks5(SocketHandle fd, const ProxyConnectRequest &r
         connectReq.append(reinterpret_cast<const char *>(&v6Addr), 16);
     } else {
         if (targetAscii.isEmpty() || targetAscii.size() > 255) {
-            result.error = QStringLiteral("SOCKS5 目标主机名长度必须为 1–255 字节");
+            result.error = QCoreApplication::translate("zetty", "SOCKS5 目标主机名长度必须为 1–255 字节");
             return result;
         }
         connectReq.append(static_cast<char>(0x03));
@@ -262,7 +263,7 @@ ProxyConnectResult handshakeSocks5(SocketHandle fd, const ProxyConnectRequest &r
         return result;
     }
     if (header[0] != 0x05) {
-        result.error = QStringLiteral("SOCKS5 代理连接响应版本无效");
+        result.error = QCoreApplication::translate("zetty", "SOCKS5 代理连接响应版本无效");
         return result;
     }
     if (header[1] != 0x00) {
@@ -283,7 +284,7 @@ ProxyConnectResult handshakeSocks5(SocketHandle fd, const ProxyConnectRequest &r
         }
         remainAddr = domainLen;
     } else {
-        result.error = QStringLiteral("SOCKS5 代理返回未知地址类型（0x%1）")
+        result.error = QCoreApplication::translate("zetty", "SOCKS5 代理返回未知地址类型（0x%1）")
                            .arg(QString::number(header[3], 16));
         return result;
     }
@@ -312,7 +313,7 @@ bool readHttpResponseHeaders(SocketHandle fd, QByteArray *headers, const QElapse
                                       MSG_PEEK);
         if (peeked == 0) {
             if (error)
-                *error = QStringLiteral("HTTP 代理提前关闭连接");
+                *error = QCoreApplication::translate("zetty", "HTTP 代理提前关闭连接");
             return false;
         }
         if (peeked < 0) {
@@ -332,7 +333,7 @@ bool readHttpResponseHeaders(SocketHandle fd, QByteArray *headers, const QElapse
         }
         if (peekLen >= kMaxHttpHeaderBytes) {
             if (error)
-                *error = QStringLiteral("HTTP 代理响应头过大（超过 16 KiB）");
+                *error = QCoreApplication::translate("zetty", "HTTP 代理响应头过大（超过 16 KiB）");
             return false;
         }
         // Only a partial header is buffered in the kernel so far; wait briefly
@@ -340,7 +341,7 @@ bool readHttpResponseHeaders(SocketHandle fd, QByteArray *headers, const QElapse
         const int left = remainingMs(timer, budgetMs);
         if (left <= 0) {
             if (error) {
-                *error = QStringLiteral("HTTP 代理响应超时（%1 秒）")
+                *error = QCoreApplication::translate("zetty", "HTTP 代理响应超时（%1 秒）")
                              .arg(qMax(1, (budgetMs + 999) / 1000));
             }
             return false;
@@ -352,7 +353,7 @@ bool readHttpResponseHeaders(SocketHandle fd, QByteArray *headers, const QElapse
         pollSockets(&pfd, 1, qMin(left, 20));
     }
     if (error)
-        *error = QStringLiteral("连接已取消");
+        *error = QCoreApplication::translate("zetty", "连接已取消");
     return false;
 }
 
@@ -366,7 +367,7 @@ ProxyConnectResult handshakeHttpConnect(SocketHandle fd, const ProxyConnectReque
     const QString authority = formatHttpAuthority(request.targetHost, request.targetPort);
     const QByteArray authorityBytes = authority.toUtf8();
     if (hasCrLfOrNul(authorityBytes)) {
-        result.error = QStringLiteral("目标地址包含非法控制字符");
+        result.error = QCoreApplication::translate("zetty", "目标地址包含非法控制字符");
         return result;
     }
 
@@ -381,7 +382,7 @@ ProxyConnectResult handshakeHttpConnect(SocketHandle fd, const ProxyConnectReque
     if (request.config.authEnabled) {
         const QByteArray userBytes = request.config.username.toUtf8();
         if (userBytes.isEmpty() || userBytes.contains(':') || hasCrLfOrNul(userBytes)) {
-            result.error = QStringLiteral("HTTP 代理用户名无效（不能为空或包含冒号/换行符）");
+            result.error = QCoreApplication::translate("zetty", "HTTP 代理用户名无效（不能为空或包含冒号/换行符）");
             return result;
         }
         QByteArray creds;
@@ -393,7 +394,7 @@ ProxyConnectResult handshakeHttpConnect(SocketHandle fd, const ProxyConnectReque
             const QByteArray passView = QByteArray::fromRawData(
                 request.password.constData(), request.password.size());
             if (hasCrLfOrNul(passView)) {
-                result.error = QStringLiteral("HTTP 代理密码包含非法换行或空字符");
+                result.error = QCoreApplication::translate("zetty", "HTTP 代理密码包含非法换行或空字符");
                 return result;
             }
             creds.append(request.password.constData(), request.password.size());
@@ -419,24 +420,24 @@ ProxyConnectResult handshakeHttpConnect(SocketHandle fd, const ProxyConnectReque
     const QByteArray statusLine = lineEnd >= 0 ? headers.left(lineEnd) : headers;
     const QList<QByteArray> parts = statusLine.split(' ');
     if (parts.size() < 2 || !parts.at(0).startsWith("HTTP/1.")) {
-        result.error = QStringLiteral("HTTP 代理返回无效状态行：%1")
+        result.error = QCoreApplication::translate("zetty", "HTTP 代理返回无效状态行：%1")
                            .arg(QString::fromLatin1(statusLine.left(120)));
         return result;
     }
     bool codeOk = false;
     const int statusCode = parts.at(1).toInt(&codeOk);
     if (!codeOk) {
-        result.error = QStringLiteral("HTTP 代理返回无效状态码：%1")
+        result.error = QCoreApplication::translate("zetty", "HTTP 代理返回无效状态码：%1")
                            .arg(QString::fromLatin1(statusLine.left(120)));
         return result;
     }
     if (statusCode == 407) {
         result.authFailed = true;
-        result.error = QStringLiteral("HTTP 代理认证失败（407），请检查用户名和密码");
+        result.error = QCoreApplication::translate("zetty", "HTTP 代理认证失败（407），请检查用户名和密码");
         return result;
     }
     if (statusCode < 200 || statusCode >= 300) {
-        result.error = QStringLiteral("HTTP 代理拒绝连接：%1")
+        result.error = QCoreApplication::translate("zetty", "HTTP 代理拒绝连接：%1")
                            .arg(QString::fromLatin1(statusLine.left(160)));
         return result;
     }
@@ -454,27 +455,27 @@ ProxyConnectResult connectViaProxy(const ProxyConnectRequest &request,
     const ProxyConfig &cfg = request.config;
     if (!cfg.isEnabled()) {
         result.failedStage = SshConnectionStage::LocalConfig;
-        result.error = QStringLiteral("未启用代理配置");
+        result.error = QCoreApplication::translate("zetty", "未启用代理配置");
         return result;
     }
     if (!isValidProxyHost(cfg.host) || !isValidSshPort(cfg.port)) {
         result.failedStage = SshConnectionStage::LocalConfig;
-        result.error = QStringLiteral("代理地址或端口配置无效");
+        result.error = QCoreApplication::translate("zetty", "代理地址或端口配置无效");
         return result;
     }
     if (!isValidProxyHost(request.targetHost) || !isValidSshPort(request.targetPort)) {
         result.failedStage = SshConnectionStage::LocalConfig;
-        result.error = QStringLiteral("目标主机地址或端口无效");
+        result.error = QCoreApplication::translate("zetty", "目标主机地址或端口无效");
         return result;
     }
     if (cfg.authEnabled && !isValidProxyUsername(cfg.username, cfg.type)) {
         result.failedStage = SshConnectionStage::LocalConfig;
-        result.error = QStringLiteral("代理用户名无效");
+        result.error = QCoreApplication::translate("zetty", "代理用户名无效");
         return result;
     }
     if (hasCrLfOrNul(request.targetHost) || hasCrLfOrNul(cfg.username)) {
         result.failedStage = SshConnectionStage::LocalConfig;
-        result.error = QStringLiteral("代理参数包含非法控制字符");
+        result.error = QCoreApplication::translate("zetty", "代理参数包含非法控制字符");
         return result;
     }
 
@@ -490,7 +491,7 @@ ProxyConnectResult connectViaProxy(const ProxyConnectRequest &request,
     if (!fd.isValid()) {
         result.failedStage = resolveFailed ? SshConnectionStage::Resolve
                                            : SshConnectionStage::Tcp;
-        result.error = QStringLiteral("无法连接代理 %1:%2：%3")
+        result.error = QCoreApplication::translate("zetty", "无法连接代理 %1:%2：%3")
                            .arg(cfg.host, QString::number(cfg.port), tcpError);
         return result;
     }

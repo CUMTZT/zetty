@@ -143,7 +143,7 @@ LaunchResult MainWindow::createLaunch(const SessionRequest &request,
                 prompt.type = SshPromptRequest::Type::ProxyPassword;
                 prompt.vaultKey = CredentialVaultKey::profile(
                     profile->id, CredentialVaultKey::Kind::ProxyPassword);
-                prompt.hopTitle = QStringLiteral("代理服务器");
+                prompt.hopTitle = QCoreApplication::translate("zetty", "代理服务器");
                 prompt.host = effectiveProxy.host;
                 prompt.port = effectiveProxy.port;
                 prompt.user = effectiveProxy.username;
@@ -152,7 +152,7 @@ LaunchResult MainWindow::createLaunch(const SessionRequest &request,
                     cleanseString(&response.secret);
                     LaunchResult cancelled;
                     cancelled.ok = false;
-                    cancelled.error = QStringLiteral("已取消输入代理密码");
+                    cancelled.error = QCoreApplication::translate("zetty", "已取消输入代理密码");
                     return cancelled;
                 }
                 QString secret = std::move(response.secret);
@@ -216,7 +216,7 @@ void MainWindow::openLocalEnvironment(const QString &distribution)
 {
     QString error;
     if (!openNewTab(SessionRequest::local(distribution), &error))
-        showError(QStringLiteral("无法新建终端"), error);
+        showError(QCoreApplication::translate("zetty", "无法新建终端"), error);
 }
 
 void MainWindow::openProfileTab(const QString &profileId)
@@ -229,13 +229,13 @@ void MainWindow::openProfileTab(const QString &profileId)
         }
     }
     if (!found) {
-        showError(QStringLiteral("无法打开 SSH 主机"),
-                  QStringLiteral("该 SSH 主机配置已不存在，请从主机侧栏中重新选择。"));
+        showError(QCoreApplication::translate("zetty", "无法打开 SSH 主机"),
+                  QCoreApplication::translate("zetty", "该 SSH 主机配置已不存在，请从主机侧栏中重新选择。"));
         return;
     }
     QString error;
     if (!openNewTab(SessionRequest::ssh(profileId), &error)) {
-        showError(QStringLiteral("无法打开 SSH 主机"), error);
+        showError(QCoreApplication::translate("zetty", "无法打开 SSH 主机"), error);
         return;
     }
     configRepository_.rememberRecentProfile(profileId);
@@ -271,7 +271,7 @@ void MainWindow::onSplitRequested(TabPage *tab, Pane *source, Qt::Orientation or
         return;
     const LaunchResult launch = createLaunch(request);
     if (!launch.ok) {
-        showError(QStringLiteral("无法分割窗格"), launch.error);
+        showError(QCoreApplication::translate("zetty", "无法分割窗格"), launch.error);
         return;
     }
     Pane *newPane = createBlankPane(request);
@@ -290,10 +290,10 @@ void MainWindow::onReconnectRequested(Pane *pane)
     QPointer<Pane> target(pane);
     if (target->hasPendingSftpEdits()
         && !ZDialog::confirm(
-            this, QStringLiteral("重新连接"),
-            QStringLiteral("当前会话仍有尚未上传完成的本地修改。\n"
+            this, QCoreApplication::translate("zetty", "重新连接"),
+            QCoreApplication::translate("zetty", "当前会话仍有尚未上传完成的本地修改。\n"
                            "重新连接将关闭 SFTP 侧栏并停止自动上传。\n\n继续重新连接？"),
-            QStringLiteral("重新连接"))) {
+            QCoreApplication::translate("zetty", "重新连接"))) {
         return;
     }
     if (!self || !target)
@@ -310,7 +310,7 @@ void MainWindow::onReconnectRequested(Pane *pane)
         return;
     const LaunchResult launch = createLaunch(target->request());
     if (!launch.ok) {
-        self->showError(QStringLiteral("无法重新连接"), launch.error);
+        self->showError(QCoreApplication::translate("zetty", "无法重新连接"), launch.error);
         return;
     }
     target->startSession(launch.spec);
@@ -330,8 +330,8 @@ void MainWindow::onReconnectWithProxyRequested(Pane *pane)
         ? nullptr
         : configRepository_.findProfile(target->request().profileId);
     if (!isLocal && !profile) {
-        showError(QStringLiteral("无法通过代理重连"),
-                  QStringLiteral("找不到对应的 SSH 主机配置（可能已被删除）。"));
+        showError(QCoreApplication::translate("zetty", "无法通过代理重连"),
+                  QCoreApplication::translate("zetty", "找不到对应的 SSH 主机配置（可能已被删除）。"));
         return;
     }
 
@@ -360,10 +360,10 @@ void MainWindow::onReconnectWithProxyRequested(Pane *pane)
 
     if (!isLocal && target->hasPendingSftpEdits()
         && !ZDialog::confirm(
-            self.data(), QStringLiteral("通过代理重新连接"),
-            QStringLiteral("当前会话仍有尚未上传完成的本地修改。\n"
+            self.data(), QCoreApplication::translate("zetty", "通过代理重新连接"),
+            QCoreApplication::translate("zetty", "当前会话仍有尚未上传完成的本地修改。\n"
                            "重新连接将关闭 SFTP 侧栏并停止自动上传。\n\n继续重新连接？"),
-            QStringLiteral("重新连接"))) {
+            QCoreApplication::translate("zetty", "重新连接"))) {
         return;
     }
     if (!self || !target)
@@ -387,8 +387,8 @@ void MainWindow::onReconnectWithProxyRequested(Pane *pane)
         isLocal && target->view() ? target->view()->localWorkingDirectory() : QString();
     const LaunchResult launch = self->createLaunch(request, localDirectory);
     if (!launch.ok) {
-        self->showError(isLocal ? QStringLiteral("无法通过代理重新打开")
-                                : QStringLiteral("无法通过代理重连"),
+        self->showError(isLocal ? QCoreApplication::translate("zetty", "无法通过代理重新打开")
+                                : QCoreApplication::translate("zetty", "无法通过代理重连"),
                         launch.error);
         return;
     }
@@ -406,10 +406,10 @@ void MainWindow::onReconnectWithoutProxyRequested(Pane *pane)
     const bool isLocal = target->request().isLocal;
     if (!isLocal && target->hasPendingSftpEdits()
         && !ZDialog::confirm(
-            this, QStringLiteral("恢复原配置重新连接"),
-            QStringLiteral("当前会话仍有尚未上传完成的本地修改。\n"
+            this, QCoreApplication::translate("zetty", "恢复原配置重新连接"),
+            QCoreApplication::translate("zetty", "当前会话仍有尚未上传完成的本地修改。\n"
                            "重新连接将关闭 SFTP 侧栏并停止自动上传。\n\n继续重新连接？"),
-            QStringLiteral("重新连接"))) {
+            QCoreApplication::translate("zetty", "重新连接"))) {
         return;
     }
     if (!self || !target)
@@ -432,8 +432,8 @@ void MainWindow::onReconnectWithoutProxyRequested(Pane *pane)
         isLocal && target->view() ? target->view()->localWorkingDirectory() : QString();
     const LaunchResult launch = self->createLaunch(request, localDirectory);
     if (!launch.ok) {
-        self->showError(isLocal ? QStringLiteral("无法重新打开")
-                                : QStringLiteral("无法重新连接"),
+        self->showError(isLocal ? QCoreApplication::translate("zetty", "无法重新打开")
+                                : QCoreApplication::translate("zetty", "无法重新连接"),
                         launch.error);
         return;
     }
@@ -497,8 +497,8 @@ void MainWindow::openSftpPanelAt(Pane *pane, const QString &remoteDirectory,
         return;
     const LaunchSpec launch = pane->view()->launchSpec();
     if (!launch.hasSshSnapshot) {
-        showError(QStringLiteral("无法打开 SFTP"),
-                  QStringLiteral("当前会话没有可用的 SSH 连接信息，请先重新连接后再打开 SFTP。"));
+        showError(QCoreApplication::translate("zetty", "无法打开 SFTP"),
+                  QCoreApplication::translate("zetty", "当前会话没有可用的 SSH 连接信息，请先重新连接后再打开 SFTP。"));
         return;
     }
     SftpLaunchSpec spec =
@@ -516,8 +516,8 @@ void MainWindow::openTerminalAtRemoteDirectory(Pane *pane, const QString &remote
         return;
     if (pane->request().profileId.isEmpty()
         || !isValidSessionRemoteDirectory(remoteDirectory)) {
-        showError(QStringLiteral("无法在终端中打开目录"),
-                  QStringLiteral("当前 SSH 会话没有可用的主机配置，或远端目录无效。"));
+        showError(QCoreApplication::translate("zetty", "无法在终端中打开目录"),
+                  QCoreApplication::translate("zetty", "当前 SSH 会话没有可用的主机配置，或远端目录无效。"));
         return;
     }
     SessionRequest request = SessionRequest::ssh(pane->request().profileId);
@@ -526,7 +526,7 @@ void MainWindow::openTerminalAtRemoteDirectory(Pane *pane, const QString &remote
     // Open a clean terminal tab without spawning a second SFTP sidebar; the
     // saved remoteDirectory still lets manual SFTP open land in the same path.
     if (!openNewTab(request, &error))
-        showError(QStringLiteral("无法在终端中打开目录"), error);
+        showError(QCoreApplication::translate("zetty", "无法在终端中打开目录"), error);
 }
 
 void MainWindow::openLocalDirectoryInFileManager(const QString &localDirectory)
@@ -536,13 +536,13 @@ void MainWindow::openLocalDirectoryInFileManager(const QString &localDirectory)
         : QDir::cleanPath(localDirectory);
     const QFileInfo info(directory);
     if (directory.isEmpty() || !info.exists() || !info.isDir()) {
-        showError(QStringLiteral("无法打开文件管理器"),
-                  QStringLiteral("当前本地目录不存在或不可用。"));
+        showError(QCoreApplication::translate("zetty", "无法打开文件管理器"),
+                  QCoreApplication::translate("zetty", "当前本地目录不存在或不可用。"));
         return;
     }
     if (!QDesktopServices::openUrl(QUrl::fromLocalFile(directory))) {
-        showError(QStringLiteral("无法打开文件管理器"),
-                  QStringLiteral("系统无法打开目录：%1").arg(directory));
+        showError(QCoreApplication::translate("zetty", "无法打开文件管理器"),
+                  QCoreApplication::translate("zetty", "系统无法打开目录：%1").arg(directory));
     }
 }
 
@@ -560,14 +560,14 @@ LaunchSpec MainWindow::fallbackLaunchSpec(const SessionRequest &request,
     spec.request = request;
     spec.isLocal = request.isLocal;
     if (request.isLocal) {
-        spec.displayName = request.wslDistribution.isEmpty() ? QStringLiteral("本地终端")
+        spec.displayName = request.wslDistribution.isEmpty() ? QCoreApplication::translate("zetty", "本地终端")
             : QStringLiteral("WSL · %1").arg(request.wslDistribution);
-        spec.detail = QStringLiteral("会话恢复失败：%1").arg(reason);
+        spec.detail = QCoreApplication::translate("zetty", "会话恢复失败：%1").arg(reason);
         spec.backend = LaunchBackend::Process;
         return spec;
     }
-    spec.displayName = QStringLiteral("SSH 会话");
-    spec.detail = QStringLiteral("会话恢复失败：%1").arg(reason);
+    spec.displayName = QCoreApplication::translate("zetty", "SSH 会话");
+    spec.detail = QCoreApplication::translate("zetty", "会话恢复失败：%1").arg(reason);
     spec.backend = LaunchBackend::Process;
     for (const SshProfile &profile : data_.profiles) {
         if (profile.id != request.profileId)
@@ -606,10 +606,10 @@ void MainWindow::performStartup()
         if (found) {
             QString error;
             if (!openNewTab(SessionRequest::ssh(found->id), &error))
-                showError(QStringLiteral("无法打开指定的 SSH 主机"), error);
+                showError(QCoreApplication::translate("zetty", "无法打开指定的 SSH 主机"), error);
         } else {
-            showError(QStringLiteral("找不到 SSH 主机"),
-                      QStringLiteral("未找到名为“%1”的 SSH 主机配置。").arg(startupProfile_));
+            showError(QCoreApplication::translate("zetty", "找不到 SSH 主机"),
+                      QCoreApplication::translate("zetty", "未找到名为“%1”的 SSH 主机配置。").arg(startupProfile_));
         }
         if (tabs_.isEmpty())
             showHomePage();
@@ -625,7 +625,7 @@ void MainWindow::performStartup()
         const SessionRequest request = SessionRequest::local({});
 #endif
         if (!openNewTab(request, &error, QString(), startupDirectory_))
-            showError(QStringLiteral("无法打开指定目录"), error);
+            showError(QCoreApplication::translate("zetty", "无法打开指定目录"), error);
         if (tabs_.isEmpty())
             showHomePage();
         return;
@@ -692,7 +692,7 @@ void MainWindow::restoreSavedSession()
             if (!launch.local && !data_.session.autoReconnectSsh) {
                 launch.pane->showDisconnected(
                     launch.spec,
-                    QStringLiteral("已恢复的 SSH 会话未自动重连，点击“重新连接”。"));
+                    QCoreApplication::translate("zetty", "已恢复的 SSH 会话未自动重连，点击“重新连接”。"));
                 continue;
             }
             if (launch.spec.backend == LaunchBackend::BuiltinSsh) {
@@ -800,7 +800,7 @@ void MainWindow::saveNow(bool showErrors)
     QString error;
     if (!ConfigStore::save(configDir_, data_, &error)) {
         if (showErrors)
-            showError(QStringLiteral("无法保存配置"), error);
+            showError(QCoreApplication::translate("zetty", "无法保存配置"), error);
         else
             qWarning("zetty: %s", qPrintable(error));
     }

@@ -1,6 +1,7 @@
 #pragma once
 
 #include "core/PosixError.h"
+#include <QCoreApplication>
 
 #include <QByteArray>
 #include <QFile>
@@ -33,7 +34,7 @@ inline bool readRegularFileBounded(const QString &path, qint64 maxBytes,
         error->clear();
     if (maxBytes < 0) {
         if (error)
-            *error = QStringLiteral("文件大小上限无效");
+            *error = QCoreApplication::translate("zetty", "文件大小上限无效");
         return false;
     }
 
@@ -42,7 +43,7 @@ inline bool readRegularFileBounded(const QString &path, qint64 maxBytes,
     const int fd = ::open(native.constData(), O_RDONLY | O_NONBLOCK | O_CLOEXEC);
     if (fd < 0) {
         if (error) {
-            *error = QStringLiteral("无法读取文件 %1：%2")
+            *error = QCoreApplication::translate("zetty", "无法读取文件 %1：%2")
                          .arg(path, posixErrorString(errno));
         }
         return false;
@@ -52,7 +53,7 @@ inline bool readRegularFileBounded(const QString &path, qint64 maxBytes,
         const int saved = errno;
         ::close(fd);
         if (error) {
-            *error = QStringLiteral("无法检查文件 %1：%2")
+            *error = QCoreApplication::translate("zetty", "无法检查文件 %1：%2")
                          .arg(path, posixErrorString(saved));
         }
         return false;
@@ -60,13 +61,13 @@ inline bool readRegularFileBounded(const QString &path, qint64 maxBytes,
     if (!S_ISREG(st.st_mode)) {
         ::close(fd);
         if (error)
-            *error = QStringLiteral("文件不是普通文件：%1").arg(path);
+            *error = QCoreApplication::translate("zetty", "文件不是普通文件：%1").arg(path);
         return false;
     }
     if (st.st_size < 0 || static_cast<qint64>(st.st_size) > maxBytes) {
         ::close(fd);
         if (error)
-            *error = QStringLiteral("文件过大：%1（上限 %2 字节）").arg(path).arg(maxBytes);
+            *error = QCoreApplication::translate("zetty", "文件过大：%1（上限 %2 字节）").arg(path).arg(maxBytes);
         return false;
     }
     const int flags = ::fcntl(fd, F_GETFL);
@@ -84,7 +85,7 @@ inline bool readRegularFileBounded(const QString &path, qint64 maxBytes,
             if (static_cast<qint64>(data.size()) + n > maxBytes) {
                 ::close(fd);
                 if (error)
-                    *error = QStringLiteral("文件过大：%1（上限 %2 字节）")
+                    *error = QCoreApplication::translate("zetty", "文件过大：%1（上限 %2 字节）")
                                  .arg(path)
                                  .arg(maxBytes);
                 return false;
@@ -99,7 +100,7 @@ inline bool readRegularFileBounded(const QString &path, qint64 maxBytes,
         const int saved = errno;
         ::close(fd);
         if (error) {
-            *error = QStringLiteral("读取文件 %1 失败：%2")
+            *error = QCoreApplication::translate("zetty", "读取文件 %1 失败：%2")
                          .arg(path, posixErrorString(saved));
         }
         return false;
@@ -112,18 +113,18 @@ inline bool readRegularFileBounded(const QString &path, qint64 maxBytes,
     const QFileInfo info(path);
     if (!info.exists() || info.isSymLink() || !info.isFile()) {
         if (error)
-            *error = QStringLiteral("文件不是普通文件：%1").arg(path);
+            *error = QCoreApplication::translate("zetty", "文件不是普通文件：%1").arg(path);
         return false;
     }
     if (info.size() > maxBytes) {
         if (error)
-            *error = QStringLiteral("文件过大：%1（上限 %2 字节）").arg(path).arg(maxBytes);
+            *error = QCoreApplication::translate("zetty", "文件过大：%1（上限 %2 字节）").arg(path).arg(maxBytes);
         return false;
     }
     QFile file(path);
     if (!file.open(QIODevice::ReadOnly)) {
         if (error) {
-            *error = QStringLiteral("无法读取文件 %1：%2").arg(path, file.errorString());
+            *error = QCoreApplication::translate("zetty", "无法读取文件 %1：%2").arg(path, file.errorString());
         }
         return false;
     }
@@ -131,8 +132,8 @@ inline bool readRegularFileBounded(const QString &path, qint64 maxBytes,
     if (data.size() > maxBytes || file.error() != QFile::NoError) {
         if (error) {
             *error = data.size() > maxBytes
-                ? QStringLiteral("文件过大：%1（上限 %2 字节）").arg(path).arg(maxBytes)
-                : QStringLiteral("读取文件 %1 失败：%2").arg(path, file.errorString());
+                ? QCoreApplication::translate("zetty", "文件过大：%1（上限 %2 字节）").arg(path).arg(maxBytes)
+                : QCoreApplication::translate("zetty", "读取文件 %1 失败：%2").arg(path, file.errorString());
         }
         return false;
     }

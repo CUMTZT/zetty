@@ -12,6 +12,7 @@
 #include <QPushButton>
 #include <QResizeEvent>
 #include <QShowEvent>
+#include <QCoreApplication>
 
 namespace zetty {
 
@@ -77,7 +78,7 @@ void WorkspaceStatusBar::buildUi()
     };
 
     stateButton_ = makeButton(QStringLiteral("workspaceStatusState"),
-                              QStringLiteral("会话状态"));
+                              QCoreApplication::translate("zetty", "会话状态"));
     stateButton_->setIconSize(QSize(10, 10));
     connect(stateButton_, &QPushButton::clicked, this, [this]() {
         if (canReconnect_)
@@ -86,13 +87,13 @@ void WorkspaceStatusBar::buildUi()
     layout->addWidget(stateButton_);
 
     sessionLabel_ = makeLabel(QStringLiteral("workspaceStatusSession"), QString(),
-                              QStringLiteral("当前会话"));
+                              QCoreApplication::translate("zetty", "当前会话"));
     sessionLabel_->setTextInteractionFlags(Qt::NoTextInteraction);
     layout->addWidget(sessionLabel_);
 
     backendButton_ = makeButton(QStringLiteral("workspaceStatusBackend"),
-                                QStringLiteral("SSH 后端"));
-    backendButton_->setToolTip(QStringLiteral("编辑当前 SSH 主机"));
+                                QCoreApplication::translate("zetty", "SSH 后端"));
+    backendButton_->setToolTip(QCoreApplication::translate("zetty", "编辑当前 SSH 主机"));
     connect(backendButton_, &QPushButton::clicked, this, [this]() {
         if (backendEditable_ && !profileId_.isEmpty())
             emit editProfileRequested(profileId_);
@@ -100,8 +101,8 @@ void WorkspaceStatusBar::buildUi()
     layout->addWidget(backendButton_);
 
     proxyButton_ = makeButton(QStringLiteral("workspaceStatusProxy"),
-                              QStringLiteral("代理"));
-    proxyButton_->setToolTip(QStringLiteral("打开临时代理重连"));
+                              QCoreApplication::translate("zetty", "代理"));
+    proxyButton_->setToolTip(QCoreApplication::translate("zetty", "打开临时代理重连"));
     connect(proxyButton_, &QPushButton::clicked, this,
             &WorkspaceStatusBar::proxyReconnectRequested);
     layout->addWidget(proxyButton_);
@@ -109,14 +110,14 @@ void WorkspaceStatusBar::buildUi()
     layout->addStretch(1);
 
     tunnelButton_ = makeButton(QStringLiteral("workspaceStatusTunnels"),
-                               QStringLiteral("SSH 隧道"));
-    tunnelButton_->setToolTip(QStringLiteral("打开 SSH 隧道管理器"));
+                               QCoreApplication::translate("zetty", "SSH 隧道"));
+    tunnelButton_->setToolTip(QCoreApplication::translate("zetty", "打开 SSH 隧道管理器"));
     connect(tunnelButton_, &QPushButton::clicked, this,
             &WorkspaceStatusBar::tunnelManagerRequested);
     layout->addWidget(tunnelButton_);
 
     vaultButton_ = makeButton(QStringLiteral("workspaceStatusVault"),
-                              QStringLiteral("密码保险库"));
+                              QCoreApplication::translate("zetty", "密码保险库"));
     vaultButton_->setIconSize(QSize(13, 13));
     connect(vaultButton_, &QPushButton::clicked, this,
             &WorkspaceStatusBar::vaultActionRequested);
@@ -124,22 +125,22 @@ void WorkspaceStatusBar::buildUi()
 
     encodingLabel_ = makeLabel(QStringLiteral("workspaceStatusEncoding"),
                                QStringLiteral("UTF-8"),
-                               QStringLiteral("字符编码 UTF-8"));
-    encodingLabel_->setToolTip(QStringLiteral("当前字符编码：UTF-8"));
+                               QCoreApplication::translate("zetty", "字符编码 UTF-8"));
+    encodingLabel_->setToolTip(QCoreApplication::translate("zetty", "当前字符编码：UTF-8"));
     layout->addWidget(encodingLabel_);
 
     termLabel_ = makeLabel(QStringLiteral("workspaceStatusTerm"),
                            QStringLiteral("xterm-256color"),
-                           QStringLiteral("终端类型 xterm-256color"));
-    termLabel_->setToolTip(QStringLiteral("终端类型：xterm-256color"));
+                           QCoreApplication::translate("zetty", "终端类型 xterm-256color"));
+    termLabel_->setToolTip(QCoreApplication::translate("zetty", "终端类型：xterm-256color"));
     layout->addWidget(termLabel_);
 
     gridLabel_ = makeLabel(QStringLiteral("workspaceStatusGrid"), QString(),
-                           QStringLiteral("终端网格尺寸"));
+                           QCoreApplication::translate("zetty", "终端网格尺寸"));
     layout->addWidget(gridLabel_);
 
     zoomButton_ = makeButton(QStringLiteral("workspaceStatusZoom"),
-                             QStringLiteral("终端缩放"));
+                             QCoreApplication::translate("zetty", "终端缩放"));
     zoomButton_->setText(QStringLiteral("100%"));
     connect(zoomButton_, &QPushButton::clicked, this,
             &WorkspaceStatusBar::zoomResetRequested);
@@ -221,11 +222,11 @@ void WorkspaceStatusBar::updateTunnelText(int activeTunnels)
     if (!tunnelButton_)
         return;
     const int count = qMax(0, activeTunnels);
-    tunnelButton_->setText(QStringLiteral("隧道: %1").arg(count));
-    tunnelButton_->setToolTip(QStringLiteral("打开 SSH 隧道管理器（活跃隧道 %1）")
+    tunnelButton_->setText(QCoreApplication::translate("zetty", "隧道: %1").arg(count));
+    tunnelButton_->setToolTip(QCoreApplication::translate("zetty", "打开 SSH 隧道管理器（活跃隧道 %1）")
                                   .arg(count));
     tunnelButton_->setAccessibleName(
-        QStringLiteral("SSH 隧道：%1 条活跃").arg(count));
+        QCoreApplication::translate("zetty", "SSH 隧道：%1 条活跃").arg(count));
 }
 
 void WorkspaceStatusBar::updateResponsiveVisibility()
@@ -274,13 +275,13 @@ void WorkspaceStatusBar::updateVaultButton(bool visible, bool exists,
     const IconType icon = unlocked ? IconType::Unlock : IconType::Lock;
     const QColor color = unlocked ? t.success : t.textSecondary;
     vaultButton_->setIcon(makeIcon(icon, color, 13));
-    vaultButton_->setText(unlocked ? QStringLiteral("已解锁")
-                                   : QStringLiteral("已锁定"));
+    vaultButton_->setText(unlocked ? QCoreApplication::translate("zetty", "已解锁")
+                                   : QCoreApplication::translate("zetty", "已锁定"));
     vaultButton_->setToolTip(unlocked
-                                 ? QStringLiteral("密码保险库已解锁，点击立即锁定")
-                                 : QStringLiteral("密码保险库已锁定，点击解锁"));
-    vaultButton_->setAccessibleName(unlocked ? QStringLiteral("密码保险库已解锁")
-                                             : QStringLiteral("密码保险库已锁定"));
+                                 ? QCoreApplication::translate("zetty", "密码保险库已解锁，点击立即锁定")
+                                 : QCoreApplication::translate("zetty", "密码保险库已锁定，点击解锁"));
+    vaultButton_->setAccessibleName(unlocked ? QCoreApplication::translate("zetty", "密码保险库已解锁")
+                                             : QCoreApplication::translate("zetty", "密码保险库已锁定"));
     vaultButton_->setCursor(Qt::PointingHandCursor);
 }
 
@@ -290,10 +291,10 @@ void WorkspaceStatusBar::setReady(int profileCount, int activeTunnels,
 {
     if (!stateButton_)
         return;
-    const QString text = QStringLiteral("就绪 · 共 %1 台主机").arg(qMax(0, profileCount));
+    const QString text = QCoreApplication::translate("zetty", "就绪 · 共 %1 台主机").arg(qMax(0, profileCount));
     stateButton_->setText(text);
     stateButton_->setToolTip(text);
-    stateButton_->setAccessibleName(QStringLiteral("工作区状态：%1").arg(text));
+    stateButton_->setAccessibleName(QCoreApplication::translate("zetty", "工作区状态：%1").arg(text));
     stateButton_->setCursor(Qt::ArrowCursor);
     canReconnect_ = false;
     stateKind_ = 0;
@@ -308,8 +309,8 @@ void WorkspaceStatusBar::setReady(int profileCount, int activeTunnels,
     updateTunnelText(activeTunnels);
     updateVaultButton(vaultVisible, vaultExists, vaultUnlocked);
     zoomButton_->setText(QStringLiteral("100%"));
-    zoomButton_->setToolTip(QStringLiteral("终端缩放：100%（点击重置）"));
-    zoomButton_->setAccessibleName(QStringLiteral("终端缩放：100%，点击重置"));
+    zoomButton_->setToolTip(QCoreApplication::translate("zetty", "终端缩放：100%（点击重置）"));
+    zoomButton_->setAccessibleName(QCoreApplication::translate("zetty", "终端缩放：100%，点击重置"));
     zoomButton_->setCursor(Qt::ArrowCursor);
 
     for (auto &segment : segmentBaseVisible_) {
@@ -330,13 +331,13 @@ void WorkspaceStatusBar::setSession(const SessionInfo &info)
     if (!stateButton_)
         return;
     const QString state = info.stateText.isEmpty()
-        ? QStringLiteral("已连接")
+        ? QCoreApplication::translate("zetty", "已连接")
         : info.stateText;
     stateButton_->setText(state);
     stateButton_->setToolTip(info.canReconnect
-                                 ? QStringLiteral("当前会话已断开，点击重新连接")
+                                 ? QCoreApplication::translate("zetty", "当前会话已断开，点击重新连接")
                                  : state);
-    stateButton_->setAccessibleName(QStringLiteral("会话状态：%1").arg(state));
+    stateButton_->setAccessibleName(QCoreApplication::translate("zetty", "会话状态：%1").arg(state));
     stateButton_->setCursor(info.canReconnect ? Qt::PointingHandCursor
                                               : Qt::ArrowCursor);
     canReconnect_ = info.canReconnect;
@@ -352,15 +353,15 @@ void WorkspaceStatusBar::setSession(const SessionInfo &info)
 
     sessionLabel_->setText(info.sessionText);
     sessionLabel_->setToolTip(info.sessionText);
-    sessionLabel_->setAccessibleName(QStringLiteral("当前会话：%1").arg(info.sessionText));
+    sessionLabel_->setAccessibleName(QCoreApplication::translate("zetty", "当前会话：%1").arg(info.sessionText));
 
     backendButton_->setText(info.backendText);
     backendButton_->setToolTip(info.backendText.isEmpty()
-                                   ? QStringLiteral("编辑当前 SSH 主机")
-                                   : QStringLiteral("点击编辑 SSH 主机：%1")
+                                   ? QCoreApplication::translate("zetty", "编辑当前 SSH 主机")
+                                   : QCoreApplication::translate("zetty", "点击编辑 SSH 主机：%1")
                                          .arg(info.backendText));
     backendButton_->setAccessibleName(
-        QStringLiteral("SSH 后端：%1").arg(info.backendText));
+        QCoreApplication::translate("zetty", "SSH 后端：%1").arg(info.backendText));
     backendButton_->setCursor(info.backendEditable && !info.profileId.isEmpty()
                                   ? Qt::PointingHandCursor
                                   : Qt::ArrowCursor);
@@ -369,9 +370,9 @@ void WorkspaceStatusBar::setSession(const SessionInfo &info)
 
     proxyButton_->setText(info.proxyText);
     proxyButton_->setToolTip(info.proxyTooltip.isEmpty()
-                                 ? QStringLiteral("打开临时代理重连")
+                                 ? QCoreApplication::translate("zetty", "打开临时代理重连")
                                  : info.proxyTooltip);
-    proxyButton_->setAccessibleName(QStringLiteral("代理：%1").arg(info.proxyText));
+    proxyButton_->setAccessibleName(QCoreApplication::translate("zetty", "代理：%1").arg(info.proxyText));
     proxyButton_->setCursor(info.proxyText.isEmpty() ? Qt::ArrowCursor
                                                      : Qt::PointingHandCursor);
 
@@ -381,16 +382,16 @@ void WorkspaceStatusBar::setSession(const SessionInfo &info)
         : QString();
     gridLabel_->setText(gridText);
     gridLabel_->setToolTip(gridText.isEmpty()
-                               ? QStringLiteral("终端网格尺寸尚未就绪")
-                               : QStringLiteral("终端网格尺寸：%1").arg(gridText));
+                               ? QCoreApplication::translate("zetty", "终端网格尺寸尚未就绪")
+                               : QCoreApplication::translate("zetty", "终端网格尺寸：%1").arg(gridText));
     gridLabel_->setAccessibleName(gridText.isEmpty()
-                                      ? QStringLiteral("终端网格尺寸尚未就绪")
-                                      : QStringLiteral("终端网格：%1").arg(gridText));
+                                      ? QCoreApplication::translate("zetty", "终端网格尺寸尚未就绪")
+                                      : QCoreApplication::translate("zetty", "终端网格：%1").arg(gridText));
     const int zoom = qMax(1, info.zoomPercent);
     zoomButton_->setText(QStringLiteral("%1%").arg(zoom));
-    zoomButton_->setToolTip(QStringLiteral("终端缩放：%1%（点击重置为 100%）").arg(zoom));
+    zoomButton_->setToolTip(QCoreApplication::translate("zetty", "终端缩放：%1%（点击重置为 100%）").arg(zoom));
     zoomButton_->setAccessibleName(
-        QStringLiteral("终端缩放：%1%，点击重置").arg(zoom));
+        QCoreApplication::translate("zetty", "终端缩放：%1%，点击重置").arg(zoom));
     zoomButton_->setCursor(Qt::PointingHandCursor);
     updateTunnelText(info.activeTunnels);
     updateVaultButton(info.vaultVisible, info.vaultExists, info.vaultUnlocked);

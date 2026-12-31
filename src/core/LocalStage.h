@@ -1,6 +1,7 @@
 #pragma once
 
 #include "core/PosixError.h"
+#include <QCoreApplication>
 #include "core/PrivateFile.h"
 
 #include <QFile>
@@ -67,7 +68,7 @@ inline bool openLocalRegularFile(const QString &path, QFile *file, QString *mode
                                 OPEN_EXISTING, FILE_FLAG_OPEN_REPARSE_POINT, nullptr);
     if (handle == INVALID_HANDLE_VALUE) {
         const auto message = std::system_category().message(GetLastError());
-        *error = QStringLiteral("无法打开本地文件 %1：%2")
+        *error = QCoreApplication::translate("zetty", "无法打开本地文件 %1：%2")
                      .arg(path, QString::fromLocal8Bit(message.c_str()));
         return false;
     }
@@ -75,13 +76,13 @@ inline bool openLocalRegularFile(const QString &path, QFile *file, QString *mode
     if (GetFileType(handle) != FILE_TYPE_DISK || !GetFileInformationByHandle(handle, &info)
         || (info.dwFileAttributes & (FILE_ATTRIBUTE_DIRECTORY | FILE_ATTRIBUTE_REPARSE_POINT))) {
         CloseHandle(handle);
-        *error = QStringLiteral("只能上传普通文件：%1").arg(path);
+        *error = QCoreApplication::translate("zetty", "只能上传普通文件：%1").arg(path);
         return false;
     }
     const int fd = _open_osfhandle(reinterpret_cast<intptr_t>(handle), _O_RDONLY | _O_BINARY);
     if (fd < 0) {
         CloseHandle(handle);
-        *error = QStringLiteral("无法读取本地文件：%1").arg(path);
+        *error = QCoreApplication::translate("zetty", "无法读取本地文件：%1").arg(path);
         return false;
     }
     if (mode)
@@ -90,14 +91,14 @@ inline bool openLocalRegularFile(const QString &path, QFile *file, QString *mode
     const int fd = ::open(QFile::encodeName(path).constData(),
                           O_RDONLY | O_NONBLOCK | O_NOFOLLOW | O_CLOEXEC);
     if (fd < 0) {
-        *error = QStringLiteral("无法打开本地文件 %1：%2")
+        *error = QCoreApplication::translate("zetty", "无法打开本地文件 %1：%2")
                      .arg(path, posixErrorString(errno));
         return false;
     }
     struct stat st;
     if (::fstat(fd, &st) != 0 || !S_ISREG(st.st_mode)) {
         ::close(fd);
-        *error = QStringLiteral("只能上传普通文件：%1").arg(path);
+        *error = QCoreApplication::translate("zetty", "只能上传普通文件：%1").arg(path);
         return false;
     }
     if (mode)
@@ -114,7 +115,7 @@ inline bool openLocalRegularFile(const QString &path, QFile *file, QString *mode
 #else
     ::close(fd);
 #endif
-    *error = QStringLiteral("无法读取本地文件 %1：%2").arg(path, file->errorString());
+    *error = QCoreApplication::translate("zetty", "无法读取本地文件 %1：%2").arg(path, file->errorString());
     return false;
 }
 
@@ -129,7 +130,7 @@ inline void stageLocalRegularFile(const QString &sourcePath, const QString &targ
         return;
     }
     if (!localStageRunning(*state)) {
-        state->error = QStringLiteral("传输已取消");
+        state->error = QCoreApplication::translate("zetty", "传输已取消");
         failLocalStage(*state);
         return;
     }
@@ -137,7 +138,7 @@ inline void stageLocalRegularFile(const QString &sourcePath, const QString &targ
     QFile target(targetPath);
 #ifdef Q_OS_WIN
     if (!target.open(QIODevice::WriteOnly | QIODevice::NewOnly)) {
-        state->error = QStringLiteral("无法创建本地暂存文件：%1").arg(target.errorString());
+        state->error = QCoreApplication::translate("zetty", "无法创建本地暂存文件：%1").arg(target.errorString());
         failLocalStage(*state);
         return;
     }
@@ -150,13 +151,13 @@ inline void stageLocalRegularFile(const QString &sourcePath, const QString &targ
     const int targetFd = ::open(QFile::encodeName(targetPath).constData(),
                                 O_WRONLY | O_CREAT | O_EXCL | O_CLOEXEC, 0600);
     if (targetFd < 0) {
-        state->error = QStringLiteral("无法创建本地暂存文件：%1")
+        state->error = QCoreApplication::translate("zetty", "无法创建本地暂存文件：%1")
                            .arg(posixErrorString(errno));
         failLocalStage(*state);
         return;
     }
     if (::fchmod(targetFd, 0600) != 0 || !target.open(targetFd, QIODevice::WriteOnly)) {
-        state->error = QStringLiteral("无法初始化本地暂存文件：%1")
+        state->error = QCoreApplication::translate("zetty", "无法初始化本地暂存文件：%1")
                            .arg(posixErrorString(errno));
         ::close(targetFd);
         QFile::remove(targetPath);
@@ -171,20 +172,20 @@ inline void stageLocalRegularFile(const QString &sourcePath, const QString &targ
         if (count == 0)
             break;
         if (count < 0) {
-            state->error = QStringLiteral("读取本地文件失败：%1").arg(source.errorString());
+            state->error = QCoreApplication::translate("zetty", "读取本地文件失败：%1").arg(source.errorString());
             break;
         }
         if (target.write(buffer.data(), count) != count) {
-            state->error = QStringLiteral("写入本地暂存文件失败：%1").arg(target.errorString());
+            state->error = QCoreApplication::translate("zetty", "写入本地暂存文件失败：%1").arg(target.errorString());
             break;
         }
     }
     if (!target.flush() && state->error.isEmpty())
-        state->error = QStringLiteral("写入本地暂存文件失败：%1").arg(target.errorString());
+        state->error = QCoreApplication::translate("zetty", "写入本地暂存文件失败：%1").arg(target.errorString());
     target.close();
 #ifndef Q_OS_WIN
     if (::close(targetFd) != 0 && state->error.isEmpty())
-        state->error = QStringLiteral("关闭本地暂存文件失败：%1")
+        state->error = QCoreApplication::translate("zetty", "关闭本地暂存文件失败：%1")
                            .arg(posixErrorString(errno));
 #endif
     if (!state->error.isEmpty()) {
@@ -204,7 +205,7 @@ inline void stageLocalRegularFile(const QString &sourcePath, const QString &targ
     }
     state->success = false;
     QFile::remove(targetPath);
-    state->error = QStringLiteral("传输已取消");
+    state->error = QCoreApplication::translate("zetty", "传输已取消");
     failLocalStage(*state);
 }
 

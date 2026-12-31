@@ -9,6 +9,7 @@
 #include <QString>
 #include <QVector>
 #include <Qt>
+#include <QCoreApplication>
 
 namespace zetty {
 
@@ -44,7 +45,7 @@ struct SftpEntryRow {
     QString remotePath;
     SftpEntry entry;
 
-    static SftpEntryRow parentRow(const QString &displayName = QStringLiteral("上一级"));
+    static SftpEntryRow parentRow(const QString &displayName = QCoreApplication::translate("zetty", "上一级"));
     static SftpEntryRow entryRow(const QString &displayName, const QString &remotePath,
                                  const SftpEntry &entry);
     static SftpEntryRow placeholderRow(const QString &displayName, bool directory);

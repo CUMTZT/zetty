@@ -5,6 +5,7 @@
 
 #include <QDir>
 #include <QUrl>
+#include <QCoreApplication>
 
 namespace zetty {
 
@@ -58,7 +59,7 @@ SshQuickConnectResult parseSshQuickConnect(const QString &input)
     SshQuickConnectResult result;
     const QString text = input.trimmed();
     if (text.isEmpty()) {
-        result.error = QStringLiteral("请输入 SSH 目标，例如 ssh user@host 或 ssh://user@host:22");
+        result.error = QCoreApplication::translate("zetty", "请输入 SSH 目标，例如 ssh user@host 或 ssh://user@host:22");
         return result;
     }
 
@@ -73,23 +74,23 @@ SshQuickConnectResult parseSshQuickConnect(const QString &input)
     if (text.startsWith(QStringLiteral("ssh://"), Qt::CaseInsensitive)) {
         const QUrl url(text);
         if (!url.isValid() || url.scheme().compare(QStringLiteral("ssh"), Qt::CaseInsensitive) != 0) {
-            result.error = QStringLiteral("无法解析 ssh:// 地址");
+            result.error = QCoreApplication::translate("zetty", "无法解析 ssh:// 地址");
             return result;
         }
         if (url.host().isEmpty()) {
-            result.error = QStringLiteral("ssh:// 地址缺少主机名");
+            result.error = QCoreApplication::translate("zetty", "ssh:// 地址缺少主机名");
             return result;
         }
         if (!url.password().isEmpty()) {
-            result.error = QStringLiteral("快速连接不支持在 ssh:// 地址中携带密码");
+            result.error = QCoreApplication::translate("zetty", "快速连接不支持在 ssh:// 地址中携带密码");
             return result;
         }
         if (url.hasQuery() || url.hasFragment()) {
-            result.error = QStringLiteral("ssh:// 快速连接不支持查询参数或片段");
+            result.error = QCoreApplication::translate("zetty", "ssh:// 快速连接不支持查询参数或片段");
             return result;
         }
         if (!url.path().isEmpty() && url.path() != QLatin1String("/")) {
-            result.error = QStringLiteral("ssh:// 快速连接不支持路径");
+            result.error = QCoreApplication::translate("zetty", "ssh:// 快速连接不支持路径");
             return result;
         }
         host = url.host();
@@ -108,7 +109,7 @@ SshQuickConnectResult parseSshQuickConnect(const QString &input)
             return result;
         }
         if (tokens.isEmpty()) {
-            result.error = QStringLiteral("请输入 SSH 目标");
+            result.error = QCoreApplication::translate("zetty", "请输入 SSH 目标");
             return result;
         }
         const QString command = QDir::fromNativeSeparators(tokens.first()).section(QLatin1Char('/'), -1);
@@ -120,7 +121,7 @@ SshQuickConnectResult parseSshQuickConnect(const QString &input)
             tokens.removeFirst();
         }
         if (tokens.isEmpty()) {
-            result.error = QStringLiteral("请输入 SSH 目标");
+            result.error = QCoreApplication::translate("zetty", "请输入 SSH 目标");
             return result;
         }
 
@@ -140,7 +141,7 @@ SshQuickConnectResult parseSshQuickConnect(const QString &input)
             for (int pos = 1; pos < token.size(); ++pos) {
                 const QChar option = token.at(pos);
                 if (isForbiddenShortOption(option)) {
-                    result.error = QStringLiteral("快速连接不支持参数 -%1").arg(option);
+                    result.error = QCoreApplication::translate("zetty", "快速连接不支持参数 -%1").arg(option);
                     return result;
                 }
                 if (argOptions.contains(option)) {
@@ -149,7 +150,7 @@ SshQuickConnectResult parseSshQuickConnect(const QString &input)
                         value = token.mid(pos + 1);
                     } else {
                         if (index + 1 >= tokens.size()) {
-                            result.error = QStringLiteral("ssh 参数 -%1 缺少参数值").arg(option);
+                            result.error = QCoreApplication::translate("zetty", "ssh 参数 -%1 缺少参数值").arg(option);
                             return result;
                         }
                         value = tokens.at(++index);
@@ -159,7 +160,7 @@ SshQuickConnectResult parseSshQuickConnect(const QString &input)
                         bool portOk = false;
                         const int parsedPort = value.toInt(&portOk);
                         if (!portOk || !isValidSshPort(parsedPort)) {
-                            result.error = QStringLiteral("SSH 端口无效：%1").arg(value);
+                            result.error = QCoreApplication::translate("zetty", "SSH 端口无效：%1").arg(value);
                             return result;
                         }
                         if (!portSpecified) {
@@ -168,14 +169,14 @@ SshQuickConnectResult parseSshQuickConnect(const QString &input)
                         }
                     } else if (option == QLatin1Char('l')) {
                         if (value.trimmed().isEmpty()) {
-                            result.error = QStringLiteral("ssh 参数 -l 的用户名不能为空");
+                            result.error = QCoreApplication::translate("zetty", "ssh 参数 -l 的用户名不能为空");
                             return result;
                         }
                         if (user.isEmpty())
                             user = value;
                     } else if (option == QLatin1Char('i')) {
                         if (value.trimmed().isEmpty()) {
-                            result.error = QStringLiteral("ssh 参数 -i 的私钥路径不能为空");
+                            result.error = QCoreApplication::translate("zetty", "ssh 参数 -i 的私钥路径不能为空");
                             return result;
                         }
                         if (identityFile.isEmpty())
@@ -184,14 +185,14 @@ SshQuickConnectResult parseSshQuickConnect(const QString &input)
                     break;
                 }
                 if (!noArgOptions.contains(option)) {
-                    result.error = QStringLiteral("不支持的 ssh 参数：-%1").arg(option);
+                    result.error = QCoreApplication::translate("zetty", "不支持的 ssh 参数：-%1").arg(option);
                     return result;
                 }
             }
         }
 
         if (index >= tokens.size()) {
-            result.error = QStringLiteral("缺少 SSH 目标主机");
+            result.error = QCoreApplication::translate("zetty", "缺少 SSH 目标主机");
             return result;
         }
         const QString destination = tokens.at(index);
@@ -208,15 +209,15 @@ SshQuickConnectResult parseSshQuickConnect(const QString &input)
     }
 
     if (!isValidSshHost(host)) {
-        result.error = QStringLiteral("SSH 主机地址无效：不能为空、包含空格或 @，且不能以 - 开头");
+        result.error = QCoreApplication::translate("zetty", "SSH 主机地址无效：不能为空、包含空格或 @，且不能以 - 开头");
         return result;
     }
     if (!isValidSshUser(user)) {
-        result.error = QStringLiteral("SSH 用户名无效：不能包含空格或 @，且不能以 - 开头");
+        result.error = QCoreApplication::translate("zetty", "SSH 用户名无效：不能包含空格或 @，且不能以 - 开头");
         return result;
     }
     if (!isValidSshPort(port)) {
-        result.error = QStringLiteral("SSH 端口必须在 1-65535 之间");
+        result.error = QCoreApplication::translate("zetty", "SSH 端口必须在 1-65535 之间");
         return result;
     }
 

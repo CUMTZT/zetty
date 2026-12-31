@@ -1,4 +1,5 @@
 #include "core/SessionLauncher.h"
+#include <QCoreApplication>
 #ifdef Q_OS_WIN
 #include "core/Wsl.h"
 #endif
@@ -54,19 +55,19 @@ QString builtinSshValidationError(const QString &label, const QString &host,
                                   const QString &identityFile)
 {
     if (host.trimmed().isEmpty())
-        return QStringLiteral("%1的主机地址为空").arg(label);
+        return QCoreApplication::translate("zetty", "%1的主机地址为空").arg(label);
     if (!isValidSshHost(host))
-        return QStringLiteral("%1的主机地址无效：不能包含空白或 @，且不能以 - 开头").arg(label);
+        return QCoreApplication::translate("zetty", "%1的主机地址无效：不能包含空白或 @，且不能以 - 开头").arg(label);
     if (user.trimmed().isEmpty())
-        return QStringLiteral("%1的用户名为空").arg(label);
+        return QCoreApplication::translate("zetty", "%1的用户名为空").arg(label);
     if (!isValidSshUser(user))
-        return QStringLiteral("%1的用户名无效：不能包含空白或 @，且不能以 - 开头").arg(label);
+        return QCoreApplication::translate("zetty", "%1的用户名无效：不能包含空白或 @，且不能以 - 开头").arg(label);
     if (!isValidSshPort(port))
-        return QStringLiteral("%1的端口必须在 1-65535 之间").arg(label);
+        return QCoreApplication::translate("zetty", "%1的端口必须在 1-65535 之间").arg(label);
     if (!isValidSshPath(identityFile))
-        return QStringLiteral("%1的私钥路径无效").arg(label);
+        return QCoreApplication::translate("zetty", "%1的私钥路径无效").arg(label);
     if (authMethod == SshAuthMethod::PublicKey && identityFile.trimmed().isEmpty())
-        return QStringLiteral("%1使用公钥认证时必须填写私钥文件").arg(label);
+        return QCoreApplication::translate("zetty", "%1使用公钥认证时必须填写私钥文件").arg(label);
     return QString();
 }
 
@@ -80,7 +81,7 @@ QString builtinSshDetail(const BuiltinSshHop &target, const QVector<BuiltinSshHo
         QStringList names;
         for (const BuiltinSshHop &jump : jumps)
             names.append(jump.name);
-        text += QStringLiteral("  ·  经 %1").arg(names.join(QStringLiteral(" → ")));
+        text += QCoreApplication::translate("zetty", "  ·  经 %1").arg(names.join(QStringLiteral(" → ")));
     }
     return text;
 }
@@ -108,7 +109,7 @@ QString resolveWorkingDirectory(const QString &raw, QString *error)
     const QFileInfo info(path);
     if (!info.exists() || !info.isDir()) {
         if (error)
-            *error = QStringLiteral("启动目录不存在或不是目录：%1").arg(raw);
+            *error = QCoreApplication::translate("zetty", "启动目录不存在或不是目录：%1").arg(raw);
         return QString();
     }
     return info.absoluteFilePath();
@@ -145,7 +146,7 @@ bool SessionLauncher::buildBuiltinPlan(const SshProfile &profile,
     if (plan->proxy.isEnabled()) {
         if (!isValidProxyHost(plan->proxy.host) || !isValidSshPort(plan->proxy.port)) {
             if (error) {
-                *error = QStringLiteral("SSH 主机“%1”的代理地址或端口无效")
+                *error = QCoreApplication::translate("zetty", "SSH 主机“%1”的代理地址或端口无效")
                              .arg(profile.name);
             }
             return false;
@@ -153,7 +154,7 @@ bool SessionLauncher::buildBuiltinPlan(const SshProfile &profile,
         if (plan->proxy.authEnabled
             && !isValidProxyUsername(plan->proxy.username, plan->proxy.type)) {
             if (error) {
-                *error = QStringLiteral("SSH 主机“%1”的代理用户名无效")
+                *error = QCoreApplication::translate("zetty", "SSH 主机“%1”的代理用户名无效")
                              .arg(profile.name);
             }
             return false;
@@ -165,7 +166,7 @@ bool SessionLauncher::buildBuiltinPlan(const SshProfile &profile,
     }
 
     QString validation = builtinSshValidationError(
-        QStringLiteral("SSH 主机“%1”").arg(profile.name), plan->target.host,
+        QCoreApplication::translate("zetty", "SSH 主机“%1”").arg(profile.name), plan->target.host,
         plan->target.user, plan->target.port, plan->target.authMethod,
         plan->target.identityFile);
     if (!validation.isEmpty()) {
@@ -178,7 +179,7 @@ bool SessionLauncher::buildBuiltinPlan(const SshProfile &profile,
         const JumpHost *found = resolver.findJumpHost(jumpId);
         if (!found) {
             if (error)
-                *error = QStringLiteral("SSH 主机“%1”引用的跳板机已不存在").arg(profile.name);
+                *error = QCoreApplication::translate("zetty", "SSH 主机“%1”引用的跳板机已不存在").arg(profile.name);
             return false;
         }
         BuiltinSshHop hop;
@@ -191,7 +192,7 @@ bool SessionLauncher::buildBuiltinPlan(const SshProfile &profile,
         hop.authMethod = found->authMethod;
         hop.credentialIdentityId = found->credentialIdentityId;
         validation = builtinSshValidationError(
-            QStringLiteral("跳板机“%1”").arg(hop.name), hop.host, hop.user,
+            QCoreApplication::translate("zetty", "跳板机“%1”").arg(hop.name), hop.host, hop.user,
             hop.port, hop.authMethod, hop.identityFile);
         if (!validation.isEmpty()) {
             if (error)
@@ -220,7 +221,7 @@ QString SessionLauncher::resolveShell(const IProfileResolver &resolver, QString 
         const QString path = resolveExecutable(configured);
         if (path.isEmpty()) {
             if (error)
-                *error = QStringLiteral("配置的 Shell 不存在或不可执行：%1").arg(configured);
+                *error = QCoreApplication::translate("zetty", "配置的 Shell 不存在或不可执行：%1").arg(configured);
             return QString();
         }
         return path;
@@ -249,9 +250,9 @@ QString SessionLauncher::resolveShell(const IProfileResolver &resolver, QString 
 
     if (error)
 #ifdef Q_OS_WIN
-        *error = QStringLiteral("未找到可用的默认 Shell（已尝试 PowerShell、ComSpec 和 cmd.exe）");
+        *error = QCoreApplication::translate("zetty", "未找到可用的默认 Shell（已尝试 PowerShell、ComSpec 和 cmd.exe）");
 #else
-        *error = QStringLiteral("未找到可用的默认 Shell（已尝试 $SHELL、登录 Shell、/bin/bash、/bin/sh）");
+        *error = QCoreApplication::translate("zetty", "未找到可用的默认 Shell（已尝试 $SHELL、登录 Shell、/bin/bash、/bin/sh）");
 #endif
     return QString();
 }
@@ -343,7 +344,7 @@ LaunchResult SessionLauncher::create(const SessionRequest &request,
             if (!Wsl::prepareLaunch(spec, term.wslWorkingDirectory, &result.error))
                 return result;
 #else
-            result.error = QStringLiteral("WSL 会话只能在 Windows 上启动");
+            result.error = QCoreApplication::translate("zetty", "WSL 会话只能在 Windows 上启动");
             return result;
 #endif
         } else {
@@ -372,7 +373,7 @@ LaunchResult SessionLauncher::create(const SessionRequest &request,
 
             spec.program = shell;
             spec.workingDirectory = workDir;
-            spec.displayName = QStringLiteral("本地终端");
+            spec.displayName = QCoreApplication::translate("zetty", "本地终端");
             spec.detail = QStringLiteral("%1  ·  %2")
                               .arg(shellDisplayName(shell), QDir(workDir).dirName());
         }
@@ -384,12 +385,12 @@ LaunchResult SessionLauncher::create(const SessionRequest &request,
 
     const SshProfile *profile = resolver.findProfile(request.profileId);
     if (!profile) {
-        result.error = QStringLiteral("找不到对应的 SSH 主机配置（可能已被删除）");
+        result.error = QCoreApplication::translate("zetty", "找不到对应的 SSH 主机配置（可能已被删除）");
         return result;
     }
     if (!request.remoteDirectory.isEmpty()
         && !isValidSessionRemoteDirectory(request.remoteDirectory)) {
-        result.error = QStringLiteral("远端启动目录无效");
+        result.error = QCoreApplication::translate("zetty", "远端启动目录无效");
         return result;
     }
 
@@ -398,7 +399,7 @@ LaunchResult SessionLauncher::create(const SessionRequest &request,
     for (const QString &jumpId : profile->jumpHostIds) {
         const JumpHost *found = resolver.findJumpHost(jumpId);
         if (!found) {
-            result.error = QStringLiteral("SSH 主机“%1”引用的跳板机已不存在").arg(profile->name);
+            result.error = QCoreApplication::translate("zetty", "SSH 主机“%1”引用的跳板机已不存在").arg(profile->name);
             return result;
         }
         jumps.append(*found);
@@ -455,7 +456,7 @@ LaunchResult SessionLauncher::create(const SessionRequest &request,
 
     const QString ssh = findSshProgram();
     if (ssh.isEmpty()) {
-        result.error = QStringLiteral("未找到 ssh 命令，请先安装 OpenSSH 客户端");
+        result.error = QCoreApplication::translate("zetty", "未找到 ssh 命令，请先安装 OpenSSH 客户端");
         return result;
     }
 

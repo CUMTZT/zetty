@@ -1,11 +1,13 @@
 #include "core/ConfigStore.h"
 #include "core/ConfigStoreInternal.h"
+#include "core/I18n.h"
 #include "core/Logging.h"
 #include "core/ShortcutModel.h"
 #include "core/SshValidation.h"
 
 #include <QHash>
 #include <QtMath>
+#include <QCoreApplication>
 
 namespace zetty {
 namespace ConfigStoreInternal {
@@ -99,6 +101,7 @@ void normalize(AppConfigData *data)
     if (!qIsFinite(a.lineHeight))
         a.lineHeight = 1.25;
     a.lineHeight = qBound(1.0, a.lineHeight, 2.0);
+    a.language = I18n::normalizeLanguage(a.language);
 
     TerminalSettings &t = data->terminal;
     t.defaultWslDistribution = t.defaultWslDistribution.trimmed();
@@ -198,7 +201,7 @@ void normalize(AppConfigData *data)
             ci.id = newId();
         identityIds.insert(ci.id);
         if (ci.name.isEmpty())
-            ci.name = ci.username.isEmpty() ? QStringLiteral("未命名身份") : ci.username;
+            ci.name = ci.username.isEmpty() ? QCoreApplication::translate("zetty", "未命名身份") : ci.username;
         identities.append(ci);
     }
     data->credentialIdentities = identities;
@@ -318,9 +321,9 @@ void normalize(AppConfigData *data)
             if (t.type == TunnelType::Dynamic)
                 t.name = QStringLiteral("SOCKS %1").arg(t.listenPort);
             else if (t.type == TunnelType::Remote)
-                t.name = QStringLiteral("远程转发 %1").arg(t.listenPort);
+                t.name = QCoreApplication::translate("zetty", "远程转发 %1").arg(t.listenPort);
             else
-                t.name = QStringLiteral("本地转发 %1").arg(t.listenPort);
+                t.name = QCoreApplication::translate("zetty", "本地转发 %1").arg(t.listenPort);
         }
         tunnels.append(t);
         if (tunnels.size() >= 128)

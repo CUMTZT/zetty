@@ -16,6 +16,7 @@
 #include <QPushButton>
 #include <QVBoxLayout>
 #include <QVariant>
+#include <QCoreApplication>
 
 namespace zetty {
 
@@ -24,20 +25,20 @@ using namespace settings_ui;
 QWidget *SettingsDialog::buildHostsPage()
 {
     QVBoxLayout *layout = nullptr;
-    QWidget *page = makePage(QStringLiteral("SSH 主机"),
-                             QStringLiteral("管理连接方式、登录账号和跳板路径。"),
+    QWidget *page = makePage(QCoreApplication::translate("zetty", "SSH 主机"),
+                             QCoreApplication::translate("zetty", "管理连接方式、登录账号和跳板路径。"),
                              &layout);
     auto *actions = new QWidget(page);
     auto *actionsLayout = new QHBoxLayout(actions);
     actionsLayout->setContentsMargins(0, 0, 0, 0);
     actionsLayout->addStretch(1);
-    auto *import = new QPushButton(QStringLiteral("从 SSH 配置导入…"), actions);
+    auto *import = new QPushButton(QCoreApplication::translate("zetty", "从 SSH 配置导入…"), actions);
     import->setObjectName(QStringLiteral("importSshConfigButton"));
     import->setProperty("role", "small");
     import->setAutoDefault(false);
     actionsLayout->addWidget(import);
     connect(import, &QPushButton::clicked, this, &SettingsDialog::importProfiles);
-    auto *add = new QPushButton(QStringLiteral("新建 SSH 主机"), actions);
+    auto *add = new QPushButton(QCoreApplication::translate("zetty", "新建 SSH 主机"), actions);
     add->setProperty("role", "primarySmall");
     add->setAutoDefault(false);
     actionsLayout->addWidget(add);
@@ -55,14 +56,14 @@ QWidget *SettingsDialog::buildHostsPage()
 QWidget *SettingsDialog::buildJumpsPage()
 {
     QVBoxLayout *layout = nullptr;
-    QWidget *page = makePage(QStringLiteral("跳板机"),
-                             QStringLiteral("可在多个 SSH 主机中复用跳板机，并按顺序连接。"),
+    QWidget *page = makePage(QCoreApplication::translate("zetty", "跳板机"),
+                             QCoreApplication::translate("zetty", "可在多个 SSH 主机中复用跳板机，并按顺序连接。"),
                              &layout);
     auto *actions = new QWidget(page);
     auto *actionsLayout = new QHBoxLayout(actions);
     actionsLayout->setContentsMargins(0, 0, 0, 0);
     actionsLayout->addStretch(1);
-    auto *add = new QPushButton(QStringLiteral("新建跳板机"), actions);
+    auto *add = new QPushButton(QCoreApplication::translate("zetty", "新建跳板机"), actions);
     add->setProperty("role", "primarySmall");
     add->setAutoDefault(false);
     actionsLayout->addWidget(add);
@@ -104,7 +105,7 @@ QWidget *SettingsDialog::makeHostRow(int index)
     auto *subtitle = new QLabel(
         QStringLiteral("%1  ·  %2").arg(
             profile.backend == SshBackend::Builtin
-                ? QStringLiteral("内置 SSH") : QStringLiteral("OpenSSH"),
+                ? QCoreApplication::translate("zetty", "内置 SSH") : QStringLiteral("OpenSSH"),
             address),
         row);
     subtitle->setProperty("role", "hint");
@@ -118,28 +119,28 @@ QWidget *SettingsDialog::makeHostRow(int index)
         layout->addWidget(chip, 0, Qt::AlignVCenter);
     }
     if (!profile.jumpHostIds.isEmpty()) {
-        QLabel *chip = chipLabel(QStringLiteral("跳板 ×%1").arg(profile.jumpHostIds.size()), row);
+        QLabel *chip = chipLabel(QCoreApplication::translate("zetty", "跳板 ×%1").arg(profile.jumpHostIds.size()), row);
         layout->addWidget(chip, 0, Qt::AlignVCenter);
     }
-    auto *test = new QPushButton(QStringLiteral("测试"), row);
+    auto *test = new QPushButton(QCoreApplication::translate("zetty", "测试"), row);
     test->setObjectName(QStringLiteral("connectionTestButton"));
     test->setProperty("role", "small");
     test->setAutoDefault(false);
     test->setMinimumWidth(58);
-    test->setToolTip(QStringLiteral("测试 SSH 连接（包含跳板链）"));
-    test->setAccessibleName(QStringLiteral("测试连接"));
+    test->setToolTip(QCoreApplication::translate("zetty", "测试 SSH 连接（包含跳板链）"));
+    test->setAccessibleName(QCoreApplication::translate("zetty", "测试连接"));
     test->setEnabled(!connectionTester_ || !connectionTester_->isRunning());
     connect(test, &QPushButton::clicked, this,
             [this, index, test]() { startConnectionTest(test, index, false); });
     layout->addWidget(test, 0, Qt::AlignVCenter);
     auto *edit = new IconButton(IconType::Edit, IconButton::Variant::Normal, QSize(28, 28), row);
-    edit->setToolTip(QStringLiteral("编辑 SSH 主机"));
-    edit->setAccessibleName(QStringLiteral("编辑"));
+    edit->setToolTip(QCoreApplication::translate("zetty", "编辑 SSH 主机"));
+    edit->setAccessibleName(QCoreApplication::translate("zetty", "编辑"));
     connect(edit, &QAbstractButton::clicked, this, [this, index]() { editProfile(index); });
     layout->addWidget(edit, 0, Qt::AlignVCenter);
     auto *remove = new IconButton(IconType::Trash, IconButton::Variant::Danger, QSize(28, 28), row);
-    remove->setToolTip(QStringLiteral("删除 SSH 主机"));
-    remove->setAccessibleName(QStringLiteral("删除"));
+    remove->setToolTip(QCoreApplication::translate("zetty", "删除 SSH 主机"));
+    remove->setAccessibleName(QCoreApplication::translate("zetty", "删除"));
     connect(remove, &QAbstractButton::clicked, this, [this, index]() { deleteProfile(index); });
     layout->addWidget(remove, 0, Qt::AlignVCenter);
     return row;
@@ -182,27 +183,27 @@ QWidget *SettingsDialog::makeJumpRow(int index)
     }
     layout->addWidget(chipLabel(authDisplayName(jump.authMethod), row), 0, Qt::AlignVCenter);
     if (usedBy > 0)
-        layout->addWidget(chipLabel(QStringLiteral("用于 %1 台主机").arg(usedBy), row), 0,
+        layout->addWidget(chipLabel(QCoreApplication::translate("zetty", "用于 %1 台主机").arg(usedBy), row), 0,
                           Qt::AlignVCenter);
-    auto *test = new QPushButton(QStringLiteral("测试"), row);
+    auto *test = new QPushButton(QCoreApplication::translate("zetty", "测试"), row);
     test->setObjectName(QStringLiteral("connectionTestButton"));
     test->setProperty("role", "small");
     test->setAutoDefault(false);
     test->setMinimumWidth(58);
-    test->setToolTip(QStringLiteral("测试跳板机连接"));
-    test->setAccessibleName(QStringLiteral("测试连接"));
+    test->setToolTip(QCoreApplication::translate("zetty", "测试跳板机连接"));
+    test->setAccessibleName(QCoreApplication::translate("zetty", "测试连接"));
     test->setEnabled(!connectionTester_ || !connectionTester_->isRunning());
     connect(test, &QPushButton::clicked, this,
             [this, index, test]() { startConnectionTest(test, index, true); });
     layout->addWidget(test, 0, Qt::AlignVCenter);
     auto *edit = new IconButton(IconType::Edit, IconButton::Variant::Normal, QSize(28, 28), row);
-    edit->setToolTip(QStringLiteral("编辑跳板机"));
-    edit->setAccessibleName(QStringLiteral("编辑"));
+    edit->setToolTip(QCoreApplication::translate("zetty", "编辑跳板机"));
+    edit->setAccessibleName(QCoreApplication::translate("zetty", "编辑"));
     connect(edit, &QAbstractButton::clicked, this, [this, index]() { editJumpHost(index); });
     layout->addWidget(edit, 0, Qt::AlignVCenter);
     auto *remove = new IconButton(IconType::Trash, IconButton::Variant::Danger, QSize(28, 28), row);
-    remove->setToolTip(QStringLiteral("删除跳板机"));
-    remove->setAccessibleName(QStringLiteral("删除"));
+    remove->setToolTip(QCoreApplication::translate("zetty", "删除跳板机"));
+    remove->setAccessibleName(QCoreApplication::translate("zetty", "删除"));
     connect(remove, &QAbstractButton::clicked, this, [this, index]() { deleteJumpHost(index); });
     layout->addWidget(remove, 0, Qt::AlignVCenter);
     return row;
@@ -223,7 +224,7 @@ void SettingsDialog::startConnectionTest(QPushButton *button, int index, bool ju
          findChildren<QPushButton *>(QStringLiteral("connectionTestButton"))) {
         candidate->setEnabled(false);
     }
-    button->setText(QStringLiteral("测试中…"));
+    button->setText(QCoreApplication::translate("zetty", "测试中…"));
 
     if (jumpHost)
         connectionTester_->testJumpHost(data_.jumpHosts.at(index), data_, promptHandler_);
@@ -238,7 +239,7 @@ void SettingsDialog::rebuildHosts()
     clearLayout(hostsLayout_);
     if (data_.profiles.isEmpty()) {
         hostsLayout_->addWidget(hintLabel(
-            QStringLiteral("尚未配置 SSH 主机。点击上方“新建 SSH 主机”创建第一个连接。"),
+            QCoreApplication::translate("zetty", "尚未配置 SSH 主机。点击上方“新建 SSH 主机”创建第一个连接。"),
             hostsContainer_));
         return;
     }
@@ -255,7 +256,7 @@ void SettingsDialog::rebuildJumps()
     clearLayout(jumpsLayout_);
     if (data_.jumpHosts.isEmpty()) {
         jumpsLayout_->addWidget(hintLabel(
-            QStringLiteral("尚未配置跳板机。点击上方“新建跳板机”添加堡垒机，然后在 SSH 主机中按顺序选择。"),
+            QCoreApplication::translate("zetty", "尚未配置跳板机。点击上方“新建跳板机”添加堡垒机，然后在 SSH 主机中按顺序选择。"),
             jumpsContainer_));
         return;
     }
@@ -290,7 +291,7 @@ void SettingsDialog::importProfiles()
 {
     const SshConfigImportResult result = discoverSshConfigAliases();
     if (!result.ok) {
-        ZDialog::warning(this, QStringLiteral("无法读取 SSH 配置"), result.error);
+        ZDialog::warning(this, QCoreApplication::translate("zetty", "无法读取 SSH 配置"), result.error);
         return;
     }
 
@@ -309,12 +310,12 @@ void SettingsDialog::importProfiles()
     }
     if (available.isEmpty()) {
         if (result.aliases.isEmpty()) {
-            ZDialog::information(this, QStringLiteral("从 SSH 配置导入"),
-                                 QStringLiteral("没有在这份 SSH 配置中找到可导入的 Host 别名。"));
+            ZDialog::information(this, QCoreApplication::translate("zetty", "从 SSH 配置导入"),
+                                 QCoreApplication::translate("zetty", "没有在这份 SSH 配置中找到可导入的 Host 别名。"));
         } else {
             ZDialog::information(
-                this, QStringLiteral("从 SSH 配置导入"),
-                QStringLiteral("发现 %1 个 Host 别名，但都已存在于 SSH 主机列表中。")
+                this, QCoreApplication::translate("zetty", "从 SSH 配置导入"),
+                QCoreApplication::translate("zetty", "发现 %1 个 Host 别名，但都已存在于 SSH 主机列表中。")
                     .arg(result.aliases.size()));
         }
         return;
@@ -332,7 +333,7 @@ void SettingsDialog::importProfiles()
         SshProfile profile;
         profile.id = ConfigStore::newId();
         profile.name = alias;
-        profile.group = QStringLiteral("SSH 配置");
+        profile.group = QCoreApplication::translate("zetty", "SSH 配置");
         profile.host = alias;
         profile.backend = SshBackend::OpenSsh;
         profile.authMethod = SshAuthMethod::Auto;
@@ -388,22 +389,22 @@ void SettingsDialog::deleteProfile(int index)
     }
     QString text;
     if (referencedTunnels > 0) {
-        text = QStringLiteral(
+        text = QCoreApplication::translate("zetty",
             "SSH 主机“%1”正被 %2 条 SSH 隧道引用。删除主机会同时删除这些隧道%3；"
             "已经打开的会话不会立即断开，但重启后将不再恢复该主机的窗格。是否继续？")
                    .arg(profile.name)
                    .arg(referencedTunnels)
                    .arg(activeTunnels > 0
-                            ? QStringLiteral("，其中 %1 条正在运行的隧道将在保存后停止")
+                            ? QCoreApplication::translate("zetty", "，其中 %1 条正在运行的隧道将在保存后停止")
                                   .arg(activeTunnels)
                             : QString());
     } else {
-        text = QStringLiteral(
+        text = QCoreApplication::translate("zetty",
             "确定删除 SSH 主机“%1”吗？已经打开的会话不会立即断开，但重启后将不再恢复该主机的窗格。")
                    .arg(profile.name);
     }
     QPointer<SettingsDialog> self(this);
-    if (!confirm(this, QStringLiteral("删除 SSH 主机"), text, QStringLiteral("删除"))
+    if (!confirm(this, QCoreApplication::translate("zetty", "删除 SSH 主机"), text, QCoreApplication::translate("zetty", "删除"))
         || !self) {
         return;
     }
@@ -483,11 +484,11 @@ void SettingsDialog::deleteJumpHost(int index)
             ++usedBy;
     }
     const QString text = usedBy > 0
-        ? QStringLiteral("跳板机“%1”正被 %2 个 SSH 主机使用。删除后会同时从这些主机的跳板链中移除，是否继续？")
+        ? QCoreApplication::translate("zetty", "跳板机“%1”正被 %2 个 SSH 主机使用。删除后会同时从这些主机的跳板链中移除，是否继续？")
               .arg(jump.name).arg(usedBy)
-        : QStringLiteral("确定删除跳板机“%1”吗？").arg(jump.name);
+        : QCoreApplication::translate("zetty", "确定删除跳板机“%1”吗？").arg(jump.name);
     QPointer<SettingsDialog> self(this);
-    if (!confirm(this, QStringLiteral("删除跳板机"), text, QStringLiteral("删除"))
+    if (!confirm(this, QCoreApplication::translate("zetty", "删除跳板机"), text, QCoreApplication::translate("zetty", "删除"))
         || !self) {
         return;
     }

@@ -1,5 +1,6 @@
 #include "PrivateFileCheck.h"
 #include "core/ConfigStore.h"
+#include "core/I18n.h"
 
 #include <QFile>
 #include <QJsonArray>
@@ -38,6 +39,7 @@ private slots:
     void windowHostTreeSettingsPersistAndValidate();
     void vaultSettingsPersistAndClamp();
     void credentialIdentitiesPersistAndPruneDangling();
+    void i18nLanguageNormalizationAndPersistence();
 };
 
 void TestConfigStore::defaultsOnFirstRun()
@@ -1098,6 +1100,41 @@ void TestConfigStore::credentialIdentitiesPersistAndPruneDangling()
     QCOMPARE(loaded.jumpHosts.at(0).credentialIdentityId, QStringLiteral("id-prod"));
     QCOMPARE(loaded.profiles.at(0).credentialIdentityId, QStringLiteral("id-prod"));
     QVERIFY(loaded.profiles.at(1).credentialIdentityId.isEmpty());
+}
+
+void TestConfigStore::i18nLanguageNormalizationAndPersistence()
+{
+    QCOMPARE(I18n::normalizeLanguage(QString()), QStringLiteral("system"));
+    QCOMPARE(I18n::normalizeLanguage(QStringLiteral("auto")), QStringLiteral("system"));
+    QCOMPARE(I18n::normalizeLanguage(QStringLiteral("zh")), QStringLiteral("zh_CN"));
+    QCOMPARE(I18n::normalizeLanguage(QStringLiteral("zh-Hans")), QStringLiteral("zh_CN"));
+    QCOMPARE(I18n::normalizeLanguage(QStringLiteral("zh_SG")), QStringLiteral("zh_CN"));
+    QCOMPARE(I18n::normalizeLanguage(QStringLiteral("zh-TW")), QStringLiteral("zh_TW"));
+    QCOMPARE(I18n::normalizeLanguage(QStringLiteral("zh_HK")), QStringLiteral("zh_TW"));
+    QCOMPARE(I18n::normalizeLanguage(QStringLiteral("zh-Hant")), QStringLiteral("zh_TW"));
+    QCOMPARE(I18n::normalizeLanguage(QStringLiteral("en")), QStringLiteral("en_US"));
+    QCOMPARE(I18n::normalizeLanguage(QStringLiteral("en-GB")), QStringLiteral("en_US"));
+    QCOMPARE(I18n::normalizeLanguage(QStringLiteral("unknown")), QStringLiteral("system"));
+
+    QCOMPARE(I18n::resolveLanguage(QStringLiteral("en_US"), QLocale(QStringLiteral("zh_CN"))),
+             QStringLiteral("en_US"));
+    QCOMPARE(I18n::resolveLanguage(QStringLiteral("system"), QLocale(QStringLiteral("zh_CN"))),
+             QStringLiteral("zh_CN"));
+    QCOMPARE(I18n::resolveLanguage(QStringLiteral("system"), QLocale(QStringLiteral("zh_TW"))),
+             QStringLiteral("zh_TW"));
+    QCOMPARE(I18n::resolveLanguage(QStringLiteral("system"), QLocale(QStringLiteral("en_US"))),
+             QStringLiteral("en_US"));
+
+    QTemporaryDir dir;
+    QVERIFY(dir.isValid());
+    AppConfigData data;
+    data.appearance.language = QStringLiteral("zh-HK");
+    QString error;
+    QVERIFY2(ConfigStore::save(dir.path(), data, &error), qPrintable(error));
+
+    AppConfigData loaded;
+    QVERIFY2(ConfigStore::load(dir.path(), &loaded, &error, nullptr), qPrintable(error));
+    QCOMPARE(loaded.appearance.language, QStringLiteral("zh_TW"));
 }
 
 QTEST_GUILESS_MAIN(TestConfigStore)

@@ -133,17 +133,17 @@ QString buildProxyCommand(const ProxyConfig &proxy,
     const QString host = normalizeProxyHost(proxy.host);
     if (!isValidProxyHost(host) || !isValidSshPort(proxy.port)) {
         if (error)
-            *error = QStringLiteral("代理地址或端口配置无效");
+            *error = QCoreApplication::translate("zetty", "代理地址或端口配置无效");
         return QString();
     }
     if (proxy.authEnabled && !isValidProxyUsername(proxy.username, proxy.type)) {
         if (error)
-            *error = QStringLiteral("代理用户名配置无效");
+            *error = QCoreApplication::translate("zetty", "代理用户名配置无效");
         return QString();
     }
     if (!isValidSshPath(options.proxyAuthFile)) {
         if (error)
-            *error = QStringLiteral("代理凭据文件路径无效");
+            *error = QCoreApplication::translate("zetty", "代理凭据文件路径无效");
         return QString();
     }
 
@@ -152,7 +152,7 @@ QString buildProxyCommand(const ProxyConfig &proxy,
         bridgeProgram = QCoreApplication::applicationFilePath().trimmed();
     if (bridgeProgram.isEmpty() || !isValidSshPath(bridgeProgram)) {
         if (error)
-            *error = QStringLiteral("无法定位代理桥接程序路径");
+            *error = QCoreApplication::translate("zetty", "无法定位代理桥接程序路径");
         return QString();
     }
 
@@ -324,16 +324,16 @@ QStringList SshCommandBuilder::splitArguments(const QString &text, bool *ok, QSt
     }
 
     if (escaped)
-        return fail(QStringLiteral("附加 SSH 参数末尾存在未完成的转义符"));
+        return fail(QCoreApplication::translate("zetty", "附加 SSH 参数末尾存在未完成的转义符"));
     if (quote != Quote::None)
-        return fail(QStringLiteral("附加 SSH 参数中的引号没有闭合"));
+        return fail(QCoreApplication::translate("zetty", "附加 SSH 参数中的引号没有闭合"));
     if (tokenStarted)
         result.append(current);
 
     for (const QString &arg : result) {
         if (arg.contains(QLatin1Char('\n')) || arg.contains(QLatin1Char('\r'))
             || arg.contains(QChar(0))) {
-            return fail(QStringLiteral("附加 SSH 参数不能包含换行符或空字符"));
+            return fail(QCoreApplication::translate("zetty", "附加 SSH 参数不能包含换行符或空字符"));
         }
     }
     return result;
@@ -404,28 +404,28 @@ SshBuildResult SshCommandBuilder::build(const SshProfile &profile,
     };
 
     if (profile.host.trimmed().isEmpty())
-        return fail(QStringLiteral("SSH 主机地址不能为空"));
+        return fail(QCoreApplication::translate("zetty", "SSH 主机地址不能为空"));
     if (!isValidSshHost(profile.host))
-        return fail(QStringLiteral("SSH 主机地址无效：不能包含空白或 @，且不能以 - 开头"));
+        return fail(QCoreApplication::translate("zetty", "SSH 主机地址无效：不能包含空白或 @，且不能以 - 开头"));
     if (!isValidSshUser(profile.user))
-        return fail(QStringLiteral("SSH 用户名无效：不能包含空白或 @，且不能以 - 开头"));
+        return fail(QCoreApplication::translate("zetty", "SSH 用户名无效：不能包含空白或 @，且不能以 - 开头"));
     if (!isValidSshPort(profile.port))
-        return fail(QStringLiteral("SSH 端口必须在 1-65535 之间"));
+        return fail(QCoreApplication::translate("zetty", "SSH 端口必须在 1-65535 之间"));
     if (!isValidSshPath(profile.identityFile))
-        return fail(QStringLiteral("SSH 私钥路径无效"));
+        return fail(QCoreApplication::translate("zetty", "SSH 私钥路径无效"));
     if (!isValidSshPath(options.controlPath) || !isValidSshPath(options.knownHostsPath))
-        return fail(QStringLiteral("SSH 连接共享或主机密钥文件路径无效"));
+        return fail(QCoreApplication::translate("zetty", "SSH 连接共享或主机密钥文件路径无效"));
     if (sshTextHasControlOrSpace(options.controlPersist.trimmed()))
-        return fail(QStringLiteral("SSH ControlPersist 参数无效"));
+        return fail(QCoreApplication::translate("zetty", "SSH ControlPersist 参数无效"));
     if (options.sftp && options.noSession)
-        return fail(QStringLiteral("SFTP 不支持 -N 参数"));
+        return fail(QCoreApplication::translate("zetty", "SFTP 不支持 -N 参数"));
     if (profile.remoteCommand.contains(QLatin1Char('\n'))
         || profile.remoteCommand.contains(QLatin1Char('\r'))
         || profile.remoteCommand.contains(QChar(0))) {
-        return fail(QStringLiteral("SSH 远端命令不能包含换行符或空字符"));
+        return fail(QCoreApplication::translate("zetty", "SSH 远端命令不能包含换行符或空字符"));
     }
     if (profile.jumpHostIds.size() != jumpHosts.size())
-        return fail(QStringLiteral("跳板机配置不完整，无法生成连接链"));
+        return fail(QCoreApplication::translate("zetty", "跳板机配置不完整，无法生成连接链"));
 
     bool extraOk = true;
     QString extraError;
@@ -457,7 +457,7 @@ SshBuildResult SshCommandBuilder::build(const SshProfile &profile,
             ++i;
     }
     if (extraSeparator >= 0 && extraSeparator != extraArgs.size() - 1) {
-        return fail(QStringLiteral("SSH 额外参数不能在 -- 之后继续携带参数"));
+        return fail(QCoreApplication::translate("zetty", "SSH 额外参数不能在 -- 之后继续携带参数"));
     }
     const bool extraEndsOptions = extraSeparator >= 0
         && extraSeparator == extraArgs.size() - 1;
@@ -465,7 +465,7 @@ SshBuildResult SshCommandBuilder::build(const SshProfile &profile,
     QString proxyCommand;
     if (profile.proxy.isEnabled()) {
         if (extraArgsConflictWithProxy(extraArgs)) {
-            return fail(QStringLiteral(
+            return fail(QCoreApplication::translate("zetty",
                 "已启用原生代理，请移除附加 SSH 参数中的 ProxyCommand / ProxyJump / -J"));
         }
         QString proxyError;
@@ -476,15 +476,15 @@ SshBuildResult SshCommandBuilder::build(const SshProfile &profile,
 
     for (const JumpHost &jump : jumpHosts) {
         if (jump.host.trimmed().isEmpty())
-            return fail(QStringLiteral("跳板机“%1”的主机地址为空").arg(jump.name));
+            return fail(QCoreApplication::translate("zetty", "跳板机“%1”的主机地址为空").arg(jump.name));
         if (!isValidSshHost(jump.host))
-            return fail(QStringLiteral("跳板机“%1”的主机地址无效").arg(jump.name));
+            return fail(QCoreApplication::translate("zetty", "跳板机“%1”的主机地址无效").arg(jump.name));
         if (!isValidSshUser(jump.user))
-            return fail(QStringLiteral("跳板机“%1”的用户名无效").arg(jump.name));
+            return fail(QCoreApplication::translate("zetty", "跳板机“%1”的用户名无效").arg(jump.name));
         if (!isValidSshPort(jump.port))
-            return fail(QStringLiteral("跳板机“%1”的端口必须在 1-65535 之间").arg(jump.name));
+            return fail(QCoreApplication::translate("zetty", "跳板机“%1”的端口必须在 1-65535 之间").arg(jump.name));
         if (!isValidSshPath(jump.identityFile))
-            return fail(QStringLiteral("跳板机“%1”的私钥路径无效").arg(jump.name));
+            return fail(QCoreApplication::translate("zetty", "跳板机“%1”的私钥路径无效").arg(jump.name));
     }
 
     const bool hasJumps = !jumpHosts.isEmpty();
@@ -597,33 +597,33 @@ SshBuildResult SshCommandBuilder::buildJumpAliasProbe(const SshProfile &profile,
     };
 
     if (profile.host.trimmed().isEmpty())
-        return fail(QStringLiteral("SSH 主机地址不能为空"));
+        return fail(QCoreApplication::translate("zetty", "SSH 主机地址不能为空"));
     if (!isValidSshHost(profile.host))
-        return fail(QStringLiteral("SSH 主机地址无效：不能包含空白或 @，且不能以 - 开头"));
+        return fail(QCoreApplication::translate("zetty", "SSH 主机地址无效：不能包含空白或 @，且不能以 - 开头"));
     if (!isValidSshUser(profile.user))
-        return fail(QStringLiteral("SSH 用户名无效：不能包含空白或 @，且不能以 - 开头"));
+        return fail(QCoreApplication::translate("zetty", "SSH 用户名无效：不能包含空白或 @，且不能以 - 开头"));
     if (!isValidSshPort(profile.port))
-        return fail(QStringLiteral("SSH 端口必须在 1-65535 之间"));
+        return fail(QCoreApplication::translate("zetty", "SSH 端口必须在 1-65535 之间"));
     if (!isValidSshPath(profile.identityFile))
-        return fail(QStringLiteral("SSH 私钥路径无效"));
+        return fail(QCoreApplication::translate("zetty", "SSH 私钥路径无效"));
     if (!isValidSshPath(options.controlPath) || !isValidSshPath(options.knownHostsPath))
-        return fail(QStringLiteral("SSH 连接共享或主机密钥文件路径无效"));
+        return fail(QCoreApplication::translate("zetty", "SSH 连接共享或主机密钥文件路径无效"));
     if (profile.jumpHostIds.size() != jumpHosts.size())
-        return fail(QStringLiteral("跳板机配置不完整，无法生成连接链"));
+        return fail(QCoreApplication::translate("zetty", "跳板机配置不完整，无法生成连接链"));
     if (jumpIndex < 0 || jumpIndex >= jumpHosts.size())
-        return fail(QStringLiteral("跳板机探测序号无效"));
+        return fail(QCoreApplication::translate("zetty", "跳板机探测序号无效"));
 
     for (const JumpHost &jump : jumpHosts) {
         if (jump.host.trimmed().isEmpty())
-            return fail(QStringLiteral("跳板机“%1”的主机地址为空").arg(jump.name));
+            return fail(QCoreApplication::translate("zetty", "跳板机“%1”的主机地址为空").arg(jump.name));
         if (!isValidSshHost(jump.host))
-            return fail(QStringLiteral("跳板机“%1”的主机地址无效").arg(jump.name));
+            return fail(QCoreApplication::translate("zetty", "跳板机“%1”的主机地址无效").arg(jump.name));
         if (!isValidSshUser(jump.user))
-            return fail(QStringLiteral("跳板机“%1”的用户名无效").arg(jump.name));
+            return fail(QCoreApplication::translate("zetty", "跳板机“%1”的用户名无效").arg(jump.name));
         if (!isValidSshPort(jump.port))
-            return fail(QStringLiteral("跳板机“%1”的端口必须在 1-65535 之间").arg(jump.name));
+            return fail(QCoreApplication::translate("zetty", "跳板机“%1”的端口必须在 1-65535 之间").arg(jump.name));
         if (!isValidSshPath(jump.identityFile))
-            return fail(QStringLiteral("跳板机“%1”的私钥路径无效").arg(jump.name));
+            return fail(QCoreApplication::translate("zetty", "跳板机“%1”的私钥路径无效").arg(jump.name));
     }
 
     QString proxyCommand;

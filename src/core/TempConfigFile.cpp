@@ -4,6 +4,7 @@
 #include <QDir>
 #include <QFileDevice>
 #include <QTemporaryFile>
+#include <QCoreApplication>
 
 namespace zetty {
 
@@ -17,14 +18,14 @@ std::shared_ptr<QFile> materialize(const QString &pattern, const QString &kind,
     file->setAutoRemove(true);
     if (!file->open()) {
         if (error) {
-            *error = QStringLiteral("无法创建临时%1配置：%2")
+            *error = QCoreApplication::translate("zetty", "无法创建临时%1配置：%2")
                          .arg(kind, file->errorString());
         }
         return nullptr;
     }
     if (!makePrivate(*file)) {
         if (error) {
-            *error = QStringLiteral("无法设置临时%1配置权限：%2")
+            *error = QCoreApplication::translate("zetty", "无法设置临时%1配置权限：%2")
                          .arg(kind, file->errorString());
         }
         file->close();
@@ -33,7 +34,7 @@ std::shared_ptr<QFile> materialize(const QString &pattern, const QString &kind,
     const QByteArray bytes = text.toUtf8();
     if (file->write(bytes) != bytes.size() || !file->flush()) {
         if (error) {
-            *error = QStringLiteral("无法写入临时%1配置：%2")
+            *error = QCoreApplication::translate("zetty", "无法写入临时%1配置：%2")
                          .arg(kind, file->errorString());
         }
         file->close();

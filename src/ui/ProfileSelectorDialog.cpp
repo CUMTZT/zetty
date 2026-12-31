@@ -28,6 +28,7 @@
 #include <functional>
 #include <map>
 #include <memory>
+#include <QCoreApplication>
 
 namespace zetty {
 
@@ -65,9 +66,9 @@ QString profileDescription(const SshProfile &profile)
     if (profile.port != 22)
         address += QLatin1Char(':') + QString::number(profile.port);
     if (profile.backend == SshBackend::Builtin)
-        address += QStringLiteral(" · 内置");
+        address += QCoreApplication::translate("zetty", " · 内置");
     if (!profile.jumpHostIds.isEmpty())
-        address += QStringLiteral(" · 跳板 ×%1").arg(profile.jumpHostIds.size());
+        address += QCoreApplication::translate("zetty", " · 跳板 ×%1").arg(profile.jumpHostIds.size());
     return address;
 }
 
@@ -267,7 +268,7 @@ ProfileSelectorDialog::ProfileSelectorDialog(const QVector<SshProfile> &profiles
     , collapsedFolders_(sessionCollapsedProfileGroups())
 {
     setObjectName(QStringLiteral("profileSelectorDialog"));
-    setWindowTitle(QStringLiteral("配置与连接"));
+    setWindowTitle(QCoreApplication::translate("zetty", "配置与连接"));
     setWindowFlags(Qt::Dialog | Qt::FramelessWindowHint);
     setModal(true);
 
@@ -293,7 +294,7 @@ ProfileSelectorDialog::ProfileSelectorDialog(const QVector<SshProfile> &profiles
     row->addWidget(lens);
     search_ = new QLineEdit(bar);
     search_->setObjectName(QStringLiteral("profileSelectorSearch"));
-    search_->setPlaceholderText(QStringLiteral("搜索主机、文件夹或地址"));
+    search_->setPlaceholderText(QCoreApplication::translate("zetty", "搜索主机、文件夹或地址"));
     search_->setClearButtonEnabled(false);
     row->addWidget(search_, 1);
     auto *escape = new QLabel(QStringLiteral("Esc"), bar);
@@ -610,10 +611,10 @@ void ProfileSelectorDialog::rebuild(const QString &filter,
             recentMatches.append(*it);
     }
     if (!recentMatches.isEmpty()) {
-        addGroup(QStringLiteral("最近连接"), recentMatches, needle, RecentProfileRow);
+        addGroup(QCoreApplication::translate("zetty", "最近连接"), recentMatches, needle, RecentProfileRow);
         if (needle.isEmpty()) {
-            addAction(ClearRecentRow, QStringLiteral("清除最近连接"),
-                      QStringLiteral("清除最近连接 clear recent"));
+            addAction(ClearRecentRow, QCoreApplication::translate("zetty", "清除最近连接"),
+                      QCoreApplication::translate("zetty", "清除最近连接 clear recent"));
         }
     }
 
@@ -628,7 +629,7 @@ void ProfileSelectorDialog::rebuild(const QString &filter,
         const QVector<SshProfile> &ungrouped = root.ungrouped;
 
         if (!root.children.empty() || !ungrouped.isEmpty()) {
-            auto *section = new QListWidgetItem(QStringLiteral("主机目录"), list_);
+            auto *section = new QListWidgetItem(QCoreApplication::translate("zetty", "主机目录"), list_);
             section->setData(Role::KindRole, GroupHeader);
             section->setFlags(Qt::ItemIsEnabled);
             section->setSizeHint(QSize(0, 32));
@@ -649,7 +650,7 @@ void ProfileSelectorDialog::rebuild(const QString &filter,
 
         if (!ungrouped.isEmpty()) {
             const bool expanded = searching || !collapsedFolders_.contains(kUngroupedFolderKey);
-            addFolderRow(QStringLiteral("未分组"), kUngroupedFolderKey, 0,
+            addFolderRow(QCoreApplication::translate("zetty", "未分组"), kUngroupedFolderKey, 0,
                          expanded, ungrouped.size());
             if (expanded)
                 addGroup(QString(), ungrouped, needle, ProfileRow, 1);
@@ -664,7 +665,7 @@ void ProfileSelectorDialog::rebuild(const QString &filter,
     }
 
     if (profiles_.isEmpty() && needle.isEmpty()) {
-        auto *empty = new QListWidgetItem(QStringLiteral("尚未配置 SSH 主机"), list_);
+        auto *empty = new QListWidgetItem(QCoreApplication::translate("zetty", "尚未配置 SSH 主机"), list_);
         empty->setData(Role::KindRole, EmptyRow);
         empty->setFlags(Qt::ItemIsEnabled);
         empty->setSizeHint(QSize(0, 48));
@@ -684,27 +685,27 @@ void ProfileSelectorDialog::rebuild(const QString &filter,
         addAction(kind, title, searchText);
     };
 
-    const QString createText = QStringLiteral("新建 SSH 主机");
-    const QString createSearch = QStringLiteral("新建 SSH 主机 new profile ssh");
-    const QString quickText = QStringLiteral("快速连接");
-    const QString quickSearch = QStringLiteral("快速连接 quick connect ssh user@host ssh://");
+    const QString createText = QCoreApplication::translate("zetty", "新建 SSH 主机");
+    const QString createSearch = QCoreApplication::translate("zetty", "新建 SSH 主机 new profile ssh");
+    const QString quickText = QCoreApplication::translate("zetty", "快速连接");
+    const QString quickSearch = QCoreApplication::translate("zetty", "快速连接 quick connect ssh user@host ssh://");
     if (needle.isEmpty() || quickSearch.contains(needle, Qt::CaseInsensitive))
         appendAction(QuickConnectRow, quickText, quickSearch);
-    const QString tunnelText = QStringLiteral("SSH 隧道");
-    const QString tunnelSearch = QStringLiteral("SSH 隧道 tunnel forward -L -R -D");
+    const QString tunnelText = QCoreApplication::translate("zetty", "SSH 隧道");
+    const QString tunnelSearch = QCoreApplication::translate("zetty", "SSH 隧道 tunnel forward -L -R -D");
     if (needle.isEmpty() || tunnelSearch.contains(needle, Qt::CaseInsensitive))
         appendAction(TunnelRow, tunnelText, tunnelSearch);
 
     if (needle.isEmpty() || createSearch.contains(needle, Qt::CaseInsensitive))
         appendAction(CreateRow, createText, createSearch);
 
-    const QString manageText = QStringLiteral("管理 SSH 主机");
-    const QString manageSearch = QStringLiteral("管理 SSH 主机 manage profiles settings");
+    const QString manageText = QCoreApplication::translate("zetty", "管理 SSH 主机");
+    const QString manageSearch = QCoreApplication::translate("zetty", "管理 SSH 主机 manage profiles settings");
     if (needle.isEmpty() || manageSearch.contains(needle, Qt::CaseInsensitive))
         appendAction(ManageRow, manageText, manageSearch);
 
     if (list_->count() == 0) {
-        auto *empty = new QListWidgetItem(QStringLiteral("没有匹配的主机或操作"), list_);
+        auto *empty = new QListWidgetItem(QCoreApplication::translate("zetty", "没有匹配的主机或操作"), list_);
         empty->setData(Role::KindRole, EmptyRow);
         empty->setFlags(Qt::ItemIsEnabled);
         empty->setSizeHint(QSize(0, 48));

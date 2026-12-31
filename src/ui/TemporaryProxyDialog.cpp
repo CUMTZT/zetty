@@ -10,13 +10,14 @@
 #include <QLineEdit>
 #include <QPushButton>
 #include <QSpinBox>
+#include <QCoreApplication>
 
 namespace zetty {
 
 TemporaryProxyDialog::TemporaryProxyDialog(bool local, const ProxyConfig &initial,
                                            QWidget *parent)
-    : ZDialog(local ? QStringLiteral("通过临时代理重新打开")
-                    : QStringLiteral("通过临时代理重新连接"),
+    : ZDialog(local ? QCoreApplication::translate("zetty", "通过临时代理重新打开")
+                    : QCoreApplication::translate("zetty", "通过临时代理重新连接"),
               parent)
     , local_(local)
 {
@@ -25,8 +26,8 @@ TemporaryProxyDialog::TemporaryProxyDialog(bool local, const ProxyConfig &initia
 
     auto *subtitle = new QLabel(
         local
-            ? QStringLiteral("仅对当前本地终端注入 http_proxy / https_proxy / all_proxy，不修改全局设置。")
-            : QStringLiteral("仅对当前 SSH 窗格及其 SFTP 侧栏生效，不修改已保存的主机配置。"),
+            ? QCoreApplication::translate("zetty", "仅对当前本地终端注入 http_proxy / https_proxy / all_proxy，不修改全局设置。")
+            : QCoreApplication::translate("zetty", "仅对当前 SSH 窗格及其 SFTP 侧栏生效，不修改已保存的主机配置。"),
         this);
     subtitle->setProperty("role", "subtitle");
     subtitle->setWordWrap(true);
@@ -44,7 +45,7 @@ TemporaryProxyDialog::TemporaryProxyDialog(bool local, const ProxyConfig &initia
     grid->setVerticalSpacing(10);
     grid->setColumnStretch(1, 1);
 
-    auto *typeLabel = new QLabel(QStringLiteral("代理类型"), this);
+    auto *typeLabel = new QLabel(QCoreApplication::translate("zetty", "代理类型"), this);
     typeLabel->setProperty("role", "fieldLabel");
     auto *typeCombo = new QComboBox(this);
     typeCombo->setObjectName(QStringLiteral("temporaryProxyTypeCombo"));
@@ -55,7 +56,7 @@ TemporaryProxyDialog::TemporaryProxyDialog(bool local, const ProxyConfig &initia
     grid->addWidget(typeLabel, 0, 0);
     grid->addWidget(typeCombo, 0, 1);
 
-    auto *endpointLabel = new QLabel(QStringLiteral("代理地址"), this);
+    auto *endpointLabel = new QLabel(QCoreApplication::translate("zetty", "代理地址"), this);
     endpointLabel->setProperty("role", "fieldLabel");
     auto *endpointRow = new QHBoxLayout();
     endpointRow->setSpacing(8);
@@ -74,13 +75,13 @@ TemporaryProxyDialog::TemporaryProxyDialog(bool local, const ProxyConfig &initia
     grid->addWidget(endpointLabel, 1, 0);
     grid->addLayout(endpointRow, 1, 1);
 
-    auto *authCheck = new QCheckBox(QStringLiteral("使用用户名/密码认证"), this);
+    auto *authCheck = new QCheckBox(QCoreApplication::translate("zetty", "使用用户名/密码认证"), this);
     authCheck->setObjectName(QStringLiteral("temporaryProxyAuthCheck"));
     authCheck->setChecked(!local && initial.authEnabled);
     authCheck->setVisible(!local);
     grid->addWidget(authCheck, 2, 1);
 
-    auto *userLabel = new QLabel(QStringLiteral("代理用户名"), this);
+    auto *userLabel = new QLabel(QCoreApplication::translate("zetty", "代理用户名"), this);
     userLabel->setProperty("role", "fieldLabel");
     auto *userEdit = new QLineEdit(initial.username, this);
     userEdit->setObjectName(QStringLiteral("temporaryProxyUsernameEdit"));
@@ -112,9 +113,9 @@ TemporaryProxyDialog::TemporaryProxyDialog(bool local, const ProxyConfig &initia
             });
 
     footerLayout()->addStretch(1);
-    auto *cancelButton = new QPushButton(QStringLiteral("取消"), this);
-    auto *okButton = new QPushButton(local ? QStringLiteral("重新打开")
-                                           : QStringLiteral("重新连接"),
+    auto *cancelButton = new QPushButton(QCoreApplication::translate("zetty", "取消"), this);
+    auto *okButton = new QPushButton(local ? QCoreApplication::translate("zetty", "重新打开")
+                                           : QCoreApplication::translate("zetty", "重新连接"),
                                      this);
     okButton->setObjectName(QStringLiteral("temporaryProxyAcceptButton"));
     okButton->setProperty("role", "primary");

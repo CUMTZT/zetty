@@ -58,7 +58,7 @@ void TerminalView::sendPasted(const QString &text)
     // clipboard contents before checking.
     if (static_cast<qint64>(text.size()) > kMaxPasteBytes * 2) {
         emit inputRejected(
-            QStringLiteral("粘贴内容超过 4 MiB，已取消本次粘贴。请分块粘贴，或改用文件传输。"));
+            QCoreApplication::translate("zetty", "粘贴内容超过 4 MiB，已取消本次粘贴。请分块粘贴，或改用文件传输。"));
         return;
     }
     QString normalized = text;
@@ -68,7 +68,7 @@ void TerminalView::sendPasted(const QString &text)
     const qint64 wrapperBytes = bracketed ? 12 : 0;
     if (utf8EncodedSizeExceeds(normalized, kMaxPasteBytes - wrapperBytes)) {
         emit inputRejected(
-            QStringLiteral("粘贴内容超过 4 MiB，已取消本次粘贴。请分块粘贴，或改用文件传输。"));
+            QCoreApplication::translate("zetty", "粘贴内容超过 4 MiB，已取消本次粘贴。请分块粘贴，或改用文件传输。"));
         return;
     }
     QByteArray bytes;
@@ -81,12 +81,12 @@ void TerminalView::sendPasted(const QString &text)
     }
     if (bytes.size() > kMaxPasteBytes) {
         emit inputRejected(
-            QStringLiteral("粘贴内容超过 4 MiB，已取消本次粘贴。请分块粘贴，或改用文件传输。"));
+            QCoreApplication::translate("zetty", "粘贴内容超过 4 MiB，已取消本次粘贴。请分块粘贴，或改用文件传输。"));
         return;
     }
     if (pendingInputBytes() + bytes.size() > kMaxQueuedInputBytes) {
         emit inputRejected(
-            QStringLiteral("终端当前输入积压较多，已取消本次粘贴。请稍后重试。"));
+            QCoreApplication::translate("zetty", "终端当前输入积压较多，已取消本次粘贴。请稍后重试。"));
         return;
     }
     scrollToBottom();
@@ -270,7 +270,7 @@ void TerminalView::notifyInputQueueFull()
         return;
     inputRejectCooldown_.restart();
     emit inputRejected(
-        QStringLiteral("终端输入积压过多，新增输入未发送。请等待当前输入处理后再试。"));
+        QCoreApplication::translate("zetty", "终端输入积压过多，新增输入未发送。请等待当前输入处理后再试。"));
 }
 
 void TerminalView::onBuiltinInputBufferChanged(qint64 pendingBytes, qint64 acceptedBytes)
@@ -573,8 +573,8 @@ void TerminalView::mouseMoveEvent(QMouseEvent *event)
             clearHoveredLink();
             setCursor(Qt::PointingHandCursor);
             const QString tip = overCopy
-                ? QStringLiteral("复制命令")
-                : QStringLiteral("点击跳转到命令位置");
+                ? QCoreApplication::translate("zetty", "复制命令")
+                : QCoreApplication::translate("zetty", "点击跳转到命令位置");
             QToolTip::showText(mouseGlobalPosition(event), tip, this);
         } else {
             QToolTip::hideText();
@@ -709,15 +709,15 @@ void TerminalView::contextMenuEvent(QContextMenuEvent *event)
     QAction *openLink = nullptr;
     if (!linkUrl.isEmpty()) {
         openLink = menu.addAction(makeIcon(IconType::Link, t.textSecondary, 16),
-                                  QStringLiteral("打开链接"));
+                                  QCoreApplication::translate("zetty", "打开链接"));
         menu.addSeparator();
     }
   QAction *copy = menu.addAction(makeIcon(IconType::Copy, t.textSecondary, 16),
-                                    QStringLiteral("复制"));
+                                    QCoreApplication::translate("zetty", "复制"));
     copy->setShortcut(QKeySequence(shortcutTexts(QStringLiteral("copy"), shortcuts_).value(0)));
     copy->setEnabled(selection_.isActive() && hasNonWhitespaceSelection());
     QAction *paste = menu.addAction(makeIcon(IconType::Paste, t.textSecondary, 16),
-                                     QStringLiteral("粘贴"));
+                                     QCoreApplication::translate("zetty", "粘贴"));
     paste->setShortcut(QKeySequence(shortcutTexts(QStringLiteral("paste"), shortcuts_).value(0)));
     const QClipboard *clipboard = QApplication::clipboard();
     const QMimeData *clipboardMime =
@@ -725,62 +725,62 @@ void TerminalView::contextMenuEvent(QContextMenuEvent *event)
     const bool canPaste = isSessionActive() && clipboardMime && clipboardMime->hasText();
     paste->setEnabled(canPaste);
     QAction *find = menu.addAction(makeIcon(IconType::Search, t.textSecondary, 16),
-                                   QStringLiteral("查找…"));
+                                   QCoreApplication::translate("zetty", "查找…"));
     find->setShortcut(QKeySequence(shortcutTexts(QStringLiteral("find"), shortcuts_).value(0)));
-    QAction *selectAllAction = menu.addAction(QStringLiteral("全选"));
+    QAction *selectAllAction = menu.addAction(QCoreApplication::translate("zetty", "全选"));
     selectAllAction->setEnabled(rows_ > 0 && cols_ > 0);
     QAction *clear = menu.addAction(makeIcon(IconType::Trash, t.textSecondary, 16),
-                                     QStringLiteral("清空回滚缓冲区"));
+                                     QCoreApplication::translate("zetty", "清空回滚缓冲区"));
     clear->setEnabled(emulator_->historySize() > 0);
-    QAction *stickyToggle = menu.addAction(QStringLiteral("命令栏吸顶"));
+    QAction *stickyToggle = menu.addAction(QCoreApplication::translate("zetty", "命令栏吸顶"));
     stickyToggle->setCheckable(true);
     stickyToggle->setChecked(terminalSettings_.stickyCommandHeader);
     menu.addSeparator();
     QAction *splitRight = menu.addAction(makeIcon(IconType::SplitRight, t.textSecondary, 16),
-                                          QStringLiteral("向右分割"));
+                                          QCoreApplication::translate("zetty", "向右分割"));
     splitRight->setShortcut(QKeySequence(shortcutTexts(QStringLiteral("split-right"), shortcuts_).value(0)));
     QAction *splitDown = menu.addAction(makeIcon(IconType::SplitDown, t.textSecondary, 16),
-                                         QStringLiteral("向下分割"));
+                                         QCoreApplication::translate("zetty", "向下分割"));
     splitDown->setShortcut(QKeySequence(shortcutTexts(QStringLiteral("split-down"), shortcuts_).value(0)));
     QAction *openSftp = nullptr;
     QAction *openLocalFolder = nullptr;
     if (currentSpec_.isLocal) {
         openLocalFolder = menu.addAction(makeIcon(IconType::FolderOpen, t.textSecondary, 16),
-                                         QStringLiteral("在文件管理器中打开"));
+                                         QCoreApplication::translate("zetty", "在文件管理器中打开"));
         openLocalFolder->setEnabled(isSessionActive()
                                     && !localWorkingDirectory().isEmpty());
     } else {
         openSftp = menu.addAction(makeIcon(IconType::FolderOpen, t.textSecondary, 16),
-                                  QStringLiteral("在 SFTP 中打开"));
+                                  QCoreApplication::translate("zetty", "在 SFTP 中打开"));
         openSftp->setEnabled(currentSpec_.hasSshSnapshot);
     }
     menu.addSeparator();
     QAction *reconnect = menu.addAction(makeIcon(IconType::Reconnect, t.textSecondary, 16),
-                                         QStringLiteral("重新连接"));
+                                         QCoreApplication::translate("zetty", "重新连接"));
     QAction *reconnectWithProxy = nullptr;
     QAction *reconnectWithoutProxy = nullptr;
     const bool hasOverride = currentSpec_.request.hasProxyOverride;
     if (currentSpec_.isLocal) {
         reconnectWithProxy = menu.addAction(
             makeIcon(IconType::Shield, t.textSecondary, 16),
-            hasOverride ? QStringLiteral("更换临时代理并重新打开…")
-                        : QStringLiteral("通过代理重新打开…"));
+            hasOverride ? QCoreApplication::translate("zetty", "更换临时代理并重新打开…")
+                        : QCoreApplication::translate("zetty", "通过代理重新打开…"));
         if (hasOverride) {
             reconnectWithoutProxy = menu.addAction(
-                QStringLiteral("恢复原配置重新打开"));
+                QCoreApplication::translate("zetty", "恢复原配置重新打开"));
         }
     } else if (currentSpec_.hasSshSnapshot) {
         reconnectWithProxy = menu.addAction(
             makeIcon(IconType::Shield, t.textSecondary, 16),
-            hasOverride ? QStringLiteral("更换临时代理并重新连接…")
-                        : QStringLiteral("通过代理重新连接…"));
+            hasOverride ? QCoreApplication::translate("zetty", "更换临时代理并重新连接…")
+                        : QCoreApplication::translate("zetty", "通过代理重新连接…"));
         if (hasOverride) {
             reconnectWithoutProxy = menu.addAction(
-                QStringLiteral("恢复原配置重新连接"));
+                QCoreApplication::translate("zetty", "恢复原配置重新连接"));
         }
     }
     QAction *close = menu.addAction(makeIcon(IconType::Close, t.textSecondary, 16),
-                                     QStringLiteral("关闭窗格"));
+                                     QCoreApplication::translate("zetty", "关闭窗格"));
     close->setShortcut(QKeySequence(shortcutTexts(QStringLiteral("close-pane"), shortcuts_).value(0)));
 
     QAction *chosen = menu.exec(event->globalPos());

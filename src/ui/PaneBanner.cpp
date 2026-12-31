@@ -8,6 +8,7 @@
 #include <QPainterPath>
 #include <QPushButton>
 #include <QVariant>
+#include <QCoreApplication>
 
 namespace zetty {
 
@@ -20,13 +21,13 @@ PaneBanner::PaneBanner(QWidget *parent)
     layout->setContentsMargins(14, 6, 10, 6);
     layout->setSpacing(6);
     layout->addStretch(1);
-    reconnect_ = new QPushButton(QStringLiteral("重新连接"), this);
+    reconnect_ = new QPushButton(QCoreApplication::translate("zetty", "重新连接"), this);
     reconnect_->setProperty("role", QStringLiteral("primarySmall"));
     reconnect_->setFixedHeight(26);
     reconnect_->setFocusPolicy(Qt::NoFocus);
     reconnect_->setCursor(Qt::PointingHandCursor);
     layout->addWidget(reconnect_);
-    close_ = new QPushButton(QStringLiteral("关闭"), this);
+    close_ = new QPushButton(QCoreApplication::translate("zetty", "关闭"), this);
     close_->setProperty("role", QStringLiteral("small"));
     close_->setFixedHeight(26);
     close_->setFocusPolicy(Qt::NoFocus);

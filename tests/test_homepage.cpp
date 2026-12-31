@@ -1,5 +1,6 @@
 #include "app/ConfigRepository.h"
 #include "core/ConfigStore.h"
+#include "core/I18n.h"
 #include "core/SshTunnelManager.h"
 #include "TestShell.h"
 #include "ui/HomePage.h"
@@ -80,6 +81,7 @@ private slots:
     void runtimeZoomUpdatesFontAndStatusBar();
     void chromeVisibilitySettingsHideBars();
     void hostTreeStatePersistsAcrossReload();
+    void i18nCatalogsLoadAndTranslate();
 };
 
 void TestHomePage::emptyStateAndCloseLastTab()
@@ -1173,6 +1175,31 @@ void TestHomePage::chromeVisibilitySettingsHideBars()
     QVERIFY(status);
     QVERIFY(status->isHidden());
     window.close();
+}
+
+void TestHomePage::i18nCatalogsLoadAndTranslate()
+{
+    QVERIFY(QFile::exists(QStringLiteral(":/i18n/zetty_en_US.qm")));
+    QVERIFY(QFile::exists(QStringLiteral(":/i18n/zetty_zh_TW.qm")));
+
+    const QString prevLang = I18n::activeLanguage();
+    QCOMPARE(I18n::installTranslators(*QCoreApplication::instance(), QStringLiteral("en_US")),
+             QStringLiteral("en_US"));
+    QCOMPARE(QCoreApplication::translate("zetty", "设置"), QStringLiteral("Settings"));
+    QCOMPARE(QCoreApplication::translate("SettingsAppearancePage", "界面语言"),
+             QStringLiteral("Interface language"));
+    QCOMPARE(QCoreApplication::translate("zetty", "连接已断开"), QStringLiteral("Disconnected"));
+
+    QCOMPARE(I18n::installTranslators(*QCoreApplication::instance(), QStringLiteral("zh_TW")),
+             QStringLiteral("zh_TW"));
+    QCOMPARE(QCoreApplication::translate("zetty", "设置"), QStringLiteral("設定"));
+    QCOMPARE(QCoreApplication::translate("zetty", "终端"), QStringLiteral("終端機"));
+    QCOMPARE(QCoreApplication::translate("zetty", "连接已断开"), QStringLiteral("連線已中斷"));
+
+    // Restore source language so subsequent tests see Simplified Chinese.
+    I18n::installTranslators(*QCoreApplication::instance(),
+                             prevLang.isEmpty() ? QStringLiteral("zh_CN") : prevLang);
+    QCOMPARE(QCoreApplication::translate("zetty", "设置"), QStringLiteral("设置"));
 }
 
 QTEST_MAIN(TestHomePage)

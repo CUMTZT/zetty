@@ -8,6 +8,8 @@
 
 #include <array>
 
+class QCoreApplication;
+
 namespace zetty {
 
 /// All colors used by zetty's custom-painted chrome and terminal renderer.
@@ -78,6 +80,12 @@ inline const Theme &theme()
 {
     return ThemeManager::instance().current();
 }
+
+/// Installs an idempotent application-wide event filter that prevents closed
+/// QComboBox, QAbstractSpinBox (and its internal QLineEdit), and non-scrollbar
+/// QAbstractSlider widgets from changing values on mouse wheel scroll,
+/// forwarding the wheel event to parent scroll containers instead.
+void installInputWheelGuard(QCoreApplication *app);
 
 } // namespace zetty
 

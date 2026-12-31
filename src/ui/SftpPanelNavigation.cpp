@@ -83,17 +83,17 @@ void SftpPanel::startConnection()
         pendingUploads_.clear();
         setBusy(true);
         setStatus(pendingItems > 0
-                      ? QStringLiteral("连接失败，上传已取消")
-                      : QStringLiteral("连接失败"),
+                      ? QCoreApplication::translate("zetty", "连接失败，上传已取消")
+                      : QCoreApplication::translate("zetty", "连接失败"),
                   true);
         QString message = error;
         if (pendingItems > 0) {
             const QString note =
-                QStringLiteral("等待中的 %1 项上传已取消。").arg(pendingItems);
+                QCoreApplication::translate("zetty", "等待中的 %1 项上传已取消。").arg(pendingItems);
             message = message.isEmpty() ? note : message + QStringLiteral("\n\n") + note;
         }
         if (!message.isEmpty())
-            showError(QStringLiteral("SFTP 连接失败"), message);
+            showError(QCoreApplication::translate("zetty", "SFTP 连接失败"), message);
     }
 }
 
@@ -117,7 +117,7 @@ void SftpPanel::navigate(const QString &path)
     if (!navigation)
         return;
     setBusy(true);
-    setStatus(QStringLiteral("读取目录…"));
+    setStatus(QCoreApplication::translate("zetty", "读取目录…"));
     navigation->requestId = client_->listDirectory(target, false);
 }
 
@@ -148,7 +148,7 @@ void SftpPanel::activateItem(const QModelIndex &viewIndex)
         if (!resolving)
             return;
         setBusy(true);
-        setStatus(QStringLiteral("正在解析符号链接…"));
+        setStatus(QCoreApplication::translate("zetty", "正在解析符号链接…"));
         resolving->requestId = client_->resolveSymlink(remotePath);
         return;
     }
@@ -422,7 +422,7 @@ void SftpPanel::updateLoadMoreButton()
     if (!visible)
         return;
     loadMoreButton_->setText(
-        QStringLiteral("加载更多（剩余 %1 项）").arg(remaining));
+        QCoreApplication::translate("zetty", "加载更多（剩余 %1 项）").arg(remaining));
     loadMoreButton_->setEnabled(true);
 }
 
@@ -596,13 +596,13 @@ void SftpPanel::updateLaunchSpec(const SftpLaunchSpec &spec)
         return;
     operation_.setConnectionState(SftpConnectionState::Reconnecting);
     setBusy(true);
-    setStatus(QStringLiteral("正在重新连接 SFTP…"));
+    setStatus(QCoreApplication::translate("zetty", "正在重新连接 SFTP…"));
     QString error;
     if (!client_->reconnect(&error)) {
         operation_.setConnectionState(SftpConnectionState::Closed);
         qCWarning(lcSftp) << "SFTP reconnect failed after launch-spec update:"
                           << error;
-        setStatus(QStringLiteral("重新连接 SFTP 失败"), true);
+        setStatus(QCoreApplication::translate("zetty", "重新连接 SFTP 失败"), true);
         if (!error.isEmpty() && statusLabel_)
             statusLabel_->setToolTip(error);
     }
@@ -669,7 +669,7 @@ void SftpPanel::handleConnectionLost(const QString &message)
     if (reconnectButton_)
         reconnectButton_->hide();
     setBusy(true);
-    setStatus(QStringLiteral("SFTP 连接已断开，正在自动重连…"), true);
+    setStatus(QCoreApplication::translate("zetty", "SFTP 连接已断开，正在自动重连…"), true);
     if (!message.isEmpty() && statusLabel_)
         statusLabel_->setToolTip(message);
 }
@@ -703,12 +703,12 @@ void SftpPanel::handleReconnectScheduled(int attempt, int maxAttempts, int delay
         (qBound<qint64>(static_cast<qint64>(1), static_cast<qint64>(delayMs),
                         static_cast<qint64>(600000)) + 999) / 1000);
     if (!everReady_) {
-        setStatus(QStringLiteral("正在连接 SFTP（第 %1/%2 次，%3 秒后）…")
+        setStatus(QCoreApplication::translate("zetty", "正在连接 SFTP（第 %1/%2 次，%3 秒后）…")
                       .arg(attempt)
                       .arg(maxAttempts)
                       .arg(delaySeconds));
     } else {
-        setStatus(QStringLiteral("SFTP 连接已断开 · 自动重连中（第 %1/%2 次，%3 秒后）")
+        setStatus(QCoreApplication::translate("zetty", "SFTP 连接已断开 · 自动重连中（第 %1/%2 次，%3 秒后）")
                       .arg(attempt)
                       .arg(maxAttempts)
                       .arg(delaySeconds),
@@ -728,16 +728,16 @@ void SftpPanel::handleConnectionRecovered(const QString &homePath)
         reconnectButton_->hide();
     if (hasActiveWork()) {
         setBusy(true);
-        setStatus(QStringLiteral("SFTP 连接已恢复，继续当前操作…"));
+        setStatus(QCoreApplication::translate("zetty", "SFTP 连接已恢复，继续当前操作…"));
         startNextTransferTask();
         return;
     }
     setBusy(false);
     if (!searchEngine_.isActive() && !currentPath_.isEmpty()) {
-        pendingNavigationStatus_ = QStringLiteral("SFTP 连接已恢复");
+        pendingNavigationStatus_ = QCoreApplication::translate("zetty", "SFTP 连接已恢复");
         navigate(currentPath_);
     } else {
-        setStatus(QStringLiteral("SFTP 连接已恢复"));
+        setStatus(QCoreApplication::translate("zetty", "SFTP 连接已恢复"));
     }
 }
 
@@ -749,12 +749,12 @@ void SftpPanel::manualReconnect()
         reconnectButton_->hide();
     operation_.setConnectionState(SftpConnectionState::Reconnecting);
     setBusy(true);
-    setStatus(QStringLiteral("正在重新连接 SFTP…"));
+    setStatus(QCoreApplication::translate("zetty", "正在重新连接 SFTP…"));
     QString error;
     if (!client_->reconnect(&error)) {
         operation_.setConnectionState(SftpConnectionState::Closed);
         qCWarning(lcSftp) << "Manual SFTP reconnect failed:" << error;
-        setStatus(QStringLiteral("重新连接 SFTP 失败"), true);
+        setStatus(QCoreApplication::translate("zetty", "重新连接 SFTP 失败"), true);
         if (reconnectButton_)
             reconnectButton_->show();
         if (!error.isEmpty() && statusLabel_)

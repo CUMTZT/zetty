@@ -34,6 +34,7 @@
 #include <algorithm>
 #include <functional>
 #include <utility>
+#include <QCoreApplication>
 
 namespace zetty {
 
@@ -471,17 +472,17 @@ void HostTreeSidebar::buildUi()
 
     search_ = new QLineEdit(top);
     search_->setObjectName(QStringLiteral("hostTreeSearch"));
-    search_->setPlaceholderText(QStringLiteral("搜索主机、地址或分组"));
+    search_->setPlaceholderText(QCoreApplication::translate("zetty", "搜索主机、地址或分组"));
     search_->setClearButtonEnabled(true);
     search_->setFixedHeight(30);
-    search_->setAccessibleName(QStringLiteral("搜索主机"));
+    search_->setAccessibleName(QCoreApplication::translate("zetty", "搜索主机"));
     topLayout->addWidget(search_, 1);
 
     newButton_ = new IconButton(IconType::Plus, IconButton::Variant::Normal,
                                 QSize(28, 28), top);
     newButton_->setObjectName(QStringLiteral("hostTreeNewButton"));
-    newButton_->setToolTip(QStringLiteral("新建 SSH 主机"));
-    newButton_->setAccessibleName(QStringLiteral("新建 SSH 主机"));
+    newButton_->setToolTip(QCoreApplication::translate("zetty", "新建 SSH 主机"));
+    newButton_->setAccessibleName(QCoreApplication::translate("zetty", "新建 SSH 主机"));
     connect(newButton_, &QAbstractButton::clicked, this,
             [this]() { emit createProfileRequested(QString()); });
     topLayout->addWidget(newButton_);
@@ -489,8 +490,8 @@ void HostTreeSidebar::buildUi()
     closeButton_ = new IconButton(IconType::ChevronLeft, IconButton::Variant::Normal,
                                   QSize(28, 28), top);
     closeButton_->setObjectName(QStringLiteral("hostTreeCloseButton"));
-    closeButton_->setToolTip(QStringLiteral("收起主机侧栏"));
-    closeButton_->setAccessibleName(QStringLiteral("收起主机侧栏"));
+    closeButton_->setToolTip(QCoreApplication::translate("zetty", "收起主机侧栏"));
+    closeButton_->setAccessibleName(QCoreApplication::translate("zetty", "收起主机侧栏"));
     connect(closeButton_, &QAbstractButton::clicked, this,
             &HostTreeSidebar::closeRequested);
     topLayout->addWidget(closeButton_);
@@ -544,14 +545,14 @@ void HostTreeSidebar::buildUi()
     emptyHint_->setProperty("role", QStringLiteral("hint"));
     emptyLayout->addWidget(emptyHint_);
     emptyLayout->addSpacing(8);
-    emptyNewButton_ = new QPushButton(QStringLiteral("新建主机"), emptyPage_);
+    emptyNewButton_ = new QPushButton(QCoreApplication::translate("zetty", "新建主机"), emptyPage_);
     emptyNewButton_->setObjectName(QStringLiteral("hostTreeEmptyNewButton"));
     emptyNewButton_->setProperty("role", QStringLiteral("primarySmall"));
     emptyNewButton_->setAutoDefault(false);
     connect(emptyNewButton_, &QPushButton::clicked, this,
             [this]() { emit createProfileRequested(QString()); });
     emptyLayout->addWidget(emptyNewButton_);
-    emptyQuickButton_ = new QPushButton(QStringLiteral("快速连接"), emptyPage_);
+    emptyQuickButton_ = new QPushButton(QCoreApplication::translate("zetty", "快速连接"), emptyPage_);
     emptyQuickButton_->setObjectName(QStringLiteral("hostTreeEmptyQuickButton"));
     emptyQuickButton_->setProperty("role", QStringLiteral("small"));
     emptyQuickButton_->setAutoDefault(false);
@@ -582,16 +583,16 @@ void HostTreeSidebar::buildUi()
         return button;
     };
     quickConnectButton_ = makeFooterButton(
-        IconType::Connections, QStringLiteral("快速连接"),
+        IconType::Connections, QCoreApplication::translate("zetty", "快速连接"),
         QStringLiteral("hostTreeQuickConnect"));
     newHostButton_ = makeFooterButton(
-        IconType::Plus, QStringLiteral("新建主机"),
+        IconType::Plus, QCoreApplication::translate("zetty", "新建主机"),
         QStringLiteral("hostTreeNewHost"));
     tunnelButton_ = makeFooterButton(
-        IconType::Link, QStringLiteral("SSH 隧道"),
+        IconType::Link, QCoreApplication::translate("zetty", "SSH 隧道"),
         QStringLiteral("hostTreeTunnels"));
     manageButton_ = makeFooterButton(
-        IconType::Settings, QStringLiteral("管理主机"),
+        IconType::Settings, QCoreApplication::translate("zetty", "管理主机"),
         QStringLiteral("hostTreeManage"));
     footerLayout->addWidget(quickConnectButton_, 0, 0);
     footerLayout->addWidget(newHostButton_, 0, 1);
@@ -671,9 +672,9 @@ QString HostTreeSidebar::profileDescription(const SshProfile &profile) const
     if (profile.port != 22)
         address += QLatin1Char(':') + QString::number(profile.port);
     if (profile.backend == SshBackend::Builtin)
-        address += QStringLiteral(" · 内置 SSH");
+        address += QCoreApplication::translate("zetty", " · 内置 SSH");
     if (!profile.jumpHostIds.isEmpty())
-        address += QStringLiteral(" · 跳板 ×%1").arg(profile.jumpHostIds.size());
+        address += QCoreApplication::translate("zetty", " · 跳板 ×%1").arg(profile.jumpHostIds.size());
     return address;
 }
 
@@ -728,11 +729,11 @@ void HostTreeSidebar::rebuild()
             subtitle.clear();
         QString tag;
         if (profile.proxy.isEnabled())
-            tag = QStringLiteral("代理");
+            tag = QCoreApplication::translate("zetty", "代理");
         else if (!profile.jumpHostIds.isEmpty())
-            tag = QStringLiteral("跳板");
+            tag = QCoreApplication::translate("zetty", "跳板");
         else if (profile.backend == SshBackend::Builtin)
-            tag = QStringLiteral("内置");
+            tag = QCoreApplication::translate("zetty", "内置");
         item->setText(0, displayName);
         item->setText(1, QString());
         item->setToolTip(0, profileDescription(profile));
@@ -756,7 +757,7 @@ void HostTreeSidebar::rebuild()
         item->setData(0, KindRole, static_cast<int>(kind));
         item->setData(0, GroupKeyRole, key);
         item->setData(0, GroupPathRole, groupPath);
-        item->setToolTip(0, QStringLiteral("%1 · %2 台主机").arg(name).arg(count));
+        item->setToolTip(0, QCoreApplication::translate("zetty", "%1 · %2 台主机").arg(name).arg(count));
         item->setFont(0, uiFont(12, QFont::DemiBold));
         item->setForeground(1, QBrush(t.textMuted));
         item->setIcon(0, makeIcon(IconType::Folder, t.textSecondary, 16));
@@ -808,7 +809,7 @@ void HostTreeSidebar::rebuild()
                 addProfileItem(nullptr, profile);
         } else {
             auto *folder = addFolderItem(
-                nullptr, QStringLiteral("未分组"), kUngroupedFolderKey, QString(),
+                nullptr, QCoreApplication::translate("zetty", "未分组"), kUngroupedFolderKey, QString(),
                 HostItemKind::UngroupedFolder, ungrouped.size());
             for (const SshProfile &profile : ungrouped)
                 addProfileItem(folder, profile);
@@ -862,11 +863,11 @@ void HostTreeSidebar::updateEmptyState()
     }
     const bool hasProfiles = repository_ && !repository_->data().profiles.isEmpty();
     if (hasProfiles) {
-        emptyTitle_->setText(QStringLiteral("没有匹配的主机或分组"));
-        emptyHint_->setText(QStringLiteral("尝试调整搜索词，或新建 SSH 主机。"));
+        emptyTitle_->setText(QCoreApplication::translate("zetty", "没有匹配的主机或分组"));
+        emptyHint_->setText(QCoreApplication::translate("zetty", "尝试调整搜索词，或新建 SSH 主机。"));
     } else {
-        emptyTitle_->setText(QStringLiteral("尚未配置 SSH 主机"));
-        emptyHint_->setText(QStringLiteral("创建一个 SSH 主机，或使用快速连接临时登录。"));
+        emptyTitle_->setText(QCoreApplication::translate("zetty", "尚未配置 SSH 主机"));
+        emptyHint_->setText(QCoreApplication::translate("zetty", "创建一个 SSH 主机，或使用快速连接临时登录。"));
     }
     contentStack_->setCurrentWidget(emptyPage_);
 }
@@ -923,10 +924,10 @@ void HostTreeSidebar::showContextMenu(const QPoint &pos)
     if (!item) {
         QAction *createAction = menu.addAction(
             makeIcon(IconType::Plus, theme().textSecondary, 16),
-            QStringLiteral("新建 SSH 主机"));
+            QCoreApplication::translate("zetty", "新建 SSH 主机"));
         QAction *quickAction = menu.addAction(
             makeIcon(IconType::Connections, theme().textSecondary, 16),
-            QStringLiteral("快速连接"));
+            QCoreApplication::translate("zetty", "快速连接"));
         QAction *chosen = menu.exec(tree_->viewport()->mapToGlobal(pos));
         if (chosen == createAction)
             emit createProfileRequested(QString());
@@ -942,17 +943,17 @@ void HostTreeSidebar::showContextMenu(const QPoint &pos)
     if (kind == static_cast<int>(HostItemKind::Host)) {
         const Theme &t = theme();
         QAction *connectAction = menu.addAction(
-            makeIcon(IconType::Terminal, t.textSecondary, 16), QStringLiteral("连接"));
+            makeIcon(IconType::Terminal, t.textSecondary, 16), QCoreApplication::translate("zetty", "连接"));
         QAction *proxyAction = menu.addAction(
             makeIcon(IconType::Shield, t.textSecondary, 16),
-            QStringLiteral("通过临时代理连接"));
+            QCoreApplication::translate("zetty", "通过临时代理连接"));
         menu.addSeparator();
         QAction *editAction = menu.addAction(
-            makeIcon(IconType::Edit, t.textSecondary, 16), QStringLiteral("编辑"));
+            makeIcon(IconType::Edit, t.textSecondary, 16), QCoreApplication::translate("zetty", "编辑"));
         QAction *duplicateAction = menu.addAction(
-            makeIcon(IconType::Copy, t.textSecondary, 16), QStringLiteral("复制"));
+            makeIcon(IconType::Copy, t.textSecondary, 16), QCoreApplication::translate("zetty", "复制"));
         QAction *deleteAction = menu.addAction(
-            makeIcon(IconType::Trash, t.danger, 16), QStringLiteral("删除"));
+            makeIcon(IconType::Trash, t.danger, 16), QCoreApplication::translate("zetty", "删除"));
         QAction *chosen = menu.exec(tree_->viewport()->mapToGlobal(pos));
         if (chosen == connectAction)
             emit profileActivated(profileId);
@@ -971,12 +972,12 @@ void HostTreeSidebar::showContextMenu(const QPoint &pos)
         || kind == static_cast<int>(HostItemKind::UngroupedFolder)) {
         QAction *createAction = menu.addAction(
             makeIcon(IconType::Plus, theme().textSecondary, 16),
-            QStringLiteral("在此分组新建主机"));
+            QCoreApplication::translate("zetty", "在此分组新建主机"));
         QAction *renameAction = nullptr;
         if (kind == static_cast<int>(HostItemKind::Folder)) {
             renameAction = menu.addAction(
                 makeIcon(IconType::Edit, theme().textSecondary, 16),
-                QStringLiteral("重命名分组"));
+                QCoreApplication::translate("zetty", "重命名分组"));
         }
         QAction *chosen = menu.exec(tree_->viewport()->mapToGlobal(pos));
         if (chosen == createAction)

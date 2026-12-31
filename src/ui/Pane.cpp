@@ -125,7 +125,7 @@ Pane::Pane(const SessionRequest &request, QWidget *parent)
     setMinimumSize(240, 150);
     setAttribute(Qt::WA_StyledBackground, false);
     local_ = request.isLocal;
-    displayName_ = local_ ? QStringLiteral("本地终端") : QStringLiteral("SSH 会话");
+    displayName_ = local_ ? QCoreApplication::translate("zetty", "本地终端") : QCoreApplication::translate("zetty", "SSH 会话");
 
     auto *layout = new QVBoxLayout(this);
     layout->setContentsMargins(1, 1, 1, 1);
@@ -172,11 +172,11 @@ Pane::Pane(const SessionRequest &request, QWidget *parent)
         if (sftpPanel_ && sftpAnimationMode_ != SftpAnimationMode::Closing) {
             if (sftpPanel_->hasPendingEdits()
                 && !ZDialog::confirm(
-                    this, QStringLiteral("关闭 SFTP"),
-                    QStringLiteral("仍有 %1 个文件的本地修改尚未上传完成。\n"
+                    this, QCoreApplication::translate("zetty", "关闭 SFTP"),
+                    QCoreApplication::translate("zetty", "仍有 %1 个文件的本地修改尚未上传完成。\n"
                                    "关闭侧栏后将停止自动上传并清理临时文件。\n\n继续关闭？")
                         .arg(sftpPanel_->pendingEditCount()),
-                    QStringLiteral("继续关闭"))) {
+                    QCoreApplication::translate("zetty", "继续关闭"))) {
                 return;
             }
             closeSftpPanel(true);
@@ -210,7 +210,7 @@ Pane::Pane(const SessionRequest &request, QWidget *parent)
         QPointer<Pane> guard(this);
         QTimer::singleShot(0, this, [guard, message]() {
             if (guard)
-                ZDialog::warning(guard.data(), QStringLiteral("终端输入"), message);
+                ZDialog::warning(guard.data(), QCoreApplication::translate("zetty", "终端输入"), message);
         });
     });
     connect(view_, &TerminalView::connectionStatusChanged, this,
@@ -623,7 +623,7 @@ void Pane::updateMetadata(const LaunchSpec &spec)
 {
     displayName_ = spec.displayName.trimmed();
     if (displayName_.isEmpty())
-        displayName_ = spec.isLocal ? QStringLiteral("本地终端") : QStringLiteral("SSH 会话");
+        displayName_ = spec.isLocal ? QCoreApplication::translate("zetty", "本地终端") : QCoreApplication::translate("zetty", "SSH 会话");
     detail_ = spec.detail;
     if (spec.isLocal) {
         connectionLabel_ = spec.request.wslDistribution.isEmpty() ? localConnectionLabel() : displayName_;
@@ -635,12 +635,12 @@ void Pane::updateMetadata(const LaunchSpec &spec)
         if (jumpSeparator >= 0)
             connectionLabel_.truncate(jumpSeparator);
         if (connectionLabel_.isEmpty()
-            || connectionLabel_.startsWith(QStringLiteral("会话恢复失败"))) {
+            || connectionLabel_.startsWith(QCoreApplication::translate("zetty", "会话恢复失败"))) {
             connectionLabel_ = displayName_;
         }
     }
     if (spec.request.hasProxyOverride && spec.request.proxyOverride.isEnabled())
-        connectionLabel_ += QStringLiteral("  ·  临时代理");
+        connectionLabel_ += QCoreApplication::translate("zetty", "  ·  临时代理");
     jumpNames_ = spec.jumpHostNames;
     builtinSsh_ = (spec.backend == LaunchBackend::BuiltinSsh);
     local_ = spec.isLocal;
@@ -655,11 +655,11 @@ QString Pane::connectionBadge() const
         return QString();
     const QString jump = jumpNames_.isEmpty()
         ? QString()
-        : QStringLiteral("跳板 ×%1").arg(jumpNames_.size());
+        : QCoreApplication::translate("zetty", "跳板 ×%1").arg(jumpNames_.size());
     if (builtinSsh_) {
         if (!jump.isEmpty())
-            return QStringLiteral("内置 · %1").arg(jump);
-        return QStringLiteral("内置 SSH");
+            return QCoreApplication::translate("zetty", "内置 · %1").arg(jump);
+        return QCoreApplication::translate("zetty", "内置 SSH");
     }
     return jump;
 }
@@ -686,9 +686,9 @@ void Pane::updateStatusBar()
         tip += QLatin1Char('\n') + detail_;
     const QString terminalTitle = view_->terminalTitle().trimmed();
     if (!terminalTitle.isEmpty() && terminalTitle != displayName_)
-        tip += QStringLiteral("\n终端标题：") + terminalTitle;
+        tip += QCoreApplication::translate("zetty", "\n终端标题：") + terminalTitle;
     if (!connectionProgress.isEmpty())
-        tip += QStringLiteral("\n连接状态：") + connectionProgress;
+        tip += QCoreApplication::translate("zetty", "\n连接状态：") + connectionProgress;
     statusBar_->setToolTip(tip);
 }
 
@@ -701,15 +701,15 @@ void Pane::updateConnectionBanner()
             banner_->setMessage(reconnect);
         } else {
             const QString message = view_->lastExitMessage();
-            banner_->setMessage(message.isEmpty() ? QStringLiteral("会话已结束")
-                                                  : QStringLiteral("会话已结束 · ") + message);
+            banner_->setMessage(message.isEmpty() ? QCoreApplication::translate("zetty", "会话已结束")
+                                                  : QCoreApplication::translate("zetty", "会话已结束 · ") + message);
         }
         banner_->show();
         layoutBanner();
         banner_->raise();
     } else if (state == TerminalView::State::Disconnected) {
         const QString message = view_->lastExitMessage();
-        banner_->setMessage(message.isEmpty() ? QStringLiteral("会话未自动重连")
+        banner_->setMessage(message.isEmpty() ? QCoreApplication::translate("zetty", "会话未自动重连")
                                               : message);
         banner_->show();
         layoutBanner();
@@ -863,7 +863,7 @@ QString Pane::tabTitle() const
         return title;
     if (!displayName_.isEmpty())
         return displayName_;
-    return QStringLiteral("终端");
+    return QCoreApplication::translate("zetty", "终端");
 }
 
 QString Pane::lastExitMessage() const

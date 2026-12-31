@@ -4,6 +4,7 @@
 #include <QDir>
 #include <QFileInfo>
 #include <QIcon>
+#include <QLocale>
 #include <QProcess>
 #include <QUrl>
 
@@ -43,7 +44,19 @@ ZettyMenuPlugin::ZettyMenuPlugin(QObject *parent)
 
 const QString ZettyMenuPlugin::description()
 {
-    return QStringLiteral("在选定文件夹或当前目录中通过 Zetty 打开终端。");
+    const QLocale loc = QLocale::system();
+    if (loc.language() == QLocale::Chinese) {
+        const QString name = loc.name().toLower();
+        const bool trad = loc.script() == QLocale::TraditionalChineseScript
+            || name.startsWith(QLatin1String("zh_tw"))
+            || name.startsWith(QLatin1String("zh_hk"))
+            || name.startsWith(QLatin1String("zh_mo"))
+            || name.startsWith(QLatin1String("zh_hant"));
+        return trad
+            ? QStringLiteral("在選取的資料夾或目前目錄中透過 Zetty 開啟終端機。")
+            : QStringLiteral("在选定文件夹或当前目录中通过 Zetty 打开终端。");
+    }
+    return QStringLiteral("Open a Zetty terminal in the selected folder or current directory.");
 }
 
 const QIcon ZettyMenuPlugin::icon()
@@ -72,7 +85,19 @@ QList<QAction *> ZettyMenuPlugin::menuActions(Types types,
     if (targetDir.isEmpty())
         return {};
 
-    auto *action = new QAction(icon(), QStringLiteral("通过 Zetty 打开"));
+    const QLocale loc = QLocale::system();
+    QString label = QStringLiteral("Open in Zetty");
+    if (loc.language() == QLocale::Chinese) {
+        const QString name = loc.name().toLower();
+        const bool trad = loc.script() == QLocale::TraditionalChineseScript
+            || name.startsWith(QLatin1String("zh_tw"))
+            || name.startsWith(QLatin1String("zh_hk"))
+            || name.startsWith(QLatin1String("zh_mo"))
+            || name.startsWith(QLatin1String("zh_hant"));
+        label = trad ? QStringLiteral("透過 Zetty 開啟")
+                     : QStringLiteral("通过 Zetty 打开");
+    }
+    auto *action = new QAction(icon(), label);
     QObject::connect(action, &QAction::triggered, action, [targetDir]() {
         QProcess::startDetached(QStringLiteral("zetty"),
                                 QStringList{QStringLiteral("--dir"), targetDir});

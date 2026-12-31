@@ -2,6 +2,7 @@
 
 #include <QKeySequence>
 #include <QtGlobal>
+#include <QCoreApplication>
 
 namespace zetty {
 
@@ -39,8 +40,8 @@ QVector<ShortcutSpec> shortcutSpecs()
 {
     QVector<ShortcutSpec> specs;
     specs << ShortcutSpec(QStringLiteral("new-local"),
-         QStringLiteral("新建本地终端"),
-         QStringLiteral("新建本地终端标签页"),
+         QCoreApplication::translate("zetty", "新建本地终端"),
+         QCoreApplication::translate("zetty", "新建本地终端标签页"),
 #ifdef Q_OS_MACOS
          {QStringLiteral("Ctrl+T"), QStringLiteral("Ctrl+Shift+T")},
 #else
@@ -48,52 +49,52 @@ QVector<ShortcutSpec> shortcutSpecs()
 #endif
          true);
     specs << ShortcutSpec(QStringLiteral("close-pane"),
-         QStringLiteral("关闭当前窗格"),
-         QStringLiteral("仅剩一个窗格时关闭标签页"),
+         QCoreApplication::translate("zetty", "关闭当前窗格"),
+         QCoreApplication::translate("zetty", "仅剩一个窗格时关闭标签页"),
          {QStringLiteral("Ctrl+Shift+W")},
          true);
     specs << ShortcutSpec(QStringLiteral("reopen-tab"),
-         QStringLiteral("恢复关闭的标签页"),
-         QStringLiteral("重新打开最近关闭的标签页"),
+         QCoreApplication::translate("zetty", "恢复关闭的标签页"),
+         QCoreApplication::translate("zetty", "重新打开最近关闭的标签页"),
          {QStringLiteral("Ctrl+Shift+Z")},
          true);
     specs << ShortcutSpec(QStringLiteral("split-right"),
-         QStringLiteral("向右分割窗格"),
-         QStringLiteral("左右分屏"),
+         QCoreApplication::translate("zetty", "向右分割窗格"),
+         QCoreApplication::translate("zetty", "左右分屏"),
          {QStringLiteral("Ctrl+Shift+E")},
          true);
     specs << ShortcutSpec(QStringLiteral("split-down"),
-         QStringLiteral("向下分割窗格"),
-         QStringLiteral("上下分屏"),
+         QCoreApplication::translate("zetty", "向下分割窗格"),
+         QCoreApplication::translate("zetty", "上下分屏"),
          {QStringLiteral("Ctrl+Shift+O")},
          true);
     specs << ShortcutSpec(QStringLiteral("focus-left"),
-         QStringLiteral("向左切换窗格"),
+         QCoreApplication::translate("zetty", "向左切换窗格"),
          QString(),
          {QStringLiteral("Ctrl+Shift+Left")},
          true);
     specs << ShortcutSpec(QStringLiteral("focus-right"),
-         QStringLiteral("向右切换窗格"),
+         QCoreApplication::translate("zetty", "向右切换窗格"),
          QString(),
          {QStringLiteral("Ctrl+Shift+Right")},
          true);
     specs << ShortcutSpec(QStringLiteral("focus-up"),
-         QStringLiteral("向上切换窗格"),
+         QCoreApplication::translate("zetty", "向上切换窗格"),
          QString(),
          {QStringLiteral("Ctrl+Shift+Up")},
          true);
     specs << ShortcutSpec(QStringLiteral("focus-down"),
-         QStringLiteral("向下切换窗格"),
+         QCoreApplication::translate("zetty", "向下切换窗格"),
          QString(),
          {QStringLiteral("Ctrl+Shift+Down")},
          true);
     specs << ShortcutSpec(QStringLiteral("toggle-maximize-pane"),
-         QStringLiteral("最大化/还原窗格"),
-         QStringLiteral("在当前标签页内切换活动窗格的最大化状态"),
+         QCoreApplication::translate("zetty", "最大化/还原窗格"),
+         QCoreApplication::translate("zetty", "在当前标签页内切换活动窗格的最大化状态"),
          {QStringLiteral("Ctrl+Shift+M")},
          true);
     specs << ShortcutSpec(QStringLiteral("next-tab"),
-         QStringLiteral("下一个标签页"),
+         QCoreApplication::translate("zetty", "下一个标签页"),
          QString(),
 #ifdef Q_OS_MACOS
          {QStringLiteral("Meta+Tab"), QStringLiteral("Ctrl+Shift+]")},
@@ -102,7 +103,7 @@ QVector<ShortcutSpec> shortcutSpecs()
 #endif
          true);
     specs << ShortcutSpec(QStringLiteral("previous-tab"),
-         QStringLiteral("上一个标签页"),
+         QCoreApplication::translate("zetty", "上一个标签页"),
          QString(),
 #ifdef Q_OS_MACOS
          {QStringLiteral("Meta+Shift+Tab"), QStringLiteral("Ctrl+Shift+[")},
@@ -111,13 +112,13 @@ QVector<ShortcutSpec> shortcutSpecs()
 #endif
          true);
     specs << ShortcutSpec(QStringLiteral("rename-tab"),
-         QStringLiteral("重命名当前标签页"),
-         QStringLiteral("编辑当前标签页的自定义标题"),
+         QCoreApplication::translate("zetty", "重命名当前标签页"),
+         QCoreApplication::translate("zetty", "编辑当前标签页的自定义标题"),
          {QStringLiteral("Ctrl+Shift+R")},
          true);
     specs << ShortcutSpec(QStringLiteral("settings"),
-         QStringLiteral("打开设置"),
-         QStringLiteral("打开外观设置页"),
+         QCoreApplication::translate("zetty", "打开设置"),
+         QCoreApplication::translate("zetty", "打开外观设置页"),
 #ifdef Q_OS_MACOS
          {QStringLiteral("Ctrl+,")},
 #else
@@ -125,7 +126,7 @@ QVector<ShortcutSpec> shortcutSpecs()
 #endif
          true);
     specs << ShortcutSpec(QStringLiteral("zoom-in"),
-         QStringLiteral("放大终端字体"),
+         QCoreApplication::translate("zetty", "放大终端字体"),
          QString(),
 #ifdef Q_OS_MACOS
          {QStringLiteral("Ctrl+="), QStringLiteral("Ctrl++")},
@@ -135,7 +136,7 @@ QVector<ShortcutSpec> shortcutSpecs()
 #endif
          true);
     specs << ShortcutSpec(QStringLiteral("zoom-out"),
-         QStringLiteral("缩小终端字体"),
+         QCoreApplication::translate("zetty", "缩小终端字体"),
          QString(),
 #ifdef Q_OS_MACOS
          {QStringLiteral("Ctrl+-")},
@@ -144,7 +145,7 @@ QVector<ShortcutSpec> shortcutSpecs()
 #endif
          true);
     specs << ShortcutSpec(QStringLiteral("zoom-reset"),
-         QStringLiteral("重置终端字体"),
+         QCoreApplication::translate("zetty", "重置终端字体"),
          QString(),
 #ifdef Q_OS_MACOS
          {QStringLiteral("Ctrl+0")},
@@ -153,18 +154,18 @@ QVector<ShortcutSpec> shortcutSpecs()
 #endif
          true);
     specs << ShortcutSpec(QStringLiteral("copy"),
-         QStringLiteral("复制选中文本"),
-         QStringLiteral("终端内有选区时复制"),
+         QCoreApplication::translate("zetty", "复制选中文本"),
+         QCoreApplication::translate("zetty", "终端内有选区时复制"),
          {QStringLiteral("Ctrl+Shift+C")},
          true);
     specs << ShortcutSpec(QStringLiteral("paste"),
-         QStringLiteral("粘贴文本"),
-         QStringLiteral("终端内粘贴系统剪贴板"),
+         QCoreApplication::translate("zetty", "粘贴文本"),
+         QCoreApplication::translate("zetty", "终端内粘贴系统剪贴板"),
          {QStringLiteral("Ctrl+Shift+V")},
          true);
     specs << ShortcutSpec(QStringLiteral("find"),
-         QStringLiteral("终端查找"),
-         QStringLiteral("在当前终端回滚缓冲中查找"),
+         QCoreApplication::translate("zetty", "终端查找"),
+         QCoreApplication::translate("zetty", "在当前终端回滚缓冲中查找"),
          {QStringLiteral("Ctrl+Shift+F")},
          true);
     return specs;

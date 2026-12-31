@@ -110,7 +110,7 @@ void MainWindow::connectTab(TabPage *page)
     page->setCloseConfirmationHandler([this](Pane *pane) {
         if (!pane || (!pane->hasRunningProcess() && !pane->hasPendingSftpEdits()))
             return true;
-        return confirmCloseSessions(QVector<Pane *>{pane}, QStringLiteral("关闭窗格"));
+        return confirmCloseSessions(QVector<Pane *>{pane}, QCoreApplication::translate("zetty", "关闭窗格"));
     });
     connect(page, &TabPage::titleChanged, this, [this](TabPage *tab) {
         refreshTab(tab);
@@ -192,7 +192,7 @@ void MainWindow::closeTab(int index, bool skipConfirmation)
     if (!skipConfirmation) {
         const QVector<Pane *> busy = busyPanesInTabs(QVector<int>{index});
         if (!busy.isEmpty()
-            && !confirmCloseSessions(busy, QStringLiteral("关闭标签页"))) {
+            && !confirmCloseSessions(busy, QCoreApplication::translate("zetty", "关闭标签页"))) {
             return;
         }
         if (!self || !target)
@@ -276,35 +276,35 @@ bool MainWindow::confirmCloseSessions(const QVector<Pane *> &panes, const QStrin
     QString message;
     if (panes.size() == 1) {
         if (running > 0 && editing > 0) {
-            message = QStringLiteral(
+            message = QCoreApplication::translate("zetty",
                 "当前会话中仍有正在运行的进程和尚未上传完成的本地修改，"
                 "关闭后将终止进程并放弃这些修改。");
         } else if (running > 0) {
-            message = QStringLiteral("当前会话中仍有正在运行的进程，关闭后将终止该进程。");
+            message = QCoreApplication::translate("zetty", "当前会话中仍有正在运行的进程，关闭后将终止该进程。");
         } else {
-            message = QStringLiteral(
+            message = QCoreApplication::translate("zetty",
                 "当前会话中仍有尚未上传完成的本地修改，"
                 "关闭后将放弃这些修改并清理临时文件。");
         }
     } else {
         if (running > 0 && editing > 0) {
-            message = QStringLiteral(
+            message = QCoreApplication::translate("zetty",
                 "有 %1 个会话仍有正在运行的进程或尚未上传完成的本地修改，"
                 "关闭后将终止进程并放弃这些修改。")
                           .arg(panes.size());
         } else if (running > 0) {
-            message = QStringLiteral("有 %1 个会话仍在运行进程，关闭后将终止它们。")
+            message = QCoreApplication::translate("zetty", "有 %1 个会话仍在运行进程，关闭后将终止它们。")
                           .arg(panes.size());
         } else {
-            message = QStringLiteral(
+            message = QCoreApplication::translate("zetty",
                 "有 %1 个会话仍有尚未上传完成的本地修改，"
                 "关闭后将放弃这些修改并清理临时文件。")
                           .arg(panes.size());
         }
     }
-    message += QStringLiteral("\n\n确定要关闭吗？");
+    message += QCoreApplication::translate("zetty", "\n\n确定要关闭吗？");
 
-    return ZDialog::confirm(this, title, message, QStringLiteral("关闭"));
+    return ZDialog::confirm(this, title, message, QCoreApplication::translate("zetty", "关闭"));
 }
 
 void MainWindow::closeTabs(const QVector<int> &indices, const QString &title)
@@ -365,7 +365,7 @@ void MainWindow::reopenClosedTab()
     const ClosedTab closed = closedTabs_.takeLast();
     openTabFromLayout(closed.layout, closed.customTitle, closed.activePaneIndex,
                       currentTab() ? currentTab_ : -1,
-                      QStringLiteral("无法恢复标签页"));
+                      QCoreApplication::translate("zetty", "无法恢复标签页"));
 }
 
 bool MainWindow::openTabFromLayout(const SessionNodeState &layout,
@@ -446,7 +446,7 @@ void MainWindow::duplicateTab(int index)
         return;
     const int activePaneIndex = source->panes().indexOf(source->activePane());
     openTabFromLayout(source->layoutState(), source->customTitle(), activePaneIndex,
-                      index, QStringLiteral("无法复制标签页"));
+                      index, QCoreApplication::translate("zetty", "无法复制标签页"));
 }
 
 void MainWindow::showTabContextMenu(int index, const QPoint &globalPos)
@@ -464,22 +464,22 @@ void MainWindow::showTabContextMenu(int index, const QPoint &globalPos)
         !targetPane || targetPane->request().isLocal;
 
     QMenu menu(this);
-    QAction *rename = menu.addAction(QStringLiteral("重命名标签页"));
-    QAction *duplicate = menu.addAction(QStringLiteral("复制标签页"));
+    QAction *rename = menu.addAction(QCoreApplication::translate("zetty", "重命名标签页"));
+    QAction *duplicate = menu.addAction(QCoreApplication::translate("zetty", "复制标签页"));
     menu.addSeparator();
-    QAction *reconnect = menu.addAction(QStringLiteral("重新连接"));
-    QAction *openSftp = menu.addAction(QStringLiteral("打开 SFTP"));
+    QAction *reconnect = menu.addAction(QCoreApplication::translate("zetty", "重新连接"));
+    QAction *openSftp = menu.addAction(QCoreApplication::translate("zetty", "打开 SFTP"));
     reconnect->setEnabled(targetPane != nullptr);
     openSftp->setEnabled(!targetInactive);
     if (targetInactive) {
-        openSftp->setToolTip(QStringLiteral("仅 SSH 窗格可打开 SFTP"));
+        openSftp->setToolTip(QCoreApplication::translate("zetty", "仅 SSH 窗格可打开 SFTP"));
     }
     menu.addSeparator();
-    QAction *close = menu.addAction(QStringLiteral("关闭标签页"));
+    QAction *close = menu.addAction(QCoreApplication::translate("zetty", "关闭标签页"));
     menu.addSeparator();
-    QAction *closeOthers = menu.addAction(QStringLiteral("关闭其他标签页"));
-    QAction *closeRight = menu.addAction(QStringLiteral("关闭右侧标签页"));
-    QAction *closeLeft = menu.addAction(QStringLiteral("关闭左侧标签页"));
+    QAction *closeOthers = menu.addAction(QCoreApplication::translate("zetty", "关闭其他标签页"));
+    QAction *closeRight = menu.addAction(QCoreApplication::translate("zetty", "关闭右侧标签页"));
+    QAction *closeLeft = menu.addAction(QCoreApplication::translate("zetty", "关闭左侧标签页"));
     closeOthers->setEnabled(tabs_.size() > 1);
     closeRight->setEnabled(index + 1 < tabs_.size());
     closeLeft->setEnabled(index > 0);
@@ -524,7 +524,7 @@ void MainWindow::showTabContextMenu(int index, const QPoint &globalPos)
             if (i != at)
                 indices.append(i);
         }
-        closeTabs(indices, QStringLiteral("关闭其他标签页"));
+        closeTabs(indices, QCoreApplication::translate("zetty", "关闭其他标签页"));
     });
     connect(closeRight, &QAction::triggered, this, [this, targetIndex]() {
         const int at = targetIndex();
@@ -533,7 +533,7 @@ void MainWindow::showTabContextMenu(int index, const QPoint &globalPos)
         QVector<int> indices;
         for (int i = at + 1; i < tabs_.size(); ++i)
             indices.append(i);
-        closeTabs(indices, QStringLiteral("关闭右侧标签页"));
+        closeTabs(indices, QCoreApplication::translate("zetty", "关闭右侧标签页"));
     });
     connect(closeLeft, &QAction::triggered, this, [this, targetIndex]() {
         const int at = targetIndex();
@@ -542,7 +542,7 @@ void MainWindow::showTabContextMenu(int index, const QPoint &globalPos)
         QVector<int> indices;
         for (int i = 0; i < at; ++i)
             indices.append(i);
-        closeTabs(indices, QStringLiteral("关闭左侧标签页"));
+        closeTabs(indices, QCoreApplication::translate("zetty", "关闭左侧标签页"));
     });
 
     menu.exec(globalPos);

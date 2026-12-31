@@ -19,6 +19,7 @@
 #include <openssl/crypto.h>
 
 #include <utility>
+#include <QCoreApplication>
 
 namespace zetty {
 
@@ -69,7 +70,7 @@ bool parseScryptParamsJson(const QJsonObject &obj, ScryptParams *params,
         || !readPositive("p", &parsed.p)
         || !readPositive("dkLen", &dkLen)) {
         if (error)
-            *error = QStringLiteral("密码保险库的 KDF 参数无效");
+            *error = QCoreApplication::translate("zetty", "密码保险库的 KDF 参数无效");
         return false;
     }
     parsed.dkLen = static_cast<int>(dkLen);
@@ -170,7 +171,7 @@ bool CredentialVault::decryptEntryRecord(const SecretBuffer &dek,
     const QJsonDocument doc = QJsonDocument::fromJson(plain, &parseError);
     if (parseError.error != QJsonParseError::NoError || !doc.isObject()) {
         if (error)
-            *error = QStringLiteral("保险库条目格式无效");
+            *error = QCoreApplication::translate("zetty", "保险库条目格式无效");
         return false;
     }
     const QJsonObject obj = doc.object();
@@ -178,7 +179,7 @@ bool CredentialVault::decryptEntryRecord(const SecretBuffer &dek,
     const QJsonValue valVal = obj.value(QStringLiteral("value"));
     if (!keyVal.isString() || !valVal.isString()) {
         if (error)
-            *error = QStringLiteral("保险库条目格式无效");
+            *error = QCoreApplication::translate("zetty", "保险库条目格式无效");
         return false;
     }
     if (keyOut)
@@ -248,7 +249,7 @@ bool CredentialVault::unwrapDek(const SecretBuffer &kek, const QString &vaultId,
     }
     if (plain.size() != kKeyLen) {
         if (error)
-            *error = QStringLiteral("密码保险库密钥长度无效");
+            *error = QCoreApplication::translate("zetty", "密码保险库密钥长度无效");
         return false;
     }
     dekOut->assign(plain.constData(), plain.size());
@@ -261,12 +262,12 @@ bool CredentialVault::verifyCurrentPassword(const QString &currentPassword,
 {
     if (!unlocked_) {
         if (error)
-            *error = QStringLiteral("请先解锁密码保险库");
+            *error = QCoreApplication::translate("zetty", "请先解锁密码保险库");
         return false;
     }
     if (currentPassword.isEmpty()) {
         if (error)
-            *error = QStringLiteral("请输入当前主密码");
+            *error = QCoreApplication::translate("zetty", "请输入当前主密码");
         return false;
     }
     if (formatVersion_ >= 3) {
@@ -281,7 +282,7 @@ bool CredentialVault::verifyCurrentPassword(const QString &currentPassword,
             || !constantTimeEqual(unwrapped.constData(), dek_.constData(),
                                   dek_.size())) {
             if (error)
-                *error = QStringLiteral("当前主密码错误");
+                *error = QCoreApplication::translate("zetty", "当前主密码错误");
             return false;
         }
         if (verifiedKek)
@@ -298,7 +299,7 @@ bool CredentialVault::verifyCurrentPassword(const QString &currentPassword,
         || !constantTimeEqual(candidate.constData(), legacyKey_.constData(),
                               legacyKey_.size())) {
         if (error)
-            *error = QStringLiteral("当前主密码错误");
+            *error = QCoreApplication::translate("zetty", "当前主密码错误");
         return false;
     }
     if (verifiedKek)
@@ -310,37 +311,37 @@ bool CredentialVault::writeAtomic(const QByteArray &bytes, QString *error)
 {
     if (bytes.size() > kMaxVaultSize) {
         if (error)
-            *error = QStringLiteral("密码保险库文件过大");
+            *error = QCoreApplication::translate("zetty", "密码保险库文件过大");
         return false;
     }
     const QString dir = QFileInfo(filePath_).absolutePath();
     if (!QDir().mkpath(dir)) {
         if (error)
-            *error = QStringLiteral("无法创建保险库目录 %1").arg(dir);
+            *error = QCoreApplication::translate("zetty", "无法创建保险库目录 %1").arg(dir);
         return false;
     }
     QLockFile vaultLock(filePath_ + QStringLiteral(".lock"));
     vaultLock.setStaleLockTime(30000);
     if (!vaultLock.tryLock(2000)) {
         if (error)
-            *error = QStringLiteral("无法锁定密码保险库（可能正被其他进程写入）");
+            *error = QCoreApplication::translate("zetty", "无法锁定密码保险库（可能正被其他进程写入）");
         return false;
     }
     QSaveFile file(filePath_);
     if (!file.open(QIODevice::WriteOnly)) {
         if (error)
-            *error = QStringLiteral("无法写入密码保险库：%1").arg(file.errorString());
+            *error = QCoreApplication::translate("zetty", "无法写入密码保险库：%1").arg(file.errorString());
         return false;
     }
     if (!makePrivate(file)) {
         if (error)
-            *error = QStringLiteral("无法设置密码保险库权限：%1").arg(file.errorString());
+            *error = QCoreApplication::translate("zetty", "无法设置密码保险库权限：%1").arg(file.errorString());
         file.cancelWriting();
         return false;
     }
     if (file.write(bytes) != bytes.size() || !file.commit()) {
         if (error)
-            *error = QStringLiteral("无法保存密码保险库：%1").arg(file.errorString());
+            *error = QCoreApplication::translate("zetty", "无法保存密码保险库：%1").arg(file.errorString());
         return false;
     }
     ++writeRevision_;
@@ -420,7 +421,7 @@ bool CredentialVault::writeLegacyV2(
     ByteArrayCleanser payloadCleanser(&payload);
     if (payload.size() > kMaxVaultSize) {
         if (error)
-            *error = QStringLiteral("密码保险库内容过大");
+            *error = QCoreApplication::translate("zetty", "密码保险库内容过大");
         return false;
     }
     const QByteArray iv = randomBytes(kIvLen);
@@ -458,24 +459,24 @@ bool CredentialVault::writeBackupFile(const QString &backupPath,
     QString readError;
     if (!readRegularFileBounded(filePath_, kMaxVaultSize, &raw, &readError)) {
         if (error)
-            *error = QStringLiteral("无法读取原保险库文件进行备份：%1").arg(readError);
+            *error = QCoreApplication::translate("zetty", "无法读取原保险库文件进行备份：%1").arg(readError);
         return false;
     }
     QSaveFile backup(backupPath);
     if (!backup.open(QIODevice::WriteOnly)) {
         if (error)
-            *error = QStringLiteral("无法创建保险库备份：%1").arg(backup.errorString());
+            *error = QCoreApplication::translate("zetty", "无法创建保险库备份：%1").arg(backup.errorString());
         return false;
     }
     if (!makePrivate(backup)) {
         if (error)
-            *error = QStringLiteral("无法设置备份文件权限：%1").arg(backup.errorString());
+            *error = QCoreApplication::translate("zetty", "无法设置备份文件权限：%1").arg(backup.errorString());
         backup.cancelWriting();
         return false;
     }
     if (backup.write(raw) != raw.size() || !backup.commit()) {
         if (error)
-            *error = QStringLiteral("无法保存保险库备份：%1").arg(backup.errorString());
+            *error = QCoreApplication::translate("zetty", "无法保存保险库备份：%1").arg(backup.errorString());
         return false;
     }
     return true;
@@ -509,12 +510,12 @@ bool CredentialVault::create(const QString &masterPassword, QString *error)
 {
     if (exists()) {
         if (error)
-            *error = QStringLiteral("密码保险库已存在");
+            *error = QCoreApplication::translate("zetty", "密码保险库已存在");
         return false;
     }
     if (masterPassword.size() < minimumMasterPasswordLength()) {
         if (error) {
-            *error = QStringLiteral("主密码至少需要 %1 个字符")
+            *error = QCoreApplication::translate("zetty", "主密码至少需要 %1 个字符")
                          .arg(minimumMasterPasswordLength());
         }
         return false;
@@ -570,13 +571,13 @@ bool CredentialVault::decryptV3Object(
     const QString vaultId = root.value(QStringLiteral("vaultId")).toString().trimmed();
     if (cipher != QLatin1String("aes-256-gcm") || vaultId.isEmpty()) {
         if (error)
-            *error = QStringLiteral("密码保险库格式无效");
+            *error = QCoreApplication::translate("zetty", "密码保险库格式无效");
         return false;
     }
     const QJsonArray slotArray = root.value(QStringLiteral("unlockSlots")).toArray();
     if (slotArray.isEmpty()) {
         if (error)
-            *error = QStringLiteral("密码保险库缺少解锁槽位");
+            *error = QCoreApplication::translate("zetty", "密码保险库缺少解锁槽位");
         return false;
     }
     bool foundPasswordSlot = false;
@@ -591,7 +592,7 @@ bool CredentialVault::decryptV3Object(
             continue;
         const QString kdf = s.value(QStringLiteral("kdf")).toString();
         if (kdf != QLatin1String("scrypt")) {
-            lastSlotError = QStringLiteral("密码保险库使用了不支持的 KDF：%1").arg(kdf);
+            lastSlotError = QCoreApplication::translate("zetty", "密码保险库使用了不支持的 KDF：%1").arg(kdf);
             continue;
         }
         ScryptParams params;
@@ -615,7 +616,7 @@ bool CredentialVault::decryptV3Object(
             || candidate.iv.size() != kIvLen || candidate.tag.size() != kTagLen
             || candidate.wrappedDek.size() != kKeyLen) {
             if (error)
-                *error = QStringLiteral("密码保险库文件已损坏");
+                *error = QCoreApplication::translate("zetty", "密码保险库文件已损坏");
             return false;
         }
         foundPasswordSlot = true;
@@ -632,7 +633,7 @@ bool CredentialVault::decryptV3Object(
     if (!foundPasswordSlot || dek.size() != kKeyLen) {
         if (error) {
             *error = lastSlotError.isEmpty()
-                ? QStringLiteral("主密码错误或保险库已损坏")
+                ? QCoreApplication::translate("zetty", "主密码错误或保险库已损坏")
                 : lastSlotError;
         }
         return false;
@@ -641,7 +642,7 @@ bool CredentialVault::decryptV3Object(
     const QJsonValue entriesVal = root.value(QStringLiteral("entries"));
     if (!entriesVal.isObject()) {
         if (error)
-            *error = QStringLiteral("密码保险库条目格式无效");
+            *error = QCoreApplication::translate("zetty", "密码保险库条目格式无效");
         return false;
     }
     const QJsonObject entriesObj = entriesVal.toObject();
@@ -650,7 +651,7 @@ bool CredentialVault::decryptV3Object(
     for (auto it = entriesObj.constBegin(); it != entriesObj.constEnd(); ++it) {
         if (!it.value().isObject()) {
             if (error)
-                *error = QStringLiteral("密码保险库条目格式无效");
+                *error = QCoreApplication::translate("zetty", "密码保险库条目格式无效");
             return false;
         }
         const QJsonObject e = it.value().toObject();
@@ -666,7 +667,7 @@ bool CredentialVault::decryptV3Object(
         if (entry.entryId.isEmpty() || entry.iv.size() != kIvLen
             || entry.tag.size() != kTagLen || entry.cipherText.isEmpty()) {
             if (error)
-                *error = QStringLiteral("密码保险库文件已损坏");
+                *error = QCoreApplication::translate("zetty", "密码保险库文件已损坏");
             return false;
         }
         if (!entry.deleted) {
@@ -678,7 +679,7 @@ bool CredentialVault::decryptV3Object(
             }
             if (logicalKey.isEmpty()) {
                 if (error)
-                    *error = QStringLiteral("密码保险库条目名称无效");
+                    *error = QCoreApplication::translate("zetty", "密码保险库条目名称无效");
                 return false;
             }
             keyIndex.insert(logicalKey, entry.entryId);
@@ -713,13 +714,13 @@ bool CredentialVault::decryptLegacyObject(
     if (root.value(QStringLiteral("kdf")).toString() != QLatin1String("pbkdf2-sha256")
         || root.value(QStringLiteral("cipher")).toString() != QLatin1String("aes-256-gcm")) {
         if (error)
-            *error = QStringLiteral("密码保险库使用了不支持的格式版本");
+            *error = QCoreApplication::translate("zetty", "密码保险库使用了不支持的格式版本");
         return false;
     }
     const int iterations = root.value(QStringLiteral("iterations")).toInt();
     if (iterations < 10000 || iterations > 5000000) {
         if (error)
-            *error = QStringLiteral("密码保险库的 KDF 参数无效");
+            *error = QCoreApplication::translate("zetty", "密码保险库的 KDF 参数无效");
         return false;
     }
     const QByteArray salt = decodeBase64Strict(root.value(QStringLiteral("salt")).toString());
@@ -730,7 +731,7 @@ bool CredentialVault::decryptLegacyObject(
     if (salt.size() != kLegacySaltLen || iv.size() != kIvLen
         || tag.size() != kTagLen || cipherText.isEmpty()) {
         if (error)
-            *error = QStringLiteral("密码保险库文件已损坏");
+            *error = QCoreApplication::translate("zetty", "密码保险库文件已损坏");
         return false;
     }
     SecretBuffer derived;
@@ -747,7 +748,7 @@ bool CredentialVault::decryptLegacyObject(
     const QJsonDocument doc = QJsonDocument::fromJson(plain, &parseError);
     if (parseError.error != QJsonParseError::NoError || !doc.isObject()) {
         if (error)
-            *error = QStringLiteral("保险库内容格式无效");
+            *error = QCoreApplication::translate("zetty", "保险库内容格式无效");
         return false;
     }
 
@@ -766,7 +767,7 @@ bool CredentialVault::decryptLegacyObject(
     for (auto it = obj.constBegin(); it != obj.constEnd(); ++it) {
         if (!it.value().isString()) {
             if (error)
-                *error = QStringLiteral("保险库内容格式无效");
+                *error = QCoreApplication::translate("zetty", "保险库内容格式无效");
             return false;
         }
         const QString entryId = newEntryId();
@@ -869,7 +870,7 @@ bool CredentialVault::unlock(const QString &masterPassword, QString *error)
     const int cooldown = unlockCooldownSecondsRemaining();
     if (cooldown > 0) {
         if (error) {
-            *error = QStringLiteral("连续解锁失败次数过多，请在 %1 秒后再试")
+            *error = QCoreApplication::translate("zetty", "连续解锁失败次数过多，请在 %1 秒后再试")
                          .arg(cooldown);
         }
         return false;
@@ -880,8 +881,8 @@ bool CredentialVault::unlock(const QString &masterPassword, QString *error)
         if (error) {
             *error = raw.isEmpty() && !QFileInfo::exists(filePath_)
                     && !QFileInfo(filePath_).isSymLink()
-                ? QStringLiteral("密码保险库尚未创建")
-                : QStringLiteral("无法读取密码保险库：%1").arg(readError);
+                ? QCoreApplication::translate("zetty", "密码保险库尚未创建")
+                : QCoreApplication::translate("zetty", "无法读取密码保险库：%1").arg(readError);
         }
         return false;
     }
@@ -889,7 +890,7 @@ bool CredentialVault::unlock(const QString &masterPassword, QString *error)
     const QJsonDocument doc = QJsonDocument::fromJson(raw, &parseError);
     if (parseError.error != QJsonParseError::NoError || !doc.isObject()) {
         if (error)
-            *error = QStringLiteral("密码保险库文件格式无效");
+            *error = QCoreApplication::translate("zetty", "密码保险库文件格式无效");
         return false;
     }
     const QJsonObject root = doc.object();
@@ -902,14 +903,14 @@ bool CredentialVault::unlock(const QString &masterPassword, QString *error)
     } else if (version == 1 || version == 2) {
         ok = unlockLegacy(root, version, masterPassword, effectiveError);
     } else {
-        *effectiveError = QStringLiteral("密码保险库使用了不支持的格式版本");
+        *effectiveError = QCoreApplication::translate("zetty", "密码保险库使用了不支持的格式版本");
         return false;
     }
     if (ok) {
         resetUnlockBackoff();
         return true;
     }
-    if (effectiveError->contains(QStringLiteral("主密码错误"))) {
+    if (effectiveError->contains(QCoreApplication::translate("zetty", "主密码错误"))) {
         ++failedUnlockAttempts_;
         int delaySeconds = 0;
         if (failedUnlockAttempts_ >= 8)
@@ -967,7 +968,7 @@ bool CredentialVault::changeMasterPassword(const QString &currentPassword,
         return false;
     if (newMasterPassword.size() < minimumMasterPasswordLength()) {
         if (error) {
-            *error = QStringLiteral("主密码至少需要 %1 个字符")
+            *error = QCoreApplication::translate("zetty", "主密码至少需要 %1 个字符")
                          .arg(minimumMasterPasswordLength());
         }
         return false;
@@ -1176,26 +1177,26 @@ bool CredentialVault::exportEncrypted(const QString &currentPassword,
         return false;
     if (exportPassword.size() < minimumMasterPasswordLength()) {
         if (error) {
-            *error = QStringLiteral("备份密码至少需要 %1 个字符")
+            *error = QCoreApplication::translate("zetty", "备份密码至少需要 %1 个字符")
                          .arg(minimumMasterPasswordLength());
         }
         return false;
     }
     if (exportFilePath.trimmed().isEmpty()) {
         if (error)
-            *error = QStringLiteral("导出路径不能为空");
+            *error = QCoreApplication::translate("zetty", "导出路径不能为空");
         return false;
     }
     const QFileInfo targetInfo(exportFilePath);
     if (targetInfo.isSymLink()) {
         if (error)
-            *error = QStringLiteral("拒绝覆盖符号链接目标");
+            *error = QCoreApplication::translate("zetty", "拒绝覆盖符号链接目标");
         return false;
     }
     const QString targetDir = targetInfo.absolutePath();
     if (!QDir().mkpath(targetDir)) {
         if (error)
-            *error = QStringLiteral("无法创建导出目录 %1").arg(targetDir);
+            *error = QCoreApplication::translate("zetty", "无法创建导出目录 %1").arg(targetDir);
         return false;
     }
 
@@ -1249,24 +1250,24 @@ bool CredentialVault::exportEncrypted(const QString &currentPassword,
         QStringLiteral("zetty-vault-backup"));
     if (bytes.size() > kMaxVaultSize) {
         if (error)
-            *error = QStringLiteral("导出的备份文件过大");
+            *error = QCoreApplication::translate("zetty", "导出的备份文件过大");
         return false;
     }
     QSaveFile file(exportFilePath);
     if (!file.open(QIODevice::WriteOnly)) {
         if (error)
-            *error = QStringLiteral("无法写入备份文件：%1").arg(file.errorString());
+            *error = QCoreApplication::translate("zetty", "无法写入备份文件：%1").arg(file.errorString());
         return false;
     }
     if (!makePrivate(file)) {
         if (error)
-            *error = QStringLiteral("无法设置备份文件权限：%1").arg(file.errorString());
+            *error = QCoreApplication::translate("zetty", "无法设置备份文件权限：%1").arg(file.errorString());
         file.cancelWriting();
         return false;
     }
     if (file.write(bytes) != bytes.size() || !file.commit()) {
         if (error)
-            *error = QStringLiteral("无法保存备份文件：%1").arg(file.errorString());
+            *error = QCoreApplication::translate("zetty", "无法保存备份文件：%1").arg(file.errorString());
         return false;
     }
     if (exportedCount)
@@ -1284,26 +1285,26 @@ bool CredentialVault::importEncrypted(const QString &importFilePath,
         *result = ImportResult();
     if (!unlocked_) {
         if (error)
-            *error = QStringLiteral("请先解锁密码保险库");
+            *error = QCoreApplication::translate("zetty", "请先解锁密码保险库");
         return false;
     }
     if (importPassword.isEmpty()) {
         if (error)
-            *error = QStringLiteral("请输入备份密码");
+            *error = QCoreApplication::translate("zetty", "请输入备份密码");
         return false;
     }
     QByteArray raw;
     QString readError;
     if (!readRegularFileBounded(importFilePath, kMaxVaultSize, &raw, &readError)) {
         if (error)
-            *error = QStringLiteral("无法读取备份文件：%1").arg(readError);
+            *error = QCoreApplication::translate("zetty", "无法读取备份文件：%1").arg(readError);
         return false;
     }
     QJsonParseError parseError;
     const QJsonDocument doc = QJsonDocument::fromJson(raw, &parseError);
     if (parseError.error != QJsonParseError::NoError || !doc.isObject()) {
         if (error)
-            *error = QStringLiteral("备份文件格式无效");
+            *error = QCoreApplication::translate("zetty", "备份文件格式无效");
         return false;
     }
     const QJsonObject root = doc.object();
@@ -1324,7 +1325,7 @@ bool CredentialVault::importEncrypted(const QString &importFilePath,
                                         nullptr, &srcEntries, &srcIndex, error);
     } else {
         if (error)
-            *error = QStringLiteral("备份文件使用了不支持的格式版本");
+            *error = QCoreApplication::translate("zetty", "备份文件使用了不支持的格式版本");
         return false;
     }
     if (!decrypted)
@@ -1416,7 +1417,7 @@ bool CredentialVault::readSecret(const QString &key, SecretBuffer *out,
 {
     if (!unlocked_) {
         if (error)
-            *error = QStringLiteral("请先解锁密码保险库");
+            *error = QCoreApplication::translate("zetty", "请先解锁密码保险库");
         return false;
     }
     const QString entryId = keyToEntryId_.value(key);
@@ -1442,12 +1443,12 @@ bool CredentialVault::setSecret(const QString &key, const QString &secretValue,
 {
     if (!unlocked_) {
         if (error)
-            *error = QStringLiteral("请先解锁密码保险库");
+            *error = QCoreApplication::translate("zetty", "请先解锁密码保险库");
         return false;
     }
     if (key.trimmed().isEmpty()) {
         if (error)
-            *error = QStringLiteral("保险库条目名称不能为空");
+            *error = QCoreApplication::translate("zetty", "保险库条目名称不能为空");
         return false;
     }
     if (secretValue.trimmed().isEmpty())
@@ -1486,7 +1487,7 @@ bool CredentialVault::removeSecret(const QString &key, QString *error)
 {
     if (!unlocked_) {
         if (error)
-            *error = QStringLiteral("请先解锁密码保险库");
+            *error = QCoreApplication::translate("zetty", "请先解锁密码保险库");
         return false;
     }
     const QString entryId = keyToEntryId_.value(key);

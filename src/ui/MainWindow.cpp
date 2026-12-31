@@ -502,39 +502,39 @@ void MainWindow::buildMacMenuBar()
         return action;
     };
 
-    QMenu *fileMenu = macMenuBar_->addMenu(QStringLiteral("文件"));
-    addShortcutAction(fileMenu, QStringLiteral("新建本地终端"), QStringLiteral("new-local"),
+    QMenu *fileMenu = macMenuBar_->addMenu(QCoreApplication::translate("zetty", "文件"));
+    addShortcutAction(fileMenu, QCoreApplication::translate("zetty", "新建本地终端"), QStringLiteral("new-local"),
                       [this]() { newLocalTab(); });
-    addMainAction(fileMenu, QStringLiteral("配置与连接…"), QKeySequence(),
+    addMainAction(fileMenu, QCoreApplication::translate("zetty", "配置与连接…"), QKeySequence(),
               [this]() { showProfilesMenu(); });
-    addMainAction(fileMenu, QStringLiteral("快速连接…"), QKeySequence(),
+    addMainAction(fileMenu, QCoreApplication::translate("zetty", "快速连接…"), QKeySequence(),
               [this]() { quickConnect(); });
-    addMainAction(fileMenu, QStringLiteral("SSH 隧道…"), QKeySequence(),
+    addMainAction(fileMenu, QCoreApplication::translate("zetty", "SSH 隧道…"), QKeySequence(),
               [this]() { showTunnelManager(); });
-    addMainAction(fileMenu, QStringLiteral("关闭标签页"),
+    addMainAction(fileMenu, QCoreApplication::translate("zetty", "关闭标签页"),
               QKeySequence(Qt::CTRL | Qt::Key_W), [this]() { closeCurrentTab(); });
-    addShortcutAction(fileMenu, QStringLiteral("关闭窗格"), QStringLiteral("close-pane"),
+    addShortcutAction(fileMenu, QCoreApplication::translate("zetty", "关闭窗格"), QStringLiteral("close-pane"),
                       [this]() { closeCurrentPane(); });
-    addShortcutAction(fileMenu, QStringLiteral("恢复关闭的标签页"),
+    addShortcutAction(fileMenu, QCoreApplication::translate("zetty", "恢复关闭的标签页"),
                       QStringLiteral("reopen-tab"),
                       [this]() { reopenClosedTab(); });
 
     QAction *settingsAction = addShortcutAction(
-        fileMenu, QStringLiteral("设置…"), QStringLiteral("settings"),
+        fileMenu, QCoreApplication::translate("zetty", "设置…"), QStringLiteral("settings"),
         [this]() { showSettings(QStringLiteral("appearance")); });
     settingsAction->setMenuRole(QAction::PreferencesRole);
 
     QAction *aboutAction = addMainAction(
-        fileMenu, QStringLiteral("关于 Zetty"), QKeySequence(),
+        fileMenu, QCoreApplication::translate("zetty", "关于 Zetty"), QKeySequence(),
         [this]() { showAbout(); });
     aboutAction->setMenuRole(QAction::AboutRole);
 
     QAction *quitAction = addAction(
-        fileMenu, QStringLiteral("退出 Zetty"), QKeySequence(QKeySequence::Quit),
+        fileMenu, QCoreApplication::translate("zetty", "退出 Zetty"), QKeySequence(QKeySequence::Quit),
         []() { QApplication::closeAllWindows(); });
     quitAction->setMenuRole(QAction::QuitRole);
 
-    QMenu *editMenu = macMenuBar_->addMenu(QStringLiteral("编辑"));
+    QMenu *editMenu = macMenuBar_->addMenu(QCoreApplication::translate("zetty", "编辑"));
     auto copyFocused = [this]() {
         QWidget *focus = QApplication::focusWidget();
         if (auto *line = qobject_cast<QLineEdit *>(focus)) {
@@ -604,68 +604,68 @@ void MainWindow::buildMacMenuBar()
                 pane->view()->selectAll();
         }
     };
-    addAction(editMenu, QStringLiteral("复制"), QKeySequence(QKeySequence::Copy), copyFocused);
-    addAction(editMenu, QStringLiteral("粘贴"), QKeySequence(QKeySequence::Paste), pasteFocused);
-    addAction(editMenu, QStringLiteral("全选"), QKeySequence(QKeySequence::SelectAll),
+    addAction(editMenu, QCoreApplication::translate("zetty", "复制"), QKeySequence(QKeySequence::Copy), copyFocused);
+    addAction(editMenu, QCoreApplication::translate("zetty", "粘贴"), QKeySequence(QKeySequence::Paste), pasteFocused);
+    addAction(editMenu, QCoreApplication::translate("zetty", "全选"), QKeySequence(QKeySequence::SelectAll),
               selectAllFocused);
-    addShortcutAction(editMenu, QStringLiteral("查找…"), QStringLiteral("find"),
+    addShortcutAction(editMenu, QCoreApplication::translate("zetty", "查找…"), QStringLiteral("find"),
                       [this]() {
                           TabPage *tab = currentTab();
                           if (Pane *pane = tab ? tab->activePane() : nullptr)
                               pane->openSearch();
                       });
 
-    QMenu *terminalMenu = macMenuBar_->addMenu(QStringLiteral("终端"));
-    addShortcutAction(terminalMenu, QStringLiteral("向右分割"), QStringLiteral("split-right"),
+    QMenu *terminalMenu = macMenuBar_->addMenu(QCoreApplication::translate("zetty", "终端"));
+    addShortcutAction(terminalMenu, QCoreApplication::translate("zetty", "向右分割"), QStringLiteral("split-right"),
                       [this]() { splitCurrentPane(Qt::Horizontal); });
-    addShortcutAction(terminalMenu, QStringLiteral("向下分割"), QStringLiteral("split-down"),
+    addShortcutAction(terminalMenu, QCoreApplication::translate("zetty", "向下分割"), QStringLiteral("split-down"),
                       [this]() { splitCurrentPane(Qt::Vertical); });
-    addShortcutAction(terminalMenu, QStringLiteral("最大化/还原窗格"),
+    addShortcutAction(terminalMenu, QCoreApplication::translate("zetty", "最大化/还原窗格"),
                       QStringLiteral("toggle-maximize-pane"),
                       [this]() {
                           if (TabPage *tab = currentTab())
                               tab->togglePaneMaximize();
                       });
     terminalMenu->addSeparator();
-    addShortcutAction(terminalMenu, QStringLiteral("下一个标签页"), QStringLiteral("next-tab"),
+    addShortcutAction(terminalMenu, QCoreApplication::translate("zetty", "下一个标签页"), QStringLiteral("next-tab"),
                       [this]() { nextTab(1); });
-    addShortcutAction(terminalMenu, QStringLiteral("上一个标签页"), QStringLiteral("previous-tab"),
+    addShortcutAction(terminalMenu, QCoreApplication::translate("zetty", "上一个标签页"), QStringLiteral("previous-tab"),
                       [this]() { nextTab(-1); });
-    addShortcutAction(terminalMenu, QStringLiteral("重命名标签页"),
+    addShortcutAction(terminalMenu, QCoreApplication::translate("zetty", "重命名标签页"),
                       QStringLiteral("rename-tab"),
                       [this]() {
                           if (TabPage *tab = currentTab())
                               renameTab(indexOfTab(tab));
                       });
     terminalMenu->addSeparator();
-    addShortcutAction(terminalMenu, QStringLiteral("向左切换窗格"), QStringLiteral("focus-left"),
+    addShortcutAction(terminalMenu, QCoreApplication::translate("zetty", "向左切换窗格"), QStringLiteral("focus-left"),
                       [this]() { focusPaneDirection(Qt::LeftArrow); });
-    addShortcutAction(terminalMenu, QStringLiteral("向右切换窗格"), QStringLiteral("focus-right"),
+    addShortcutAction(terminalMenu, QCoreApplication::translate("zetty", "向右切换窗格"), QStringLiteral("focus-right"),
                       [this]() { focusPaneDirection(Qt::RightArrow); });
-    addShortcutAction(terminalMenu, QStringLiteral("向上切换窗格"), QStringLiteral("focus-up"),
+    addShortcutAction(terminalMenu, QCoreApplication::translate("zetty", "向上切换窗格"), QStringLiteral("focus-up"),
                       [this]() { focusPaneDirection(Qt::UpArrow); });
-    addShortcutAction(terminalMenu, QStringLiteral("向下切换窗格"), QStringLiteral("focus-down"),
+    addShortcutAction(terminalMenu, QCoreApplication::translate("zetty", "向下切换窗格"), QStringLiteral("focus-down"),
                       [this]() { focusPaneDirection(Qt::DownArrow); });
 
-    QMenu *viewMenu = macMenuBar_->addMenu(QStringLiteral("视图"));
-    addShortcutAction(viewMenu, QStringLiteral("放大字体"), QStringLiteral("zoom-in"),
+    QMenu *viewMenu = macMenuBar_->addMenu(QCoreApplication::translate("zetty", "视图"));
+    addShortcutAction(viewMenu, QCoreApplication::translate("zetty", "放大字体"), QStringLiteral("zoom-in"),
                       [this]() { zoomFont(1); });
-    addShortcutAction(viewMenu, QStringLiteral("缩小字体"), QStringLiteral("zoom-out"),
+    addShortcutAction(viewMenu, QCoreApplication::translate("zetty", "缩小字体"), QStringLiteral("zoom-out"),
                       [this]() { zoomFont(-1); });
-    addShortcutAction(viewMenu, QStringLiteral("重置字体"), QStringLiteral("zoom-reset"),
+    addShortcutAction(viewMenu, QCoreApplication::translate("zetty", "重置字体"), QStringLiteral("zoom-reset"),
                       [this]() { resetFontSize(); });
     viewMenu->addSeparator();
-    addMainAction(viewMenu, QStringLiteral("切换全屏"),
+    addMainAction(viewMenu, QCoreApplication::translate("zetty", "切换全屏"),
               QKeySequence(QKeySequence::FullScreen), [this]() { toggleFullScreen(); });
 
-    QMenu *windowMenu = macMenuBar_->addMenu(QStringLiteral("窗口"));
-    addMainAction(windowMenu, QStringLiteral("最小化"),
+    QMenu *windowMenu = macMenuBar_->addMenu(QCoreApplication::translate("zetty", "窗口"));
+    addMainAction(windowMenu, QCoreApplication::translate("zetty", "最小化"),
               QKeySequence(Qt::CTRL | Qt::Key_M), [this]() { showMinimized(); });
-    addMainAction(windowMenu, QStringLiteral("缩放"), QKeySequence(),
+    addMainAction(windowMenu, QCoreApplication::translate("zetty", "缩放"), QKeySequence(),
               [this]() { toggleMaximize(); });
 
-    QMenu *helpMenu = macMenuBar_->addMenu(QStringLiteral("帮助"));
-    addMainAction(helpMenu, QStringLiteral("快捷键"), QKeySequence(),
+    QMenu *helpMenu = macMenuBar_->addMenu(QCoreApplication::translate("zetty", "帮助"));
+    addMainAction(helpMenu, QCoreApplication::translate("zetty", "快捷键"), QKeySequence(),
               [this]() { showSettings(QStringLiteral("shortcuts")); });
     // Without a native menu (e.g. offscreen), show() creates a stray window.
     if (macMenuBar_->isNativeMenuBar())
@@ -721,7 +721,7 @@ void MainWindow::closeEvent(QCloseEvent *event)
             allTabs.append(i);
         const QVector<Pane *> busy = busyPanesInTabs(allTabs);
         if (!busy.isEmpty()
-            && !confirmCloseSessions(busy, QStringLiteral("关闭 Zetty"))) {
+            && !confirmCloseSessions(busy, QCoreApplication::translate("zetty", "关闭 Zetty"))) {
             event->ignore();
             return;
         }

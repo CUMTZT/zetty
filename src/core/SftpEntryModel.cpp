@@ -3,6 +3,7 @@
 #include "core/SftpEntryFormat.h"
 
 #include <utility>
+#include <QCoreApplication>
 
 namespace zetty {
 
@@ -132,13 +133,13 @@ QVariant SftpEntryModel::headerData(int section, Qt::Orientation orientation,
         return QAbstractTableModel::headerData(section, orientation, role);
     switch (section) {
     case NameColumn:
-        return QStringLiteral("名称");
+        return QCoreApplication::translate("zetty", "名称");
     case SizeColumn:
-        return QStringLiteral("大小");
+        return QCoreApplication::translate("zetty", "大小");
     case ModifiedColumn:
-        return QStringLiteral("修改时间");
+        return QCoreApplication::translate("zetty", "修改时间");
     case ModeColumn:
-        return QStringLiteral("权限");
+        return QCoreApplication::translate("zetty", "权限");
     default:
         return QVariant();
     }

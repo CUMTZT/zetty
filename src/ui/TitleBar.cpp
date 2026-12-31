@@ -13,6 +13,7 @@
 #include <QHBoxLayout>
 #include <QMouseEvent>
 #include <QPainter>
+#include <QCoreApplication>
 
 namespace zetty {
 
@@ -34,8 +35,8 @@ TitleBar::TitleBar(QWidget *parent)
     profilesButton_ = new IconButton(IconType::Connections, IconButton::Variant::TitleBar,
                                      QSize(30, 30), this);
     profilesButton_->setObjectName(QStringLiteral("connections"));
-    profilesButton_->setToolTip(QStringLiteral("配置与连接"));
-    profilesButton_->setAccessibleName(QStringLiteral("配置与连接"));
+    profilesButton_->setToolTip(QCoreApplication::translate("zetty", "配置与连接"));
+    profilesButton_->setAccessibleName(QCoreApplication::translate("zetty", "配置与连接"));
     connect(profilesButton_, &QAbstractButton::clicked, this, &TitleBar::profilesRequested);
     layout->addWidget(profilesButton_);
 
@@ -49,9 +50,9 @@ TitleBar::TitleBar(QWidget *parent)
 
     addTabButton_ = new IconButton(IconType::Plus, IconButton::Variant::TitleBar,
                                    QSize(30, 30), this);
-    addTabButton_->setToolTip(QStringLiteral("新建本地终端 (%1)")
+    addTabButton_->setToolTip(QCoreApplication::translate("zetty", "新建本地终端 (%1)")
                                   .arg(shortcutTextFor(QStringLiteral("new-local"), shortcuts_)));
-    addTabButton_->setAccessibleName(QStringLiteral("新建终端"));
+    addTabButton_->setAccessibleName(QCoreApplication::translate("zetty", "新建终端"));
     connect(addTabButton_, &QAbstractButton::clicked, this, &TitleBar::newTabRequested);
     layout->addWidget(addTabButton_);
 
@@ -59,8 +60,8 @@ TitleBar::TitleBar(QWidget *parent)
     auto *environments = new IconButton(IconType::ChevronDown, IconButton::Variant::TitleBar,
                                         QSize(22, 30), this);
     environments->setObjectName(QStringLiteral("localEnvironmentButton"));
-    environments->setToolTip(QStringLiteral("选择 Windows Shell 或 WSL 发行版"));
-    environments->setAccessibleName(QStringLiteral("选择终端环境"));
+    environments->setToolTip(QCoreApplication::translate("zetty", "选择 Windows Shell 或 WSL 发行版"));
+    environments->setAccessibleName(QCoreApplication::translate("zetty", "选择终端环境"));
     layout->addWidget(environments);
     auto *menu = new QMenu(environments);
     menu->setObjectName(QStringLiteral("localEnvironmentMenu"));
@@ -70,7 +71,7 @@ TitleBar::TitleBar(QWidget *parent)
         menu->addSeparator();
         const QStringList names = Wsl::distributions();
         if (names.isEmpty())
-            menu->addAction(QStringLiteral("未检测到 WSL 发行版"))->setEnabled(false);
+            menu->addAction(QCoreApplication::translate("zetty", "未检测到 WSL 发行版"))->setEnabled(false);
         for (const QString &name : names) {
             QString label = QStringLiteral("WSL · %1").arg(name);
             label.replace(QLatin1Char('&'), QStringLiteral("&&"));
@@ -93,9 +94,9 @@ TitleBar::TitleBar(QWidget *parent)
 
     settingsButton_ = new IconButton(IconType::Settings, IconButton::Variant::TitleBar,
                                      QSize(30, 30), this);
-    settingsButton_->setToolTip(QStringLiteral("设置 (%1)")
+    settingsButton_->setToolTip(QCoreApplication::translate("zetty", "设置 (%1)")
                                     .arg(shortcutTextFor(QStringLiteral("settings"), shortcuts_)));
-    settingsButton_->setAccessibleName(QStringLiteral("设置"));
+    settingsButton_->setAccessibleName(QCoreApplication::translate("zetty", "设置"));
     connect(settingsButton_, &QAbstractButton::clicked, this, &TitleBar::settingsRequested);
     layout->addWidget(settingsButton_);
 
@@ -104,22 +105,22 @@ TitleBar::TitleBar(QWidget *parent)
 
     minimizeButton_ = new IconButton(IconType::Minimize, IconButton::Variant::TitleBar,
                                      QSize(38, 30), this);
-    minimizeButton_->setToolTip(QStringLiteral("最小化"));
-    minimizeButton_->setAccessibleName(QStringLiteral("最小化"));
+    minimizeButton_->setToolTip(QCoreApplication::translate("zetty", "最小化"));
+    minimizeButton_->setAccessibleName(QCoreApplication::translate("zetty", "最小化"));
     connect(minimizeButton_, &QAbstractButton::clicked, this, &TitleBar::minimizeRequested);
     layout->addWidget(minimizeButton_);
 
     maximizeButton_ = new IconButton(IconType::Maximize, IconButton::Variant::TitleBar,
                                      QSize(38, 30), this);
-    maximizeButton_->setToolTip(QStringLiteral("最大化"));
-    maximizeButton_->setAccessibleName(QStringLiteral("最大化"));
+    maximizeButton_->setToolTip(QCoreApplication::translate("zetty", "最大化"));
+    maximizeButton_->setAccessibleName(QCoreApplication::translate("zetty", "最大化"));
     connect(maximizeButton_, &QAbstractButton::clicked, this, &TitleBar::maximizeToggleRequested);
     layout->addWidget(maximizeButton_);
 
     closeButton_ = new IconButton(IconType::WindowClose, IconButton::Variant::Close,
                                   QSize(38, 30), this);
-    closeButton_->setToolTip(QStringLiteral("关闭"));
-    closeButton_->setAccessibleName(QStringLiteral("关闭窗口"));
+    closeButton_->setToolTip(QCoreApplication::translate("zetty", "关闭"));
+    closeButton_->setAccessibleName(QCoreApplication::translate("zetty", "关闭窗口"));
     connect(closeButton_, &QAbstractButton::clicked, this, &TitleBar::closeRequested);
     layout->addWidget(closeButton_);
 #endif
@@ -162,10 +163,10 @@ void TitleBar::setShortcutConfig(const QMap<QString, ShortcutState> &shortcuts)
 {
     shortcuts_ = shortcuts;
     if (addTabButton_)
-        addTabButton_->setToolTip(QStringLiteral("新建本地终端 (%1)")
+        addTabButton_->setToolTip(QCoreApplication::translate("zetty", "新建本地终端 (%1)")
                                       .arg(shortcutTextFor(QStringLiteral("new-local"), shortcuts_)));
     if (settingsButton_)
-        settingsButton_->setToolTip(QStringLiteral("设置 (%1)")
+        settingsButton_->setToolTip(QCoreApplication::translate("zetty", "设置 (%1)")
                                         .arg(shortcutTextFor(QStringLiteral("settings"), shortcuts_)));
 }
 
@@ -176,8 +177,8 @@ void TitleBar::setMaximized(bool maximized)
     // macOS uses the native titlebar traffic lights.
 #else
     maximizeButton_->setIconType(maximized ? IconType::Restore : IconType::Maximize);
-    maximizeButton_->setToolTip(maximized ? QStringLiteral("还原") : QStringLiteral("最大化"));
-    maximizeButton_->setAccessibleName(maximized ? QStringLiteral("还原") : QStringLiteral("最大化"));
+    maximizeButton_->setToolTip(maximized ? QCoreApplication::translate("zetty", "还原") : QCoreApplication::translate("zetty", "最大化"));
+    maximizeButton_->setAccessibleName(maximized ? QCoreApplication::translate("zetty", "还原") : QCoreApplication::translate("zetty", "最大化"));
 #endif
 }
 

@@ -9,6 +9,7 @@
 #include <QPushButton>
 #include <QScopedValueRollback>
 #include <QVBoxLayout>
+#include <QCoreApplication>
 
 namespace zetty {
 
@@ -16,7 +17,7 @@ SftpTransferQueueDialog::SftpTransferQueueDialog(QWidget *parent)
     : QDialog(parent)
 {
     setObjectName(QStringLiteral("sftpTransferQueueDialog"));
-    setWindowTitle(QStringLiteral("传输队列"));
+    setWindowTitle(QCoreApplication::translate("zetty", "传输队列"));
     setModal(false);
     resize(620, 360);
 
@@ -48,18 +49,18 @@ SftpTransferQueueDialog::SftpTransferQueueDialog(QWidget *parent)
         buttons->addWidget(button);
         return button;
     };
-    moveUpButton_ = makeButton(QStringLiteral("上移"),
+    moveUpButton_ = makeButton(QCoreApplication::translate("zetty", "上移"),
                                QStringLiteral("sftpQueueMoveUpButton"));
-    moveDownButton_ = makeButton(QStringLiteral("下移"),
+    moveDownButton_ = makeButton(QCoreApplication::translate("zetty", "下移"),
                                  QStringLiteral("sftpQueueMoveDownButton"));
-    removeButton_ = makeButton(QStringLiteral("移除等待项"),
+    removeButton_ = makeButton(QCoreApplication::translate("zetty", "移除等待项"),
                                QStringLiteral("sftpQueueRemoveButton"));
-    retryButton_ = makeButton(QStringLiteral("重试失败项"),
+    retryButton_ = makeButton(QCoreApplication::translate("zetty", "重试失败项"),
                               QStringLiteral("sftpQueueRetryButton"));
     buttons->addStretch(1);
-    pauseButton_ = makeButton(QStringLiteral("暂停"),
+    pauseButton_ = makeButton(QCoreApplication::translate("zetty", "暂停"),
                               QStringLiteral("sftpQueuePauseButton"));
-    closeButton_ = makeButton(QStringLiteral("关闭"),
+    closeButton_ = makeButton(QCoreApplication::translate("zetty", "关闭"),
                               QStringLiteral("sftpQueueCloseButton"));
     layout->addLayout(buttons);
 
@@ -160,19 +161,19 @@ void SftpTransferQueueDialog::refresh(const SftpTransferQueue &queue, bool canMo
             ++canceledCount;
     }
 
-    QString text = QStringLiteral("传输中 %1 · 等待 %2 · 成功 %3 · 失败 %4")
+    QString text = QCoreApplication::translate("zetty", "传输中 %1 · 等待 %2 · 成功 %3 · 失败 %4")
                        .arg(activeCount)
                        .arg(pendingCount)
                        .arg(successCount)
                        .arg(queue.failedCount());
     if (canceledCount > 0)
-        text += QStringLiteral(" · 已取消 %1").arg(canceledCount);
+        text += QCoreApplication::translate("zetty", " · 已取消 %1").arg(canceledCount);
     summaryLabel_->setText(text);
 
     updateSelectionControls(queue, canModify);
-    pauseButton_->setText(paused ? QStringLiteral("继续") : QStringLiteral("暂停"));
+    pauseButton_->setText(paused ? QCoreApplication::translate("zetty", "继续") : QCoreApplication::translate("zetty", "暂停"));
     pauseButton_->setEnabled(canModify && remaining > 0);
-    retryButton_->setText(QStringLiteral("重试失败项（%1）").arg(queue.failedCount()));
+    retryButton_->setText(QCoreApplication::translate("zetty", "重试失败项（%1）").arg(queue.failedCount()));
     retryButton_->setEnabled(canRetryFailed);
 }
 

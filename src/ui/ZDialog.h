@@ -2,6 +2,7 @@
 
 #include <QDialog>
 #include <QPointer>
+#include <QCoreApplication>
 
 class QHBoxLayout;
 class QVBoxLayout;
@@ -29,7 +30,7 @@ public:
     /// App-styled replacements for QMessageBox so dialogs share the same
     /// header, close button and button styling on every platform.
     static bool confirm(QWidget *parent, const QString &title, const QString &message,
-                        const QString &acceptText = QStringLiteral("确定"));
+                        const QString &acceptText = QCoreApplication::translate("zetty", "确定"));
     static void information(QWidget *parent, const QString &title, const QString &message);
     static void warning(QWidget *parent, const QString &title, const QString &message);
     static void about(QWidget *parent, const QString &title, const QString &message);

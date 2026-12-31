@@ -10,6 +10,7 @@
 #include <QSet>
 
 #include <deque>
+#include <QCoreApplication>
 
 namespace zetty {
 
@@ -108,19 +109,19 @@ void parseConfigFile(const QString &path, int depth, SshConfigImportResult *resu
         return;
     if (depth > kMaxIncludeDepth) {
         appendImportWarning(result,
-                            QStringLiteral("SSH 配置 Include 嵌套过深，已跳过：%1").arg(path));
+                            QCoreApplication::translate("zetty", "SSH 配置 Include 嵌套过深，已跳过：%1").arg(path));
         return;
     }
     if (result->aliases.size() >= kMaxImportedAliases)
         return;
     if (visitedFiles->size() >= kMaxConfigFiles) {
         appendImportWarning(
-            result, QStringLiteral("SSH 配置 Include 文件数量超过上限（%1）")
+            result, QCoreApplication::translate("zetty", "SSH 配置 Include 文件数量超过上限（%1）")
                         .arg(kMaxConfigFiles));
         return;
     }
     if (*totalBytes >= kMaxTotalConfigBytes) {
-        appendImportWarning(result, QStringLiteral("SSH 配置总大小超过上限（%1 字节）")
+        appendImportWarning(result, QCoreApplication::translate("zetty", "SSH 配置总大小超过上限（%1 字节）")
                                         .arg(kMaxTotalConfigBytes));
         return;
     }
@@ -136,12 +137,12 @@ void parseConfigFile(const QString &path, int depth, SshConfigImportResult *resu
     QString readError;
     if (!readRegularFileBounded(canonical, kMaxConfigFileBytes, &raw, &readError)) {
         appendImportWarning(result,
-                            QStringLiteral("无法读取 SSH 配置 %1：%2")
+                            QCoreApplication::translate("zetty", "无法读取 SSH 配置 %1：%2")
                                 .arg(canonical, readError));
         return;
     }
     if (*totalBytes + raw.size() > kMaxTotalConfigBytes) {
-        appendImportWarning(result, QStringLiteral("SSH 配置总大小超过上限（%1 字节）")
+        appendImportWarning(result, QCoreApplication::translate("zetty", "SSH 配置总大小超过上限（%1 字节）")
                                         .arg(kMaxTotalConfigBytes));
         return;
     }
@@ -155,7 +156,7 @@ void parseConfigFile(const QString &path, int depth, SshConfigImportResult *resu
         if (line.size() > kMaxConfigLineChars) {
             appendImportWarning(
                 result,
-                QStringLiteral("已忽略超过 %1 字符的 SSH 配置行").arg(kMaxConfigLineChars));
+                QCoreApplication::translate("zetty", "已忽略超过 %1 字符的 SSH 配置行").arg(kMaxConfigLineChars));
             continue;
         }
         const QString withoutComment = stripComment(line).trimmed();
@@ -169,7 +170,7 @@ void parseConfigFile(const QString &path, int depth, SshConfigImportResult *resu
         if (!tokensOk) {
             appendImportWarning(
                 result,
-                QStringLiteral("已忽略无法解析的 SSH 配置行：%1").arg(tokenError));
+                QCoreApplication::translate("zetty", "已忽略无法解析的 SSH 配置行：%1").arg(tokenError));
             continue;
         }
         if (parsedTokens.isEmpty())
@@ -209,7 +210,7 @@ void parseConfigFile(const QString &path, int depth, SshConfigImportResult *resu
                 if (result->aliases.size() >= kMaxImportedAliases) {
                     appendImportWarning(
                         result,
-                        QStringLiteral("SSH 配置别名超过 %1 个，后续别名已忽略。")
+                        QCoreApplication::translate("zetty", "SSH 配置别名超过 %1 个，后续别名已忽略。")
                             .arg(kMaxImportedAliases));
                     break;
                 }
@@ -252,11 +253,11 @@ SshConfigImportResult discoverSshConfigAliases(const QString &configPath)
         : ConfigStore::expandHome(configPath.trimmed());
     const QFileInfo rootInfo(path);
     if (!rootInfo.exists() || !rootInfo.isFile()) {
-        result.error = QStringLiteral("找不到 SSH 配置文件：%1").arg(path);
+        result.error = QCoreApplication::translate("zetty", "找不到 SSH 配置文件：%1").arg(path);
         return result;
     }
     if (!rootInfo.isReadable()) {
-        result.error = QStringLiteral("无法读取 SSH 配置文件：%1").arg(path);
+        result.error = QCoreApplication::translate("zetty", "无法读取 SSH 配置文件：%1").arg(path);
         return result;
     }
 
@@ -265,7 +266,7 @@ SshConfigImportResult discoverSshConfigAliases(const QString &configPath)
     qint64 totalBytes = 0;
     parseConfigFile(path, 0, &result, &visitedFiles, &seenAliases, &totalBytes);
     if (result.files.isEmpty()) {
-        result.error = QStringLiteral("无法读取 SSH 配置文件：%1").arg(path);
+        result.error = QCoreApplication::translate("zetty", "无法读取 SSH 配置文件：%1").arg(path);
         return result;
     }
     result.ok = true;

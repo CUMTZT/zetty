@@ -1,4 +1,5 @@
 #include "core/PrivateFile.h"
+#include <QCoreApplication>
 
 #ifdef Q_OS_WIN
 #include <windows.h>
@@ -14,7 +15,7 @@ bool makePrivate(QFileDevice &file, QString *error)
 #ifdef Q_OS_WIN
     const auto fail = [error](DWORD code) {
         if (error)
-            *error = QStringLiteral("无法限制文件访问权限：%1")
+            *error = QCoreApplication::translate("zetty", "无法限制文件访问权限：%1")
                          .arg(QString::fromLocal8Bit(std::system_category().message(code).c_str()));
         return false;
     };
@@ -53,7 +54,7 @@ bool makePrivate(QFileDevice &file, QString *error)
     if (file.setPermissions(QFileDevice::ReadOwner | QFileDevice::WriteOwner))
         return true;
     if (error)
-        *error = QStringLiteral("无法限制文件访问权限：%1").arg(file.errorString());
+        *error = QCoreApplication::translate("zetty", "无法限制文件访问权限：%1").arg(file.errorString());
     return false;
 #endif
 }

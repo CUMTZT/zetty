@@ -4,6 +4,7 @@
 #include <QSet>
 #include <QString>
 #include <QVariant>
+#include <QCoreApplication>
 
 namespace zetty {
 
@@ -71,19 +72,19 @@ SftpTransferQueueModel::rowsForQueue(const SftpTransferQueue &queue)
         QString stateText;
         switch (task.state) {
         case SftpTransferTask::State::Pending:
-            stateText = QStringLiteral("等待中");
+            stateText = QCoreApplication::translate("zetty", "等待中");
             break;
         case SftpTransferTask::State::Active:
-            stateText = QStringLiteral("传输中");
+            stateText = QCoreApplication::translate("zetty", "传输中");
             break;
         case SftpTransferTask::State::Succeeded:
-            stateText = QStringLiteral("成功");
+            stateText = QCoreApplication::translate("zetty", "成功");
             break;
         case SftpTransferTask::State::Failed:
-            stateText = QStringLiteral("失败");
+            stateText = QCoreApplication::translate("zetty", "失败");
             break;
         case SftpTransferTask::State::Canceled:
-            stateText = QStringLiteral("已取消");
+            stateText = QCoreApplication::translate("zetty", "已取消");
             break;
         }
         const QString source = task.upload ? task.localPath : task.remotePath;
@@ -94,13 +95,13 @@ SftpTransferQueueModel::rowsForQueue(const SftpTransferQueue &queue)
         row.id = task.id;
         row.text = QStringLiteral("%1  %2  %3")
                        .arg(stateText,
-                            task.upload ? QStringLiteral("上传") : QStringLiteral("下载"),
+                            task.upload ? QCoreApplication::translate("zetty", "上传") : QCoreApplication::translate("zetty", "下载"),
                             name.isEmpty() ? target : name);
         row.toolTip = task.upload
-            ? QStringLiteral("本地：%1\n远端：%2").arg(task.localPath, task.remotePath)
-            : QStringLiteral("远端：%1\n本地：%2").arg(task.remotePath, task.localPath);
+            ? QCoreApplication::translate("zetty", "本地：%1\n远端：%2").arg(task.localPath, task.remotePath)
+            : QCoreApplication::translate("zetty", "远端：%1\n本地：%2").arg(task.remotePath, task.localPath);
         if (!task.error.isEmpty())
-            row.toolTip += QStringLiteral("\n错误：%1").arg(task.error);
+            row.toolTip += QCoreApplication::translate("zetty", "\n错误：%1").arg(task.error);
         rows.append(row);
     };
 

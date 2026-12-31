@@ -9,6 +9,7 @@
 #include <QKeyEvent>
 #include <QLabel>
 #include <QLineEdit>
+#include <QCoreApplication>
 
 namespace zetty {
 
@@ -17,7 +18,7 @@ TerminalSearchBar::TerminalSearchBar(QWidget *parent)
 {
     setObjectName(QStringLiteral("terminalSearchBar"));
     setAttribute(Qt::WA_StyledBackground, true);
-    setAccessibleName(QStringLiteral("终端查找栏"));
+    setAccessibleName(QCoreApplication::translate("zetty", "终端查找栏"));
     setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Fixed);
 
     auto *layout = new QHBoxLayout(this);
@@ -26,18 +27,18 @@ TerminalSearchBar::TerminalSearchBar(QWidget *parent)
 
     edit_ = new QLineEdit(this);
     edit_->setObjectName(QStringLiteral("terminalSearchEdit"));
-    edit_->setAccessibleName(QStringLiteral("在终端中查找"));
-    edit_->setPlaceholderText(QStringLiteral("在终端中查找"));
+    edit_->setAccessibleName(QCoreApplication::translate("zetty", "在终端中查找"));
+    edit_->setPlaceholderText(QCoreApplication::translate("zetty", "在终端中查找"));
     edit_->setClearButtonEnabled(false);
     edit_->setMaxLength(512);
     edit_->setMinimumWidth(36);
     edit_->setToolTip(
-        QStringLiteral("回车查找下一个，Shift+回车查找上一个，Esc 关闭"));
+        QCoreApplication::translate("zetty", "回车查找下一个，Shift+回车查找上一个，Esc 关闭"));
     edit_->installEventFilter(this);
     clearAction_ = edit_->addAction(
         makeIcon(IconType::Close, theme().textSecondary, 14),
         QLineEdit::TrailingPosition);
-    clearAction_->setToolTip(QStringLiteral("清空查找内容"));
+    clearAction_->setToolTip(QCoreApplication::translate("zetty", "清空查找内容"));
     clearAction_->setVisible(false);
     connect(clearAction_, &QAction::triggered, this, [this]() {
         edit_->clear();
@@ -58,21 +59,21 @@ TerminalSearchBar::TerminalSearchBar(QWidget *parent)
 
     caseCheck_ = new QCheckBox(QStringLiteral("Aa"), this);
     caseCheck_->setObjectName(QStringLiteral("terminalSearchCaseCheck"));
-    caseCheck_->setAccessibleName(QStringLiteral("区分大小写"));
-    caseCheck_->setToolTip(QStringLiteral("区分大小写"));
+    caseCheck_->setAccessibleName(QCoreApplication::translate("zetty", "区分大小写"));
+    caseCheck_->setToolTip(QCoreApplication::translate("zetty", "区分大小写"));
     layout->addWidget(caseCheck_);
 
     regexCheck_ = new QCheckBox(QStringLiteral(".*"), this);
     regexCheck_->setObjectName(QStringLiteral("terminalSearchRegexCheck"));
-    regexCheck_->setAccessibleName(QStringLiteral("使用正则表达式"));
-    regexCheck_->setToolTip(QStringLiteral("使用正则表达式"));
+    regexCheck_->setAccessibleName(QCoreApplication::translate("zetty", "使用正则表达式"));
+    regexCheck_->setToolTip(QCoreApplication::translate("zetty", "使用正则表达式"));
     layout->addWidget(regexCheck_);
 
     auto *previous = new IconButton(IconType::ChevronUp, IconButton::Variant::Normal,
                                     QSize(22, 22), this);
     previous->setObjectName(QStringLiteral("terminalSearchPreviousButton"));
-    previous->setAccessibleName(QStringLiteral("上一个匹配"));
-    previous->setToolTip(QStringLiteral("上一个匹配（Shift+回车）"));
+    previous->setAccessibleName(QCoreApplication::translate("zetty", "上一个匹配"));
+    previous->setToolTip(QCoreApplication::translate("zetty", "上一个匹配（Shift+回车）"));
     previous->setFocusPolicy(Qt::NoFocus);
     layout->addWidget(previous);
     connect(previous, &QAbstractButton::clicked, this, [this]() {
@@ -83,8 +84,8 @@ TerminalSearchBar::TerminalSearchBar(QWidget *parent)
     auto *next = new IconButton(IconType::ChevronDown, IconButton::Variant::Normal,
                                 QSize(22, 22), this);
     next->setObjectName(QStringLiteral("terminalSearchNextButton"));
-    next->setAccessibleName(QStringLiteral("下一个匹配"));
-    next->setToolTip(QStringLiteral("下一个匹配（回车）"));
+    next->setAccessibleName(QCoreApplication::translate("zetty", "下一个匹配"));
+    next->setToolTip(QCoreApplication::translate("zetty", "下一个匹配（回车）"));
     next->setFocusPolicy(Qt::NoFocus);
     layout->addWidget(next);
     connect(next, &QAbstractButton::clicked, this, [this]() {
@@ -95,8 +96,8 @@ TerminalSearchBar::TerminalSearchBar(QWidget *parent)
     auto *close = new IconButton(IconType::Close, IconButton::Variant::Normal,
                                  QSize(22, 22), this);
     close->setObjectName(QStringLiteral("terminalSearchCloseButton"));
-    close->setAccessibleName(QStringLiteral("关闭查找栏"));
-    close->setToolTip(QStringLiteral("关闭查找栏（Esc）"));
+    close->setAccessibleName(QCoreApplication::translate("zetty", "关闭查找栏"));
+    close->setToolTip(QCoreApplication::translate("zetty", "关闭查找栏（Esc）"));
     close->setFocusPolicy(Qt::NoFocus);
     layout->addWidget(close);
     connect(close, &QAbstractButton::clicked, this, [this]() { emit closeRequested(); });
@@ -155,7 +156,7 @@ bool TerminalSearchBar::regexMode() const
 void TerminalSearchBar::updateStatusLabel()
 {
     if (!error_.isEmpty()) {
-        status_->setText(QStringLiteral("正则错误"));
+        status_->setText(QCoreApplication::translate("zetty", "正则错误"));
         status_->setToolTip(error_);
         return;
     }

@@ -33,8 +33,8 @@ public:
         layout->addStretch(1);
         close_ = new IconButton(IconType::Close, IconButton::Variant::Normal,
                                 QSize(30, 30), this);
-        close_->setToolTip(QStringLiteral("关闭"));
-        close_->setAccessibleName(QStringLiteral("关闭对话框"));
+        close_->setToolTip(QCoreApplication::translate("zetty", "关闭"));
+        close_->setAccessibleName(QCoreApplication::translate("zetty", "关闭对话框"));
         layout->addWidget(close_);
     }
 
@@ -104,7 +104,7 @@ public:
         accept->setDefault(!confirmation);
         footerLayout()->addStretch(1);
         if (confirmation) {
-            auto *cancel = new QPushButton(QStringLiteral("取消"), this);
+            auto *cancel = new QPushButton(QCoreApplication::translate("zetty", "取消"), this);
             cancel->setProperty("role", "small");
             cancel->setAutoDefault(false);
             cancel->setDefault(true);
@@ -209,19 +209,19 @@ bool ZDialog::confirm(QWidget *parent, const QString &title, const QString &mess
 
 void ZDialog::information(QWidget *parent, const QString &title, const QString &message)
 {
-    MessageDialog dialog(title, message, false, QStringLiteral("关闭"), parent);
+    MessageDialog dialog(title, message, false, QCoreApplication::translate("zetty", "关闭"), parent);
     dialog.exec();
 }
 
 void ZDialog::warning(QWidget *parent, const QString &title, const QString &message)
 {
-    MessageDialog dialog(title, message, false, QStringLiteral("关闭"), parent);
+    MessageDialog dialog(title, message, false, QCoreApplication::translate("zetty", "关闭"), parent);
     dialog.exec();
 }
 
 void ZDialog::about(QWidget *parent, const QString &title, const QString &message)
 {
-    MessageDialog dialog(title, message, false, QStringLiteral("关闭"), parent);
+    MessageDialog dialog(title, message, false, QCoreApplication::translate("zetty", "关闭"), parent);
     dialog.exec();
 }
 

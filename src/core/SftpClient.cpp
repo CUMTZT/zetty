@@ -115,7 +115,7 @@ QString sftpFailureText(const QByteArray &stdoutData, const QByteArray &stderrDa
     if (detail.isEmpty())
         detail = textFromBytes(stdoutData);
     if (detail.isEmpty())
-        detail = QStringLiteral("SFTP 命令失败（退出码 %1）").arg(exitCode);
+        detail = QCoreApplication::translate("zetty", "SFTP 命令失败（退出码 %1）").arg(exitCode);
     return detail;
 }
 

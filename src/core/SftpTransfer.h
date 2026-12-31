@@ -1,6 +1,7 @@
 #pragma once
 
 #include "core/PosixError.h"
+#include <QCoreApplication>
 
 #include <QDir>
 #include <QFile>
@@ -83,11 +84,11 @@ inline bool commitLocalTransferFile(const QString &tempPath, const QString &targ
         }
         if (errno == EEXIST) {
             if (error)
-                *error = QStringLiteral("目标文件已存在");
+                *error = QCoreApplication::translate("zetty", "目标文件已存在");
             return false;
         }
         if (error)
-            *error = QStringLiteral("无法保证不覆盖目标文件：%1")
+            *error = QCoreApplication::translate("zetty", "无法保证不覆盖目标文件：%1")
                          .arg(posixErrorString(errno));
         return false;
     };
@@ -99,7 +100,7 @@ inline bool commitLocalTransferFile(const QString &tempPath, const QString &targ
         if (::lstat(to.constData(), &targetStat) == 0) {
             if (!S_ISREG(targetStat.st_mode)) {
                 if (error) {
-                    *error = QStringLiteral("目标路径不是普通文件，拒绝覆盖：%1")
+                    *error = QCoreApplication::translate("zetty", "目标路径不是普通文件，拒绝覆盖：%1")
                                  .arg(targetPath);
                 }
                 return false;
@@ -130,7 +131,7 @@ inline bool commitLocalTransferFile(const QString &tempPath, const QString &targ
     if (allowOverwrite && attrs != INVALID_FILE_ATTRIBUTES) {
         if (attrs & (FILE_ATTRIBUTE_DIRECTORY | FILE_ATTRIBUTE_REPARSE_POINT)) {
             if (error)
-                *error = QStringLiteral("目标路径不是普通文件，拒绝覆盖：%1").arg(targetPath);
+                *error = QCoreApplication::translate("zetty", "目标路径不是普通文件，拒绝覆盖：%1").arg(targetPath);
             return false;
         }
         // Preserve the destination ACL. Never delete the original first.
@@ -142,25 +143,25 @@ inline bool commitLocalTransferFile(const QString &tempPath, const QString &targ
     const DWORD code = GetLastError();
     if (error) {
         *error = code == ERROR_ALREADY_EXISTS || code == ERROR_FILE_EXISTS
-            ? QStringLiteral("目标文件已存在")
+            ? QCoreApplication::translate("zetty", "目标文件已存在")
             : QString::fromLocal8Bit(std::system_category().message(code).c_str());
     }
     return false;
 #else
     if (!allowOverwrite) {
         if (error)
-            *error = QStringLiteral("当前平台无法保证不覆盖提交");
+            *error = QCoreApplication::translate("zetty", "当前平台无法保证不覆盖提交");
         return false;
     }
     if (QFile::exists(targetPath) && !QFile::remove(targetPath)) {
         if (error)
-            *error = QStringLiteral("无法替换目标文件");
+            *error = QCoreApplication::translate("zetty", "无法替换目标文件");
         return false;
     }
     if (QFile::rename(tempPath, targetPath))
         return true;
     if (error)
-        *error = QStringLiteral("无法将临时文件移动到目标位置");
+        *error = QCoreApplication::translate("zetty", "无法将临时文件移动到目标位置");
     return false;
 #endif
 }

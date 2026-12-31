@@ -12,6 +12,7 @@
 #include <string>
 #include <system_error>
 #include <thread>
+#include <QCoreApplication>
 
 namespace zetty {
 
@@ -70,19 +71,19 @@ bool resolveHostAddresses(const QString &host, int port, int timeoutMs,
         addresses->clear();
     if (!addresses) {
         if (error)
-            *error = QStringLiteral("无法解析主机 %1：内部错误").arg(host);
+            *error = QCoreApplication::translate("zetty", "无法解析主机 %1：内部错误").arg(host);
         return false;
     }
     if (cancel.load()) {
         if (error)
-            *error = QStringLiteral("解析主机 %1 已取消").arg(host);
+            *error = QCoreApplication::translate("zetty", "解析主机 %1 已取消").arg(host);
         return false;
     }
 
     const QByteArray hostBytes = host.toUtf8();
     if (!ensureSocketRuntime()) {
         if (error)
-            *error = QStringLiteral("网络初始化失败");
+            *error = QCoreApplication::translate("zetty", "网络初始化失败");
         return false;
     }
     const QByteArray portBytes = QByteArray::number(port);
@@ -105,7 +106,7 @@ bool resolveHostAddresses(const QString &host, int port, int timeoutMs,
         if (!addresses->empty())
             return true;
         if (error)
-            *error = QStringLiteral("无法解析主机 %1：没有可用地址").arg(host);
+            *error = QCoreApplication::translate("zetty", "无法解析主机 %1：没有可用地址").arg(host);
         return false;
     }
 
@@ -117,14 +118,14 @@ bool resolveHostAddresses(const QString &host, int port, int timeoutMs,
         slot = std::make_shared<LookupSlot>();
     } catch (...) {
         if (error)
-            *error = QStringLiteral("无法解析主机 %1：内部错误").arg(host);
+            *error = QCoreApplication::translate("zetty", "无法解析主机 %1：内部错误").arg(host);
         return false;
     }
     if (g_activeDnsLookups.fetch_add(1, std::memory_order_relaxed)
         >= kMaxConcurrentDnsLookups) {
         g_activeDnsLookups.fetch_sub(1, std::memory_order_relaxed);
         if (error) {
-            *error = QStringLiteral("无法解析主机 %1：DNS 解析并发已达上限（%2）")
+            *error = QCoreApplication::translate("zetty", "无法解析主机 %1：DNS 解析并发已达上限（%2）")
                          .arg(host)
                          .arg(kMaxConcurrentDnsLookups);
         }
@@ -163,11 +164,11 @@ bool resolveHostAddresses(const QString &host, int port, int timeoutMs,
         worker.detach();
     } catch (const std::system_error &) {
         if (error)
-            *error = QStringLiteral("无法解析主机 %1：无法启动解析线程").arg(host);
+            *error = QCoreApplication::translate("zetty", "无法解析主机 %1：无法启动解析线程").arg(host);
         return false;
     } catch (...) {
         if (error)
-            *error = QStringLiteral("无法解析主机 %1：内部错误").arg(host);
+            *error = QCoreApplication::translate("zetty", "无法解析主机 %1：内部错误").arg(host);
         return false;
     }
 
@@ -178,14 +179,14 @@ bool resolveHostAddresses(const QString &host, int port, int timeoutMs,
     while (!state->done) {
         if (cancel.load()) {
             if (error)
-                *error = QStringLiteral("解析主机 %1 已取消").arg(host);
+                *error = QCoreApplication::translate("zetty", "解析主机 %1 已取消").arg(host);
             return false;
         }
         const qint64 remaining = timeout - elapsed.elapsed();
         if (remaining <= 0) {
             if (error) {
                 const qint64 timeoutSeconds = qMax<qint64>(1, (timeout + 999) / 1000);
-                *error = QStringLiteral("无法解析主机 %1：解析超时（%2 秒）")
+                *error = QCoreApplication::translate("zetty", "无法解析主机 %1：解析超时（%2 秒）")
                              .arg(host)
                              .arg(timeoutSeconds);
             }
@@ -196,19 +197,19 @@ bool resolveHostAddresses(const QString &host, int port, int timeoutMs,
     }
     if (cancel.load()) {
         if (error)
-            *error = QStringLiteral("解析主机 %1 已取消").arg(host);
+            *error = QCoreApplication::translate("zetty", "解析主机 %1 已取消").arg(host);
         return false;
     }
     if (state->gaiError != 0) {
         if (error) {
-            *error = QStringLiteral("无法解析主机 %1：%2")
+            *error = QCoreApplication::translate("zetty", "无法解析主机 %1：%2")
                          .arg(host, addressErrorText(state->gaiError));
         }
         return false;
     }
     if (state->addresses.empty()) {
         if (error)
-            *error = QStringLiteral("无法解析主机 %1：没有可用地址").arg(host);
+            *error = QCoreApplication::translate("zetty", "无法解析主机 %1：没有可用地址").arg(host);
         return false;
     }
     *addresses = std::move(state->addresses);

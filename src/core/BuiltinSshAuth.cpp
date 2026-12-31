@@ -14,6 +14,7 @@
 #include <cstdlib>
 #include <cstring>
 #include <utility>
+#include <QCoreApplication>
 
 namespace zetty {
 
@@ -28,7 +29,7 @@ bool BuiltinSshWorker::verifyHostKey(int index, LIBSSH2_SESSION *session, QStrin
     Q_UNUSED(keyType);
     if (!key || keyLen == 0) {
         if (error)
-            *error = sessionError(session, QStringLiteral("无法获取远程主机密钥"));
+            *error = sessionError(session, QCoreApplication::translate("zetty", "无法获取远程主机密钥"));
         return false;
     }
     QByteArray keyBlob(key, static_cast<int>(keyLen));
@@ -42,7 +43,7 @@ bool BuiltinSshWorker::verifyHostKey(int index, LIBSSH2_SESSION *session, QStrin
     Libssh2KnownHostsPtr knownHosts(libssh2_knownhost_init(session));
     if (!knownHosts) {
         if (error)
-            *error = QStringLiteral("无法初始化 known_hosts 校验");
+            *error = QCoreApplication::translate("zetty", "无法初始化 known_hosts 校验");
         return false;
     }
     int check = LIBSSH2_KNOWNHOST_CHECK_NOTFOUND;
@@ -66,7 +67,7 @@ bool BuiltinSshWorker::verifyHostKey(int index, LIBSSH2_SESSION *session, QStrin
 #endif
         if (!loaded) {
             if (error) {
-                *error = QStringLiteral(
+                *error = QCoreApplication::translate("zetty",
                     "无法读取 known_hosts 文件 %1，已拒绝在未校验主机密钥的情况下连接")
                              .arg(path);
             }
@@ -83,7 +84,7 @@ bool BuiltinSshWorker::verifyHostKey(int index, LIBSSH2_SESSION *session, QStrin
         return true;
     if (check == LIBSSH2_KNOWNHOST_CHECK_MISMATCH) {
         if (error) {
-            *error = QStringLiteral(
+            *error = QCoreApplication::translate("zetty",
                 "主机 %1 的密钥与 known_hosts 中的记录不匹配，可能存在中间人攻击。"
                 "已拒绝连接；如确认主机密钥确实变更，请手动更新 %2")
                 .arg(hostLine, plan_.knownHostsPath);
@@ -92,7 +93,7 @@ bool BuiltinSshWorker::verifyHostKey(int index, LIBSSH2_SESSION *session, QStrin
     }
     if (check != LIBSSH2_KNOWNHOST_CHECK_NOTFOUND) {
         if (error)
-            *error = QStringLiteral("无法校验 %1 的主机密钥（known_hosts 检查失败）").arg(hostLine);
+            *error = QCoreApplication::translate("zetty", "无法校验 %1 的主机密钥（known_hosts 检查失败）").arg(hostLine);
         return false;
     }
 
@@ -108,7 +109,7 @@ bool BuiltinSshWorker::verifyHostKey(int index, LIBSSH2_SESSION *session, QStrin
     const SshPromptResponse response = ask(request);
     if (!response.accepted) {
         if (error)
-            *error = QStringLiteral("已拒绝 %1 的未知主机密钥，连接已取消").arg(hostLine);
+            *error = QCoreApplication::translate("zetty", "已拒绝 %1 的未知主机密钥，连接已取消").arg(hostLine);
         return false;
     }
     if (response.remember) {
@@ -130,18 +131,18 @@ BuiltinSshWorker::AuthResult BuiltinSshWorker::tryAgent(int index, LIBSSH2_SESSI
     Q_UNUSED(index);
 #ifndef Q_OS_WIN
     if (qgetenv("SSH_AUTH_SOCK").isEmpty())
-        return {AuthStatus::Unavailable, QStringLiteral("SSH_AUTH_SOCK 未设置")};
+        return {AuthStatus::Unavailable, QCoreApplication::translate("zetty", "SSH_AUTH_SOCK 未设置")};
 #endif
     Libssh2AgentPtr agent(libssh2_agent_init(session));
     if (!agent)
-        return {AuthStatus::Failed, sessionError(session, QStringLiteral("无法初始化 ssh-agent"))};
+        return {AuthStatus::Failed, sessionError(session, QCoreApplication::translate("zetty", "无法初始化 ssh-agent"))};
     if (libssh2_agent_connect(agent.get()) != 0)
-        return {AuthStatus::Failed, QStringLiteral("无法连接 ssh-agent（请确认 ssh-agent 正在运行）")};
+        return {AuthStatus::Failed, QCoreApplication::translate("zetty", "无法连接 ssh-agent（请确认 ssh-agent 正在运行）")};
     const auto disconnectAgent = qScopeGuard([&agent]() {
         libssh2_agent_disconnect(agent.get());
     });
     if (libssh2_agent_list_identities(agent.get()) != 0)
-        return {AuthStatus::Failed, QStringLiteral("无法读取 ssh-agent 中的密钥列表")};
+        return {AuthStatus::Failed, QCoreApplication::translate("zetty", "无法读取 ssh-agent 中的密钥列表")};
     struct libssh2_agent_publickey *identity = nullptr;
     struct libssh2_agent_publickey *previous = nullptr;
     bool anyIdentity = false;
@@ -162,21 +163,21 @@ BuiltinSshWorker::AuthResult BuiltinSshWorker::tryAgent(int index, LIBSSH2_SESSI
     if (success)
         return {AuthStatus::Ok, QString()};
     if (!anyIdentity)
-        return {AuthStatus::Failed, QStringLiteral("ssh-agent 中没有可用密钥")};
-    return {AuthStatus::Failed, QStringLiteral("ssh-agent 中的密钥均未通过认证")};
+        return {AuthStatus::Failed, QCoreApplication::translate("zetty", "ssh-agent 中没有可用密钥")};
+    return {AuthStatus::Failed, QCoreApplication::translate("zetty", "ssh-agent 中的密钥均未通过认证")};
 }
 
 BuiltinSshWorker::AuthResult BuiltinSshWorker::tryPublicKey(int index, LIBSSH2_SESSION *session)
 {
     const BuiltinSshHop &hop = hopAt(index);
     if (hop.identityFile.trimmed().isEmpty())
-        return {AuthStatus::Unavailable, QStringLiteral("未配置私钥文件")};
+        return {AuthStatus::Unavailable, QCoreApplication::translate("zetty", "未配置私钥文件")};
     const QString privatePath = ConfigStore::expandHome(hop.identityFile.trimmed());
     const QString publicPath = privatePath + QStringLiteral(".pub");
     if (!QFileInfo::exists(privatePath))
-        return {AuthStatus::Failed, QStringLiteral("私钥文件不存在：%1").arg(privatePath)};
+        return {AuthStatus::Failed, QCoreApplication::translate("zetty", "私钥文件不存在：%1").arg(privatePath)};
     if (!QFileInfo::exists(publicPath))
-        return {AuthStatus::Failed, QStringLiteral("找不到公钥文件 %1（内置 SSH 需要同名的 .pub 文件）").arg(publicPath)};
+        return {AuthStatus::Failed, QCoreApplication::translate("zetty", "找不到公钥文件 %1（内置 SSH 需要同名的 .pub 文件）").arg(publicPath)};
 
     QString passphrase;
     StringCleanser passphraseCleanser(&passphrase);
@@ -194,7 +195,7 @@ BuiltinSshWorker::AuthResult BuiltinSshWorker::tryPublicKey(int index, LIBSSH2_S
         SshPromptResponse response = ask(request);
         if (!response.accepted) {
             cleanseString(&response.secret);
-            return {AuthStatus::Aborted, QStringLiteral("用户取消输入密钥口令")};
+            return {AuthStatus::Aborted, QCoreApplication::translate("zetty", "用户取消输入密钥口令")};
         }
         passphrase = std::move(response.secret);
     }
@@ -206,7 +207,7 @@ BuiltinSshWorker::AuthResult BuiltinSshWorker::tryPublicKey(int index, LIBSSH2_S
     QFile publicKey(publicPath);
     QFile privateKey(privatePath);
     if (!publicKey.open(QIODevice::ReadOnly) || !privateKey.open(QIODevice::ReadOnly))
-        return {AuthStatus::Failed, QStringLiteral("无法读取密钥文件：%1").arg(privatePath)};
+        return {AuthStatus::Failed, QCoreApplication::translate("zetty", "无法读取密钥文件：%1").arg(privatePath)};
     const QByteArray pub = publicKey.readAll();
     QByteArray priv = privateKey.readAll();
     ByteArrayCleanser privateKeyCleanser(&priv);
@@ -223,7 +224,7 @@ BuiltinSshWorker::AuthResult BuiltinSshWorker::tryPublicKey(int index, LIBSSH2_S
     if (rc == 0)
         return {AuthStatus::Ok, QString()};
     return {AuthStatus::Failed,
-            sessionError(session, QStringLiteral("公钥认证失败（%1）").arg(privatePath))};
+            sessionError(session, QCoreApplication::translate("zetty", "公钥认证失败（%1）").arg(privatePath))};
 }
 
 BuiltinSshWorker::AuthResult BuiltinSshWorker::tryPassword(int index, LIBSSH2_SESSION *session)
@@ -241,7 +242,7 @@ BuiltinSshWorker::AuthResult BuiltinSshWorker::tryPassword(int index, LIBSSH2_SE
     SshPromptResponse response = ask(request);
     if (!response.accepted) {
         cleanseString(&response.secret);
-        return {AuthStatus::Aborted, QStringLiteral("用户取消输入密码")};
+        return {AuthStatus::Aborted, QCoreApplication::translate("zetty", "用户取消输入密码")};
     }
     const QByteArray user = hop.user.toUtf8();
     QByteArray password = response.secret.toUtf8();
@@ -252,7 +253,7 @@ BuiltinSshWorker::AuthResult BuiltinSshWorker::tryPassword(int index, LIBSSH2_SE
         password.constData(), static_cast<unsigned int>(password.size()), nullptr);
     if (rc == 0)
         return {AuthStatus::Ok, QString()};
-    return {AuthStatus::Failed, sessionError(session, QStringLiteral("密码认证失败"))};
+    return {AuthStatus::Failed, sessionError(session, QCoreApplication::translate("zetty", "密码认证失败"))};
 }
 
 BuiltinSshWorker::AuthResult BuiltinSshWorker::tryKeyboardInteractive(
@@ -260,7 +261,7 @@ BuiltinSshWorker::AuthResult BuiltinSshWorker::tryKeyboardInteractive(
 {
     const BuiltinSshHop &hop = hopAt(index);
     if (session_->cancelled.load())
-        return {AuthStatus::Aborted, QStringLiteral("连接已取消")};
+        return {AuthStatus::Aborted, QCoreApplication::translate("zetty", "连接已取消")};
 
     keyboardInteractiveAborted_ = false;
     keyboardInteractiveAbortReason_.clear();
@@ -276,13 +277,13 @@ BuiltinSshWorker::AuthResult BuiltinSshWorker::tryKeyboardInteractive(
     if (keyboardInteractiveAborted_) {
         return {AuthStatus::Aborted,
                 keyboardInteractiveAbortReason_.isEmpty()
-                    ? QStringLiteral("用户取消键盘交互验证")
+                    ? QCoreApplication::translate("zetty", "用户取消键盘交互验证")
                     : keyboardInteractiveAbortReason_};
     }
     if (rc == 0)
         return {AuthStatus::Ok, QString()};
     return {AuthStatus::Failed,
-            sessionError(session, QStringLiteral("键盘交互认证失败"))};
+            sessionError(session, QCoreApplication::translate("zetty", "键盘交互认证失败"))};
 }
 
 void BuiltinSshWorker::keyboardInteractiveCallback(
@@ -333,7 +334,7 @@ void BuiltinSshWorker::handleKeyboardInteractive(
     if (keyboardInteractiveAborted_ || session_->cancelled.load()
         || keyboardInteractiveNode_ < 0) {
         if (!keyboardInteractiveAborted_ && session_->cancelled.load())
-            keyboardInteractiveAbortReason_ = QStringLiteral("连接已取消");
+            keyboardInteractiveAbortReason_ = QCoreApplication::translate("zetty", "连接已取消");
         keyboardInteractiveAborted_ = true;
         fillEmpty(0);
         return;
@@ -341,14 +342,14 @@ void BuiltinSshWorker::handleKeyboardInteractive(
     if (numPrompts > 8) {
         keyboardInteractiveAborted_ = true;
         keyboardInteractiveAbortReason_ =
-            QStringLiteral("服务器请求的键盘交互验证项目数量无效（%1 项）").arg(numPrompts);
+            QCoreApplication::translate("zetty", "服务器请求的键盘交互验证项目数量无效（%1 项）").arg(numPrompts);
         fillEmpty(0);
         return;
     }
     if (++keyboardInteractiveRounds_ > 16) {
         keyboardInteractiveAborted_ = true;
         keyboardInteractiveAbortReason_ =
-            QStringLiteral("服务器要求过多轮键盘交互验证");
+            QCoreApplication::translate("zetty", "服务器要求过多轮键盘交互验证");
         fillEmpty(0);
         return;
     }
@@ -392,7 +393,7 @@ void BuiltinSshWorker::handleKeyboardInteractive(
     if (!result.accepted || result.responses.size() != numPrompts) {
         keyboardInteractiveAborted_ = true;
         keyboardInteractiveAbortReason_ = result.error.isEmpty()
-            ? QStringLiteral("用户取消键盘交互验证")
+            ? QCoreApplication::translate("zetty", "用户取消键盘交互验证")
             : result.error;
         for (QString &secret : result.responses)
             cleanseString(&secret);
@@ -406,7 +407,7 @@ void BuiltinSshWorker::handleKeyboardInteractive(
         if (!setResponse(i, bytes)) {
             keyboardInteractiveAborted_ = true;
             keyboardInteractiveAbortReason_ =
-                QStringLiteral("无法分配键盘交互验证响应");
+                QCoreApplication::translate("zetty", "无法分配键盘交互验证响应");
             for (QString &secret : result.responses)
                 cleanseString(&secret);
             result.responses.clear();
@@ -424,7 +425,7 @@ bool BuiltinSshWorker::authenticateNode(int index, LIBSSH2_SESSION *session, QSt
     const BuiltinSshHop &hop = hopAt(index);
     if (hop.user.trimmed().isEmpty()) {
         if (error)
-            *error = QStringLiteral("%1 未填写用户名").arg(hopTitle(index));
+            *error = QCoreApplication::translate("zetty", "%1 未填写用户名").arg(hopTitle(index));
         return false;
     }
     const SshAuthMethod method = hop.authMethod;
@@ -441,25 +442,25 @@ bool BuiltinSshWorker::authenticateNode(int index, LIBSSH2_SESSION *session, QSt
         const AuthResult r = tryAgent(index, session);
         if (r.status == AuthStatus::Ok)
             return true;
-        return abortWith(QStringLiteral("%1 认证失败：%2").arg(title, r.message));
+        return abortWith(QCoreApplication::translate("zetty", "%1 认证失败：%2").arg(title, r.message));
     }
     if (method == SshAuthMethod::PublicKey) {
         const AuthResult r = tryPublicKey(index, session);
         if (r.status == AuthStatus::Ok)
             return true;
-        return abortWith(QStringLiteral("%1 认证失败：%2").arg(title, r.message));
+        return abortWith(QCoreApplication::translate("zetty", "%1 认证失败：%2").arg(title, r.message));
     }
     if (method == SshAuthMethod::Password) {
         const AuthResult r = tryPassword(index, session);
         if (r.status == AuthStatus::Ok)
             return true;
-        return abortWith(QStringLiteral("%1 认证失败：%2").arg(title, r.message));
+        return abortWith(QCoreApplication::translate("zetty", "%1 认证失败：%2").arg(title, r.message));
     }
     if (method == SshAuthMethod::KeyboardInteractive) {
         const AuthResult r = tryKeyboardInteractive(index, session);
         if (r.status == AuthStatus::Ok)
             return true;
-        return abortWith(QStringLiteral("%1 认证失败：%2").arg(title, r.message));
+        return abortWith(QCoreApplication::translate("zetty", "%1 认证失败：%2").arg(title, r.message));
     }
 
     // auto: agent, key file, then password and/or keyboard-interactive.
@@ -472,7 +473,7 @@ bool BuiltinSshWorker::authenticateNode(int index, LIBSSH2_SESSION *session, QSt
         if (r.status == AuthStatus::Ok)
             return true;
         if (r.status == AuthStatus::Aborted)
-            return abortWith(QStringLiteral("%1 认证已取消：%2").arg(title, r.message));
+            return abortWith(QCoreApplication::translate("zetty", "%1 认证已取消：%2").arg(title, r.message));
         attempts.append(r.message);
         attemptedMethods.append(QStringLiteral("ssh-agent"));
     }
@@ -481,9 +482,9 @@ bool BuiltinSshWorker::authenticateNode(int index, LIBSSH2_SESSION *session, QSt
         if (r.status == AuthStatus::Ok)
             return true;
         if (r.status == AuthStatus::Aborted)
-            return abortWith(QStringLiteral("%1 认证已取消：%2").arg(title, r.message));
+            return abortWith(QCoreApplication::translate("zetty", "%1 认证已取消：%2").arg(title, r.message));
         attempts.append(r.message);
-        attemptedMethods.append(QStringLiteral("公钥"));
+        attemptedMethods.append(QCoreApplication::translate("zetty", "公钥"));
     }
 
     const QByteArray user = hop.user.toUtf8();
@@ -512,30 +513,30 @@ bool BuiltinSshWorker::authenticateNode(int index, LIBSSH2_SESSION *session, QSt
         if (r.status == AuthStatus::Ok)
             return true;
         if (r.status == AuthStatus::Aborted)
-            return abortWith(QStringLiteral("%1 认证已取消：%2").arg(title, r.message));
+            return abortWith(QCoreApplication::translate("zetty", "%1 认证已取消：%2").arg(title, r.message));
         attempts.append(r.message);
-        attemptedMethods.append(QStringLiteral("密码"));
+        attemptedMethods.append(QCoreApplication::translate("zetty", "密码"));
     }
     if (tryKeyboardMethod) {
         const AuthResult r = tryKeyboardInteractive(index, session);
         if (r.status == AuthStatus::Ok)
             return true;
         if (r.status == AuthStatus::Aborted)
-            return abortWith(QStringLiteral("%1 认证已取消：%2").arg(title, r.message));
+            return abortWith(QCoreApplication::translate("zetty", "%1 认证已取消：%2").arg(title, r.message));
         attempts.append(r.message);
-        attemptedMethods.append(QStringLiteral("键盘交互"));
+        attemptedMethods.append(QCoreApplication::translate("zetty", "键盘交互"));
     }
     if (error) {
         if (attemptedMethods.isEmpty()) {
-            *error = QStringLiteral(
+            *error = QCoreApplication::translate("zetty",
                          "%1 认证失败：服务器提供的认证方式（%2）中没有可用的自动认证选项")
                          .arg(title,
-                              advertised.isEmpty() ? QStringLiteral("未知")
+                              advertised.isEmpty() ? QCoreApplication::translate("zetty", "未知")
                                                    : advertised.join(QStringLiteral("、")));
         } else {
-            *error = QStringLiteral("%1 认证失败（自动认证已尝试 %2）：%3")
+            *error = QCoreApplication::translate("zetty", "%1 认证失败（自动认证已尝试 %2）：%3")
                          .arg(title, attemptedMethods.join(QStringLiteral("、")),
-                              attempts.isEmpty() ? QStringLiteral("无详细信息")
+                              attempts.isEmpty() ? QCoreApplication::translate("zetty", "无详细信息")
                                                  : attempts.join(QStringLiteral("；")));
         }
     }

@@ -19,6 +19,7 @@
 #include <QPointer>
 #include <QProcess>
 #include <QTimer>
+#include <QCoreApplication>
 
 namespace zetty {
 
@@ -45,12 +46,12 @@ bool forwardOption(const SshTunnel &tunnel, QString *option, QString *argument, 
     const TunnelType type = tunnel.type;
     if (!isValidSshBindAddress(tunnel.listenAddress.trimmed())) {
         if (error)
-            *error = QStringLiteral("监听地址无效：不能包含空格或 @，且不能以 - 开头");
+            *error = QCoreApplication::translate("zetty", "监听地址无效：不能包含空格或 @，且不能以 - 开头");
         return false;
     }
     if (!isValidSshPort(tunnel.listenPort)) {
         if (error)
-            *error = QStringLiteral("监听端口必须在 1-65535 之间");
+            *error = QCoreApplication::translate("zetty", "监听端口必须在 1-65535 之间");
         return false;
     }
     if (type == TunnelType::Dynamic) {
@@ -63,7 +64,7 @@ bool forwardOption(const SshTunnel &tunnel, QString *option, QString *argument, 
     if (type != TunnelType::Local && type != TunnelType::Remote) {
         if (error) {
             const QString typeText = tunnelTypeToString(type);
-            *error = QStringLiteral("未知的隧道类型：%1")
+            *error = QCoreApplication::translate("zetty", "未知的隧道类型：%1")
                          .arg(typeText.isEmpty() ? QStringLiteral("unknown")
                                                  : typeText);
         }
@@ -71,12 +72,12 @@ bool forwardOption(const SshTunnel &tunnel, QString *option, QString *argument, 
     }
     if (!isValidSshHost(tunnel.targetHost.trimmed())) {
         if (error)
-            *error = QStringLiteral("目标主机无效：不能为空、包含空格或 @，且不能以 - 开头");
+            *error = QCoreApplication::translate("zetty", "目标主机无效：不能为空、包含空格或 @，且不能以 - 开头");
         return false;
     }
     if (!isValidSshPort(tunnel.targetPort)) {
         if (error)
-            *error = QStringLiteral("目标端口必须在 1-65535 之间");
+            *error = QCoreApplication::translate("zetty", "目标端口必须在 1-65535 之间");
         return false;
     }
     if (option)
@@ -121,7 +122,7 @@ bool SshTunnelManager::startTunnel(const SshTunnel &tunnel, const AppConfigData 
     }
     if (!profile) {
         if (error)
-            *error = QStringLiteral("该隧道引用的 SSH 主机已不存在");
+            *error = QCoreApplication::translate("zetty", "该隧道引用的 SSH 主机已不存在");
         return false;
     }
     QVector<JumpHost> jumps;
@@ -135,7 +136,7 @@ bool SshTunnelManager::startTunnel(const SshTunnel &tunnel, const AppConfigData 
         }
         if (!found) {
             if (error)
-                *error = QStringLiteral("该主机引用的跳板机配置不完整");
+                *error = QCoreApplication::translate("zetty", "该主机引用的跳板机配置不完整");
             return false;
         }
         jumps.append(*found);
@@ -166,14 +167,14 @@ bool SshTunnelManager::startTunnelInternal(const SshTunnel &tunnel,
     const QString id = tunnel.id.trimmed();
     if (id.isEmpty()) {
         if (error)
-            *error = QStringLiteral("隧道缺少 ID");
+            *error = QCoreApplication::translate("zetty", "隧道缺少 ID");
         return false;
     }
     const auto existing = runtimes_.find(id);
     if (existing != runtimes_.end()
         && (existing->state == State::Starting || existing->state == State::Running)) {
         if (error)
-            *error = QStringLiteral("隧道正在运行");
+            *error = QCoreApplication::translate("zetty", "隧道正在运行");
         return false;
     }
 
@@ -228,18 +229,18 @@ bool SshTunnelManager::startTunnelInternal(const SshTunnel &tunnel,
     const SshBackend backend = profile.backend;
     if (!runtime.tunnel.socksUsername.isEmpty()) {
         if (backend != SshBackend::Builtin) {
-            return fail(QStringLiteral("SOCKS5 用户名/密码认证仅支持内置 SSH 隧道"));
+            return fail(QCoreApplication::translate("zetty", "SOCKS5 用户名/密码认证仅支持内置 SSH 隧道"));
         }
         if (runtime.tunnel.socksUsername.toUtf8().size() > 255)
-            return fail(QStringLiteral("SOCKS5 用户名不能超过 255 字节"));
+            return fail(QCoreApplication::translate("zetty", "SOCKS5 用户名不能超过 255 字节"));
     }
     if (backend == SshBackend::Builtin) {
         if (!config)
-            return fail(QStringLiteral("内置 SSH 隧道需要完整的主机配置"));
+            return fail(QCoreApplication::translate("zetty", "内置 SSH 隧道需要完整的主机配置"));
         BuiltinSshPlan plan;
         QString planError;
         if (!SessionLauncher::buildBuiltinPlan(profile, *config, &plan, &planError))
-            return fail(planError.isEmpty() ? QStringLiteral("无法构建内置 SSH 连接")
+            return fail(planError.isEmpty() ? QCoreApplication::translate("zetty", "无法构建内置 SSH 连接")
                                             : planError);
 
         BuiltinSshBackend *builtin = new BuiltinSshBackend(this);
@@ -270,7 +271,7 @@ bool SshTunnelManager::startTunnelInternal(const SshTunnel &tunnel,
             builtin->stop();
             builtin->deleteLater();
             runtime.builtinBackend = nullptr;
-            return fail(startError.isEmpty() ? QStringLiteral("无法启动内置 SSH 隧道")
+            return fail(startError.isEmpty() ? QCoreApplication::translate("zetty", "无法启动内置 SSH 隧道")
                                              : startError);
         }
         qCInfo(lcTunnel) << "Builtin tunnel started:" << id
@@ -281,11 +282,11 @@ bool SshTunnelManager::startTunnelInternal(const SshTunnel &tunnel,
         return true;
     }
     if (backend != SshBackend::OpenSsh)
-        return fail(QStringLiteral("SSH 隧道只支持 OpenSSH 或内置 SSH 后端主机"));
+        return fail(QCoreApplication::translate("zetty", "SSH 隧道只支持 OpenSSH 或内置 SSH 后端主机"));
 
     const QString ssh = SessionLauncher::findSshProgram();
     if (ssh.isEmpty())
-        return fail(QStringLiteral("未找到 ssh 命令，请先安装 OpenSSH 客户端"));
+        return fail(QCoreApplication::translate("zetty", "未找到 ssh 命令，请先安装 OpenSSH 客户端"));
 
     SshBuildOptions options;
     options.inheritOpenSshConfig = true;
@@ -309,7 +310,7 @@ bool SshTunnelManager::startTunnelInternal(const SshTunnel &tunnel,
 
     if (controlPath.isEmpty() && profile.proxy.isEnabled() && profile.proxy.authEnabled) {
         if (!promptHandler_) {
-            return fail(QStringLiteral(
+            return fail(QCoreApplication::translate("zetty",
                 "OpenSSH 隧道通过带认证代理启动时需要可用的代理密码提示"));
         }
         runtime.state = State::Starting;
@@ -329,7 +330,7 @@ bool SshTunnelManager::startTunnelInternal(const SshTunnel &tunnel,
                         && current->state == State::Failed) {
                         *error = current->error;
                     } else {
-                        *error = QStringLiteral("隧道启动已取消");
+                        *error = QCoreApplication::translate("zetty", "隧道启动已取消");
                     }
                 }
                 return false;
@@ -340,7 +341,7 @@ bool SshTunnelManager::startTunnelInternal(const SshTunnel &tunnel,
         prompt.type = SshPromptRequest::Type::ProxyPassword;
         prompt.vaultKey = CredentialVaultKey::profile(
             profile.id, CredentialVaultKey::Kind::ProxyPassword);
-        prompt.hopTitle = QStringLiteral("代理服务器");
+        prompt.hopTitle = QCoreApplication::translate("zetty", "代理服务器");
         prompt.host = profile.proxy.host;
         prompt.port = profile.proxy.port;
         prompt.user = profile.proxy.username;
@@ -367,7 +368,7 @@ bool SshTunnelManager::startTunnelInternal(const SshTunnel &tunnel,
                 if (!response.accepted) {
                     cleanseString(&response.secret);
                     it->state = State::Failed;
-                    it->error = QStringLiteral("已取消输入代理密码");
+                    it->error = QCoreApplication::translate("zetty", "已取消输入代理密码");
                     it->needsInteractiveAuth = false;
                     it->configFile.reset();
                     it->proxyAuthKeepAlive.reset();
@@ -393,7 +394,7 @@ bool SshTunnelManager::startTunnelInternal(const SshTunnel &tunnel,
                         && failed->state == State::Starting) {
                         failed->state = State::Failed;
                         failed->error = authError.isEmpty()
-                            ? QStringLiteral("无法准备代理凭据") : authError;
+                            ? QCoreApplication::translate("zetty", "无法准备代理凭据") : authError;
                         failed->needsInteractiveAuth = false;
                         failed->configFile.reset();
                         failed->proxyAuthKeepAlive.reset();
@@ -441,7 +442,7 @@ bool SshTunnelManager::startTunnelInternal(const SshTunnel &tunnel,
         if (current == runtimes_.end() || current->generation != generation
             || current->state == State::Stopped) {
             if (error)
-                *error = QStringLiteral("隧道启动已取消");
+                *error = QCoreApplication::translate("zetty", "隧道启动已取消");
             return false;
         }
         if (error)
@@ -482,7 +483,7 @@ bool SshTunnelManager::launchOpenSshTunnel(
     auto it = runtimes_.find(id);
     if (it == runtimes_.end() || it->generation != generation
         || it->state == State::Stopped) {
-        const QString message = QStringLiteral("隧道启动已取消");
+        const QString message = QCoreApplication::translate("zetty", "隧道启动已取消");
         if (error)
             *error = message;
         return false;
@@ -505,7 +506,7 @@ bool SshTunnelManager::launchOpenSshTunnel(
         return fail(build.error);
     QStringList args = build.args;
     if (args.isEmpty())
-        return fail(QStringLiteral("生成 ssh 命令失败"));
+        return fail(QCoreApplication::translate("zetty", "生成 ssh 命令失败"));
     const QString target = args.takeLast();
     QString separator;
     if (!args.isEmpty() && args.last() == QLatin1String("--"))
@@ -514,7 +515,7 @@ bool SshTunnelManager::launchOpenSshTunnel(
     if (build.usesConfigFile) {
         QString configError;
         runtime.configFile = TempConfigFile::materialize(
-            QStringLiteral("zetty-tunnel-XXXXXX"), QStringLiteral("隧道"),
+            QStringLiteral("zetty-tunnel-XXXXXX"), QCoreApplication::translate("zetty", "隧道"),
             build.configText, &configError);
         if (!runtime.configFile)
             return fail(configError);
@@ -551,7 +552,7 @@ bool SshTunnelManager::launchOpenSshTunnel(
     process->start(ssh, command);
     if (!process->waitForStarted(1500)) {
         const QString message =
-            QStringLiteral("无法启动隧道进程：%1").arg(process->errorString());
+            QCoreApplication::translate("zetty", "无法启动隧道进程：%1").arg(process->errorString());
         process->disconnect(this);
         process->deleteLater();
         runtime.process = nullptr;
@@ -706,7 +707,7 @@ void SshTunnelManager::finishBuiltinTunnel(const QString &tunnelId,
         return;
     runtime.state = State::Failed;
     runtime.error = message.trimmed().isEmpty()
-        ? QStringLiteral("内置 SSH 隧道连接已断开") : limitedText(message);
+        ? QCoreApplication::translate("zetty", "内置 SSH 隧道连接已断开") : limitedText(message);
     runtime.needsInteractiveAuth = false;
     qCWarning(lcTunnel) << "Builtin tunnel ended:" << tunnelId << runtime.error;
     emit tunnelStateChanged(tunnelId);
@@ -743,20 +744,20 @@ QString SshTunnelManager::friendlyError(const Runtime &runtime, int exitCode,
     const QString lower = output.toLower();
     if (lower.contains(QStringLiteral("remote port forwarding failed"))
         || lower.contains(QStringLiteral("administratively prohibited"))) {
-        return QStringLiteral("远端端口 %1 可能已被占用或不被允许转发")
+        return QCoreApplication::translate("zetty", "远端端口 %1 可能已被占用或不被允许转发")
             .arg(runtime.tunnel.listenPort);
     }
     if (lower.contains(QStringLiteral("permission denied"))
         && (lower.contains(QStringLiteral("bind")) || lower.contains(QStringLiteral("listen"))
             || lower.contains(QStringLiteral("forwarding")))) {
-        return QStringLiteral("端口 %1 无权限监听").arg(runtime.tunnel.listenPort);
+        return QCoreApplication::translate("zetty", "端口 %1 无权限监听").arg(runtime.tunnel.listenPort);
     }
     if (lower.contains(QStringLiteral("address already in use"))
         || lower.contains(QStringLiteral("cannot listen to port"))
         || lower.contains(QStringLiteral("could not request local forwarding"))) {
-        return QStringLiteral("%1端口 %2 已被占用")
+        return QCoreApplication::translate("zetty", "%1端口 %2 已被占用")
             .arg(runtime.tunnel.type == TunnelType::Remote
-                     ? QStringLiteral("远端") : QStringLiteral("本地"))
+                     ? QCoreApplication::translate("zetty", "远端") : QCoreApplication::translate("zetty", "本地"))
             .arg(runtime.tunnel.listenPort);
     }
     if (lower.contains(QStringLiteral("permission denied"))
@@ -764,18 +765,18 @@ QString SshTunnelManager::friendlyError(const Runtime &runtime, int exitCode,
         || lower.contains(QStringLiteral("no supported authentication methods"))
         || lower.contains(QStringLiteral("host key verification failed"))
         || lower.contains(QStringLiteral("enter passphrase"))) {
-        QString message = QStringLiteral("SSH 认证失败，请检查密钥、用户名、known_hosts 或认证方式");
+        QString message = QCoreApplication::translate("zetty", "SSH 认证失败，请检查密钥、用户名、known_hosts 或认证方式");
         if (!runtime.reusedControlMaster)
-            message += QStringLiteral("；交互认证时请在主机终端中完成认证后重试");
+            message += QCoreApplication::translate("zetty", "；交互认证时请在主机终端中完成认证后重试");
         return message;
     }
     if (lower.contains(QStringLiteral("control socket")) && runtime.reusedControlMaster)
-        return QStringLiteral("无法使用终端连接共享，请重新打开该终端后再启动隧道");
+        return QCoreApplication::translate("zetty", "无法使用终端连接共享，请重新打开该终端后再启动隧道");
     if (!output.isEmpty())
         return limitedText(output);
     if (status == QProcess::NormalExit && exitCode == 0)
-        return QStringLiteral("隧道连接已断开");
-    return QStringLiteral("隧道进程已退出（退出码 %1）").arg(exitCode);
+        return QCoreApplication::translate("zetty", "隧道连接已断开");
+    return QCoreApplication::translate("zetty", "隧道进程已退出（退出码 %1）").arg(exitCode);
 }
 
 } // namespace zetty

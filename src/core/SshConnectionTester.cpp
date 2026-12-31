@@ -18,6 +18,7 @@
 #include <QProcess>
 #include <QTimer>
 #include <QUuid>
+#include <QCoreApplication>
 
 namespace zetty {
 
@@ -181,31 +182,31 @@ QString openSshFailureGuidance(const SshConnectionStage stage, bool needsInterac
     if (needsInteraction
         && (stage == SshConnectionStage::Authentication
             || stage == SshConnectionStage::HostKey)) {
-        return QStringLiteral(
+        return QCoreApplication::translate("zetty",
             "SSH 服务可达，但在非交互模式下无法完成认证或主机密钥确认。\n"
             "请在终端中连接该主机并完成提示。");
     }
     if (stage == SshConnectionStage::HostKey) {
-        return QStringLiteral(
+        return QCoreApplication::translate("zetty",
             "主机密钥校验失败，请检查 known_hosts 或服务器主机密钥是否变更。");
     }
     if (stage == SshConnectionStage::Authentication) {
-        return QStringLiteral(
+        return QCoreApplication::translate("zetty",
             "请检查用户名、私钥、SSH Agent 以及服务器允许的认证方式。");
     }
     if (stage == SshConnectionStage::LocalConfig) {
-        return QStringLiteral("请检查本地私钥路径、权限和文件格式。");
+        return QCoreApplication::translate("zetty", "请检查本地私钥路径、权限和文件格式。");
     }
     if (stage == SshConnectionStage::Handshake) {
-        return QStringLiteral(
+        return QCoreApplication::translate("zetty",
             "客户端与服务器没有共同支持的 SSH 算法，请检查 ssh 配置。");
     }
     if (stage == SshConnectionStage::Tunnel) {
-        return QStringLiteral(
+        return QCoreApplication::translate("zetty",
             "请检查跳板机是否允许端口转发以及下一跳地址和端口。");
     }
     if (stage == SshConnectionStage::Shell) {
-        return QStringLiteral("请检查服务端是否允许分配终端或执行命令。");
+        return QCoreApplication::translate("zetty", "请检查服务端是否允许分配终端或执行命令。");
     }
     return QString();
 }
@@ -419,7 +420,7 @@ void SshConnectionTester::markLaterDiagnosticsSkipped(int failedIndex)
         if (diagnostic.hopIndex <= failedIndex)
             continue;
         diagnostic.state = SshConnectionState::Skipped;
-        diagnostic.detail = QStringLiteral("上一跳失败，未继续");
+        diagnostic.detail = QCoreApplication::translate("zetty", "上一跳失败，未继续");
     }
 }
 
@@ -440,7 +441,7 @@ void SshConnectionTester::testProfile(const SshProfile &profile, const AppConfig
             finish(false, false, error);
             return;
         }
-        const QString message = QStringLiteral("连接成功 · 内置 SSH");
+        const QString message = QCoreApplication::translate("zetty", "连接成功 · 内置 SSH");
         const int timeoutMs = qMax(20000, qBound(1, config.ssh.connectTimeout, 120) * 1000 + 15000);
         testBuiltin(plan, message, std::move(promptHandler), timeoutMs);
         return;
@@ -448,7 +449,7 @@ void SshConnectionTester::testProfile(const SshProfile &profile, const AppConfig
 
     if (profile.proxy.isEnabled() && profile.proxy.authEnabled) {
         finish(false, true,
-               QStringLiteral("OpenSSH 代理需要密码认证，请直接发起连接或改用内置 SSH 后端测试"));
+               QCoreApplication::translate("zetty", "OpenSSH 代理需要密码认证，请直接发起连接或改用内置 SSH 后端测试"));
         return;
     }
     testOpenSsh(profile, config, false);
@@ -460,7 +461,7 @@ void SshConnectionTester::testJumpHost(const JumpHost &jump, const AppConfigData
     if (running_)
         return;
     running_ = true;
-    targetLabel_ = QStringLiteral("跳板机 %1（%2）")
+    targetLabel_ = QCoreApplication::translate("zetty", "跳板机 %1（%2）")
                        .arg(jump.name, endpointText(jump.user, jump.host, jump.port));
 
     SshProfile profile;
@@ -530,7 +531,7 @@ void SshConnectionTester::testJumpHost(const JumpHost &jump, const AppConfigData
         }
         promptHandler(copy, std::move(callback), std::move(isCancelled));
     };
-    const QString message = QStringLiteral("连接成功 · 内置 SSH");
+    const QString message = QCoreApplication::translate("zetty", "连接成功 · 内置 SSH");
     const int timeoutMs = qMax(20000, qBound(1, config.ssh.connectTimeout, 120) * 1000 + 15000);
     testBuiltin(plan, message, mapped, timeoutMs);
 }
@@ -599,7 +600,7 @@ void SshConnectionTester::testBuiltin(const BuiltinSshPlan &plan, const QString 
                 updateDiagnostic(progress);
             });
     connect(timer_, &QTimer::timeout, this, [this, timeoutMs]() {
-        const QString detail = QStringLiteral("连接超时（%1 秒）").arg(qMax(1, timeoutMs / 1000));
+        const QString detail = QCoreApplication::translate("zetty", "连接超时（%1 秒）").arg(qMax(1, timeoutMs / 1000));
         for (SshConnectionDiagnostic &diagnostic : diagnostics_) {
             if (diagnostic.state != SshConnectionState::Pending
                 && diagnostic.state != SshConnectionState::Running) {
@@ -646,7 +647,7 @@ void SshConnectionTester::testBuiltin(const BuiltinSshPlan &plan, const QString 
                 if (failedIndex >= 0)
                     markLaterDiagnosticsSkipped(failedIndex);
                 const QString report = diagnosticsReport();
-                QString text = message.isEmpty() ? QStringLiteral("SSH 连接失败") : message;
+                QString text = message.isEmpty() ? QCoreApplication::translate("zetty", "SSH 连接失败") : message;
                 if (!report.isEmpty())
                     text += QStringLiteral("\n\n") + report;
                 finish(false, false, text);
@@ -655,7 +656,7 @@ void SshConnectionTester::testBuiltin(const BuiltinSshPlan &plan, const QString 
     timer_->start(timeoutMs);
     QString error;
     if (!builtin_->start(plan, 80, 24, &error)) {
-        finish(false, false, error.isEmpty() ? QStringLiteral("无法启动 SSH 连接") : error);
+        finish(false, false, error.isEmpty() ? QCoreApplication::translate("zetty", "无法启动 SSH 连接") : error);
     }
 }
 
@@ -680,7 +681,7 @@ void SshConnectionTester::testOpenSsh(const SshProfile &profile, const AppConfig
                 openSshProbeIndex_ = jumpIndex;
                 failOpenSshProbe(
                     SshConnectionStage::LocalConfig, false,
-                    QStringLiteral("SSH 主机“%1”引用的跳板机已不存在").arg(profile.name));
+                    QCoreApplication::translate("zetty", "SSH 主机“%1”引用的跳板机已不存在").arg(profile.name));
                 return;
             }
             openSshJumps_.append(*found);
@@ -690,7 +691,7 @@ void SshConnectionTester::testOpenSsh(const SshProfile &profile, const AppConfig
     openSshProgram_ = SessionLauncher::findSshProgram();
     if (openSshProgram_.isEmpty()) {
         failOpenSshProbe(SshConnectionStage::LocalConfig, false,
-                         QStringLiteral("未找到 ssh 命令，请先安装 OpenSSH 客户端"));
+                         QCoreApplication::translate("zetty", "未找到 ssh 命令，请先安装 OpenSSH 客户端"));
         return;
     }
     startOpenSshProbe();
@@ -740,7 +741,7 @@ void SshConnectionTester::startOpenSshProbe()
     QStringList args = build.args;
     if (args.isEmpty()) {
         failOpenSshProbe(SshConnectionStage::LocalConfig, false,
-                         QStringLiteral("生成 SSH 命令失败"));
+                         QCoreApplication::translate("zetty", "生成 SSH 命令失败"));
         return;
     }
     const QString target = args.takeLast();
@@ -800,7 +801,7 @@ void SshConnectionTester::startOpenSshProbe()
     timer_->setSingleShot(true);
     connect(timer_, &QTimer::timeout, this, [this, timeoutMs]() {
         failOpenSshProbe(SshConnectionStage::Tcp, false,
-                         QStringLiteral("连接超时（%1 秒）").arg(timeoutMs / 1000));
+                         QCoreApplication::translate("zetty", "连接超时（%1 秒）").arg(timeoutMs / 1000));
     });
     connect(process_, QOverload<int, QProcess::ExitStatus>::of(&QProcess::finished), this,
             [this](int exitCode, QProcess::ExitStatus status) {
@@ -855,7 +856,7 @@ void SshConnectionTester::finishOpenSshProbe(int exitCode, QProcess::ExitStatus 
 
     OpenSshFailureInfo failure = classifyOpenSshFailure(detail);
     if (failure.stage == SshConnectionStage::None && detail.isEmpty())
-        failure.detail = QStringLiteral("SSH 连接失败（退出码 %1）").arg(exitCode);
+        failure.detail = QCoreApplication::translate("zetty", "SSH 连接失败（退出码 %1）").arg(exitCode);
     failOpenSshProbe(failure.stage, failure.needsInteraction, failure.detail);
 }
 
@@ -869,13 +870,13 @@ void SshConnectionTester::completeOpenSshProbeSuccess()
         diagnostic.state = SshConnectionState::Succeeded;
         if (openSshProbeForward_) {
             diagnostic.stage = SshConnectionStage::Tunnel;
-            diagnostic.detail = QStringLiteral("已认证并建立到下一跳的转发");
+            diagnostic.detail = QCoreApplication::translate("zetty", "已认证并建立到下一跳的转发");
         } else if (openSshProbeAuthOnly_) {
             diagnostic.stage = SshConnectionStage::Ready;
-            diagnostic.detail = QStringLiteral("认证成功（未执行远端命令）");
+            diagnostic.detail = QCoreApplication::translate("zetty", "认证成功（未执行远端命令）");
         } else {
             diagnostic.stage = SshConnectionStage::Ready;
-            diagnostic.detail = QStringLiteral("认证并执行命令成功");
+            diagnostic.detail = QCoreApplication::translate("zetty", "认证并执行命令成功");
         }
     }
     cleanupProbe();
@@ -887,8 +888,8 @@ void SshConnectionTester::completeOpenSshProbeSuccess()
     }
     const QString report = diagnosticsReport();
     finish(true, false,
-           report.isEmpty() ? QStringLiteral("连接成功 · OpenSSH")
-                            : QStringLiteral("连接成功 · OpenSSH\n\n") + report);
+           report.isEmpty() ? QCoreApplication::translate("zetty", "连接成功 · OpenSSH")
+                            : QCoreApplication::translate("zetty", "连接成功 · OpenSSH\n\n") + report);
 }
 
 void SshConnectionTester::failOpenSshProbe(SshConnectionStage stage, bool needsInteraction,
@@ -907,8 +908,8 @@ void SshConnectionTester::failOpenSshProbe(SshConnectionStage stage, bool needsI
         diagnostic.state = SshConnectionState::Failed;
         diagnostic.detail = hasPrecedingJumps
             ? QStringLiteral("%1：%2")
-                  .arg(failedJump ? QStringLiteral("到该跳的链路失败")
-                                  : QStringLiteral("到目标主机的链路失败"),
+                  .arg(failedJump ? QCoreApplication::translate("zetty", "到该跳的链路失败")
+                                  : QCoreApplication::translate("zetty", "到目标主机的链路失败"),
                        limitedDiagnostic(detail))
             : limitedDiagnostic(detail);
         failed = diagnostic;
@@ -920,22 +921,22 @@ void SshConnectionTester::failOpenSshProbe(SshConnectionStage stage, bool needsI
         const QString name = failedIndex >= 0 && failedIndex < diagnostics_.size()
             ? diagnostics_.at(failedIndex).name
             : QString();
-        message = QStringLiteral("连接失败 · %1 · %2")
+        message = QCoreApplication::translate("zetty", "连接失败 · %1 · %2")
                       .arg(name.isEmpty()
-                               ? QStringLiteral("到跳板机 %1 的链路").arg(failedIndex + 1)
-                               : QStringLiteral("到跳板机 %1（%2）的链路")
+                               ? QCoreApplication::translate("zetty", "到跳板机 %1 的链路").arg(failedIndex + 1)
+                               : QCoreApplication::translate("zetty", "到跳板机 %1（%2）的链路")
                                      .arg(failedIndex + 1)
                                      .arg(name),
                            sshConnectionStageText(stage));
     } else if (hasPrecedingJumps) {
-        message = QStringLiteral("连接失败 · 到目标主机的链路 · %1")
+        message = QCoreApplication::translate("zetty", "连接失败 · 到目标主机的链路 · %1")
                       .arg(sshConnectionStageText(stage));
     } else if (!failed.host.isEmpty() || !failed.name.isEmpty()) {
-        message = QStringLiteral("连接失败 · %1 · %2")
+        message = QCoreApplication::translate("zetty", "连接失败 · %1 · %2")
                       .arg(sshConnectionDiagnosticTitle(failed),
                            sshConnectionStageText(stage));
     } else {
-        message = QStringLiteral("连接失败 · %1").arg(sshConnectionStageText(stage));
+        message = QCoreApplication::translate("zetty", "连接失败 · %1").arg(sshConnectionStageText(stage));
     }
     if (!report.isEmpty())
         message += QStringLiteral("\n\n") + report;

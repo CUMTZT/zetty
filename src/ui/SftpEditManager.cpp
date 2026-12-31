@@ -18,6 +18,7 @@
 #include <limits>
 #include <memory>
 #include <utility>
+#include <QCoreApplication>
 
 namespace zetty {
 
@@ -75,7 +76,7 @@ void SftpEditManager::editFile(const QString &remotePath, quint64 size, quint32 
             continue;
         if (session->openQueued
             || (current_ == session && phase_ == Phase::Downloading)) {
-            emit statusChanged(QStringLiteral("正在打开文件…"));
+            emit statusChanged(QCoreApplication::translate("zetty", "正在打开文件…"));
             return;
         }
         QPointer<SftpEditManager> self(this);
@@ -87,20 +88,20 @@ void SftpEditManager::editFile(const QString &remotePath, quint64 size, quint32 
             return;
         if (opened)
             emit self->statusChanged(
-                QStringLiteral("已打开本地编辑：%1").arg(session->fileName));
+                QCoreApplication::translate("zetty", "已打开本地编辑：%1").arg(session->fileName));
         return;
     }
 
     auto tempDir = std::make_unique<QTemporaryDir>();
     if (!tempDir->isValid()) {
-        emit errorOccurred(QStringLiteral("远程编辑"),
-                           QStringLiteral("无法创建本地临时目录，无法打开编辑器。"));
+        emit errorOccurred(QCoreApplication::translate("zetty", "远程编辑"),
+                           QCoreApplication::translate("zetty", "无法创建本地临时目录，无法打开编辑器。"));
         return;
     }
 
     const QString fileName = remoteFileName(remotePath);
     if (!validLocalFileName(fileName)) {
-        emit errorOccurred(QStringLiteral("远程编辑"), QStringLiteral("无法确定远程文件名。"));
+        emit errorOccurred(QCoreApplication::translate("zetty", "远程编辑"), QCoreApplication::translate("zetty", "无法确定远程文件名。"));
         return;
     }
 
@@ -115,7 +116,7 @@ void SftpEditManager::editFile(const QString &remotePath, quint64 size, quint32 
     sessions_.append(session);
     openQueue_.push_back(session);
     QPointer<SftpEditManager> self(this);
-    emit self->statusChanged(QStringLiteral("正在准备远程编辑：%1").arg(fileName));
+    emit self->statusChanged(QCoreApplication::translate("zetty", "正在准备远程编辑：%1").arg(fileName));
     if (!self || self->shuttingDown_)
         return;
     self->processNext();
@@ -180,8 +181,8 @@ void SftpEditManager::ensureClientStarted()
     client_ = clientFactory_ ? clientFactory_(this) : nullptr;
     if (!client_) {
         discardQueuedOpens();
-        emit errorOccurred(QStringLiteral("远程编辑"),
-                           QStringLiteral("无法创建远程编辑连接。"));
+        emit errorOccurred(QCoreApplication::translate("zetty", "远程编辑"),
+                           QCoreApplication::translate("zetty", "无法创建远程编辑连接。"));
         return;
     }
 
@@ -220,7 +221,7 @@ void SftpEditManager::ensureClientStarted()
         if (!self || self->shuttingDown_ || self->client_ != client)
             return;
         const QString message = error.isEmpty()
-            ? QStringLiteral("无法启动远程编辑连接。")
+            ? QCoreApplication::translate("zetty", "无法启动远程编辑连接。")
             : error;
         self->client_ = nullptr;
         self->clientReady_ = false;
@@ -230,7 +231,7 @@ void SftpEditManager::ensureClientStarted()
         self->discardQueuedOpens();
         if (!self || self->shuttingDown_)
             return;
-        emit self->errorOccurred(QStringLiteral("远程编辑"), message);
+        emit self->errorOccurred(QCoreApplication::translate("zetty", "远程编辑"), message);
     }
 }
 
@@ -267,10 +268,10 @@ void SftpEditManager::handleClientClosed(const QString &message)
     discardQueuedOpens();
 
     if (!message.isEmpty()) {
-        emit errorOccurred(QStringLiteral("远程编辑"), message);
+        emit errorOccurred(QCoreApplication::translate("zetty", "远程编辑"), message);
     } else {
-        emit errorOccurred(QStringLiteral("远程编辑"),
-                           QStringLiteral("远程编辑连接已断开。"));
+        emit errorOccurred(QCoreApplication::translate("zetty", "远程编辑"),
+                           QCoreApplication::translate("zetty", "远程编辑连接已断开。"));
     }
 }
 
@@ -329,7 +330,7 @@ void SftpEditManager::startDownload(EditSession *session)
         || self->phase_ != Phase::Downloading) {
         return;
     }
-    emit self->statusChanged(QStringLiteral("正在下载待编辑文件：%1").arg(fileName));
+    emit self->statusChanged(QCoreApplication::translate("zetty", "正在下载待编辑文件：%1").arg(fileName));
 }
 
 void SftpEditManager::startConflictCheck(EditSession *session)
@@ -345,7 +346,7 @@ void SftpEditManager::startConflictCheck(EditSession *session)
         || self->phase_ != Phase::CheckingConflict) {
         return;
     }
-    emit self->statusChanged(QStringLiteral("正在检查远端文件状态：%1").arg(fileName));
+    emit self->statusChanged(QCoreApplication::translate("zetty", "正在检查远端文件状态：%1").arg(fileName));
 }
 
 void SftpEditManager::startUpload(EditSession *session, bool allowOverwrite)
@@ -353,23 +354,23 @@ void SftpEditManager::startUpload(EditSession *session, bool allowOverwrite)
     const QFileInfo localInfo(session->localPath);
     if (!localInfo.exists() || !localInfo.isFile()) {
         finishUpload(session, false, QString(),
-                     QStringLiteral("远程编辑"),
-                     QStringLiteral("本地编辑文件已不存在，无法上传。"));
+                     QCoreApplication::translate("zetty", "远程编辑"),
+                     QCoreApplication::translate("zetty", "本地编辑文件已不存在，无法上传。"));
         return;
     }
 
     auto uploadDir = std::make_unique<QTemporaryDir>();
     if (!uploadDir->isValid()) {
         finishUpload(session, false, QString(),
-                     QStringLiteral("远程编辑"),
-                     QStringLiteral("无法创建上传临时目录。"));
+                     QCoreApplication::translate("zetty", "远程编辑"),
+                     QCoreApplication::translate("zetty", "无法创建上传临时目录。"));
         return;
     }
     const QString snapshotPath = uploadDir->filePath(session->fileName);
     if (!QFile::copy(session->localPath, snapshotPath)) {
         finishUpload(session, false, QString(),
-                     QStringLiteral("远程编辑"),
-                     QStringLiteral("无法读取本地编辑文件。"));
+                     QCoreApplication::translate("zetty", "远程编辑"),
+                     QCoreApplication::translate("zetty", "无法读取本地编辑文件。"));
         return;
     }
 
@@ -389,7 +390,7 @@ void SftpEditManager::startUpload(EditSession *session, bool allowOverwrite)
         || self->phase_ != Phase::Uploading) {
         return;
     }
-    emit self->statusChanged(QStringLiteral("正在上传修改：%1").arg(fileName));
+    emit self->statusChanged(QCoreApplication::translate("zetty", "正在上传修改：%1").arg(fileName));
 }
 
 void SftpEditManager::handleTransferFinished(bool success, const QString &localPath,
@@ -413,8 +414,8 @@ void SftpEditManager::handleTransferFinished(bool success, const QString &localP
         phase_ = Phase::Idle;
         if (!success) {
             removeSession(session);
-            emit self->errorOccurred(QStringLiteral("远程编辑"),
-                                     error.isEmpty() ? QStringLiteral("下载文件失败。")
+            emit self->errorOccurred(QCoreApplication::translate("zetty", "远程编辑"),
+                                     error.isEmpty() ? QCoreApplication::translate("zetty", "下载文件失败。")
                                                      : error);
             if (!self || self->shuttingDown_)
                 return;
@@ -424,8 +425,8 @@ void SftpEditManager::handleTransferFinished(bool success, const QString &localP
         const QFileInfo info(session->localPath);
         if (!info.exists() || !info.isFile()) {
             removeSession(session);
-            emit self->errorOccurred(QStringLiteral("远程编辑"),
-                                     QStringLiteral("下载完成后找不到本地编辑文件。"));
+            emit self->errorOccurred(QCoreApplication::translate("zetty", "远程编辑"),
+                                     QCoreApplication::translate("zetty", "下载完成后找不到本地编辑文件。"));
             if (!self || self->shuttingDown_)
                 return;
             self->processNext();
@@ -435,8 +436,8 @@ void SftpEditManager::handleTransferFinished(bool success, const QString &localP
         session->localModified = info.lastModified().toMSecsSinceEpoch();
         if (!installWatcher(session)) {
             removeSession(session);
-            emit self->errorOccurred(QStringLiteral("远程编辑"),
-                                     QStringLiteral("无法监听本地编辑文件的修改。"));
+            emit self->errorOccurred(QCoreApplication::translate("zetty", "远程编辑"),
+                                     QCoreApplication::translate("zetty", "无法监听本地编辑文件的修改。"));
             if (!self || self->shuttingDown_)
                 return;
             self->processNext();
@@ -455,7 +456,7 @@ void SftpEditManager::handleTransferFinished(bool success, const QString &localP
             return;
         }
         emit self->statusChanged(
-            QStringLiteral("已打开本地编辑：%1").arg(session->fileName));
+            QCoreApplication::translate("zetty", "已打开本地编辑：%1").arg(session->fileName));
         if (!self || self->shuttingDown_)
             return;
         if (!sessionGuard || !self->sessions_.contains(session))
@@ -470,8 +471,8 @@ void SftpEditManager::handleTransferFinished(bool success, const QString &localP
         EditSession *session = current_;
         if (!success) {
             finishUpload(session, false, QString(),
-                         QStringLiteral("远程编辑"),
-                         error.isEmpty() ? QStringLiteral("上传修改失败。") : error);
+                         QCoreApplication::translate("zetty", "远程编辑"),
+                         error.isEmpty() ? QCoreApplication::translate("zetty", "上传修改失败。") : error);
             return;
         }
         session->uploadDir.reset();
@@ -485,7 +486,7 @@ void SftpEditManager::handleTransferFinished(bool success, const QString &localP
             return;
         }
         emit self->statusChanged(
-            QStringLiteral("正在确认远端文件状态：%1").arg(fileName));
+            QCoreApplication::translate("zetty", "正在确认远端文件状态：%1").arg(fileName));
     }
 }
 
@@ -505,8 +506,8 @@ void SftpEditManager::handleDirectoryListed(const QString &path,
     if (phase_ == Phase::CheckingConflict) {
         if (!error.isEmpty()) {
             finishUpload(session, false, QString(),
-                         QStringLiteral("远程编辑"),
-                         QStringLiteral("无法检查远端文件：%1").arg(error));
+                         QCoreApplication::translate("zetty", "远程编辑"),
+                         QCoreApplication::translate("zetty", "无法检查远端文件：%1").arg(error));
             return;
         }
 
@@ -522,16 +523,16 @@ void SftpEditManager::handleDirectoryListed(const QString &path,
             QPointer<SftpEditManager> managerGuard(this);
             QPointer<EditSession> sessionGuard(session);
             const bool create = ZDialog::confirm(
-                dialogParent_, QStringLiteral("远程编辑"),
-                QStringLiteral("远端文件已不存在：\n%1\n\n是否重新创建该文件？")
+                dialogParent_, QCoreApplication::translate("zetty", "远程编辑"),
+                QCoreApplication::translate("zetty", "远端文件已不存在：\n%1\n\n是否重新创建该文件？")
                     .arg(session->remotePath),
-                QStringLiteral("创建"));
+                QCoreApplication::translate("zetty", "创建"));
             if (!managerGuard || !sessionGuard || current_ != session
                 || phase_ != Phase::CheckingConflict) {
                 return;
             }
             if (!create) {
-                finishUpload(session, false, QStringLiteral("已取消上传修改"),
+                finishUpload(session, false, QCoreApplication::translate("zetty", "已取消上传修改"),
                              QString(), QString());
                 return;
             }
@@ -541,8 +542,8 @@ void SftpEditManager::handleDirectoryListed(const QString &path,
 
         if (!remote->isRegularFile || remote->isSymlink) {
             finishUpload(session, false, QString(),
-                         QStringLiteral("远程编辑"),
-                         QStringLiteral("远端路径已不是普通文件，无法自动上传。"));
+                         QCoreApplication::translate("zetty", "远程编辑"),
+                         QCoreApplication::translate("zetty", "远端路径已不是普通文件，无法自动上传。"));
             return;
         }
 
@@ -551,21 +552,21 @@ void SftpEditManager::handleDirectoryListed(const QString &path,
             || remote->mtime != session->baselineMtime;
         if (changed) {
             const QString message = session->baselineUnknown
-                ? QStringLiteral("无法确认远端文件的当前状态：\n%1\n\n继续上传将覆盖远端文件。")
+                ? QCoreApplication::translate("zetty", "无法确认远端文件的当前状态：\n%1\n\n继续上传将覆盖远端文件。")
                       .arg(session->remotePath)
-                : QStringLiteral("远端文件已被修改：\n%1\n\n继续上传将覆盖远端文件。")
+                : QCoreApplication::translate("zetty", "远端文件已被修改：\n%1\n\n继续上传将覆盖远端文件。")
                       .arg(session->remotePath);
             QPointer<SftpEditManager> managerGuard(this);
             QPointer<EditSession> sessionGuard(session);
             const bool overwrite = ZDialog::confirm(
-                dialogParent_, QStringLiteral("远程编辑"), message,
-                QStringLiteral("覆盖远端"));
+                dialogParent_, QCoreApplication::translate("zetty", "远程编辑"), message,
+                QCoreApplication::translate("zetty", "覆盖远端"));
             if (!managerGuard || !sessionGuard || current_ != session
                 || phase_ != Phase::CheckingConflict) {
                 return;
             }
             if (!overwrite) {
-                finishUpload(session, false, QStringLiteral("已取消上传修改"),
+                finishUpload(session, false, QCoreApplication::translate("zetty", "已取消上传修改"),
                              QString(), QString());
                 return;
             }
@@ -578,8 +579,8 @@ void SftpEditManager::handleDirectoryListed(const QString &path,
         if (!error.isEmpty()) {
             session->baselineUnknown = true;
             finishUpload(session, true, QString(),
-                         QStringLiteral("远程编辑"),
-                         QStringLiteral("文件已上传，但无法确认远端状态：%1").arg(error));
+                         QCoreApplication::translate("zetty", "远程编辑"),
+                         QCoreApplication::translate("zetty", "文件已上传，但无法确认远端状态：%1").arg(error));
             return;
         }
         bool found = false;
@@ -597,12 +598,12 @@ void SftpEditManager::handleDirectoryListed(const QString &path,
         if (!found) {
             session->baselineUnknown = true;
             finishUpload(session, true, QString(),
-                         QStringLiteral("远程编辑"),
-                         QStringLiteral("文件已上传，但远端文件状态无法确认。"));
+                         QCoreApplication::translate("zetty", "远程编辑"),
+                         QCoreApplication::translate("zetty", "文件已上传，但远端文件状态无法确认。"));
             return;
         }
         finishUpload(session, true,
-                     QStringLiteral("已保存到远端：%1").arg(session->fileName),
+                     QCoreApplication::translate("zetty", "已保存到远端：%1").arg(session->fileName),
                      QString(), QString());
     }
 }
@@ -635,7 +636,7 @@ void SftpEditManager::finishUpload(EditSession *session, bool success,
             return;
     }
     if (!errorMessage.isEmpty()) {
-        emit self->errorOccurred(errorTitle.isEmpty() ? QStringLiteral("远程编辑") : errorTitle,
+        emit self->errorOccurred(errorTitle.isEmpty() ? QCoreApplication::translate("zetty", "远程编辑") : errorTitle,
                                  errorMessage);
         if (!self || self->shuttingDown_)
             return;
@@ -670,7 +671,7 @@ bool SftpEditManager::installWatcher(EditSession *session)
             return;
         guard->uploadPending = true;
         QPointer<SftpEditManager> self(this);
-        emit self->statusChanged(QStringLiteral("检测到本地修改，准备上传：%1")
+        emit self->statusChanged(QCoreApplication::translate("zetty", "检测到本地修改，准备上传：%1")
                                      .arg(guard->fileName));
         if (!self || self->shuttingDown_)
             return;
@@ -704,8 +705,8 @@ bool SftpEditManager::openLocalFile(EditSession *session)
 {
     const QFileInfo info(session->localPath);
     if (!info.exists() || !info.isFile()) {
-        emit errorOccurred(QStringLiteral("远程编辑"),
-                           QStringLiteral("本地编辑文件已不存在。"));
+        emit errorOccurred(QCoreApplication::translate("zetty", "远程编辑"),
+                           QCoreApplication::translate("zetty", "本地编辑文件已不存在。"));
         return false;
     }
     QPointer<SftpEditManager> self(this);
@@ -713,8 +714,8 @@ bool SftpEditManager::openLocalFile(EditSession *session)
         ? openHandler_(session->localPath)
         : QDesktopServices::openUrl(QUrl::fromLocalFile(session->localPath));
     if (!opened && self && !self->shuttingDown_) {
-        emit self->errorOccurred(QStringLiteral("远程编辑"),
-                                 QStringLiteral("无法使用系统默认应用打开文件。"));
+        emit self->errorOccurred(QCoreApplication::translate("zetty", "远程编辑"),
+                                 QCoreApplication::translate("zetty", "无法使用系统默认应用打开文件。"));
     }
     return opened;
 }

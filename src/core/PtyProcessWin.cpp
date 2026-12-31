@@ -13,6 +13,7 @@
 #include <system_error>
 #include <thread>
 #include <vector>
+#include <QCoreApplication>
 
 namespace zetty {
 namespace {
@@ -186,24 +187,24 @@ bool PtyProcess::start(const LaunchSpec &spec, int cols, int rows, QString *erro
     };
     const QString program = QDir::toNativeSeparators(QStandardPaths::findExecutable(spec.program));
     if (program.isEmpty())
-        return fail(QStringLiteral("无法找到程序 %1").arg(spec.program), ERROR_FILE_NOT_FOUND);
+        return fail(QCoreApplication::translate("zetty", "无法找到程序 %1").arg(spec.program), ERROR_FILE_NOT_FOUND);
     const auto state = std::make_shared<Console>();
     state->wslSession = !spec.request.wslDistribution.isEmpty();
     Handle readEnd, writeEnd;
     if (!CreatePipe(&readEnd.value, &state->input.value, nullptr, 0)
         || !CreatePipe(&state->output.value, &writeEnd.value, nullptr, 0))
-        return fail(QStringLiteral("无法创建终端管道"), GetLastError());
+        return fail(QCoreApplication::translate("zetty", "无法创建终端管道"), GetLastError());
     const HRESULT hr = CreatePseudoConsole(consoleSize(cols, rows), readEnd.value,
                                            writeEnd.value, 0, &state->pty);
     if (FAILED(hr))
-        return fail(QStringLiteral("无法创建 ConPTY"), HRESULT_CODE(hr));
+        return fail(QCoreApplication::translate("zetty", "无法创建 ConPTY"), HRESULT_CODE(hr));
 
     state->job.value = CreateJobObjectW(nullptr, nullptr);
     JOBOBJECT_EXTENDED_LIMIT_INFORMATION limits{};
     limits.BasicLimitInformation.LimitFlags = JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE;
     if (!state->job.value || !SetInformationJobObject(state->job.value,
             JobObjectExtendedLimitInformation, &limits, sizeof(limits)))
-        return fail(QStringLiteral("无法创建终端作业"), GetLastError());
+        return fail(QCoreApplication::translate("zetty", "无法创建终端作业"), GetLastError());
 
     SIZE_T bytes = 0;
     InitializeProcThreadAttributeList(nullptr, 1, 0, &bytes);
@@ -215,12 +216,12 @@ bool PtyProcess::start(const LaunchSpec &spec, int cols, int rows, QString *erro
     startup.StartupInfo.dwFlags = STARTF_USESTDHANDLES;
     startup.lpAttributeList = reinterpret_cast<LPPROC_THREAD_ATTRIBUTE_LIST>(storage.data());
     if (!InitializeProcThreadAttributeList(startup.lpAttributeList, 1, 0, &bytes))
-        return fail(QStringLiteral("无法初始化进程属性"), GetLastError());
+        return fail(QCoreApplication::translate("zetty", "无法初始化进程属性"), GetLastError());
     const std::unique_ptr<std::remove_pointer_t<LPPROC_THREAD_ATTRIBUTE_LIST>, decltype(&DeleteProcThreadAttributeList)>
         attributes(startup.lpAttributeList, DeleteProcThreadAttributeList);
     if (!UpdateProcThreadAttribute(attributes.get(), 0, PROC_THREAD_ATTRIBUTE_PSEUDOCONSOLE,
                                    state->pty, sizeof(HPCON), nullptr, nullptr))
-        return fail(QStringLiteral("无法绑定 ConPTY"), GetLastError());
+        return fail(QCoreApplication::translate("zetty", "无法绑定 ConPTY"), GetLastError());
 
     QProcessEnvironment env = QProcessEnvironment::systemEnvironment();
     for (auto it = spec.environment.cbegin(); it != spec.environment.cend(); ++it)
@@ -239,14 +240,14 @@ bool PtyProcess::start(const LaunchSpec &spec, int cols, int rows, QString *erro
                         EXTENDED_STARTUPINFO_PRESENT | CREATE_UNICODE_ENVIRONMENT | CREATE_SUSPENDED,
                         block.data(), directory.empty() ? nullptr : directory.c_str(),
                         &startup.StartupInfo, &child))
-        return fail(QStringLiteral("无法启动 %1").arg(program), GetLastError());
+        return fail(QCoreApplication::translate("zetty", "无法启动 %1").arg(program), GetLastError());
     state->process.value = child.hProcess;
     Handle mainThread;
     mainThread.value = child.hThread;
     if (!AssignProcessToJobObject(state->job.value, child.hProcess)) {
         const DWORD code = GetLastError();
         TerminateProcess(child.hProcess, 1);
-        return fail(QStringLiteral("无法启动终端作业"), code);
+        return fail(QCoreApplication::translate("zetty", "无法启动终端作业"), code);
     }
     try {
         state->reader = std::thread(&Console::readLoop, state.get());
@@ -254,13 +255,13 @@ bool PtyProcess::start(const LaunchSpec &spec, int cols, int rows, QString *erro
     } catch (const std::system_error &e) {
         Console::shutdown(state, true);
         if (error)
-            *error = QStringLiteral("无法创建终端线程：%1").arg(QString::fromLocal8Bit(e.what()));
+            *error = QCoreApplication::translate("zetty", "无法创建终端线程：%1").arg(QString::fromLocal8Bit(e.what()));
         return false;
     }
     if (ResumeThread(child.hThread) == DWORD(-1)) {
         const DWORD code = GetLastError();
         Console::shutdown(state, true);
-        return fail(QStringLiteral("无法启动终端进程"), code);
+        return fail(QCoreApplication::translate("zetty", "无法启动终端进程"), code);
     }
     console_ = state;
     pid_ = child.dwProcessId;
@@ -302,7 +303,7 @@ void PtyProcess::pump()
     } else if (done) {
         const int code = static_cast<int>(state->exitCode);
         stop();
-        emit finished(code, state->exitCode < 0xc0000000u, QStringLiteral("退出码 %1").arg(code));
+        emit finished(code, state->exitCode < 0xc0000000u, QCoreApplication::translate("zetty", "退出码 %1").arg(code));
     }
 }
 

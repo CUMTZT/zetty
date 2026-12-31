@@ -3,6 +3,7 @@
 #include "core/SecureMemory.h"
 
 #include <QByteArray>
+#include <QCoreApplication>
 
 namespace zetty {
 
@@ -17,13 +18,13 @@ SshKeyboardInteractiveResult collectKeyboardInteractiveResponses(
     const int promptCount = round.prompts.size();
     if (promptCount < 1 || promptCount > maxPrompts) {
         result.accepted = false;
-        result.error = QStringLiteral("服务器请求的键盘交互验证项目数量无效（%1 项）")
+        result.error = QCoreApplication::translate("zetty", "服务器请求的键盘交互验证项目数量无效（%1 项）")
                            .arg(promptCount);
         return result;
     }
     if (!handler) {
         result.accepted = false;
-        result.error = QStringLiteral("缺少键盘交互验证处理器");
+        result.error = QCoreApplication::translate("zetty", "缺少键盘交互验证处理器");
         return result;
     }
 
@@ -42,7 +43,7 @@ SshKeyboardInteractiveResult collectKeyboardInteractiveResponses(
         StringCleanser responseCleanser(&response.secret);
         if (!response.accepted) {
             result.accepted = false;
-            result.error = QStringLiteral("用户取消键盘交互验证");
+            result.error = QCoreApplication::translate("zetty", "用户取消键盘交互验证");
             for (QString &secret : result.responses)
                 cleanseString(&secret);
             result.responses.clear();
@@ -52,7 +53,7 @@ SshKeyboardInteractiveResult collectKeyboardInteractiveResponses(
         ByteArrayCleanser bytesCleanser(&bytes);
         if (maxResponseBytes > 0 && bytes.size() > maxResponseBytes) {
             result.accepted = false;
-            result.error = QStringLiteral("键盘交互验证响应过长（最多 %1 字节）")
+            result.error = QCoreApplication::translate("zetty", "键盘交互验证响应过长（最多 %1 字节）")
                                .arg(maxResponseBytes);
             for (QString &secret : result.responses)
                 cleanseString(&secret);

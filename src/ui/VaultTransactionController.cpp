@@ -9,6 +9,7 @@
 #include <QFileInfo>
 #include <QLockFile>
 #include <QSaveFile>
+#include <QCoreApplication>
 
 namespace zetty {
 
@@ -70,14 +71,14 @@ bool VaultTransactionController::prepareMutation(QString *error)
         return false;
     };
     if (!diskStateKnown_) {
-        return fail(QStringLiteral(
+        return fail(QCoreApplication::translate("zetty",
             "无法确认保险库当前状态（初始快照读取失败）。请关闭并重新打开设置后再试。"));
     }
     const QString path = vault_->filePath();
     const bool currentExists = QFileInfo::exists(path) || QFileInfo(path).isSymLink();
     if (!expectedExists_) {
         if (currentExists) {
-            return fail(QStringLiteral(
+            return fail(QCoreApplication::translate("zetty",
                 "保险库在设置期间已被创建或修改。为避免覆盖最新数据，请重新打开设置后再试。"));
         }
     } else {
@@ -94,7 +95,7 @@ bool VaultTransactionController::prepareMutation(QString *error)
         }
         cleanseByteArray(&raw);
         if (!currentExists || !readable || currentHash != diskHash_) {
-            return fail(QStringLiteral(
+            return fail(QCoreApplication::translate("zetty",
                 "保险库在设置期间被其他连接或进程修改。为避免覆盖最新数据，"
                 "请重新打开设置后再试。"));
         }
@@ -147,7 +148,7 @@ bool VaultTransactionController::rollback(QString *error)
     QString reason;
     if (mutated_) {
         if (!backupCaptured_) {
-            reason = QStringLiteral("未能读取保险库初始快照，无法回滚设置期间所做的修改。%1")
+            reason = QCoreApplication::translate("zetty", "未能读取保险库初始快照，无法回滚设置期间所做的修改。%1")
                          .arg(snapshotError_);
             ok = false;
         } else {
@@ -155,7 +156,7 @@ bool VaultTransactionController::rollback(QString *error)
             QLockFile vaultLock(path + QStringLiteral(".lock"));
             vaultLock.setStaleLockTime(30000);
             if (!vaultLock.tryLock(2000)) {
-                reason = QStringLiteral("无法锁定保险库，未执行回滚以避免并发写入冲突。");
+                reason = QCoreApplication::translate("zetty", "无法锁定保险库，未执行回滚以避免并发写入冲突。");
                 ok = false;
             } else {
                 const bool currentExists =
@@ -178,26 +179,26 @@ bool VaultTransactionController::rollback(QString *error)
                     && (!expectedExists_
                         || (currentReadable && currentHash == diskHash_));
                 if (!matches) {
-                    reason = QStringLiteral(
+                    reason = QCoreApplication::translate("zetty",
                         "保险库在设置期间被其他连接或进程修改。为避免覆盖最新数据，"
                         "已保留磁盘内容并锁定保险库，请重新解锁后确认修改。");
                     ok = false;
                 } else if (fileExisted_) {
                     QSaveFile file(path);
                     if (!file.open(QIODevice::WriteOnly)) {
-                        reason = QStringLiteral("无法恢复保险库文件：%1").arg(file.errorString());
+                        reason = QCoreApplication::translate("zetty", "无法恢复保险库文件：%1").arg(file.errorString());
                         ok = false;
                     } else if (!file.setPermissions(QFileDevice::ReadOwner
                                                     | QFileDevice::WriteOwner)
                                || file.write(fileBackup_) != fileBackup_.size()
                                || !file.commit()) {
                         file.cancelWriting();
-                        reason = QStringLiteral("无法恢复保险库文件：%1").arg(file.errorString());
+                        reason = QCoreApplication::translate("zetty", "无法恢复保险库文件：%1").arg(file.errorString());
                         ok = false;
                     }
                 } else if (currentExists) {
                     if (!QFile::remove(path)) {
-                        reason = QStringLiteral("无法删除设置期间创建的保险库文件。");
+                        reason = QCoreApplication::translate("zetty", "无法删除设置期间创建的保险库文件。");
                         ok = false;
                     }
                 }

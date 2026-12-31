@@ -3,6 +3,7 @@
 #include "core/SftpPathUtils.h"
 
 #include <QRegularExpression>
+#include <QCoreApplication>
 
 namespace zetty {
 
@@ -57,7 +58,7 @@ SftpSearchEngine::NextStep SftpSearchEngine::takeNextDirectory(QString *pathOut)
         if (directoriesStarted_ >= limits_.maxDirectories) {
             truncated_ = true;
             limitReason_ =
-                QStringLiteral("目录数达到上限（%1）").arg(limits_.maxDirectories);
+                QCoreApplication::translate("zetty", "目录数达到上限（%1）").arg(limits_.maxDirectories);
             return NextStep::Finished;
         }
         ++directoriesStarted_;
@@ -81,7 +82,7 @@ bool SftpSearchEngine::processListing(const QString &path, const QVector<SftpEnt
         if (entriesChecked_ >= limits_.maxEntries) {
             truncated_ = true;
             limitReason_ =
-                QStringLiteral("已检查条目数达到上限（%1）").arg(limits_.maxEntries);
+                QCoreApplication::translate("zetty", "已检查条目数达到上限（%1）").arg(limits_.maxEntries);
             break;
         }
         ++entriesChecked_;
@@ -101,7 +102,7 @@ bool SftpSearchEngine::processListing(const QString &path, const QVector<SftpEnt
             if (hits_.size() >= limits_.maxResults) {
                 truncated_ = true;
                 limitReason_ =
-                    QStringLiteral("结果数达到上限（%1）").arg(limits_.maxResults);
+                    QCoreApplication::translate("zetty", "结果数达到上限（%1）").arg(limits_.maxResults);
                 break;
             }
         }

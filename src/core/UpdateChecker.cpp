@@ -15,6 +15,7 @@
 #include <openssl/bio.h>
 #include <openssl/evp.h>
 #include <openssl/pem.h>
+#include <QCoreApplication>
 
 namespace zetty {
 
@@ -69,7 +70,7 @@ UpdateChecker::UpdateChecker(QObject *parent)
     timeoutTimer_->setInterval(10000);
     connect(timeoutTimer_, &QTimer::timeout, this, [this]() {
         if (checking_)
-            finishWithError(QStringLiteral("检查更新超时，请稍后重试。"));
+            finishWithError(QCoreApplication::translate("zetty", "检查更新超时，请稍后重试。"));
     });
 }
 
@@ -140,31 +141,31 @@ bool UpdateChecker::verifyEd25519Signature(const QByteArray &data,
 {
     if (signature.size() != kEd25519SignatureBytes) {
         if (error)
-            *error = QStringLiteral("更新清单签名长度无效。");
+            *error = QCoreApplication::translate("zetty", "更新清单签名长度无效。");
         return false;
     }
     if (publicKeyPem.isEmpty()) {
         if (error)
-            *error = QStringLiteral("缺少更新验签公钥。");
+            *error = QCoreApplication::translate("zetty", "缺少更新验签公钥。");
         return false;
     }
     BIO *bio = BIO_new_mem_buf(publicKeyPem.constData(), publicKeyPem.size());
     if (!bio) {
         if (error)
-            *error = QStringLiteral("无法初始化验签公钥缓冲。");
+            *error = QCoreApplication::translate("zetty", "无法初始化验签公钥缓冲。");
         return false;
     }
     EVP_PKEY *pkey = PEM_read_bio_PUBKEY(bio, nullptr, nullptr, nullptr);
     BIO_free(bio);
     if (!pkey) {
         if (error)
-            *error = QStringLiteral("更新验签公钥格式无效。");
+            *error = QCoreApplication::translate("zetty", "更新验签公钥格式无效。");
         return false;
     }
     if (EVP_PKEY_base_id(pkey) != EVP_PKEY_ED25519) {
         EVP_PKEY_free(pkey);
         if (error)
-            *error = QStringLiteral("更新验签公钥不是 Ed25519 类型。");
+            *error = QCoreApplication::translate("zetty", "更新验签公钥不是 Ed25519 类型。");
         return false;
     }
     EVP_MD_CTX *ctx = EVP_MD_CTX_new();
@@ -184,7 +185,7 @@ bool UpdateChecker::verifyEd25519Signature(const QByteArray &data,
         EVP_MD_CTX_free(ctx);
     EVP_PKEY_free(pkey);
     if (!ok && error)
-        *error = QStringLiteral("更新清单 Ed25519 签名校验失败，已拒绝本次更新信息。");
+        *error = QCoreApplication::translate("zetty", "更新清单 Ed25519 签名校验失败，已拒绝本次更新信息。");
     return ok;
 }
 
@@ -196,7 +197,7 @@ bool UpdateChecker::parseVerifiedManifest(const QByteArray &jsonBytes,
 {
     if (jsonBytes.isEmpty() || jsonBytes.size() > kMaxManifestBytes) {
         if (error)
-            *error = QStringLiteral("更新清单大小异常。");
+            *error = QCoreApplication::translate("zetty", "更新清单大小异常。");
         return false;
     }
     if (!verifyEd25519Signature(jsonBytes, signatureBytes, publicKeyPem, error))
@@ -206,7 +207,7 @@ bool UpdateChecker::parseVerifiedManifest(const QByteArray &jsonBytes,
     const QJsonDocument doc = QJsonDocument::fromJson(jsonBytes, &parseError);
     if (parseError.error != QJsonParseError::NoError || !doc.isObject()) {
         if (error)
-            *error = QStringLiteral("更新清单 JSON 格式无效。");
+            *error = QCoreApplication::translate("zetty", "更新清单 JSON 格式无效。");
         return false;
     }
     const QJsonObject root = doc.object();
@@ -214,7 +215,7 @@ bool UpdateChecker::parseVerifiedManifest(const QByteArray &jsonBytes,
     QVector<int> parsedNums;
     if (!parseVersion(version, &parsedNums, nullptr)) {
         if (error)
-            *error = QStringLiteral("更新清单版本号无效。");
+            *error = QCoreApplication::translate("zetty", "更新清单版本号无效。");
         return false;
     }
 
@@ -249,7 +250,7 @@ void UpdateChecker::checkForUpdates()
     if (!isHttpOrHttps(manifestUrl_)) {
         UpdateCheckResult result;
         result.currentVersion = currentVersion_;
-        result.error = QStringLiteral("更新源地址无效。");
+        result.error = QCoreApplication::translate("zetty", "更新源地址无效。");
         emit checkFinished(result);
         return;
     }
@@ -294,7 +295,7 @@ void UpdateChecker::fetchUrl(const QUrl &url, int maxBytes, bool isSignature)
             return;
         pendingBuffer_.append(reply->readAll());
         if (pendingBuffer_.size() > maxBytes)
-            finishWithError(QStringLiteral("更新响应超过允许大小上限。"));
+            finishWithError(QCoreApplication::translate("zetty", "更新响应超过允许大小上限。"));
     });
     connect(reply, &QNetworkReply::finished, this, [this, reply, maxBytes, isSignature]() {
         if (activeReply_.data() != reply) {
@@ -312,11 +313,11 @@ void UpdateChecker::fetchUrl(const QUrl &url, int maxBytes, bool isSignature)
         if (!checking_)
             return;
         if (pendingBuffer_.size() > maxBytes) {
-            finishWithError(QStringLiteral("更新响应超过允许大小上限。"));
+            finishWithError(QCoreApplication::translate("zetty", "更新响应超过允许大小上限。"));
             return;
         }
         if (netErr != QNetworkReply::NoError) {
-            finishWithError(QStringLiteral("无法连接更新服务器：%1").arg(errStr));
+            finishWithError(QCoreApplication::translate("zetty", "无法连接更新服务器：%1").arg(errStr));
             return;
         }
         if (!isSignature) {

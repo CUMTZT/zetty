@@ -7,6 +7,7 @@
 #include <QtGlobal>
 
 #include <algorithm>
+#include <QCoreApplication>
 
 namespace zetty {
 
@@ -26,7 +27,7 @@ bool validateRegexPolicy(const QString &pattern, QString *error)
         return false;
     };
     if (length > kMaxRegexPatternLength) {
-        return reject(QStringLiteral("正则表达式过长（上限 %1 个字符）")
+        return reject(QCoreApplication::translate("zetty", "正则表达式过长（上限 %1 个字符）")
                           .arg(kMaxRegexPatternLength));
     }
 
@@ -74,7 +75,7 @@ bool validateRegexPolicy(const QString &pattern, QString *error)
         }
         if (frame.repeatQuantifiedRun >= kMaxConsecutiveOverlappingUnbounded) {
             return reject(
-                QStringLiteral("正则表达式包含连续重叠的无界量词，已拒绝执行"));
+                QCoreApplication::translate("zetty", "正则表达式包含连续重叠的无界量词，已拒绝执行"));
         }
         return true;
     };
@@ -119,11 +120,11 @@ bool validateRegexPolicy(const QString &pattern, QString *error)
             }
             if (next.isDigit() && next != QLatin1Char('0')) {
                 return reject(
-                    QStringLiteral("正则表达式包含反向引用，已拒绝执行"));
+                    QCoreApplication::translate("zetty", "正则表达式包含反向引用，已拒绝执行"));
             }
             if (next == QLatin1Char('k') || next == QLatin1Char('g')) {
                 return reject(
-                    QStringLiteral("正则表达式包含反向引用或子程序调用，已拒绝执行"));
+                    QCoreApplication::translate("zetty", "正则表达式包含反向引用或子程序调用，已拒绝执行"));
             }
             const int atomStart = i;
             if ((next == QLatin1Char('p') || next == QLatin1Char('P')
@@ -167,7 +168,7 @@ bool validateRegexPolicy(const QString &pattern, QString *error)
         if (ch == QLatin1Char('(')) {
             if (i + 1 < length && pattern.at(i + 1) == QLatin1Char('*')) {
                 return reject(
-                    QStringLiteral("正则表达式包含不支持的控制动词，已拒绝执行"));
+                    QCoreApplication::translate("zetty", "正则表达式包含不支持的控制动词，已拒绝执行"));
             }
             int cursor = i + 1;
             if (cursor < length && pattern.at(cursor) == QLatin1Char('?')) {
@@ -208,11 +209,11 @@ bool validateRegexPolicy(const QString &pattern, QString *error)
                     const QChar nextKind = pattern.at(cursor + 1);
                     if (nextKind == QLatin1Char('=') || nextKind == QLatin1Char('>')) {
                         return reject(
-                            QStringLiteral("正则表达式包含反向引用或子程序调用，已拒绝执行"));
+                            QCoreApplication::translate("zetty", "正则表达式包含反向引用或子程序调用，已拒绝执行"));
                     }
                     if (nextKind != QLatin1Char('<')) {
                         return reject(
-                            QStringLiteral("正则表达式包含不支持的扩展分组结构，已拒绝执行"));
+                            QCoreApplication::translate("zetty", "正则表达式包含不支持的扩展分组结构，已拒绝执行"));
                     }
                     const int end = pattern.indexOf(QLatin1Char('>'), cursor + 2);
                     if (end < 0)
@@ -249,14 +250,14 @@ bool validateRegexPolicy(const QString &pattern, QString *error)
                             break;
                         if (!isAllowedInlineFlag(flag)) {
                             return reject(
-                                QStringLiteral("正则表达式包含不支持或高风险的内联标志，已拒绝执行"));
+                                QCoreApplication::translate("zetty", "正则表达式包含不支持或高风险的内联标志，已拒绝执行"));
                         }
                         sawFlag = true;
                         ++flagCursor;
                     }
                     if (!sawFlag) {
                         return reject(
-                            QStringLiteral("正则表达式包含不支持的扩展分组结构，已拒绝执行"));
+                            QCoreApplication::translate("zetty", "正则表达式包含不支持的扩展分组结构，已拒绝执行"));
                     }
                     if (flagCursor >= length)
                         break;
@@ -267,7 +268,7 @@ bool validateRegexPolicy(const QString &pattern, QString *error)
                     }
                     if (pattern.at(flagCursor) != QLatin1Char(':')) {
                         return reject(
-                            QStringLiteral("正则表达式包含不支持的扩展分组结构，已拒绝执行"));
+                            QCoreApplication::translate("zetty", "正则表达式包含不支持的扩展分组结构，已拒绝执行"));
                     }
                     cursor = flagCursor + 1;
                 }
@@ -307,7 +308,7 @@ bool validateRegexPolicy(const QString &pattern, QString *error)
             || ch == QLatin1Char('?')) {
             if (isHighRiskGroup(last)) {
                 return reject(
-                    QStringLiteral("正则表达式包含嵌套量词或重复分支，已拒绝执行"));
+                    QCoreApplication::translate("zetty", "正则表达式包含嵌套量词或重复分支，已拒绝执行"));
             }
             const bool unbounded = ch != QLatin1Char('?');
             ++i;
@@ -352,12 +353,12 @@ bool validateRegexPolicy(const QString &pattern, QString *error)
                 && pattern.at(cursor) == QLatin1Char('}')) {
                 if (minimum > kMaxRegexRepeat
                     || (hasMaximum && maximum > kMaxRegexRepeat)) {
-                    return reject(QStringLiteral("正则表达式重复次数超过上限（%1）")
+                    return reject(QCoreApplication::translate("zetty", "正则表达式重复次数超过上限（%1）")
                                       .arg(kMaxRegexRepeat));
                 }
                 if (isHighRiskGroup(last)) {
                     return reject(
-                        QStringLiteral("正则表达式包含嵌套量词或重复分支，已拒绝执行"));
+                        QCoreApplication::translate("zetty", "正则表达式包含嵌套量词或重复分支，已拒绝执行"));
                 }
                 const bool hasComma = cursor > i + 1
                     && pattern.mid(i + 1, cursor - (i + 1)).contains(QLatin1Char(','));
