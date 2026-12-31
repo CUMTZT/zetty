@@ -1426,6 +1426,11 @@ void TestSplitPane::opensshWithoutControlMasterReportsUnknown()
         }
         QTest::qWait(50);
     }
+    if (!accepting) {
+        qWarning("test_splitpane sshd failed (state=%d exit=%d): %s",
+                 static_cast<int>(sshd.state()), sshd.exitCode(),
+                 sshd.readAll().constData());
+    }
     QVERIFY2(accepting, "测试用 sshd 未开始监听");
 
     const QString knownHosts = dir.filePath(QStringLiteral("known_hosts"));

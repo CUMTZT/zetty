@@ -1276,6 +1276,11 @@ void TestTerminalEmulator::kittyKeyboardProtocol()
 
 void TestTerminalEmulator::kittyKeyboardEncoding()
 {
+#ifdef Q_OS_MACOS
+    const Qt::KeyboardModifiers ctrl = Qt::MetaModifier;
+#else
+    const Qt::KeyboardModifiers ctrl = Qt::ControlModifier;
+#endif
     auto encode = [](int key, Qt::KeyboardModifiers modifiers, const QString &text,
                      int flags, bool appCursor, bool release, bool repeat) {
         const QKeyEvent event(release ? QEvent::KeyRelease : QEvent::KeyPress,
@@ -1288,7 +1293,7 @@ void TestTerminalEmulator::kittyKeyboardEncoding()
     QCOMPARE(encode(Qt::Key_Escape, Qt::NoModifier, QStringLiteral("\x1b"), 1,
                     false, false, false),
              QByteArrayLiteral("\x1b[27u"));
-    QCOMPARE(encode(Qt::Key_C, Qt::ControlModifier, QStringLiteral("\x03"), 1,
+    QCOMPARE(encode(Qt::Key_C, ctrl, QStringLiteral("\x03"), 1,
                     false, false, false),
              QByteArrayLiteral("\x1b[99;5u"));
     QCOMPARE(encode(Qt::Key_X, Qt::AltModifier, QStringLiteral("x"), 1,
@@ -1312,7 +1317,7 @@ void TestTerminalEmulator::kittyKeyboardEncoding()
     QCOMPARE(encode(Qt::Key_Return, Qt::NoModifier, QStringLiteral("\r"), 1,
                     false, false, false),
              QByteArrayLiteral("\r"));
-    QCOMPARE(encode(Qt::Key_Return, Qt::ControlModifier, QStringLiteral("\r"), 1,
+    QCOMPARE(encode(Qt::Key_Return, ctrl, QStringLiteral("\r"), 1,
                     false, false, false),
              QByteArrayLiteral("\x1b[13;5u"));
     QCOMPARE(encode(Qt::Key_Tab, Qt::NoModifier, QStringLiteral("\t"), 1,
@@ -1324,13 +1329,13 @@ void TestTerminalEmulator::kittyKeyboardEncoding()
     QCOMPARE(encode(Qt::Key_Tab, Qt::ShiftModifier, QStringLiteral("\t"), 1,
                     false, false, false),
              QByteArrayLiteral("\x1b[Z"));
-    QCOMPARE(encode(Qt::Key_Tab, Qt::ControlModifier, QStringLiteral("\t"), 1,
+    QCOMPARE(encode(Qt::Key_Tab, ctrl, QStringLiteral("\t"), 1,
                     false, false, false),
              QByteArrayLiteral("\x1b[9;5u"));
     QCOMPARE(encode(Qt::Key_Backspace, Qt::NoModifier, QStringLiteral("\b"), 1,
                     false, false, false),
              QByteArrayLiteral("\x7f"));
-    QCOMPARE(encode(Qt::Key_Backspace, Qt::ControlModifier, QStringLiteral("\b"), 1,
+    QCOMPARE(encode(Qt::Key_Backspace, ctrl, QStringLiteral("\b"), 1,
                     false, false, false),
              QByteArrayLiteral("\x1b[127;5u"));
     QCOMPARE(encode(Qt::Key_F5, Qt::NoModifier, QString(), 1,
@@ -1387,10 +1392,10 @@ void TestTerminalEmulator::kittyKeyboardEncoding()
     QCOMPARE(encode(Qt::Key_A, Qt::NoModifier, QStringLiteral("a"), 8 | 2,
                     false, true, false),
              QByteArrayLiteral("\x1b[97;1:3u"));
-    QCOMPARE(encode(Qt::Key_Return, Qt::ControlModifier, QStringLiteral("\r"), 1 | 2,
+    QCOMPARE(encode(Qt::Key_Return, ctrl, QStringLiteral("\r"), 1 | 2,
                     false, true, false),
              QByteArrayLiteral("\x1b[13;5:3u"));
-    QCOMPARE(encode(Qt::Key_Tab, Qt::ControlModifier, QStringLiteral("\t"), 1 | 2,
+    QCOMPARE(encode(Qt::Key_Tab, ctrl, QStringLiteral("\t"), 1 | 2,
                     false, true, false),
              QByteArrayLiteral("\x1b[9;5:3u"));
     QCOMPARE(encode(Qt::Key_Backspace, Qt::AltModifier, QStringLiteral("\b"), 1 | 2,
@@ -1398,7 +1403,7 @@ void TestTerminalEmulator::kittyKeyboardEncoding()
              QByteArrayLiteral("\x1b[127;3:3u"));
 
     // Alternate keys (flag 4) and associated text (flag 16).
-    QCOMPARE(encode(Qt::Key_A, Qt::ControlModifier | Qt::ShiftModifier,
+    QCOMPARE(encode(Qt::Key_A, ctrl | Qt::ShiftModifier,
                     QStringLiteral("A"), 1 | 4, false, false, false),
              QByteArrayLiteral("\x1b[97:65;6u"));
     QCOMPARE(encode(Qt::Key_A, Qt::ShiftModifier, QStringLiteral("A"), 8 | 16,
@@ -1409,7 +1414,7 @@ void TestTerminalEmulator::kittyKeyboardEncoding()
     QCOMPARE(encode(Qt::Key_Escape, Qt::NoModifier, QStringLiteral("\x1b"), 0,
                     false, false, false),
              QByteArrayLiteral("\x1b"));
-    QCOMPARE(encode(Qt::Key_C, Qt::ControlModifier, QStringLiteral("c"), 0,
+    QCOMPARE(encode(Qt::Key_C, ctrl, QStringLiteral("c"), 0,
                     false, false, false),
              QByteArrayLiteral("\x03"));
 }

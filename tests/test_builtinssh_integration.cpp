@@ -1157,6 +1157,8 @@ QProcess *TestBuiltinSshIntegration::startSshd(const QString &configName, int po
     process->start(sshdPath_, QStringList{QStringLiteral("-D"), QStringLiteral("-e"),
                                           QStringLiteral("-f"), configPath});
     if (!process->waitForStarted(3000)) {
+        qWarning("startSshd(%s): waitForStarted failed: %s",
+                 qPrintable(configName), qPrintable(process->errorString()));
         delete process;
         return nullptr;
     }
@@ -1169,6 +1171,10 @@ QProcess *TestBuiltinSshIntegration::startSshd(const QString &configName, int po
             return process;
         QTest::qWait(50);
     }
+    const QByteArray output = process->readAll();
+    qWarning("startSshd(%s, port %d) failed (state=%d exit=%d): %s",
+             qPrintable(configName), port, static_cast<int>(process->state()),
+             process->exitCode(), output.constData());
     process->kill();
     process->waitForFinished(1000);
     delete process;

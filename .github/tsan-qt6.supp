@@ -1,0 +1,4 @@
+# Qt 6's uninstrumented libQt6Core triggers false-positive TSan reports inside
+# QThread::start / QThreadPool's QWaitCondition teardown (e.g. QtConcurrent::run).
+race:QWaitCondition::~QWaitCondition
+thread:QThread::start

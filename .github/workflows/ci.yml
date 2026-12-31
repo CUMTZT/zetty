@@ -53,6 +53,7 @@ jobs:
           ZETTY_TEST_SSHD: /usr/sbin/sshd
         run: |
           umask 0022
+          sudo mkdir -p /run/sshd || true
           cd build
           ctest --output-on-failure
 
@@ -90,6 +91,7 @@ jobs:
           UBSAN_OPTIONS: halt_on_error=1:print_stacktrace=1
         run: |
           umask 0022
+          sudo mkdir -p /run/sshd || true
           cd build-asan
           ctest --output-on-failure
 
@@ -124,8 +126,9 @@ jobs:
       - name: Test
         env:
           QT_QPA_PLATFORM: offscreen
-          # Qt 6's QtTest Watchdog thread triggers a false-positive thread leak under TSan.
-          TSAN_OPTIONS: halt_on_error=1:second_deadlock_stack=1:report_thread_leaks=0
+          # Qt 6's QtTest Watchdog thread and uninstrumented QWaitCondition teardown
+          # trigger false-positive TSan reports.
+          TSAN_OPTIONS: halt_on_error=1:second_deadlock_stack=1:report_thread_leaks=0:suppressions=${{ github.workspace }}/.github/tsan-qt6.supp
         run: |
           umask 0022
           # Newer kernels can use ASLR entropy that older TSan runtimes reject.
@@ -205,5 +208,5 @@ jobs:
           $qt = $env:QT_ROOT_DIR
           $deps = Join-Path $env:VCPKG_INSTALLATION_ROOT "installed\x64-windows"
           $env:Path = "$qt\bin;$deps\bin;$env:Path"
-          ctest --test-dir build-win -C Release --output-on-failure \
+          ctest --test-dir build-win -C Release --output-on-failure `
             -R '^(test_configstore|test_proxyclient|test_sshcommandbuilder|test_sshconfigimport|test_sshkeyboardinteractive|test_terminalemulator|test_ptyprocess|test_credentialvault|test_updatechecker|test_sessionlauncher|test_shortcuts|test_architecture|test_homepage|test_profileeditor|test_zdialog)$'
