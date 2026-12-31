@@ -180,6 +180,14 @@ if [ ! -f "$BUILD_DIR/CMakeCache.txt" ]; then
     exit 1
 fi
 
+if [ -f "$BUILD_DIR/generated/Version.h" ]; then
+    compiled_ver="$(sed -nE 's/.*ZERMINAL_VERSION_STRING "([^"]+)".*/\1/p' "$BUILD_DIR/generated/Version.h" | head -1)"
+    if [ -n "$compiled_ver" ] && [ "$compiled_ver" != "$VERSION" ]; then
+        echo "Warning: package version ($VERSION) differs from compiled ZERMINAL_VERSION_STRING ($compiled_ver)." >&2
+        echo "         Update project(zerminal VERSION ...) in CMakeLists.txt and rebuild so the app reports $VERSION." >&2
+    fi
+fi
+
 if [ -z "$QT_MAJOR" ]; then
     QT_MAJOR="$(sed -n 's/^ZERMINAL_QT_MAJOR:STRING=//p' "$BUILD_DIR/CMakeCache.txt" | head -1)"
     if [ -z "$QT_MAJOR" ]; then
@@ -279,9 +287,9 @@ EOF
 fi
 if [ -z "$depends" ]; then
     if [ "$QT_MAJOR" = "6" ]; then
-        depends="libqt6core6t64 | libqt6core6, libqt6gui6t64 | libqt6gui6, libqt6widgets6t64 | libqt6widgets6, libqt6concurrent6t64 | libqt6concurrent6, libssl3t64 | libssl3 | libssl1.1, libssh2-1t64 | libssh2-1, libc6, libstdc++6"
+        depends="libqt6core6t64 | libqt6core6, libqt6gui6t64 | libqt6gui6, libqt6widgets6t64 | libqt6widgets6, libqt6network6t64 | libqt6network6, libqt6concurrent6t64 | libqt6concurrent6, libssl3t64 | libssl3 | libssl1.1, libssh2-1t64 | libssh2-1, libc6, libstdc++6"
     else
-        depends="libqt5core5a, libqt5gui5, libqt5widgets5, libqt5concurrent5, libssl3 | libssl1.1, libssh2-1, libc6, libstdc++6"
+        depends="libqt5core5a, libqt5gui5, libqt5widgets5, libqt5network5, libqt5concurrent5, libssl3 | libssl1.1, libssh2-1, libc6, libstdc++6"
     fi
 fi
 

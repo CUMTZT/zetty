@@ -1,6 +1,6 @@
 cmake_minimum_required(VERSION 3.16)
 
-project(zerminal VERSION 0.1.0 LANGUAGES CXX)
+project(zerminal VERSION 0.1.1 LANGUAGES CXX)
 
 set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -39,20 +39,20 @@ endif()
 
 set(ZERMINAL_QT_MAJOR "" CACHE STRING "Qt major version to use (5 or 6); empty auto-detects, preferring Qt6")
 if(ZERMINAL_QT_MAJOR STREQUAL "6")
-    find_package(Qt6 REQUIRED COMPONENTS Core Gui Widgets Test Concurrent)
+    find_package(Qt6 REQUIRED COMPONENTS Core Gui Widgets Network Test Concurrent)
     set(ZERMINAL_QT Qt6)
 elseif(ZERMINAL_QT_MAJOR STREQUAL "5")
     # Deliberately do not pin a Qt 5 minor/patch version; use whatever Qt 5
     # development kit was found by CMake.
-    find_package(Qt5 REQUIRED COMPONENTS Core Gui Widgets Test Concurrent)
+    find_package(Qt5 REQUIRED COMPONENTS Core Gui Widgets Network Test Concurrent)
     set(ZERMINAL_QT Qt5)
 else()
-    find_package(Qt6 QUIET COMPONENTS Core Gui Widgets Test Concurrent)
+    find_package(Qt6 QUIET COMPONENTS Core Gui Widgets Network Test Concurrent)
     if(Qt6_FOUND)
         set(ZERMINAL_QT Qt6)
     else()
         # Same as the explicit Qt 5 branch above: no fixed Qt 5 version.
-        find_package(Qt5 REQUIRED COMPONENTS Core Gui Widgets Test Concurrent)
+        find_package(Qt5 REQUIRED COMPONENTS Core Gui Widgets Network Test Concurrent)
         set(ZERMINAL_QT Qt5)
     endif()
 endif()
@@ -142,6 +142,8 @@ set(ZERMINAL_CORE_SOURCES
     src/core/VaultCrypto.cpp
     src/core/CredentialVaultKey.h
     src/core/CredentialVaultKey.cpp
+    src/core/UpdateChecker.h
+    src/core/UpdateChecker.cpp
     src/core/SshPrompt.h
     src/core/SshDiagnostics.h
     src/core/LocalStage.h
@@ -240,6 +242,7 @@ target_link_libraries(zerminal_core
     PUBLIC
         ${ZERMINAL_QT}::Core
         ${ZERMINAL_QT}::Gui
+        ${ZERMINAL_QT}::Network
         ${ZERMINAL_QT}::Concurrent
         OpenSSL::Crypto
         ${LIBSSH2_LIBRARY}

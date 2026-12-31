@@ -8,6 +8,7 @@
 #include <QSignalBlocker>
 #endif
 #include "core/CredentialVault.h"
+#include "core/UpdateChecker.h"
 #include "core/QtCompat.h"
 #include "core/ShortcutModel.h"
 #include "core/SshConnectionTester.h"
@@ -22,6 +23,9 @@
 #include <QCheckBox>
 #include <QCloseEvent>
 #include <QComboBox>
+#include <QDesktopServices>
+#include <QUrl>
+#include <memory>
 #include <QDoubleSpinBox>
 #include <QFontDatabase>
 #include <QFrame>
@@ -658,6 +662,70 @@ QWidget *SettingsDialog::buildAboutPage()
     license->setProperty("role", "hint");
     license->setWordWrap(true);
     aboutLayout->addWidget(license);
+
+    auto *updateRow = new QHBoxLayout;
+    updateRow->setContentsMargins(0, 6, 0, 0);
+    updateRow->setSpacing(8);
+    auto *checkButton = new QPushButton(QStringLiteral("检查更新"), aboutCard);
+    checkButton->setObjectName(QStringLiteral("checkUpdatesButton"));
+    checkButton->setProperty("role", "small");
+    checkButton->setAutoDefault(false);
+    auto *downloadButton = new QPushButton(QStringLiteral("下载新版本"), aboutCard);
+    downloadButton->setObjectName(QStringLiteral("downloadUpdateButton"));
+    downloadButton->setProperty("role", "primarySmall");
+    downloadButton->setAutoDefault(false);
+    downloadButton->setVisible(false);
+    auto *updateStatus = new QLabel(aboutCard);
+    updateStatus->setObjectName(QStringLiteral("updateStatusLabel"));
+    updateStatus->setProperty("role", "hint");
+    updateStatus->setWordWrap(true);
+    updateRow->addWidget(checkButton);
+    updateRow->addWidget(downloadButton);
+    updateRow->addStretch(1);
+    aboutLayout->addLayout(updateRow);
+    aboutLayout->addWidget(updateStatus);
+
+    auto *checker = new UpdateChecker(aboutCard);
+    auto latestDownloadUrl = std::make_shared<QUrl>();
+    connect(checkButton, &QPushButton::clicked, aboutCard,
+            [checker, checkButton, downloadButton, updateStatus, latestDownloadUrl]() {
+                checkButton->setEnabled(false);
+                downloadButton->setVisible(false);
+                latestDownloadUrl->clear();
+                updateStatus->setText(QStringLiteral("正在检查更新…"));
+                checker->checkForUpdates();
+            });
+    connect(downloadButton, &QPushButton::clicked, aboutCard,
+            [latestDownloadUrl]() {
+                if (latestDownloadUrl->isValid())
+                    QDesktopServices::openUrl(*latestDownloadUrl);
+            });
+    connect(checker, &UpdateChecker::checkFinished, aboutCard,
+            [checkButton, downloadButton, updateStatus, latestDownloadUrl](
+                const UpdateCheckResult &result) {
+                checkButton->setEnabled(true);
+                if (!result.ok) {
+                    updateStatus->setText(result.error);
+                    return;
+                }
+                if (!result.updateAvailable) {
+                    updateStatus->setText(
+                        QStringLiteral("当前已是最新版本（%1）。").arg(result.currentVersion));
+                    return;
+                }
+                QString text = QStringLiteral("发现新版本 %1（当前 %2）")
+                                   .arg(result.latestVersion, result.currentVersion);
+                if (!result.notes.isEmpty())
+                    text += QStringLiteral("\n%1").arg(result.notes);
+                if (result.hasAsset && result.asset.url.isValid()) {
+                    *latestDownloadUrl = result.asset.url;
+                    downloadButton->setVisible(true);
+                } else {
+                    text += QStringLiteral("\n当前平台暂未发布安装包。");
+                }
+                updateStatus->setText(text);
+            });
+
     layout->addWidget(aboutCard);
     layout->addStretch(1);
     return page;
