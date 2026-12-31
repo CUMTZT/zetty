@@ -48,10 +48,12 @@ try {
         $deployArgs += "--no-system-dxc-compiler"
     }
     Invoke-BuildStep $deploy ($deployArgs + $exe)
-    $translation = Join-Path $qt "translations\qtbase_zh_CN.qm"
-    if (Test-Path -LiteralPath $translation) {
-        $translations = New-Item -ItemType Directory -Force -Path (Join-Path $bin "translations")
-        Copy-Item -LiteralPath $translation -Destination $translations.FullName
+    foreach ($qm in @("qtbase_zh_CN.qm", "qtbase_zh_TW.qm")) {
+        $translation = Join-Path $qt "translations\$qm"
+        if (Test-Path -LiteralPath $translation) {
+            $translations = New-Item -ItemType Directory -Force -Path (Join-Path $bin "translations")
+            Copy-Item -LiteralPath $translation -Destination $translations.FullName -Force
+        }
     }
     $dlls = Get-ChildItem -LiteralPath (Join-Path $deps "bin") -File |
         Where-Object { $_.Name -match '^(libcrypto(-.*)?|(lib)?ssh2(-.*)?|zlib1?)\.dll$' }

@@ -4,6 +4,7 @@
 #include <QAbstractSpinBox>
 #include <QApplication>
 #include <QComboBox>
+#include <QDir>
 #include <QLineEdit>
 #include <QPalette>
 #include <QPointer>
@@ -672,7 +673,9 @@ bool ThemeManager::systemPrefersDark() const
         QSettings::NativeFormat);
     return personalize.value(QStringLiteral("AppsUseLightTheme"), 1).toInt() == 0;
 #elif defined(Q_OS_MACOS)
-    const QSettings settings;
+    const QSettings settings(
+        QDir::homePath() + QStringLiteral("/Library/Preferences/.GlobalPreferences.plist"),
+        QSettings::NativeFormat);
     const QString style = settings.value(QStringLiteral("AppleInterfaceStyle")).toString();
     if (!style.isEmpty())
         return style.compare(QLatin1String("Dark"), Qt::CaseInsensitive) == 0;

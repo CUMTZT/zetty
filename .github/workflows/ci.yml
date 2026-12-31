@@ -132,3 +132,77 @@ jobs:
           cd build-tsan
           ctest --output-on-failure \
             -R '^(test_configstore|test_proxyclient|test_sshcommandbuilder|test_sshconfigimport|test_sshkeyboardinteractive|test_terminalemulator|test_ptyprocess|test_credentialvault|test_sessionlauncher|test_sftpclient|test_architecture)$'
+
+  macos-qt6:
+    name: macOS Qt 6 (arm64)
+    runs-on: macos-15
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install build dependencies
+        run: brew install cmake ninja qt openssl@3 libssh2
+
+      - name: Build
+        env:
+          ZETTY_BUILD_DIR: build-macos
+          ZETTY_QT_MAJOR: "6"
+          ZETTY_MACOS_ARCH: arm64
+          CMAKE_BUILD_TYPE: RelWithDebInfo
+        run: ./scripts/build.sh
+
+      - name: Test
+        env:
+          QT_QPA_PLATFORM: offscreen
+        run: |
+          cd build-macos
+          ctest --output-on-failure \
+            -R '^(test_configstore|test_proxyclient|test_sshcommandbuilder|test_sshconfigimport|test_sshkeyboardinteractive|test_terminalemulator|test_credentialvault|test_updatechecker|test_sessionlauncher|test_shortcuts|test_architecture|test_homepage|test_profileeditor|test_zdialog)$'
+
+  windows-qt6:
+    name: Windows Qt 6 (x64)
+    runs-on: windows-2022
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install Qt 6 (MSVC 2022 x64)
+        uses: jurplel/install-qt-action@v4
+        with:
+          version: "6.8.*"
+          arch: win64_msvc2022_64
+          cache: true
+
+      - name: Install OpenSSL and libssh2 via vcpkg
+        shell: pwsh
+        run: |
+          $vcpkg = Join-Path $env:VCPKG_INSTALLATION_ROOT "vcpkg.exe"
+          if (!(Test-Path -LiteralPath $vcpkg)) {
+            throw "vcpkg not found at $vcpkg"
+          }
+          & $vcpkg install openssl:x64-windows libssh2:x64-windows
+          if ($LASTEXITCODE -ne 0) { throw "vcpkg install failed ($LASTEXITCODE)" }
+
+      - name: Configure and build
+        shell: pwsh
+        run: |
+          $qt = $env:QT_ROOT_DIR
+          $deps = Join-Path $env:VCPKG_INSTALLATION_ROOT "installed\x64-windows"
+          $env:Path = "$qt\bin;$deps\bin;$env:Path"
+          cmake -S . -B build-win -G "Visual Studio 17 2022" -A x64 `
+            "-DCMAKE_PREFIX_PATH=$qt;$deps" "-DOPENSSL_ROOT_DIR=$deps" `
+            -DZETTY_QT_MAJOR=6 -DZETTY_BUILD_TESTS=ON
+          if ($LASTEXITCODE -ne 0) { throw "cmake configure failed ($LASTEXITCODE)" }
+          cmake --build build-win --config Release --parallel 4
+          if ($LASTEXITCODE -ne 0) { throw "cmake build failed ($LASTEXITCODE)" }
+
+      - name: Test
+        shell: pwsh
+        env:
+          QT_QPA_PLATFORM: offscreen
+        run: |
+          $qt = $env:QT_ROOT_DIR
+          $deps = Join-Path $env:VCPKG_INSTALLATION_ROOT "installed\x64-windows"
+          $env:Path = "$qt\bin;$deps\bin;$env:Path"
+          ctest --test-dir build-win -C Release --output-on-failure \
+            -R '^(test_configstore|test_proxyclient|test_sshcommandbuilder|test_sshconfigimport|test_sshkeyboardinteractive|test_terminalemulator|test_ptyprocess|test_credentialvault|test_updatechecker|test_sessionlauncher|test_shortcuts|test_architecture|test_homepage|test_profileeditor|test_zdialog)$'

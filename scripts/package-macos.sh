@@ -191,10 +191,12 @@ Plugins = PlugIns
 Translations = Resources/translations
 CONF
 translations="$("$QT_PREFIX/bin/qmake" -query QT_INSTALL_TRANSLATIONS)"
-if [ -f "$translations/qtbase_zh_CN.qm" ]; then
-    mkdir -p "$resources/translations"
-    cp "$translations/qtbase_zh_CN.qm" "$resources/translations/"
-fi
+for qm in qtbase_zh_CN.qm qtbase_zh_TW.qm; do
+    if [ -f "$translations/$qm" ]; then
+        mkdir -p "$resources/translations"
+        cp "$translations/$qm" "$resources/translations/"
+    fi
+done
 
 echo "==> deploying Qt frameworks and Cocoa ($ARCH)"
 "$QT_PREFIX/bin/macdeployqt" "$APP" -always-overwrite -no-plugins \

@@ -25,18 +25,31 @@ void removeTranslator(QCoreApplication &app, QPointer<QTranslator> &translator)
 
 bool loadQtBaseTranslator(QTranslator *translator, const QString &lang)
 {
-#if QT_VERSION >= QT_VERSION_CHECK(6, 0, 0)
-    const QString translationsPath = QLibraryInfo::path(QLibraryInfo::TranslationsPath);
-#else
-    const QString translationsPath = QLibraryInfo::location(QLibraryInfo::TranslationsPath);
+    QStringList searchPaths;
+    const QString appDir = QCoreApplication::applicationDirPath();
+    if (!appDir.isEmpty()) {
+        searchPaths.append(appDir + QStringLiteral("/translations"));
+#ifdef Q_OS_MACOS
+        searchPaths.append(appDir + QStringLiteral("/../Resources/translations"));
 #endif
-    if (translator->load(QStringLiteral("qtbase_%1").arg(lang), translationsPath))
-        return true;
-    if (translator->load(QStringLiteral("qt_%1").arg(lang), translationsPath))
-        return true;
+    }
+#if QT_VERSION >= QT_VERSION_CHECK(6, 0, 0)
+    searchPaths.append(QLibraryInfo::path(QLibraryInfo::TranslationsPath));
+#else
+    searchPaths.append(QLibraryInfo::location(QLibraryInfo::TranslationsPath));
+#endif
     const QString shortCode = lang.left(2);
-    return translator->load(QStringLiteral("qtbase_%1").arg(shortCode), translationsPath)
-        || translator->load(QStringLiteral("qt_%1").arg(shortCode), translationsPath);
+    for (const QString &path : searchPaths) {
+        if (path.isEmpty())
+            continue;
+        if (translator->load(QStringLiteral("qtbase_%1").arg(lang), path)
+            || translator->load(QStringLiteral("qt_%1").arg(lang), path)
+            || translator->load(QStringLiteral("qtbase_%1").arg(shortCode), path)
+            || translator->load(QStringLiteral("qt_%1").arg(shortCode), path)) {
+            return true;
+        }
+    }
+    return false;
 }
 
 } // namespace
