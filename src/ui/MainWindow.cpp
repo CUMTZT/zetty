@@ -57,7 +57,8 @@
 namespace zerminal {
 
 MainWindow::MainWindow(const QString &configDir, const AppConfigData &config,
-                       const QString &startupProfile, bool restoreAllowed, QWidget *parent)
+                       const QString &startupProfile, bool restoreAllowed,
+                       QWidget *parent, const QString &startupDirectory)
     : QWidget(parent)
     , configDir_(QDir::cleanPath(configDir))
     , configRepository_(QDir::cleanPath(configDir), config, this)
@@ -65,6 +66,7 @@ MainWindow::MainWindow(const QString &configDir, const AppConfigData &config,
     , vault_(CredentialVault::vaultFilePath(QDir::cleanPath(configDir)))
     , promptService_(vault_, this)
     , startupProfile_(startupProfile)
+    , startupDirectory_(startupDirectory)
     , restoreAllowed_(restoreAllowed)
     , autoReconnect_(this)
     , tunnelCoordinator_(&configRepository_, nullptr, this)

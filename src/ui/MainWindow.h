@@ -51,7 +51,9 @@ class MainWindow : public QWidget {
 
 public:
     MainWindow(const QString &configDir, const AppConfigData &config,
-               const QString &startupProfile, bool restoreAllowed, QWidget *parent = nullptr);
+               const QString &startupProfile, bool restoreAllowed,
+               QWidget *parent = nullptr,
+               const QString &startupDirectory = QString());
     ~MainWindow() override;
 
     void showWindow();
@@ -79,7 +81,8 @@ private:
     TabPage *currentTab() const;
     Pane *createBlankPane(const SessionRequest &request);
     bool openNewTab(const SessionRequest &request, QString *errorOut = nullptr,
-                    const QString &sftpInitialDirectory = QString());
+                    const QString &sftpInitialDirectory = QString(),
+                    const QString &localWorkingDirectory = QString());
     LaunchResult createLaunch(const SessionRequest &request,
                               const QString &localWorkingDirectory = QString());
     void addTabPage(TabPage *page, bool select);
@@ -204,6 +207,7 @@ private:
     CredentialVault vault_;
     CredentialPromptService promptService_;
     QString startupProfile_;
+    QString startupDirectory_;
     bool restoreAllowed_ = true;
     bool closing_ = false;
     bool exitPromptsBlocked_ = false;

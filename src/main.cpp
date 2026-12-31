@@ -148,6 +148,10 @@ int main(int argc, char **argv)
         QStringList{QStringLiteral("profile")},
         QStringLiteral("启动时打开指定的 SSH 主机（名称或 ID），不恢复上次布局。"),
         QStringLiteral("主机名称或 ID"));
+    const QCommandLineOption dirOption(
+        QStringList{QStringLiteral("dir"), QStringLiteral("working-directory")},
+        QStringLiteral("启动时在指定本地目录打开终端标签页，不恢复上次布局。"),
+        QStringLiteral("目录"));
     const QCommandLineOption noRestoreOption(
         QStringList{QStringLiteral("no-restore")},
         QStringLiteral("本次启动不恢复上次的标签页和分屏布局。"));
@@ -157,6 +161,7 @@ int main(int argc, char **argv)
         QStringLiteral("级别"));
     parser.addOption(configDirOption);
     parser.addOption(profileOption);
+    parser.addOption(dirOption);
     parser.addOption(noRestoreOption);
     parser.addOption(logLevelOption);
     parser.process(app);
@@ -199,8 +204,14 @@ int main(int argc, char **argv)
     }
     Q_UNUSED(firstRun);
 
+    QString startupDir;
+    if (parser.isSet(dirOption)) {
+        const QString rawDir = parser.value(dirOption).trimmed();
+        if (!rawDir.isEmpty())
+            startupDir = QDir(rawDir).absolutePath();
+    }
     zerminal::MainWindow window(configDir, config, parser.value(profileOption),
-                                !parser.isSet(noRestoreOption));
+                                !parser.isSet(noRestoreOption), nullptr, startupDir);
     window.showWindow();
     const int exitCode = QApplication::exec();
     // closeEvent normally handles this while the event loop is alive.  Keep a

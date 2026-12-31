@@ -179,9 +179,10 @@ LaunchResult MainWindow::createLaunch(const SessionRequest &request,
 }
 
 bool MainWindow::openNewTab(const SessionRequest &request, QString *errorOut,
-                            const QString &sftpInitialDirectory)
+                            const QString &sftpInitialDirectory,
+                            const QString &localWorkingDirectory)
 {
-    const LaunchResult launch = createLaunch(request);
+    const LaunchResult launch = createLaunch(request, localWorkingDirectory);
     if (!launch.ok) {
         if (errorOut)
             *errorOut = launch.error;
@@ -610,6 +611,21 @@ void MainWindow::performStartup()
             showError(QStringLiteral("找不到 SSH 主机"),
                       QStringLiteral("未找到名为“%1”的 SSH 主机配置。").arg(startupProfile_));
         }
+        if (tabs_.isEmpty())
+            showHomePage();
+        return;
+    }
+
+    if (!startupDirectory_.isEmpty()) {
+        QString error;
+#ifdef Q_OS_WIN
+        const SessionRequest request =
+            SessionRequest::local(data_.terminal.defaultWslDistribution);
+#else
+        const SessionRequest request = SessionRequest::local({});
+#endif
+        if (!openNewTab(request, &error, QString(), startupDirectory_))
+            showError(QStringLiteral("无法打开指定目录"), error);
         if (tabs_.isEmpty())
             showHomePage();
         return;
