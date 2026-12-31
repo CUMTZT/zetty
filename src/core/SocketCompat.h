@@ -115,8 +115,13 @@ inline SocketHandle createSocket(int family, int type, int protocol)
 inline SocketHandle acceptSocket(SocketHandle listener)
 {
 #ifdef Q_OS_MACOS
+    // Never hold socketForkMutex across a blocking accept(); another thread
+    // calling createSocket() or spawning a PTY would deadlock.
+    const int fd = ::accept(listener, nullptr, nullptr);
+    if (fd < 0)
+        return -1;
     std::lock_guard<std::mutex> guard(socketForkMutex);
-    return configureSocket(::accept(listener, nullptr, nullptr));
+    return configureSocket(fd);
 #else
     return ::accept4(listener, nullptr, nullptr, SOCK_CLOEXEC);
 #endif

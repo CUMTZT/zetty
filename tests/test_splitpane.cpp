@@ -797,7 +797,8 @@ done
     };
     QPushButton *currentCrumb = currentCrumbButton(remoteSftp);
     QVERIFY(currentCrumb);
-    QCOMPARE(currentCrumb->text(), QStringLiteral("searchroot"));
+    QVERIFY2(currentCrumb->toolTip().endsWith(QStringLiteral("/searchroot")),
+             qPrintable(currentCrumb->toolTip()));
 
     QPointer<SftpPanel> reopenedPanel(remoteSftp);
     sftpButton->click();
@@ -811,7 +812,8 @@ done
     QTRY_VERIFY_WITH_TIMEOUT(hasAlpha(remoteTree), 5000);
     currentCrumb = currentCrumbButton(remoteSftp);
     QVERIFY(currentCrumb);
-    QCOMPARE(currentCrumb->text(), QStringLiteral("searchroot"));
+    QVERIFY2(currentCrumb->toolTip().endsWith(QStringLiteral("/searchroot")),
+             qPrintable(currentCrumb->toolTip()));
     window.close();
 }
 #endif

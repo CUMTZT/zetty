@@ -1430,9 +1430,17 @@ void TestBuiltinSshIntegration::knownHostsIsReused()
     });
     QSignalSpy finishedSpy(&backend, &BuiltinSshBackend::finished);
     QVERIFY(backend.start(plan, 80, 24));
-    backend.write(QByteArray("exit\n"));
+    backend.write(QByteArray("exit 0\n"));
     QTRY_VERIFY_WITH_TIMEOUT(finishedSpy.count() == 1, 30000);
-    QCOMPARE(finishedSpy.at(0).at(0).toInt(), 0);
+    const int exitCode = finishedSpy.at(0).at(0).toInt();
+    const bool normalExit = finishedSpy.at(0).at(1).toBool();
+    const QString message = finishedSpy.at(0).at(2).toString();
+    QVERIFY2(exitCode == 0 && normalExit,
+             qPrintable(QStringLiteral("exit=%1 normal=%2 msg=%3 prompts=%4")
+                            .arg(exitCode)
+                            .arg(normalExit)
+                            .arg(message)
+                            .arg(prompts.size())));
     QVERIFY2(prompts.isEmpty(), "known_hosts 已包含主机密钥，不应再次询问");
 }
 
