@@ -124,7 +124,8 @@ jobs:
       - name: Test
         env:
           QT_QPA_PLATFORM: offscreen
-          TSAN_OPTIONS: halt_on_error=1:second_deadlock_stack=1
+          # Qt 6's QtTest Watchdog thread triggers a false-positive thread leak under TSan.
+          TSAN_OPTIONS: halt_on_error=1:second_deadlock_stack=1:report_thread_leaks=0
         run: |
           umask 0022
           # Newer kernels can use ASLR entropy that older TSan runtimes reject.

@@ -398,11 +398,13 @@ if(APPLE)
     )
 endif()
 
-# Share the actual pane/layout implementation and Qt resources with UI tests.
-add_library(zetty_ui OBJECT ${ZETTY_UI_SOURCES} resources/resources.qrc)
+# Share the actual pane/layout implementation with UI tests.
+# Attach resources.qrc directly to executables so MSVC/MSBuild always links
+# qrc_resources.obj (OBJECT + AUTORCC loses the .obj on Visual Studio generators).
+add_library(zetty_ui OBJECT ${ZETTY_UI_SOURCES})
 target_link_libraries(zetty_ui PUBLIC zetty_app zetty_core ${ZETTY_QT}::Widgets)
 
-add_executable(zetty src/main.cpp)
+add_executable(zetty src/main.cpp resources/resources.qrc)
 target_link_libraries(zetty PRIVATE zetty_ui)
 target_compile_definitions(zetty PRIVATE ZETTY_SOURCE_DIR="${CMAKE_CURRENT_SOURCE_DIR}")
 

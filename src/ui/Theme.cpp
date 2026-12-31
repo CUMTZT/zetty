@@ -1,5 +1,6 @@
 #include "ui/Theme.h"
 
+#include <QAbstractScrollArea>
 #include <QAbstractSlider>
 #include <QAbstractSpinBox>
 #include <QApplication>
@@ -837,15 +838,22 @@ protected:
 
         auto *wheel = static_cast<QWheelEvent *>(event);
         if (targetParent) {
+            QWidget *scrollTarget = targetParent;
+            for (QWidget *w = targetParent; w; w = w->parentWidget()) {
+                if (auto *area = qobject_cast<QAbstractScrollArea *>(w)) {
+                    scrollTarget = area->viewport() ? area->viewport() : static_cast<QWidget *>(area);
+                    break;
+                }
+            }
 #if QT_VERSION >= QT_VERSION_CHECK(6, 0, 0)
-            const QPointF localPos = widget->mapTo(targetParent, wheel->position().toPoint());
+            const QPointF localPos = widget->mapTo(scrollTarget, wheel->position().toPoint());
             QWheelEvent forwarded(localPos, wheel->globalPosition(),
                                   wheel->pixelDelta(), wheel->angleDelta(),
                                   wheel->buttons(), wheel->modifiers(),
                                   wheel->phase(), wheel->inverted(),
                                   wheel->source());
 #else
-            const QPointF localPos = widget->mapTo(targetParent, wheel->pos());
+            const QPointF localPos = widget->mapTo(scrollTarget, wheel->pos());
             QWheelEvent forwarded(localPos, wheel->globalPosF(),
                                   wheel->pixelDelta(), wheel->angleDelta(),
                                   wheel->delta(), wheel->orientation(),
@@ -854,7 +862,7 @@ protected:
                                   wheel->inverted());
 #endif
             forwarding_ = true;
-            QCoreApplication::sendEvent(targetParent, &forwarded);
+            QCoreApplication::sendEvent(scrollTarget, &forwarded);
             forwarding_ = false;
             wheel->setAccepted(forwarded.isAccepted());
             return true;

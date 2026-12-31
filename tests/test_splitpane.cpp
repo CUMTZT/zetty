@@ -506,6 +506,8 @@ void TestSplitPane::localPaneOpensCurrentDirectory()
         QStringLiteral("paneOpenFolderButton"));
     QVERIFY(button);
     QTRY_VERIFY(button->isVisible() && button->isEnabled());
+    // Wait until the forked child finishes chdir() before reading /proc/<pid>/cwd.
+    QTRY_COMPARE(pane.view()->localWorkingDirectory(), QDir::cleanPath(dir.path()));
     QSignalSpy requests(&pane, &Pane::openLocalDirectoryRequested);
     button->click();
     QCOMPARE(requests.count(), 1);
