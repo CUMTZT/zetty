@@ -110,24 +110,66 @@ void ThemeCard::paintEvent(QPaintEvent *)
     const QRectF swatch(1, 1, width() - 2, 62);
     const QColor outline = isChecked() || hasFocus() ? ui.accent
         : (hovered_ ? ui.textSecondary : ui.borderStrong);
-    painter.setPen(QPen(outline, isChecked() ? 2.0 : 1.0));
-    painter.setBrush(p.terminalBg);
-    painter.drawRoundedRect(swatch, 8, 8);
+    const bool isSystem = ThemeManager::isSystemThemeId(p.id);
+    if (isSystem) {
+        const Theme &darkTheme = ThemeManager::instance().byId(QStringLiteral("tabby-dark"));
+        const Theme &lightTheme = ThemeManager::instance().byId(QStringLiteral("daylight"));
+        QPainterPath clipPath;
+        clipPath.addRoundedRect(swatch, 8, 8);
+        painter.save();
+        painter.setClipPath(clipPath);
+        painter.fillRect(swatch, darkTheme.terminalBg);
+        QPainterPath lightHalf;
+        lightHalf.moveTo(swatch.right() - swatch.width() * 0.32, swatch.top());
+        lightHalf.lineTo(swatch.right(), swatch.top());
+        lightHalf.lineTo(swatch.right(), swatch.bottom());
+        lightHalf.lineTo(swatch.left() + swatch.width() * 0.32, swatch.bottom());
+        lightHalf.closeSubpath();
+        painter.fillPath(lightHalf, lightTheme.terminalBg);
+        painter.setPen(QPen(ui.borderStrong, 1.0));
+        painter.drawLine(QPointF(swatch.right() - swatch.width() * 0.32, swatch.top()),
+                         QPointF(swatch.left() + swatch.width() * 0.32, swatch.bottom()));
+        painter.restore();
+        painter.setPen(QPen(outline, isChecked() ? 2.0 : 1.0));
+        painter.setBrush(Qt::NoBrush);
+        painter.drawRoundedRect(swatch, 8, 8);
 
-    QFont mono(QStringLiteral("JetBrains Mono"));
-    mono.setPixelSize(14);
-    mono.setWeight(QFont::DemiBold);
-    painter.setFont(mono);
-    painter.setPen(p.terminalFg);
-    painter.drawText(QPointF(12, 25), QStringLiteral(">_"));
-    if (isChecked())
-        paintIcon(painter, QRectF(width() - 27, 9, 18, 18), IconType::Check, p.accent, 2.6);
+        QFont mono(QStringLiteral("JetBrains Mono"));
+        mono.setPixelSize(14);
+        mono.setWeight(QFont::DemiBold);
+        painter.setFont(mono);
+        painter.setPen(darkTheme.terminalFg);
+        painter.drawText(QPointF(12, 25), QStringLiteral(">_"));
+        if (isChecked())
+            paintIcon(painter, QRectF(width() - 27, 9, 18, 18), IconType::Check, lightTheme.accent, 2.6);
 
-    painter.setPen(Qt::NoPen);
-    const qreal step = qMin<qreal>((width() - 34) / 4.0, 15);
-    for (int i = 0; i < 5; ++i) {
-        painter.setBrush(p.terminalPalette[i + 1]);
-        painter.drawEllipse(QPointF(17 + step * i, 45), 4.7, 4.7);
+        painter.setPen(Qt::NoPen);
+        const qreal step = qMin<qreal>((width() - 34) / 4.0, 15);
+        for (int i = 0; i < 5; ++i) {
+            const Theme &dotTheme = i < 3 ? darkTheme : lightTheme;
+            painter.setBrush(dotTheme.terminalPalette[i + 1]);
+            painter.drawEllipse(QPointF(17 + step * i, 45), 4.7, 4.7);
+        }
+    } else {
+        painter.setPen(QPen(outline, isChecked() ? 2.0 : 1.0));
+        painter.setBrush(p.terminalBg);
+        painter.drawRoundedRect(swatch, 8, 8);
+
+        QFont mono(QStringLiteral("JetBrains Mono"));
+        mono.setPixelSize(14);
+        mono.setWeight(QFont::DemiBold);
+        painter.setFont(mono);
+        painter.setPen(p.terminalFg);
+        painter.drawText(QPointF(12, 25), QStringLiteral(">_"));
+        if (isChecked())
+            paintIcon(painter, QRectF(width() - 27, 9, 18, 18), IconType::Check, p.accent, 2.6);
+
+        painter.setPen(Qt::NoPen);
+        const qreal step = qMin<qreal>((width() - 34) / 4.0, 15);
+        for (int i = 0; i < 5; ++i) {
+            painter.setBrush(p.terminalPalette[i + 1]);
+            painter.drawEllipse(QPointF(17 + step * i, 45), 4.7, 4.7);
+        }
     }
     const QFont font = uiFont(12, isChecked() ? QFont::DemiBold : QFont::Normal);
     painter.setFont(font);

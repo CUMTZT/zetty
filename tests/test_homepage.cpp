@@ -82,6 +82,7 @@ private slots:
     void chromeVisibilitySettingsHideBars();
     void hostTreeStatePersistsAcrossReload();
     void i18nCatalogsLoadAndTranslate();
+    void themeFollowsSystemLightAndDark();
 };
 
 void TestHomePage::emptyStateAndCloseLastTab()
@@ -1200,6 +1201,33 @@ void TestHomePage::i18nCatalogsLoadAndTranslate()
     I18n::installTranslators(*QCoreApplication::instance(),
                              prevLang.isEmpty() ? QStringLiteral("zh_CN") : prevLang);
     QCOMPARE(QCoreApplication::translate("zetty", "设置"), QStringLiteral("设置"));
+}
+
+void TestHomePage::themeFollowsSystemLightAndDark()
+{
+    ThemeManager &tm = ThemeManager::instance();
+    const QString prevRequested = tm.requestedId();
+    QSignalSpy spy(&tm, &ThemeManager::themeChanged);
+
+    tm.setSystemDarkOverrideForTesting(1);
+    tm.setTheme(ThemeManager::systemThemeId());
+    QCOMPARE(tm.requestedId(), QStringLiteral("system"));
+    QCOMPARE(tm.currentId(), QStringLiteral("tabby-dark"));
+    QCOMPARE(tm.byId(QStringLiteral("system")).id, QStringLiteral("tabby-dark"));
+
+    spy.clear();
+    tm.setSystemDarkOverrideForTesting(0);
+    QCOMPARE(tm.currentId(), QStringLiteral("daylight"));
+    QCOMPARE(tm.byId(QStringLiteral("system")).id, QStringLiteral("daylight"));
+    QVERIFY(spy.count() >= 1);
+
+    spy.clear();
+    tm.setSystemDarkOverrideForTesting(1);
+    QCOMPARE(tm.currentId(), QStringLiteral("tabby-dark"));
+    QVERIFY(spy.count() >= 1);
+
+    tm.setSystemDarkOverrideForTesting(-1);
+    tm.setTheme(prevRequested.isEmpty() ? QStringLiteral("tabby-dark") : prevRequested);
 }
 
 QTEST_MAIN(TestHomePage)

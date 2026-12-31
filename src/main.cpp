@@ -134,6 +134,7 @@ int main(int argc, char **argv)
     QApplication::setApplicationDisplayName(QStringLiteral("Zetty"));
     QGuiApplication::setDesktopFileName(QStringLiteral("zetty"));
     QApplication::setWindowIcon(QIcon(QStringLiteral(":/icons/zetty.png")));
+    ThemeManager::instance().captureInitialPalette(app.palette());
     QApplication::setStyle(QStyleFactory::create(QStringLiteral("Fusion")));
     installInputWheelGuard(&app);
 

@@ -7,8 +7,13 @@
 #include <QLineEdit>
 #include <QPalette>
 #include <QPointer>
+#include <QProcess>
 #include <QScrollBar>
+#include <QSettings>
+#include <QStandardPaths>
 #include <QStyle>
+#include <QStyleHints>
+#include <QTimer>
 #include <QWheelEvent>
 
 namespace zetty {
@@ -543,12 +548,168 @@ QString styleSheetFor(const Theme &t)
     return qss;
 }
 
+namespace {
+
+bool paletteLooksDark(const QPalette &palette)
+{
+    const QColor window = palette.color(QPalette::Window);
+    const int luminance = (window.red() * 299 + window.green() * 587 + window.blue() * 114) / 1000;
+    return luminance < 128;
+}
+
+#if defined(Q_OS_LINUX) && !defined(Q_OS_ANDROID)
+QString readGsetting(const QString &schema, const QString &key)
+{
+    static const QString gsettingsExe = QStandardPaths::findExecutable(QStringLiteral("gsettings"));
+    if (gsettingsExe.isEmpty())
+        return QString();
+    QProcess proc;
+    proc.start(gsettingsExe, {QStringLiteral("get"), schema, key});
+    if (!proc.waitForFinished(150) || proc.exitStatus() != QProcess::NormalExit
+        || proc.exitCode() != 0) {
+        return QString();
+    }
+    QString out = QString::fromUtf8(proc.readAllStandardOutput()).trimmed();
+    if (out.size() >= 2 && out.startsWith(QLatin1Char('\'')) && out.endsWith(QLatin1Char('\'')))
+        out = out.mid(1, out.size() - 2);
+    return out.toLower();
+}
+
+int detectLinuxPrefersDark()
+{
+    // UKUI / Kylin desktop style.
+    const QString ukui = readGsetting(QStringLiteral("org.ukui.style"),
+                                      QStringLiteral("style-name"));
+    if (!ukui.isEmpty()) {
+        if (ukui.contains(QLatin1String("dark")) || ukui.contains(QLatin1String("black")))
+            return 1;
+        if (ukui.contains(QLatin1String("default")) || ukui.contains(QLatin1String("light"))
+            || ukui.contains(QLatin1String("white"))) {
+            return 0;
+        }
+    }
+    // GNOME / freedesktop color-scheme.
+    const QString colorScheme = readGsetting(QStringLiteral("org.gnome.desktop.interface"),
+                                             QStringLiteral("color-scheme"));
+    if (colorScheme == QLatin1String("prefer-dark"))
+        return 1;
+    if (colorScheme == QLatin1String("prefer-light") || colorScheme == QLatin1String("default"))
+        return 0;
+    // Fallback to GTK theme name heuristic.
+    const QString gtkTheme = readGsetting(QStringLiteral("org.gnome.desktop.interface"),
+                                          QStringLiteral("gtk-theme"));
+    if (!gtkTheme.isEmpty())
+        return (gtkTheme.contains(QLatin1String("dark"))
+                || gtkTheme.contains(QLatin1String("noir"))) ? 1 : 0;
+    return -1;
+}
+#endif
+
+} // namespace
+
 ThemeManager::ThemeManager()
 {
     themes_ = {makeTabbyDark(), makeMidnight(), makeTokyoNight(), makeOneDark(),
                makeDracula(), makeNord(), makeDaylight()};
     fallbackId_ = themes_.first().id;
+    lightFallbackId_ = QStringLiteral("daylight");
+    requestedId_ = fallbackId_;
     currentId_ = fallbackId_;
+    lastSystemDark_ = systemPrefersDark();
+#if QT_VERSION >= QT_VERSION_CHECK(6, 5, 0)
+    if (qApp) {
+        if (QStyleHints *hints = QGuiApplication::styleHints()) {
+            connect(hints, &QStyleHints::colorSchemeChanged, this, [this]() {
+                if (!isSystemThemeId(requestedId_))
+                    return;
+                const QString resolved = resolveThemeId(requestedId_);
+                if (resolved != currentId_)
+                    applyResolvedTheme(resolved);
+            });
+        }
+    }
+#endif
+}
+
+QString ThemeManager::systemThemeId()
+{
+    return QStringLiteral("system");
+}
+
+bool ThemeManager::isSystemThemeId(const QString &id)
+{
+    return id.compare(QLatin1String("system"), Qt::CaseInsensitive) == 0;
+}
+
+void ThemeManager::captureInitialPalette(const QPalette &palette)
+{
+    initialPalette_ = palette;
+    hasInitialPalette_ = true;
+}
+
+bool ThemeManager::systemPrefersDark() const
+{
+    if (systemDarkOverride_ == 1)
+        return true;
+    if (systemDarkOverride_ == 0)
+        return false;
+
+#if QT_VERSION >= QT_VERSION_CHECK(6, 5, 0)
+    if (qApp) {
+        if (QStyleHints *hints = QGuiApplication::styleHints()) {
+            const Qt::ColorScheme scheme = hints->colorScheme();
+            if (scheme == Qt::ColorScheme::Dark)
+                return true;
+            if (scheme == Qt::ColorScheme::Light)
+                return false;
+        }
+    }
+#endif
+
+#if defined(Q_OS_WIN)
+    const QSettings personalize(
+        QStringLiteral("HKEY_CURRENT_USER\\Software\\Microsoft\\Windows\\CurrentVersion\\Themes\\Personalize"),
+        QSettings::NativeFormat);
+    return personalize.value(QStringLiteral("AppsUseLightTheme"), 1).toInt() == 0;
+#elif defined(Q_OS_MACOS)
+    const QSettings settings;
+    const QString style = settings.value(QStringLiteral("AppleInterfaceStyle")).toString();
+    if (!style.isEmpty())
+        return style.compare(QLatin1String("Dark"), Qt::CaseInsensitive) == 0;
+#elif defined(Q_OS_LINUX) && !defined(Q_OS_ANDROID)
+    if (qApp && QGuiApplication::platformName() != QLatin1String("offscreen")) {
+        const int linuxPref = detectLinuxPrefersDark();
+        if (linuxPref >= 0)
+            return linuxPref == 1;
+    }
+#endif
+
+    if (hasInitialPalette_)
+        return paletteLooksDark(initialPalette_);
+    if (qApp)
+        return paletteLooksDark(qApp->palette());
+    return true;
+}
+
+QString ThemeManager::resolveThemeId(const QString &id) const
+{
+    if (isSystemThemeId(id))
+        return systemPrefersDark() ? fallbackId_ : lightFallbackId_;
+    for (const Theme &t : themes_) {
+        if (t.id == id)
+            return id;
+    }
+    return fallbackId_;
+}
+
+void ThemeManager::setSystemDarkOverrideForTesting(int state)
+{
+    systemDarkOverride_ = state;
+    if (isSystemThemeId(requestedId_)) {
+        const QString resolved = resolveThemeId(requestedId_);
+        if (resolved != currentId_)
+            applyResolvedTheme(resolved);
+    }
 }
 
 ThemeManager &ThemeManager::instance()
@@ -564,8 +725,9 @@ const Theme &ThemeManager::current() const
 
 const Theme &ThemeManager::byId(const QString &id) const
 {
+    const QString resolved = resolveThemeId(id);
     for (const Theme &t : themes_) {
-        if (t.id == id)
+        if (t.id == resolved)
             return t;
     }
     return themes_.first();
@@ -573,19 +735,17 @@ const Theme &ThemeManager::byId(const QString &id) const
 
 void ThemeManager::setTheme(const QString &id)
 {
-    QString wanted = id;
-    bool found = false;
-    for (const Theme &t : themes_) {
-        if (t.id == id) {
-            found = true;
-            break;
-        }
-    }
-    if (!found)
-        wanted = fallbackId_;
-    if (applied_ && wanted == currentId_)
+    requestedId_ = isSystemThemeId(id) ? systemThemeId() : resolveThemeId(id);
+    const QString resolved = resolveThemeId(requestedId_);
+    updateSystemThemeWatcher();
+    applyResolvedTheme(resolved);
+}
+
+void ThemeManager::applyResolvedTheme(const QString &resolvedId)
+{
+    if (applied_ && resolvedId == currentId_)
         return;
-    currentId_ = wanted;
+    currentId_ = resolvedId;
 
     if (qApp) {
         qApp->setStyleSheet(styleSheetFor(current()));
@@ -607,6 +767,35 @@ void ThemeManager::setTheme(const QString &id)
         applied_ = true;
     }
     emit themeChanged(); // notify custom-painted widgets that theme values changed
+}
+
+void ThemeManager::updateSystemThemeWatcher()
+{
+    const bool followSystem = isSystemThemeId(requestedId_);
+    if (!followSystem || !qApp || QGuiApplication::platformName() == QLatin1String("offscreen")) {
+        if (systemWatchTimer_)
+            systemWatchTimer_->stop();
+        return;
+    }
+    lastSystemDark_ = systemPrefersDark();
+    if (!systemWatchTimer_) {
+        systemWatchTimer_ = new QTimer(this);
+        systemWatchTimer_->setInterval(3000);
+        connect(systemWatchTimer_, &QTimer::timeout, this, [this]() {
+            if (!isSystemThemeId(requestedId_)) {
+                systemWatchTimer_->stop();
+                return;
+            }
+            const bool dark = systemPrefersDark();
+            if (dark != lastSystemDark_) {
+                lastSystemDark_ = dark;
+                applyResolvedTheme(dark ? fallbackId_ : lightFallbackId_);
+            }
+        });
+        connect(qApp, &QCoreApplication::aboutToQuit, systemWatchTimer_, &QTimer::stop);
+    }
+    if (!systemWatchTimer_->isActive())
+        systemWatchTimer_->start();
 }
 
 namespace {

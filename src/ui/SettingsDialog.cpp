@@ -245,15 +245,30 @@ QWidget *SettingsDialog::buildAppearancePage()
     auto *themeGrid = new QGridLayout(ui.themeCardsHost);
     themeGrid->setContentsMargins(0, 0, 0, 0);
     themeGrid->setHorizontalSpacing(10);
+    themeGrid->setVerticalSpacing(10);
     themeCards_.clear();
-    const QVector<Theme> &themes = ThemeManager::instance().themes();
-    for (int i = 0; i < themes.size(); ++i) {
-        auto *card = new ThemeCard(themes.at(i), ui.themeCardsHost);
+
+    QVector<Theme> displayThemes;
+    Theme systemPreview = ThemeManager::instance().byId(ThemeManager::systemThemeId());
+    systemPreview.id = ThemeManager::systemThemeId();
+    systemPreview.name = QCoreApplication::translate("zetty", "跟随系统");
+    systemPreview.description = QCoreApplication::translate(
+        "zetty", "跟随系统深色/浅色模式自动切换（深色：Tabby Dark，浅色：日光）");
+    displayThemes.append(systemPreview);
+    for (const Theme &t : ThemeManager::instance().themes())
+        displayThemes.append(t);
+
+    constexpr int kThemeColumns = 4;
+    for (int i = 0; i < displayThemes.size(); ++i) {
+        const Theme &entry = displayThemes.at(i);
+        auto *card = new ThemeCard(entry, ui.themeCardsHost);
         themeCards_.append(card);
-        themeGrid->setColumnStretch(i, 1);
-        themeGrid->addWidget(card, 0, i);
-        card->setChecked(themes.at(i).id == data_.appearance.themeId);
-        connect(card, &QAbstractButton::clicked, this, [this, card, id = themes.at(i).id]() {
+        const int row = i / kThemeColumns;
+        const int col = i % kThemeColumns;
+        themeGrid->setColumnStretch(col, 1);
+        themeGrid->addWidget(card, row, col);
+        card->setChecked(entry.id == data_.appearance.themeId);
+        connect(card, &QAbstractButton::clicked, this, [this, card, id = entry.id]() {
             data_.appearance.themeId = id;
             for (ThemeCard *other : themeCards_)
                 other->setChecked(other == card);

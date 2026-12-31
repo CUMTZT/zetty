@@ -9439,5 +9439,5 @@ This tunnel is currently running and will be stopped before deletion.</translati
         <source>关闭对话框</source>
         <translation>Close dialog</translation>
     </message>
-</context>
+<message><source>跟随系统深色/浅色模式自动切换（深色：Tabby Dark，浅色：日光）</source><translation>Automatically switch between dark and light themes with the system (Dark: Tabby Dark, Light: Daylight)</translation></message></context>
 </TS>

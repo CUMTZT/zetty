@@ -9439,5 +9439,5 @@ Qt 5 / Qt 6 現代終端機：自訂 VT 終端機算繪、巢狀分割、雙 SSH
         <source>关闭对话框</source>
         <translation>關閉對話方塊</translation>
     </message>
-</context>
+<message><source>跟随系统深色/浅色模式自动切换（深色：Tabby Dark，浅色：日光）</source><translation>跟隨系統深色/淺色模式自動切換（深色：Tabby Dark，淺色：日光）</translation></message></context>
 </TS>
