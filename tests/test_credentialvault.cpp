@@ -13,7 +13,7 @@
 #include <sys/stat.h>
 #endif
 
-using namespace zerminal;
+using namespace zetty;
 
 class TestCredentialVault : public QObject {
     Q_OBJECT
@@ -515,7 +515,7 @@ void TestCredentialVault::exportAndImportEncryptedBackup()
     QVERIFY(!backupRaw.contains("SECRET_ALPHA_771"));
     QVERIFY(!backupRaw.contains("profile:a:password"));
     QVERIFY(backupRaw.contains("scrypt"));
-    QVERIFY(backupRaw.contains("zerminal-vault-backup"));
+    QVERIFY(backupRaw.contains("zetty-vault-backup"));
     QVERIFY(ownerOnly(backupPath));
 
     CredentialVault dst(dstPath);

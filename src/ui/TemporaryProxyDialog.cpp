@@ -11,7 +11,7 @@
 #include <QPushButton>
 #include <QSpinBox>
 
-namespace zerminal {
+namespace zetty {
 
 TemporaryProxyDialog::TemporaryProxyDialog(bool local, const ProxyConfig &initial,
                                            QWidget *parent)
@@ -150,4 +150,4 @@ TemporaryProxyDialog::TemporaryProxyDialog(bool local, const ProxyConfig &initia
     });
 }
 
-} // namespace zerminal
+} // namespace zetty

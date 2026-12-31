@@ -8,7 +8,7 @@
 #include <QTemporaryDir>
 #include <QtTest>
 
-using namespace zerminal;
+using namespace zetty;
 
 class TestSessionLauncher : public QObject {
     Q_OBJECT
@@ -335,7 +335,7 @@ void TestSessionLauncher::sftpSpecUsesLaunchSnapshot()
     openssh.backend = LaunchBackend::Process;
     openssh.sshProfile = profile;
     openssh.sshJumpHosts = QVector<JumpHost>{jump};
-    openssh.sshControlPath = QStringLiteral("/tmp/zerminal-session-a.sock");
+    openssh.sshControlPath = QStringLiteral("/tmp/zetty-session-a.sock");
     const SftpLaunchSpec fromSnapshot =
         sftpLaunchSpecForSession(openssh, QStringLiteral("/srv"));
     QVERIFY(fromSnapshot.useSystemSftp);

@@ -12,7 +12,7 @@
 
 #include <cmath>
 
-namespace zerminal {
+namespace zetty {
 
 namespace {
 
@@ -168,4 +168,4 @@ void IconButton::paintEvent(QPaintEvent *)
     paintIcon(painter, square, icon_, iconColor, 1.75);
 }
 
-} // namespace zerminal
+} // namespace zetty

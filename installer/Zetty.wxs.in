@@ -6,29 +6,29 @@
 -->
 <Wix xmlns="http://wixtoolset.org/schemas/v4/wxs"
      xmlns:ui="http://wixtoolset.org/schemas/v4/wxs/ui">
-  <Package Name="Zerminal"
-           Manufacturer="Zerminal"
+  <Package Name="Zetty"
+           Manufacturer="Zetty"
            Version="@VERSION@"
            UpgradeCode="{81F86B34-276E-4C5C-9444-08642DEDE8E5}"
            Scope="perMachine"
            Compressed="yes">
     <MajorUpgrade AllowSameVersionUpgrades="yes"
-                  DowngradeErrorMessage="已安装更高版本的 Zerminal，请先卸载后再安装。" />
+                  DowngradeErrorMessage="已安装更高版本的 Zetty，请先卸载后再安装。" />
     <MediaTemplate EmbedCab="yes" />
     <Icon Id="AppIcon" SourceFile="@ICON_FILE@" />
     <Property Id="ARPPRODUCTICON" Value="AppIcon" />
-    <Property Id="ARPCOMMENTS" Value="Zerminal 现代终端" />
-    <Property Id="ARPURLINFOABOUT" Value="https://gitee.com/CUMT_ZT921104/zerminal" />
+    <Property Id="ARPCOMMENTS" Value="Zetty 现代终端" />
+    <Property Id="ARPURLINFOABOUT" Value="https://gitee.com/CUMT_ZT921104/zetty" />
     <StandardDirectory Id="ProgramFiles64Folder">
-      <Directory Id="INSTALLFOLDER" Name="Zerminal">
+      <Directory Id="INSTALLFOLDER" Name="Zetty">
 @DIRECTORY_TREE@      </Directory>
     </StandardDirectory>
     <StandardDirectory Id="ProgramMenuFolder">
-      <Directory Id="ProgramMenuDir" Name="Zerminal" />
+      <Directory Id="ProgramMenuDir" Name="Zetty" />
     </StandardDirectory>
     <StandardDirectory Id="DesktopFolder" />
 @COMPONENT_GROUPS@
-    <Feature Id="MainFeature" Title="Zerminal" Description="Zerminal 终端、依赖与文档" Level="1">
+    <Feature Id="MainFeature" Title="Zetty" Description="Zetty 终端、依赖与文档" Level="1">
 @FEATURE_REFS@    </Feature>
     <ui:WixUI Id="WixUI_InstallDir" InstallDirectory="INSTALLFOLDER" />
   </Package>

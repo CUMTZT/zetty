@@ -7,7 +7,7 @@
 
 #include <atomic>
 
-namespace zerminal {
+namespace zetty {
 
 struct TerminalSearchMatch {
     /// Global row index: history rows followed by screen rows, or screen rows
@@ -46,4 +46,4 @@ QVector<TerminalSearchMatch> findTerminalMatches(const TerminalSearchBuffer &buf
                                                  QString *error = nullptr,
                                                  const std::atomic<bool> *cancel = nullptr);
 
-} // namespace zerminal
+} // namespace zetty

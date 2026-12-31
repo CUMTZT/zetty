@@ -1,7 +1,7 @@
 [CmdletBinding()]
 param(
-    [string]$QtPrefix = $env:ZERMINAL_QT_PREFIX,
-    [string]$DepsPrefix = $env:ZERMINAL_DEPS_PREFIX,
+    [string]$QtPrefix = $env:ZETTY_QT_PREFIX,
+    [string]$DepsPrefix = $env:ZETTY_DEPS_PREFIX,
     [string]$BuildDir = "build-win",
     [switch]$SkipBuild,
     [switch]$SkipTests,
@@ -24,19 +24,19 @@ if (!$SkipBuild) {
     if ($QtPrefix) { $buildArgs.QtPrefix = $QtPrefix }
     if ($DepsPrefix) { $buildArgs.DepsPrefix = $DepsPrefix }
     if ($SkipTests) { $buildArgs.SkipTests = $true }
-    Write-Host "==> Building and deploying zerminal"
+    Write-Host "==> Building and deploying zetty"
     & (Join-Path $PSScriptRoot "build-windows.ps1") @buildArgs
 }
 
 $dist = Join-Path $BuildDir "dist"
-$exe = Join-Path $dist "bin\zerminal.exe"
+$exe = Join-Path $dist "bin\zetty.exe"
 if (!(Test-Path -LiteralPath $exe)) {
     throw "Missing $exe. Run scripts\build-windows.ps1 first or omit -SkipBuild."
 }
 
 if (!$Version) {
     $cmakeText = [IO.File]::ReadAllText((Join-Path $root "CMakeLists.txt"))
-    if ($cmakeText -match 'project\s*\(\s*zerminal\s+VERSION\s+([0-9]+(?:\.[0-9]+)+)') {
+    if ($cmakeText -match 'project\s*\(\s*zetty\s+VERSION\s+([0-9]+(?:\.[0-9]+)+)') {
         $Version = $Matches[1]
     } else {
         throw "Cannot read the project version from CMakeLists.txt; pass -Version explicitly."
@@ -60,7 +60,7 @@ $workDir = Join-Path $OutputDir "work"
 if (!(Test-Path -LiteralPath $workDir)) {
     New-Item -ItemType Directory -Path $workDir -Force | Out-Null
 }
-$msiPath = Join-Path $OutputDir ("Zerminal-{0}-x64.msi" -f $Version)
+$msiPath = Join-Path $OutputDir ("Zetty-{0}-x64.msi" -f $Version)
 
 $WixPath = $WixPath.Trim()
 if (!$WixPath) {
@@ -75,7 +75,7 @@ if (!(Test-Path -LiteralPath $WixPath)) {
         } catch {
         }
     }
-    $temp = Join-Path ([IO.Path]::GetTempPath()) ("zerminal-wix-" + [guid]::NewGuid().ToString("N"))
+    $temp = Join-Path ([IO.Path]::GetTempPath()) ("zetty-wix-" + [guid]::NewGuid().ToString("N"))
     New-Item -ItemType Directory -Path $temp -Force | Out-Null
     try {
         $package = Join-Path $temp "wix.$WixVersion.nupkg"
@@ -124,7 +124,7 @@ foreach ($file in Get-ChildItem -LiteralPath $binRoot -Recurse -File) {
     $relative = $file.FullName.Substring($binRoot.Length + 1)
     $files += [pscustomobject]@{ Source = $file.FullName; Target = $relative }
 }
-$docDir = Join-Path $dist "share\doc\zerminal"
+$docDir = Join-Path $dist "share\doc\zetty"
 if (Test-Path -LiteralPath $docDir) {
     $docRoot = (Resolve-Path -LiteralPath $docDir).Path
     foreach ($file in Get-ChildItem -LiteralPath $docRoot -Recurse -File) {
@@ -136,8 +136,8 @@ if (Test-Path -LiteralPath $docDir) {
     }
 }
 $files = @($files | Sort-Object -Property Target)
-if (-not ($files | Where-Object { $_.Target -ieq "zerminal.exe" })) {
-    throw "The dist tree does not contain bin\zerminal.exe."
+if (-not ($files | Where-Object { $_.Target -ieq "zetty.exe" })) {
+    throw "The dist tree does not contain bin\zetty.exe."
 }
 
 $uuidNamespace = [guid]"6ba7b810-9dad-11d1-80b4-00c04fd430c8"
@@ -231,10 +231,10 @@ foreach ($directory in ($grouped.Keys | Sort-Object)) {
         $guid = Get-StableGuid ("component:" + $relative)
         $source = [System.Security.SecurityElement]::Escape($file.Source)
         [void]$groupsXml.Append("      <Component Id=`"$componentId`" Guid=`"$guid`">`n")
-        if ($relative -eq "zerminal.exe") {
+        if ($relative -eq "zetty.exe") {
             [void]$groupsXml.Append("        <File Id=`"$fileId`" Source=`"$source`" KeyPath=`"yes`">`n")
-            [void]$groupsXml.Append("          <Shortcut Id=`"StartMenuShortcut`" Directory=`"ProgramMenuDir`" WorkingDirectory=`"INSTALLFOLDER`" Name=`"Zerminal`" Description=`"Zerminal Terminal`" Advertise=`"no`" />`n")
-            [void]$groupsXml.Append("          <Shortcut Id=`"DesktopShortcut`" Directory=`"DesktopFolder`" WorkingDirectory=`"INSTALLFOLDER`" Name=`"Zerminal`" Description=`"Zerminal Terminal`" Advertise=`"no`" />`n")
+            [void]$groupsXml.Append("          <Shortcut Id=`"StartMenuShortcut`" Directory=`"ProgramMenuDir`" WorkingDirectory=`"INSTALLFOLDER`" Name=`"Zetty`" Description=`"Zetty Terminal`" Advertise=`"no`" />`n")
+            [void]$groupsXml.Append("          <Shortcut Id=`"DesktopShortcut`" Directory=`"DesktopFolder`" WorkingDirectory=`"INSTALLFOLDER`" Name=`"Zetty`" Description=`"Zetty Terminal`" Advertise=`"no`" />`n")
             [void]$groupsXml.Append("        </File>`n")
         } else {
             [void]$groupsXml.Append("        <File Id=`"$fileId`" Source=`"$source`" KeyPath=`"yes`" />`n")
@@ -245,8 +245,8 @@ foreach ($directory in ($grouped.Keys | Sort-Object)) {
     [void]$featureRefsXml.Append("      <ComponentGroupRef Id=`"$groupId`" />`n")
 }
 
-$iconFile = (Resolve-Path -LiteralPath (Join-Path $root "assets\zerminal.ico")).Path
-$templatePath = Join-Path $root "installer\Zerminal.wxs.in"
+$iconFile = (Resolve-Path -LiteralPath (Join-Path $root "assets\zetty.ico")).Path
+$templatePath = Join-Path $root "installer\Zetty.wxs.in"
 $template = [IO.File]::ReadAllText($templatePath, [Text.Encoding]::UTF8)
 $wxs = $template.
     Replace("@VERSION@", $Version).
@@ -257,7 +257,7 @@ $wxs = $template.
 if ($wxs -match '@[A-Z_]+@') {
     throw "The generated WXS still contains an unresolved placeholder."
 }
-$wxsPath = Join-Path $workDir "Zerminal.wxs"
+$wxsPath = Join-Path $workDir "Zetty.wxs"
 $utf8 = New-Object System.Text.UTF8Encoding -ArgumentList $false
 [IO.File]::WriteAllText($wxsPath, $wxs, $utf8)
 
@@ -284,4 +284,4 @@ if (!(Test-Path -LiteralPath $msiPath)) {
     throw "WiX did not produce $msiPath."
 }
 $msi = Get-Item -LiteralPath $msiPath
-Write-Host ("Zerminal MSI: {0} ({1:N1} MB)" -f $msi.FullName, ($msi.Length / 1MB))
+Write-Host ("Zetty MSI: {0} ({1:N1} MB)" -f $msi.FullName, ($msi.Length / 1MB))

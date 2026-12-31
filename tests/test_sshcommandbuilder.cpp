@@ -7,7 +7,7 @@
 #include <QTemporaryDir>
 #include <QtTest>
 
-using namespace zerminal;
+using namespace zetty;
 
 class TestSshCommandBuilder : public QObject {
     Q_OBJECT
@@ -115,7 +115,7 @@ void TestSshCommandBuilder::explicitProbeAndControlOptions()
     profile.extraArgs = QStringLiteral("-A --");
 
     SshBuildOptions options;
-    options.controlPath = QStringLiteral("/tmp/zerminal-test-control.sock");
+    options.controlPath = QStringLiteral("/tmp/zetty-test-control.sock");
     options.controlPersist = QStringLiteral("no");
     options.batchMode = true;
     options.noSession = true;
@@ -206,7 +206,7 @@ void TestSshCommandBuilder::pathsWithSpaces()
     SshProfile profile;
     profile.host = QStringLiteral("localhost");
     SshBuildOptions options;
-    options.controlPath = QStringLiteral("/tmp/Application Support/zerminal.sock");
+    options.controlPath = QStringLiteral("/tmp/Application Support/zetty.sock");
     options.knownHostsPath = QStringLiteral("/tmp/Application Support/known hosts");
     const auto result = SshCommandBuilder::build(profile, {}, SshSettings(), ssh, options);
     QVERIFY2(result.ok, qPrintable(result.error));
@@ -258,15 +258,15 @@ void TestSshCommandBuilder::jumpChainGeneratesConfig()
     QVERIFY(r.hasJumpHosts);
     const int jIndex = r.args.indexOf(QStringLiteral("-J"));
     QVERIFY(jIndex >= 0);
-    QCOMPARE(r.args.at(jIndex + 1), QStringLiteral("zerminal-jump-1,zerminal-jump-2"));
+    QCOMPARE(r.args.at(jIndex + 1), QStringLiteral("zetty-jump-1,zetty-jump-2"));
     QCOMPARE(r.args.last(), QStringLiteral("postgres@db.internal"));
     QVERIFY(r.args.contains(QStringLiteral("5432")));
     QVERIFY(r.args.contains(QStringLiteral("-A")));
     QVERIFY(!r.args.contains(QStringLiteral("-F"))); // caller prepends -F when materializing
 
     const QString cfg = r.configText;
-    const int host1 = cfg.indexOf(QStringLiteral("Host zerminal-jump-1"));
-    const int host2 = cfg.indexOf(QStringLiteral("Host zerminal-jump-2"));
+    const int host1 = cfg.indexOf(QStringLiteral("Host zetty-jump-1"));
+    const int host2 = cfg.indexOf(QStringLiteral("Host zetty-jump-2"));
     QVERIFY(host1 >= 0);
     QVERIFY(host2 > host1);
     QVERIFY(cfg.contains(QStringLiteral("HostName \"edge.example.com\"")));
@@ -325,7 +325,7 @@ void TestSshCommandBuilder::includeInheritedConfig()
                                                       QStringLiteral("ssh"), options);
     QVERIFY2(r.ok, qPrintable(r.error));
     QVERIFY(r.configText.contains(QStringLiteral("Include \"%1\"").arg(userCfg)));
-    const int jumpPos = r.configText.indexOf(QStringLiteral("Host zerminal-jump-1"));
+    const int jumpPos = r.configText.indexOf(QStringLiteral("Host zetty-jump-1"));
     const int includePos = r.configText.indexOf(QStringLiteral("Include "));
     QVERIFY(jumpPos >= 0);
     QVERIFY(includePos > jumpPos);
@@ -399,16 +399,16 @@ void TestSshCommandBuilder::sshCanParseGeneratedConfig()
             return QByteArray();
         return proc.readAllStandardOutput().replace("\r\n", "\n");
     };
-    const QByteArray aliasOutput = runSshG({QStringLiteral("zerminal-jump-1")});
+    const QByteArray aliasOutput = runSshG({QStringLiteral("zetty-jump-1")});
     QVERIFY2(aliasOutput.contains("hostname edge.example.com"), aliasOutput.constData());
     QVERIFY(aliasOutput.contains("\nport 2200\n"));
     QVERIFY(aliasOutput.contains("user ops\n"));
     QVERIFY(aliasOutput.contains("identityfile " + dir.filePath(QStringLiteral("edge key")).toUtf8()));
 
     const QByteArray targetOutput = runSshG({QStringLiteral("-J"),
-                                             QStringLiteral("zerminal-jump-1,zerminal-jump-2"),
-                                             QStringLiteral("zerminal-target")});
-    QVERIFY(targetOutput.contains("proxyjump zerminal-jump-1,zerminal-jump-2"));
+                                             QStringLiteral("zetty-jump-1,zetty-jump-2"),
+                                             QStringLiteral("zetty-target")});
+    QVERIFY(targetOutput.contains("proxyjump zetty-jump-1,zetty-jump-2"));
     QVERIFY(targetOutput.contains("user "));
     QVERIFY(targetOutput.contains("\nport "));
 }
@@ -440,9 +440,9 @@ void TestSshCommandBuilder::jumpAliasProbeUsesGeneratedConfig()
         p, {j1, j2}, 0, SshSettings(), QStringLiteral("ssh"), options);
     QVERIFY2(first.ok, qPrintable(first.error));
     QVERIFY(!first.args.contains(QStringLiteral("-J")));
-    QCOMPARE(first.args.last(), QStringLiteral("zerminal-jump-1"));
-    QVERIFY(first.configText.contains(QStringLiteral("Host zerminal-jump-1")));
-    QVERIFY(first.configText.contains(QStringLiteral("Host zerminal-jump-2")));
+    QCOMPARE(first.args.last(), QStringLiteral("zetty-jump-1"));
+    QVERIFY(first.configText.contains(QStringLiteral("Host zetty-jump-1")));
+    QVERIFY(first.configText.contains(QStringLiteral("Host zetty-jump-2")));
     QVERIFY(!first.args.contains(QStringLiteral("-p")));
     QVERIFY(!first.args.contains(QStringLiteral("-i")));
 
@@ -452,8 +452,8 @@ void TestSshCommandBuilder::jumpAliasProbeUsesGeneratedConfig()
     const int jumpOption = second.args.indexOf(QStringLiteral("-J"));
     QVERIFY(jumpOption >= 0);
     QVERIFY(jumpOption + 1 < second.args.size());
-    QCOMPARE(second.args.at(jumpOption + 1), QStringLiteral("zerminal-jump-1"));
-    QCOMPARE(second.args.last(), QStringLiteral("zerminal-jump-2"));
+    QCOMPARE(second.args.at(jumpOption + 1), QStringLiteral("zetty-jump-1"));
+    QCOMPARE(second.args.last(), QStringLiteral("zetty-jump-2"));
     QVERIFY(second.configText.contains(QStringLiteral("HostName \"10.1.0.5\"")));
     QVERIFY(second.configText.contains(QStringLiteral("Port 2201")));
     QVERIFY(second.configText.contains(QStringLiteral("User \"jump2\"")));
@@ -470,7 +470,7 @@ void TestSshCommandBuilder::effectiveControlSharingPrecedence()
     p.host = QStringLiteral("target.example.com");
     SshBuildOptions options;
     options.inheritOpenSshConfig = false;
-    options.controlPath = QDir::temp().filePath(QStringLiteral("zerminal-test-control.sock"));
+    options.controlPath = QDir::temp().filePath(QStringLiteral("zetty-test-control.sock"));
 
     const SshBuildResult normal = SshCommandBuilder::build(
         p, {}, SshSettings(), QStringLiteral("ssh"), options);
@@ -501,7 +501,7 @@ void TestSshCommandBuilder::effectiveControlSharingPrecedence()
     QCOMPARE(SshCommandBuilder::effectiveControlSharing(shortPathOff.args).state,
              SshControlSharing::Unknown);
 
-    p.extraArgs = QStringLiteral("-o ControlPath=~/.zerminal-control-%r");
+    p.extraArgs = QStringLiteral("-o ControlPath=~/.zetty-control-%r");
     const SshBuildResult templated = SshCommandBuilder::build(
         p, {}, SshSettings(), QStringLiteral("ssh"), options);
     QVERIFY2(templated.ok, qPrintable(templated.error));
@@ -608,8 +608,8 @@ void TestSshCommandBuilder::nativeProxyCommandAndJumpPlacement()
 
     SshBuildOptions options;
     options.inheritOpenSshConfig = false;
-    options.proxyBridgeProgram = QStringLiteral("/Applications/My App/zerminal");
-    options.proxyAuthFile = QStringLiteral("/tmp/zerminal proxy auth");
+    options.proxyBridgeProgram = QStringLiteral("/Applications/My App/zetty");
+    options.proxyAuthFile = QStringLiteral("/tmp/zetty proxy auth");
 
     const SshBuildResult plain =
         SshCommandBuilder::build(p, {}, SshSettings(), QStringLiteral("ssh"), options);
@@ -627,9 +627,9 @@ void TestSshCommandBuilder::nativeProxyCommandAndJumpPlacement()
     }
     QVERIFY(!proxyArg.isEmpty());
 #ifdef Q_OS_WIN
-    QVERIFY(proxyArg.contains(QStringLiteral("\"/Applications/My App/zerminal\"")));
+    QVERIFY(proxyArg.contains(QStringLiteral("\"/Applications/My App/zetty\"")));
 #else
-    QVERIFY(proxyArg.contains(QStringLiteral("'/Applications/My App/zerminal'")));
+    QVERIFY(proxyArg.contains(QStringLiteral("'/Applications/My App/zetty'")));
 #endif
     QVERIFY(proxyArg.contains(QStringLiteral("--proxy-bridge")));
     QVERIFY(proxyArg.contains(QStringLiteral("--type socks5")));
@@ -639,9 +639,9 @@ void TestSshCommandBuilder::nativeProxyCommandAndJumpPlacement()
     QVERIFY(proxyArg.contains(QStringLiteral("'proxy'\\''user'")));
 #endif
 #ifdef Q_OS_WIN
-    QVERIFY(proxyArg.contains(QStringLiteral("\"/tmp/zerminal proxy auth\"")));
+    QVERIFY(proxyArg.contains(QStringLiteral("\"/tmp/zetty proxy auth\"")));
 #else
-    QVERIFY(proxyArg.contains(QStringLiteral("'/tmp/zerminal proxy auth'")));
+    QVERIFY(proxyArg.contains(QStringLiteral("'/tmp/zetty proxy auth'")));
 #endif
     QVERIFY(proxyArg.contains(QStringLiteral("--target-host %h --target-port %p")));
 
@@ -654,7 +654,7 @@ void TestSshCommandBuilder::nativeProxyCommandAndJumpPlacement()
     QVERIFY(!SshCommandBuilder::build(p, {}, SshSettings(), QStringLiteral("ssh"), options).ok);
     p.extraArgs.clear();
 
-    // Jump chain: ProxyCommand only on zerminal-jump-1.
+    // Jump chain: ProxyCommand only on zetty-jump-1.
     JumpHost j1;
     j1.id = QStringLiteral("j1");
     j1.name = QStringLiteral("Jump1");
@@ -669,15 +669,15 @@ void TestSshCommandBuilder::nativeProxyCommandAndJumpPlacement()
         p, QVector<JumpHost>{j1, j2}, SshSettings(), QStringLiteral("ssh"), options);
     QVERIFY2(jumped.ok, qPrintable(jumped.error));
     QVERIFY(jumped.usesConfigFile);
-    const int j1Pos = jumped.configText.indexOf(QStringLiteral("Host zerminal-jump-1"));
-    const int j2Pos = jumped.configText.indexOf(QStringLiteral("Host zerminal-jump-2"));
+    const int j1Pos = jumped.configText.indexOf(QStringLiteral("Host zetty-jump-1"));
+    const int j2Pos = jumped.configText.indexOf(QStringLiteral("Host zetty-jump-2"));
     QVERIFY(j1Pos >= 0 && j2Pos > j1Pos);
     const QString block1 = jumped.configText.mid(j1Pos, j2Pos - j1Pos);
     const QString block2 = jumped.configText.mid(j2Pos);
 #ifdef Q_OS_WIN
-    QVERIFY(block1.contains(QStringLiteral("ProxyCommand \"/Applications/My App/zerminal\"")));
+    QVERIFY(block1.contains(QStringLiteral("ProxyCommand \"/Applications/My App/zetty\"")));
 #else
-    QVERIFY(block1.contains(QStringLiteral("ProxyCommand '/Applications/My App/zerminal'")));
+    QVERIFY(block1.contains(QStringLiteral("ProxyCommand '/Applications/My App/zetty'")));
 #endif
     QVERIFY(!block1.contains(QStringLiteral("ProxyCommand none")));
     QVERIFY(block2.contains(QStringLiteral("ProxyCommand none")));

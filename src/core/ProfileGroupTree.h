@@ -9,7 +9,7 @@
 #include <map>
 #include <memory>
 
-namespace zerminal {
+namespace zetty {
 
 /// One folder in the hierarchical profile-group tree.  Keys are case-folded
 /// slash-separated paths matching ConfigStore::profileGroupSegments().
@@ -39,4 +39,4 @@ ProfileGroupTree buildProfileGroupTree(
     const QVector<SshProfile> &profiles,
     const std::function<bool(const SshProfile &)> &matches = {});
 
-} // namespace zerminal
+} // namespace zetty

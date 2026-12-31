@@ -4,7 +4,7 @@
 #include "core/ConfigStore.h"
 #include "core/SshTunnelManager.h"
 
-namespace zerminal {
+namespace zetty {
 
 TunnelCoordinator::TunnelCoordinator(ConfigRepository *configRepo,
                                      SshTunnelManager *tunnelManager,
@@ -135,4 +135,4 @@ void TunnelCoordinator::clearTracking()
     autoRetryingTunnelIds_.clear();
 }
 
-} // namespace zerminal
+} // namespace zetty

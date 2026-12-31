@@ -13,7 +13,7 @@
 class QFileSystemWatcher;
 class QTimer;
 
-namespace zerminal {
+namespace zetty {
 
 class BuiltinSshBackend;
 
@@ -84,4 +84,4 @@ private:
     QByteArray openSshStderr_;
 };
 
-} // namespace zerminal
+} // namespace zetty

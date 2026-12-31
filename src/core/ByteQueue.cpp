@@ -5,7 +5,7 @@
 #include <cstring>
 #include <utility>
 
-namespace zerminal {
+namespace zetty {
 
 namespace {
 
@@ -157,4 +157,4 @@ QByteArray ByteQueue::copyRange(int offset, int length) const
     return result;
 }
 
-} // namespace zerminal
+} // namespace zetty

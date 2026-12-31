@@ -2,7 +2,7 @@
 
 #include <QString>
 
-namespace zerminal {
+namespace zetty {
 
 class TerminalEmulator;
 
@@ -22,4 +22,4 @@ QString parse(const TerminalEmulator &emulator);
 
 } // namespace PromptDirectoryParser
 
-} // namespace zerminal
+} // namespace zetty

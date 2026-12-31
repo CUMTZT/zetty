@@ -11,7 +11,7 @@
 class QSplitter;
 class QVBoxLayout;
 
-namespace zerminal {
+namespace zetty {
 
 class PaneDropOverlay;
 
@@ -119,4 +119,4 @@ private:
     int activeDropZone_ = -1;
 };
 
-} // namespace zerminal
+} // namespace zetty

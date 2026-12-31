@@ -6,7 +6,7 @@
 #include <QTemporaryDir>
 #include <QtTest>
 
-using namespace zerminal;
+using namespace zetty;
 
 class TestShortcuts : public QObject {
     Q_OBJECT

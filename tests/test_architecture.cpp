@@ -55,7 +55,7 @@
 #include <unistd.h>
 #endif
 
-using namespace zerminal;
+using namespace zetty;
 
 class TestArchitecture : public QObject {
     Q_OBJECT
@@ -1525,10 +1525,10 @@ void TestArchitecture::sshTunnelProxyAuthPromptLifecycle()
         QFile script(fakeSsh);
         QVERIFY(script.open(QIODevice::WriteOnly | QIODevice::Truncate));
         script.write(R"SCRIPT(#!/bin/sh
-if [ -n "$ZERMINAL_TEST_SSH_ARGS_FILE" ]; then
-    : > "$ZERMINAL_TEST_SSH_ARGS_FILE"
+if [ -n "$ZETTY_TEST_SSH_ARGS_FILE" ]; then
+    : > "$ZETTY_TEST_SSH_ARGS_FILE"
     for arg in "$@"; do
-        printf '%s\n' "$arg" >> "$ZERMINAL_TEST_SSH_ARGS_FILE"
+        printf '%s\n' "$arg" >> "$ZETTY_TEST_SSH_ARGS_FILE"
     done
 fi
 sleep 10
@@ -1541,20 +1541,20 @@ sleep 10
 #endif
     const bool hadPath = qEnvironmentVariableIsSet("PATH");
     const QByteArray oldPath = qgetenv("PATH");
-    const bool hadArgsFile = qEnvironmentVariableIsSet("ZERMINAL_TEST_SSH_ARGS_FILE");
-    const QByteArray oldArgsFile = qgetenv("ZERMINAL_TEST_SSH_ARGS_FILE");
+    const bool hadArgsFile = qEnvironmentVariableIsSet("ZETTY_TEST_SSH_ARGS_FILE");
+    const QByteArray oldArgsFile = qgetenv("ZETTY_TEST_SSH_ARGS_FILE");
     const auto restoreEnv = qScopeGuard([&]() {
         if (hadPath)
             qputenv("PATH", oldPath);
         else
             qunsetenv("PATH");
         if (hadArgsFile)
-            qputenv("ZERMINAL_TEST_SSH_ARGS_FILE", oldArgsFile);
+            qputenv("ZETTY_TEST_SSH_ARGS_FILE", oldArgsFile);
         else
-            qunsetenv("ZERMINAL_TEST_SSH_ARGS_FILE");
+            qunsetenv("ZETTY_TEST_SSH_ARGS_FILE");
     });
     qputenv("PATH", QFile::encodeName(dir.path()) + QDir::listSeparator().toLatin1() + oldPath);
-    qputenv("ZERMINAL_TEST_SSH_ARGS_FILE", QFile::encodeName(argsLog));
+    qputenv("ZETTY_TEST_SSH_ARGS_FILE", QFile::encodeName(argsLog));
     QVERIFY(!QFileInfo::exists(argsLog));
 
     SshProfile profile;
@@ -1787,16 +1787,16 @@ void TestArchitecture::loggingLevelConfiguration()
     QVERIFY(!configureLogLevel(QString()));
     QVERIFY(!configureLogLevel(QStringLiteral("bogus")));
     QVERIFY(configureLogLevel(QStringLiteral("debug")));
-    QVERIFY(QLoggingCategory("zerminal.test").isDebugEnabled());
+    QVERIFY(QLoggingCategory("zetty.test").isDebugEnabled());
     QVERIFY(configureLogLevel(QStringLiteral("info")));
-    QVERIFY(!QLoggingCategory("zerminal.test").isDebugEnabled());
-    QVERIFY(QLoggingCategory("zerminal.test").isInfoEnabled());
+    QVERIFY(!QLoggingCategory("zetty.test").isDebugEnabled());
+    QVERIFY(QLoggingCategory("zetty.test").isInfoEnabled());
     QVERIFY(configureLogLevel(QStringLiteral("warning")));
-    QVERIFY(!QLoggingCategory("zerminal.test").isInfoEnabled());
-    QVERIFY(QLoggingCategory("zerminal.test").isWarningEnabled());
+    QVERIFY(!QLoggingCategory("zetty.test").isInfoEnabled());
+    QVERIFY(QLoggingCategory("zetty.test").isWarningEnabled());
     QVERIFY(configureLogLevel(QStringLiteral("error")));
-    QVERIFY(!QLoggingCategory("zerminal.test").isWarningEnabled());
-    QVERIFY(QLoggingCategory("zerminal.test").isCriticalEnabled());
+    QVERIFY(!QLoggingCategory("zetty.test").isWarningEnabled());
+    QVERIFY(QLoggingCategory("zetty.test").isCriticalEnabled());
 }
 
 void TestArchitecture::terminalCompactCellAndGlyphPool()

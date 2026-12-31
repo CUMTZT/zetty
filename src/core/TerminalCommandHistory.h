@@ -6,7 +6,7 @@
 #include <QStringList>
 #include <QVector>
 
-namespace zerminal {
+namespace zetty {
 
 struct StickyCommandEntry {
     int globalRow = 0;
@@ -157,4 +157,4 @@ private:
     QVector<StickyCommandEntry> entries_;
 };
 
-} // namespace zerminal
+} // namespace zetty

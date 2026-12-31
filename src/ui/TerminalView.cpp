@@ -44,7 +44,7 @@
 #include <algorithm>
 #include <cmath>
 
-namespace zerminal {
+namespace zetty {
 
 using namespace terminal_view;
 
@@ -250,7 +250,7 @@ void TerminalView::appendNotice(const QString &message, bool error)
     QString text;
     text += QStringLiteral("\r\n");
     text += error ? QStringLiteral("\x1b[1;31m") : QStringLiteral("\x1b[2m");
-    text += QStringLiteral("Zerminal · ");
+    text += QStringLiteral("Zetty · ");
     text += clean;
     text += QStringLiteral("\x1b[0m\r\n");
     emulator_->feed(text.toUtf8());
@@ -985,4 +985,4 @@ const Row *TerminalView::lineForGlobalRow(int row) const
     return nullptr;
 }
 
-} // namespace zerminal
+} // namespace zetty

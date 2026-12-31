@@ -5,7 +5,7 @@
 
 #include <functional>
 
-namespace zerminal {
+namespace zetty {
 
 /// Shared helpers for bounded QProcess output draining and cancellation-safe
 /// process teardown.  Previously duplicated across the SFTP, SSH tester,
@@ -28,4 +28,4 @@ void finishKilledProcess(QProcess *proc, int waitMs,
 
 } // namespace ProcessRunner
 
-} // namespace zerminal
+} // namespace zetty

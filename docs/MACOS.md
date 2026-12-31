@@ -1,6 +1,6 @@
 # macOS 支持
 
-zerminal 现在同时支持 Linux 与 macOS。macOS 版本尽量使用系统原生窗口和菜单，同时保留 Tabby 风格的内容区。
+zetty 现在同时支持 Linux 与 macOS。macOS 版本尽量使用系统原生窗口和菜单，同时保留 Tabby 风格的内容区。
 本文说明构建方式、原生集成范围和当前验证状态。
 
 ## 原生集成
@@ -32,7 +32,7 @@ zerminal 现在同时支持 Linux 与 macOS。macOS 版本尽量使用系统原�
 ### 键盘语义
 
 Qt 在 macOS 上默认把物理 Command 映射为 `Qt::ControlModifier`，把物理 Control 映射为 `Qt::MetaModifier`。
-zerminal 不改变这个系统级映射，而是在终端输入层做适配：
+zetty 不改变这个系统级映射，而是在终端输入层做适配：
 
 - **应用快捷键**使用 Command（Qt 的 `ControlModifier`）：⌘T、⌘W、⌘C、⌘V、⌘A、⌘,、⌘Q、⌘M 等。
 - **终端输入**使用物理 Control 作为 Ctrl（编码 `0x03`、`0x08` 等），物理 Option 作为 Meta（ESC 前缀）。
@@ -78,17 +78,17 @@ zerminal 不改变这个系统级映射，而是在终端输入层做适配：
   默认优先使用 Qt 运行目录，传递给 `-o` 的路径按 OpenSSH 配置语法加引号，以兼容 `Application Support`。
 - 内置 SSH 在 macOS 上使用 `socket`、`accept` 和 `fcntl(FD_CLOEXEC)`，与本地 PTY 的 `forkpty` 同步，
   避免子进程在设置标志前继承套接字。Linux 保留 `SOCK_CLOEXEC` 和 `accept4`。
-- 配置目录在 macOS 上默认为 `~/Library/Application Support/zerminal`（`$XDG_CONFIG_HOME` 仍然优先）。
+- 配置目录在 macOS 上默认为 `~/Library/Application Support/zetty`（`$XDG_CONFIG_HOME` 仍然优先）。
 - 界面字体优先使用系统中日韩字体，macOS 上会优先选择 `PingFang SC`。
 
 ### 应用包
 
-- CMake 在 Apple 平台创建 `zerminal.app`，生成自定义 `Info.plist`（bundle identifier、图标、版本、
+- CMake 在 Apple 平台创建 `zetty.app`，生成自定义 `Info.plist`（bundle identifier、图标、版本、
   `NSHighResolutionCapable`、`NSPrincipalClass` 和最低系统版本）。
 - 应用图标由 `scripts/generate-icons.py` 生成透明背景的超椭圆圆角方块与白色 `Z_` 字形，
-  同时输出 256px PNG、矢量 SVG 和 1024px `assets/zerminal.icns`。
+  同时输出 256px PNG、矢量 SVG 和 1024px `assets/zetty.icns`。
 - `scripts/package-macos.sh` 调用 Homebrew Qt 提供的 `macdeployqt` 部署 Qt 框架和插件，并在 macOS 上
-  使用 `codesign --force --deep --sign -` 做本地临时签名。签名身份可通过 `ZERMINAL_CODESIGN_IDENTITY` 覆盖。
+  使用 `codesign --force --deep --sign -` 做本地临时签名。签名身份可通过 `ZETTY_CODESIGN_IDENTITY` 覆盖。
 
 ## 构建要求
 
@@ -101,8 +101,8 @@ zerminal 不改变这个系统级映射，而是在终端输入层做适配：
 brew install cmake ninja qt openssl@3 libssh2
 ```
 
-- macOS 上的默认 Qt 主版本是 Qt 6；如果本机同时有 Qt 5，使用 `ZERMINAL_QT_MAJOR=5` 可选择它。
-- 也可使用 Qt 官方安装器或其他位置的 Qt，通过 `ZERMINAL_QT_PREFIX` 指定前缀。
+- macOS 上的默认 Qt 主版本是 Qt 6；如果本机同时有 Qt 5，使用 `ZETTY_QT_MAJOR=5` 可选择它。
+- 也可使用 Qt 官方安装器或其他位置的 Qt，通过 `ZETTY_QT_PREFIX` 指定前缀。
 
 ## 构建
 
@@ -112,7 +112,7 @@ brew install cmake ninja qt openssl@3 libssh2
 ./scripts/run.sh
 ```
 
-默认构建目录为 `build/`，产物为 `build/zerminal.app`。Qt 版本/前缀可通过环境变量覆盖：
+默认构建目录为 `build/`，产物为 `build/zetty.app`。Qt 版本/前缀可通过环境变量覆盖：
 
 ```bash
 # Homebrew Qt 6（默认）
@@ -120,13 +120,13 @@ brew install cmake ninja qt openssl@3 libssh2
 
 # 如果有 Homebrew Qt 5
 brew install qt@5
-ZERMINAL_QT_MAJOR=5 ./scripts/build.sh
+ZETTY_QT_MAJOR=5 ./scripts/build.sh
 
 # 使用指定 Qt 前缀，例如 Qt 官方安装器的 Qt 6.12.1
-ZERMINAL_QT_MAJOR=6 ZERMINAL_QT_PREFIX="$HOME/Qt/6.12.1/macos" ./scripts/build.sh
+ZETTY_QT_MAJOR=6 ZETTY_QT_PREFIX="$HOME/Qt/6.12.1/macos" ./scripts/build.sh
 ```
 
-`ZERMINAL_QT_MAJOR` 留空时 macOS 脚本默认选择 6，Linux 脚本默认选择 5；CMake 本身在未指定主版本时先找 Qt 6，
+`ZETTY_QT_MAJOR` 留空时 macOS 脚本默认选择 6，Linux 脚本默认选择 5；CMake 本身在未指定主版本时先找 Qt 6，
 再回退到 Qt 5。CMake 不锁定 Qt 5 的小版本，`find_package(Qt5 REQUIRED ...)` 会接受 CMake 能找到的任意 Qt 5 开发套件。
 
 ### Apple Silicon 与 Intel
@@ -140,7 +140,7 @@ ZERMINAL_QT_MAJOR=6 ZERMINAL_QT_PREFIX="$HOME/Qt/6.12.1/macos" ./scripts/build.s
 然后设置：
 
 ```bash
-ZERMINAL_MACOS_ARCH="arm64;x86_64" ./scripts/build.sh
+ZETTY_MACOS_ARCH="arm64;x86_64" ./scripts/build.sh
 ```
 
 Homebrew 的普通预编译包通常只包含本机架构，因此通用构建往往需要自行准备通用版依赖，或在两台机器上分别构建。
@@ -152,7 +152,7 @@ Homebrew 的普通预编译包通常只包含本机架构，因此通用构建�
 - Qt 6 较旧版本默认 `11.0`；
 - Qt 5 默认 `10.13`。
 
-可用 `-DZERMINAL_MACOS_MIN_VERSION`（或 CMake 的 `CMAKE_OSX_DEPLOYMENT_TARGET`）覆盖。Qt 6.12 本身要求
+可用 `-DZETTY_MACOS_MIN_VERSION`（或 CMake 的 `CMAKE_OSX_DEPLOYMENT_TARGET`）覆盖。Qt 6.12 本身要求
 macOS 14.4+，因此不要仅通过修改 Info.plist 来假定旧系统可以运行 Qt 6.12 应用。
 
 ## 打包
@@ -161,8 +161,8 @@ macOS 14.4+，因此不要仅通过修改 Info.plist 来假定旧系统可以运
 ./scripts/package-macos.sh
 ```
 
-脚本从开发构建 `build/zerminal.app` 复制出独立的应用包，成功后放在 `build/dist/zerminal.app`。
-如设置了 `ZERMINAL_BUILD_DIR`，则使用对应构建目录下的 `dist`。可以重复打包，开发构建仍可直接运行。
+脚本从开发构建 `build/zetty.app` 复制出独立的应用包，成功后放在 `build/dist/zetty.app`。
+如设置了 `ZETTY_BUILD_DIR`，则使用对应构建目录下的 `dist`。可以重复打包，开发构建仍可直接运行。
 打包时会把 JetBrains Mono 字体的 OFL 许可、Line Awesome 图标许可和 Tabby 图标许可复制到应用包的
 `Contents/Resources/Licenses/` 目录。
 
@@ -182,9 +182,9 @@ macOS 14.4+，因此不要仅通过修改 Info.plist 来假定旧系统可以运
 
 ```bash
 ./scripts/build.sh
-ZERMINAL_TEST_SSHD=/usr/sbin/sshd ./scripts/test.sh
+ZETTY_TEST_SSHD=/usr/sbin/sshd ./scripts/test.sh
 ./scripts/package-macos.sh
-build/dist/zerminal.app/Contents/MacOS/zerminal --version
+build/dist/zetty.app/Contents/MacOS/zetty --version
 ```
 
 - 8 个 CTest 目标全部通过，含 65 个业务测试用例。集成套件通过临时密钥和仅监听回环地址的 sshd 测试

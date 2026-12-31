@@ -4,7 +4,7 @@
 
 #include <cerrno>
 
-namespace zerminal {
+namespace zetty {
 namespace builtin_ssh {
 
 Relay::Relay(LIBSSH2_SESSION *session, LIBSSH2_CHANNEL *channel, SocketHandle sessionFd)
@@ -227,4 +227,4 @@ void Relay::run()
 }
 
 } // namespace builtin_ssh
-} // namespace zerminal
+} // namespace zetty

@@ -6,11 +6,11 @@
 class QHBoxLayout;
 class QVBoxLayout;
 
-namespace zerminal {
+namespace zetty {
 
 class DialogHeader;
 
-/// Base class for zerminal's modern frameless dialogs. It provides a draggable
+/// Base class for zetty's modern frameless dialogs. It provides a draggable
 /// header with a close button, a body layout and a footer layout for actions.
 class ZDialog : public QDialog {
     Q_OBJECT
@@ -46,4 +46,4 @@ private:
     bool centered_ = false;
 };
 
-} // namespace zerminal
+} // namespace zetty

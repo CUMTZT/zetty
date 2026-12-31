@@ -4,7 +4,7 @@
 
 #include <QtGlobal>
 
-namespace zerminal {
+namespace zetty {
 
 /// Single source of truth for SFTP/session reconnect backoff and retry policy,
 /// shared by Libssh2SftpClient, SystemSftpClient and AutoReconnectCoordinator.
@@ -47,4 +47,4 @@ struct SftpRetryPolicy {
     }
 };
 
-} // namespace zerminal
+} // namespace zetty

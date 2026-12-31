@@ -17,7 +17,7 @@
 
 #include <sys/stat.h>
 
-using namespace zerminal;
+using namespace zetty;
 
 class TestSftpClient : public QObject {
     Q_OBJECT
@@ -99,7 +99,7 @@ static bool hasTransferTempFiles(const QString &path)
     const QStringList entries = QDir(path).entryList(
         QDir::Files | QDir::Hidden | QDir::NoDotAndDotDot);
     for (const QString &entry : entries) {
-        if (entry.startsWith(QStringLiteral(".zerminal-part-")))
+        if (entry.startsWith(QStringLiteral(".zetty-part-")))
             return true;
     }
     return false;
@@ -756,7 +756,7 @@ done
     client->uploadFile(source, target, false);
     QTRY_COMPARE_WITH_TIMEOUT(closed.count(), 1, 30000);
     QVERIFY(!QDir(remoteRoot)
-                 .entryList({QStringLiteral(".zerminal-part-*")},
+                 .entryList({QStringLiteral(".zetty-part-*")},
                             QDir::Files | QDir::Hidden)
                  .isEmpty());
     QVERIFY(QFile::remove(downMarker));
@@ -764,7 +764,7 @@ done
     QTRY_COMPARE_WITH_TIMEOUT(ready.count(), 2, 5000);
     QTRY_VERIFY_WITH_TIMEOUT(
         QDir(remoteRoot)
-            .entryList({QStringLiteral(".zerminal-part-*")},
+            .entryList({QStringLiteral(".zetty-part-*")},
                        QDir::Files | QDir::Hidden)
             .isEmpty(),
         10000);
@@ -1026,7 +1026,7 @@ done
     QCOMPARE(retrying.count(), 2);
     QCOMPARE(fileContents(uploadTarget), QByteArray("original-upload"));
     QVERIFY(QFileInfo::exists(markerPath));
-    QVERIFY(fileContents(markerPath).contains(".zerminal-part-"));
+    QVERIFY(fileContents(markerPath).contains(".zetty-part-"));
     QTRY_VERIFY(!hasTransferTempFiles(dir.path()));
 
     QFile::remove(markerPath);
@@ -1036,7 +1036,7 @@ done
     QCOMPARE(retrying.count(), 4);
     QCOMPARE(fileContents(downloadTarget), QByteArray("original-download"));
     QVERIFY(QFileInfo::exists(markerPath));
-    QVERIFY(fileContents(markerPath).contains(".zerminal-part-"));
+    QVERIFY(fileContents(markerPath).contains(".zetty-part-"));
     QVERIFY(!hasTransferTempFiles(dir.path()));
     client->stop();
 }

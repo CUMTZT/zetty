@@ -8,7 +8,7 @@
 
 #include <atomic>
 
-namespace zerminal {
+namespace zetty {
 
 /// Pure, QtWidgets-free planner and mkdir/upload state holder for local uploads.
 class LocalUploadPlanner {
@@ -60,4 +60,4 @@ private:
     int skipped_ = 0;
 };
 
-} // namespace zerminal
+} // namespace zetty

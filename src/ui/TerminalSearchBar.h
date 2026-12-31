@@ -9,7 +9,7 @@ class QLineEdit;
 class QKeyEvent;
 class QPushButton;
 
-namespace zerminal {
+namespace zetty {
 
 /// Inline search bar placed above a terminal pane's content area.
 class TerminalSearchBar : public QWidget {
@@ -48,4 +48,4 @@ private:
     QString error_;
 };
 
-} // namespace zerminal
+} // namespace zetty

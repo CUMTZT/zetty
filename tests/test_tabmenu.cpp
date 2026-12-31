@@ -20,7 +20,7 @@
 #include <QTimer>
 #include <QtTest>
 
-using namespace zerminal;
+using namespace zetty;
 
 class TestTabMenu : public QObject {
     Q_OBJECT

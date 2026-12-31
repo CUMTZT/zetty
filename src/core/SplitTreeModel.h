@@ -4,7 +4,7 @@
 
 #include <QVector>
 
-namespace zerminal {
+namespace zetty {
 
 /// Pure value algorithms over SessionNodeState split trees, decoupled from
 /// QSplitter widgets so layout logic can be reused and unit tested headlessly.
@@ -16,4 +16,4 @@ SessionNodeState leafNode(const SessionRequest &request);
 
 } // namespace SplitTreeModel
 
-} // namespace zerminal
+} // namespace zetty

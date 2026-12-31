@@ -67,7 +67,7 @@
 #include <memory>
 #include <utility>
 
-namespace zerminal {
+namespace zetty {
 
 namespace sftp_panel {
 
@@ -106,7 +106,7 @@ QString limitedNameList(const QStringList &names, int limit)
 
 bool directoryIsCaseInsensitive(const QString &directory)
 {
-    QTemporaryFile probe(QDir(directory).filePath(QStringLiteral(".zerminal-case-XXXXXX")));
+    QTemporaryFile probe(QDir(directory).filePath(QStringLiteral(".zetty-case-XXXXXX")));
     if (!probe.open())
         return true;
     const QFileInfo info(probe.fileName());
@@ -908,4 +908,4 @@ int SftpPanel::pendingEditCount() const
     return editManager_ ? editManager_->pendingEditCount() : 0;
 }
 
-} // namespace zerminal
+} // namespace zetty

@@ -4,7 +4,7 @@
 
 #include <libssh2_sftp.h>
 
-namespace zerminal {
+namespace zetty {
 
 QString sftpFormatSize(quint64 size)
 {
@@ -69,4 +69,4 @@ QString sftpModeString(quint32 mode)
     return result;
 }
 
-} // namespace zerminal
+} // namespace zetty

@@ -53,7 +53,7 @@
 #include <memory>
 #include <utility>
 
-namespace zerminal {
+namespace zetty {
 
 using namespace sftp_panel;
 
@@ -1559,4 +1559,4 @@ void SftpPanel::clearDirectoryDownloadScan()
     }
 }
 
-} // namespace zerminal
+} // namespace zetty

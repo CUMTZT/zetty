@@ -2,7 +2,7 @@
 
 #include "core/ConfigStore.h"
 
-namespace zerminal {
+namespace zetty {
 
 int ProfileGroupNode::computeCounts()
 {
@@ -62,4 +62,4 @@ ProfileGroupTree buildProfileGroupTree(
     return root;
 }
 
-} // namespace zerminal
+} // namespace zetty

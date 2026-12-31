@@ -19,7 +19,7 @@
 #include <QStyleFactory>
 #include <QTranslator>
 
-using namespace zerminal;
+using namespace zetty;
 
 namespace {
 
@@ -33,7 +33,7 @@ void loadBundledFonts()
     };
     for (const QString &font : fonts) {
         if (QFontDatabase::addApplicationFont(font) < 0)
-            qWarning("zerminal: failed to load bundled font %s", qPrintable(font));
+            qWarning("zetty: failed to load bundled font %s", qPrintable(font));
     }
 }
 
@@ -106,17 +106,17 @@ int main(int argc, char **argv)
 #endif
     QApplication app(argc, argv);
 
-    QCoreApplication::setApplicationName(QStringLiteral("zerminal"));
-    QCoreApplication::setOrganizationName(QStringLiteral("zerminal"));
-    QCoreApplication::setApplicationVersion(QStringLiteral(ZERMINAL_VERSION_STRING));
-    QApplication::setApplicationDisplayName(QStringLiteral("Zerminal"));
-    QGuiApplication::setDesktopFileName(QStringLiteral("zerminal"));
-    QApplication::setWindowIcon(QIcon(QStringLiteral(":/icons/zerminal.png")));
+    QCoreApplication::setApplicationName(QStringLiteral("zetty"));
+    QCoreApplication::setOrganizationName(QStringLiteral("zetty"));
+    QCoreApplication::setApplicationVersion(QStringLiteral(ZETTY_VERSION_STRING));
+    QApplication::setApplicationDisplayName(QStringLiteral("Zetty"));
+    QGuiApplication::setDesktopFileName(QStringLiteral("zetty"));
+    QApplication::setWindowIcon(QIcon(QStringLiteral(":/icons/zetty.png")));
     QApplication::setStyle(QStyleFactory::create(QStringLiteral("Fusion")));
 
     // Standard dialogs (the Qt file browser, message boxes, etc.) are part of
     // the user-visible UI as well; use the Chinese Qt catalog when the system
-    // provides it. The zerminal-specific strings are already Chinese.
+    // provides it. The zetty-specific strings are already Chinese.
     QTranslator qtTranslator;
 #if QT_VERSION >= QT_VERSION_CHECK(6, 0, 0)
     const QString translationsPath = QLibraryInfo::path(QLibraryInfo::TranslationsPath);
@@ -136,13 +136,13 @@ int main(int argc, char **argv)
 
     QCommandLineParser parser;
     parser.setApplicationDescription(
-        QStringLiteral("Zerminal — 基于 Qt 5 / Qt 6 的现代终端，支持 OpenSSH、内置 libssh2、"
+        QStringLiteral("Zetty — 基于 Qt 5 / Qt 6 的现代终端，支持 OpenSSH、内置 libssh2、"
                        "跳板机与加密保险库。"));
     parser.addHelpOption();
     parser.addVersionOption();
     const QCommandLineOption configDirOption(
         QStringList{QStringLiteral("config-dir")},
-        QStringLiteral("使用指定的配置目录（覆盖 ZERMINAL_CONFIG_DIR 与默认路径）。"),
+        QStringLiteral("使用指定的配置目录（覆盖 ZETTY_CONFIG_DIR 与默认路径）。"),
         QStringLiteral("目录"));
     const QCommandLineOption profileOption(
         QStringList{QStringLiteral("profile")},
@@ -167,7 +167,7 @@ int main(int argc, char **argv)
     parser.process(app);
     if (parser.isSet(logLevelOption)
         && !configureLogLevel(parser.value(logLevelOption))) {
-        qWarning("zerminal: 未知日志级别 %s", qPrintable(parser.value(logLevelOption)));
+        qWarning("zetty: 未知日志级别 %s", qPrintable(parser.value(logLevelOption)));
         return 2;
     }
 
@@ -210,7 +210,7 @@ int main(int argc, char **argv)
         if (!rawDir.isEmpty())
             startupDir = QDir(rawDir).absolutePath();
     }
-    zerminal::MainWindow window(configDir, config, parser.value(profileOption),
+    zetty::MainWindow window(configDir, config, parser.value(profileOption),
                                 !parser.isSet(noRestoreOption), nullptr, startupDir);
     window.showWindow();
     const int exitCode = QApplication::exec();

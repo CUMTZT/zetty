@@ -1,6 +1,6 @@
 #include "core/TerminalSelection.h"
 
-namespace zerminal {
+namespace zetty {
 
 TerminalSelection::Range TerminalSelection::normalizedRange() const
 {
@@ -96,4 +96,4 @@ void TerminalSelection::trimTop(int rows)
     active_ = (anchor_ != head_);
 }
 
-} // namespace zerminal
+} // namespace zetty

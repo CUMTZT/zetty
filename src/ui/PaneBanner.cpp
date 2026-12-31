@@ -9,7 +9,7 @@
 #include <QPushButton>
 #include <QVariant>
 
-namespace zerminal {
+namespace zetty {
 
 PaneBanner::PaneBanner(QWidget *parent)
     : QWidget(parent)
@@ -69,4 +69,4 @@ void PaneBanner::paintEvent(QPaintEvent *)
                      metrics.elidedText(message_, Qt::ElideRight, width));
 }
 
-} // namespace zerminal
+} // namespace zetty

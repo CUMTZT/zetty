@@ -4,7 +4,7 @@
 
 #include <QResizeEvent>
 
-namespace zerminal {
+namespace zetty {
 
 namespace {
 constexpr int kHostTreeMinimumWidth = 200;
@@ -81,4 +81,4 @@ void HostTreeDrawer::layoutPanel()
     panel_->setGeometry(0, 0, qMax(0, panelWidth), qMax(0, height()));
 }
 
-} // namespace zerminal
+} // namespace zetty

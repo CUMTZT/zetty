@@ -16,7 +16,7 @@
 #include <QTemporaryDir>
 #include <QtTest>
 
-using namespace zerminal;
+using namespace zetty;
 
 class TestShortcutBindings : public QObject {
     Q_OBJECT

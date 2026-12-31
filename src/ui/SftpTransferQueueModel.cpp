@@ -5,7 +5,7 @@
 #include <QString>
 #include <QVariant>
 
-namespace zerminal {
+namespace zetty {
 
 SftpTransferQueueModel::SftpTransferQueueModel(QObject *parent)
     : QAbstractListModel(parent)
@@ -184,4 +184,4 @@ void SftpTransferQueueModel::setQueue(const SftpTransferQueue &queue)
     }
 }
 
-} // namespace zerminal
+} // namespace zetty

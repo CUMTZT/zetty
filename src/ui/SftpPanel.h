@@ -41,7 +41,7 @@ class QDragMoveEvent;
 class QDropEvent;
 class QTemporaryDir;
 
-namespace zerminal {
+namespace zetty {
 
 class IconButton;
 class SftpEditManager;
@@ -389,4 +389,4 @@ private:
     SftpOperationCoordinator operation_;
 };
 
-} // namespace zerminal
+} // namespace zetty

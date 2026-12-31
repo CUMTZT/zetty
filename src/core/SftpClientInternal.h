@@ -13,7 +13,7 @@
 #include <functional>
 #include <memory>
 
-namespace zerminal {
+namespace zetty {
 
 namespace sftpInternal {
 
@@ -49,4 +49,4 @@ SftpClient *createSystemSftpClient(const SftpLaunchSpec &spec, QObject *parent);
 
 } // namespace sftpInternal
 
-} // namespace zerminal
+} // namespace zetty

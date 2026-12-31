@@ -15,7 +15,7 @@
 
 class QFile;
 
-namespace zerminal {
+namespace zetty {
 
 /// Owns the background transports that implement configured -L/-R/-D tunnels.
 /// OpenSSH hosts use `ssh -N` and reuse an active terminal's ControlMaster when
@@ -96,4 +96,4 @@ private:
     PromptHandler promptHandler_;
 };
 
-} // namespace zerminal
+} // namespace zetty

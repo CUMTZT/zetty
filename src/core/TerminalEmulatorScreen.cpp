@@ -2,7 +2,7 @@
 
 #include <utility>
 
-namespace zerminal {
+namespace zetty {
 
 void TerminalEmulator::saveCursor()
 {
@@ -858,4 +858,4 @@ void TerminalEmulator::dispatchCsi(uint cp)
     }
 }
 
-} // namespace zerminal
+} // namespace zetty

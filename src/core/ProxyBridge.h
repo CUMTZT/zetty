@@ -7,7 +7,7 @@
 
 #include <memory>
 
-namespace zerminal {
+namespace zetty {
 
 /// True when argv requests the headless OpenSSH ProxyCommand bridge mode.
 bool isProxyBridgeInvocation(int argc, char **argv);
@@ -23,4 +23,4 @@ std::shared_ptr<QFile> materializeProxyAuthFile(const SecretBuffer &password,
                                                 QString *pathOut,
                                                 QString *error = nullptr);
 
-} // namespace zerminal
+} // namespace zetty

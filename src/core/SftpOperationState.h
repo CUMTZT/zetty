@@ -12,7 +12,7 @@
 #include <utility>
 #include <variant>
 
-namespace zerminal {
+namespace zetty {
 
 class SftpCopyJob;
 
@@ -246,4 +246,4 @@ private:
     SftpActiveWork work_ = SftpIdleWork{};
 };
 
-} // namespace zerminal
+} // namespace zetty

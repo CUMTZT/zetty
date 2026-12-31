@@ -20,7 +20,7 @@
 
 #include <utility>
 
-namespace zerminal {
+namespace zetty {
 
 namespace {
 
@@ -1246,7 +1246,7 @@ bool CredentialVault::exportEncrypted(const QString &currentPassword,
 
     const QByteArray bytes = serializeV3(
         backupVaultId, 1, slot, backupEntries,
-        QStringLiteral("zerminal-vault-backup"));
+        QStringLiteral("zetty-vault-backup"));
     if (bytes.size() > kMaxVaultSize) {
         if (error)
             *error = QStringLiteral("导出的备份文件过大");
@@ -1517,4 +1517,4 @@ bool CredentialVault::removeSecret(const QString &key, QString *error)
     return true;
 }
 
-} // namespace zerminal
+} // namespace zetty

@@ -6,7 +6,7 @@
 #include <QIdentityProxyModel>
 #include <QPersistentModelIndex>
 
-namespace zerminal {
+namespace zetty {
 
 struct Theme;
 
@@ -41,4 +41,4 @@ private:
     QPersistentModelIndex editableIndex_;
 };
 
-} // namespace zerminal
+} // namespace zetty

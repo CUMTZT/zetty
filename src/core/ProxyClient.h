@@ -10,7 +10,7 @@
 
 #include <atomic>
 
-namespace zerminal {
+namespace zetty {
 
 struct ProxyConnectRequest {
     ProxyConfig config;
@@ -33,4 +33,4 @@ struct ProxyConnectResult {
 ProxyConnectResult connectViaProxy(const ProxyConnectRequest &request,
                                    const std::atomic<bool> &cancel);
 
-} // namespace zerminal
+} // namespace zetty

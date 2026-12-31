@@ -4,7 +4,7 @@
 
 #include "core/SocketCompat.h"
 
-namespace zerminal {
+namespace zetty {
 
 namespace {
 
@@ -238,4 +238,4 @@ Socks5Result advanceSocks5(Socks5Stage *stage, QByteArray *handshake,
     return result;
 }
 
-} // namespace zerminal
+} // namespace zetty

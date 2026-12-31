@@ -2,7 +2,7 @@
 
 #include "core/Models.h"
 
-namespace zerminal::Wsl {
+namespace zetty::Wsl {
 
 QStringList distributions();
 bool prepareLaunch(LaunchSpec &spec, const QString &linuxDirectory, QString *error);
@@ -11,4 +11,4 @@ bool prepareLaunch(LaunchSpec &spec, const QString &linuxDirectory, QString *err
 QString resolvePromptPath(const QString &user, const QString &path);
 QString explorerPath(const QString &distribution, const QString &linuxDirectory);
 
-} // namespace zerminal::Wsl
+} // namespace zetty::Wsl

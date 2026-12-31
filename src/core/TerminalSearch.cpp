@@ -8,7 +8,7 @@
 
 #include <algorithm>
 
-namespace zerminal {
+namespace zetty {
 
 namespace {
 
@@ -596,4 +596,4 @@ QVector<TerminalSearchMatch> findTerminalMatches(const TerminalSearchBuffer &buf
                               useRegularExpression, error, cancel);
 }
 
-} // namespace zerminal
+} // namespace zetty

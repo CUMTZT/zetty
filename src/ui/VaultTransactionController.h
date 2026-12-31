@@ -3,7 +3,7 @@
 #include <QByteArray>
 #include <QString>
 
-namespace zerminal {
+namespace zetty {
 
 class CredentialVault;
 
@@ -39,4 +39,4 @@ private:
     bool mutated_ = false;
 };
 
-} // namespace zerminal
+} // namespace zetty

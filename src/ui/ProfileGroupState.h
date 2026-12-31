@@ -3,7 +3,7 @@
 #include <QSet>
 #include <QString>
 
-namespace zerminal {
+namespace zetty {
 
 /// Session-scoped collapsed folder keys shared by the host sidebar and the
 /// profile selector so the folder tree remembers its state across both views.
@@ -13,4 +13,4 @@ inline QSet<QString> &sessionCollapsedProfileGroups()
     return collapsed;
 }
 
-} // namespace zerminal
+} // namespace zetty

@@ -3,7 +3,7 @@
 #include "core/Models.h"
 #include "ui/ZDialog.h"
 
-namespace zerminal {
+namespace zetty {
 
 /// Small per-pane temporary proxy editor used when reopening a local/SSH pane
 /// through an unsaved proxy override.  Keeps the dialog independent from
@@ -22,4 +22,4 @@ private:
     ProxyConfig result_;
 };
 
-} // namespace zerminal
+} // namespace zetty

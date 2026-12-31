@@ -1,4 +1,4 @@
-#include "ZerminalMenuPlugin.h"
+#include "ZettyMenuPlugin.h"
 
 #include <QAction>
 #include <QDir>
@@ -7,7 +7,7 @@
 #include <QProcess>
 #include <QUrl>
 
-namespace zerminal {
+namespace zetty {
 
 namespace {
 
@@ -36,23 +36,23 @@ QString localDirectoryFromUri(const QString &raw)
 
 } // namespace
 
-ZerminalMenuPlugin::ZerminalMenuPlugin(QObject *parent)
+ZettyMenuPlugin::ZettyMenuPlugin(QObject *parent)
     : QObject(parent)
 {
 }
 
-const QString ZerminalMenuPlugin::description()
+const QString ZettyMenuPlugin::description()
 {
-    return QStringLiteral("在选定文件夹或当前目录中通过 Zerminal 打开终端。");
+    return QStringLiteral("在选定文件夹或当前目录中通过 Zetty 打开终端。");
 }
 
-const QIcon ZerminalMenuPlugin::icon()
+const QIcon ZettyMenuPlugin::icon()
 {
-    return QIcon::fromTheme(QStringLiteral("zerminal"),
+    return QIcon::fromTheme(QStringLiteral("zetty"),
                             QIcon::fromTheme(QStringLiteral("utilities-terminal")));
 }
 
-QList<QAction *> ZerminalMenuPlugin::menuActions(Types types,
+QList<QAction *> ZettyMenuPlugin::menuActions(Types types,
                                                  const QString &uri,
                                                  const QStringList &selectionUris)
 {
@@ -72,12 +72,12 @@ QList<QAction *> ZerminalMenuPlugin::menuActions(Types types,
     if (targetDir.isEmpty())
         return {};
 
-    auto *action = new QAction(icon(), QStringLiteral("通过 Zerminal 打开"));
+    auto *action = new QAction(icon(), QStringLiteral("通过 Zetty 打开"));
     QObject::connect(action, &QAction::triggered, action, [targetDir]() {
-        QProcess::startDetached(QStringLiteral("zerminal"),
+        QProcess::startDetached(QStringLiteral("zetty"),
                                 QStringList{QStringLiteral("--dir"), targetDir});
     });
     return {action};
 }
 
-} // namespace zerminal
+} // namespace zetty

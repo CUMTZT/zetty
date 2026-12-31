@@ -39,7 +39,7 @@
 
 #include <algorithm>
 
-namespace zerminal {
+namespace zetty {
 
 void MainWindow::showError(const QString &title, const QString &message)
 {
@@ -49,10 +49,10 @@ void MainWindow::showError(const QString &title, const QString &message)
 void MainWindow::showAbout()
 {
     ZDialog::about(
-        this, QStringLiteral("关于 Zerminal"),
-        QStringLiteral("Zerminal %1\n\nQt 5 / Qt 6 现代终端：自定义 VT 终端渲染、"
+        this, QStringLiteral("关于 Zetty"),
+        QStringLiteral("Zetty %1\n\nQt 5 / Qt 6 现代终端：自定义 VT 终端渲染、"
                        "嵌套分屏、双 SSH 后端、SFTP 与加密密码保险库。")
-            .arg(QStringLiteral(ZERMINAL_VERSION_STRING)));
+            .arg(QStringLiteral(ZETTY_VERSION_STRING)));
 }
 
 void MainWindow::showSettings(const QString &page)
@@ -310,4 +310,4 @@ SshPromptResponse MainWindow::handleSshPrompt(const SshPromptRequest &request)
     return promptService_.handleSync(request);
 }
 
-} // namespace zerminal
+} // namespace zetty

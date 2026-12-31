@@ -7,7 +7,7 @@
 
 #include <cstddef>
 
-namespace zerminal {
+namespace zetty {
 
 /// Best-effort in-place cleanse for a QByteArray.  Only the exclusive buffer is
 /// wiped: detaching a shared buffer would leave the original copy untouched
@@ -61,4 +61,4 @@ struct StringCleanser {
     StringCleanser &operator=(const StringCleanser &) = delete;
 };
 
-} // namespace zerminal
+} // namespace zetty

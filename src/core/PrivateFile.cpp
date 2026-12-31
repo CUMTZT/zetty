@@ -7,7 +7,7 @@
 #include <system_error>
 #endif
 
-namespace zerminal {
+namespace zetty {
 
 bool makePrivate(QFileDevice &file, QString *error)
 {
@@ -58,4 +58,4 @@ bool makePrivate(QFileDevice &file, QString *error)
 #endif
 }
 
-} // namespace zerminal
+} // namespace zetty

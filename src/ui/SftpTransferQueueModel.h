@@ -6,7 +6,7 @@
 #include <QVector>
 #include <QtGlobal>
 
-namespace zerminal {
+namespace zetty {
 
 /// List model for one SFTP panel's transfer queue.  Updates are reconciled by
 /// task id and reported with fine-grained insert/remove/move/dataChanged
@@ -47,4 +47,4 @@ private:
     QVector<Row> rows_;
 };
 
-} // namespace zerminal
+} // namespace zetty

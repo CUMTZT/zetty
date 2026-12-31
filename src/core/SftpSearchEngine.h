@@ -9,7 +9,7 @@
 #include <QStringList>
 #include <QVector>
 
-namespace zerminal {
+namespace zetty {
 
 /// Traversal and result budgets for the SFTP advanced search.  Values are
 /// clamped to at least one so every search has a well-defined finite bound.
@@ -91,4 +91,4 @@ private:
     QString limitReason_;
 };
 
-} // namespace zerminal
+} // namespace zetty

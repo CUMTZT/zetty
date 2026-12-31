@@ -7,7 +7,7 @@
 
 #include <functional>
 
-namespace zerminal {
+namespace zetty {
 
 class ConfigRepository;
 class SshTunnelManager;
@@ -58,4 +58,4 @@ private:
     QSet<QString> autoRetryingTunnelIds_;
 };
 
-} // namespace zerminal
+} // namespace zetty

@@ -10,7 +10,7 @@
 #include <cerrno>
 #include <cstring>
 
-namespace zerminal {
+namespace zetty {
 
 namespace {
 
@@ -518,4 +518,4 @@ ProxyConnectResult connectViaProxy(const ProxyConnectRequest &request,
     return result;
 }
 
-} // namespace zerminal
+} // namespace zetty

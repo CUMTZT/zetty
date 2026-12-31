@@ -7,7 +7,7 @@
 
 #include <limits>
 
-namespace zerminal {
+namespace zetty {
 
 namespace {
 
@@ -569,4 +569,4 @@ void SftpCopyJob::cleanup()
     totalScannedBytes_ = 0;
 }
 
-} // namespace zerminal
+} // namespace zetty

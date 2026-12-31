@@ -6,7 +6,7 @@
 #include <QStringList>
 #include <QVector>
 
-namespace zerminal {
+namespace zetty {
 
 struct ShortcutSpec {
     QString id;
@@ -42,4 +42,4 @@ bool validShortcutKeys(const QStringList &keys);
 /// Two actions conflict when they share any concrete key sequence.
 bool shortcutKeysConflict(const QStringList &left, const QStringList &right);
 
-} // namespace zerminal
+} // namespace zetty

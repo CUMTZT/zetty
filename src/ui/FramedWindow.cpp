@@ -7,7 +7,7 @@
 #include <QPainter>
 #include <QVBoxLayout>
 
-namespace zerminal {
+namespace zetty {
 
 FramedWindow::FramedWindow(QWidget *parent)
     : QWidget(parent)
@@ -175,4 +175,4 @@ void FramedWindow::leaveEvent(QEvent *event)
     QWidget::leaveEvent(event);
 }
 
-} // namespace zerminal
+} // namespace zetty

@@ -8,7 +8,7 @@
 #include <QSet>
 #include <QString>
 
-namespace zerminal {
+namespace zetty {
 
 /// Owns the live AppConfigData and ephemeral quick-connect profiles with
 /// domain-scoped change signals so views do not mutate or copy raw config
@@ -77,4 +77,4 @@ private:
     QHash<QString, SshProfile> ephemeralProfiles_;
 };
 
-} // namespace zerminal
+} // namespace zetty

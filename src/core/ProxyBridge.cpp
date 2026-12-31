@@ -34,7 +34,7 @@
 #include <unistd.h>
 #endif
 
-namespace zerminal {
+namespace zetty {
 
 namespace {
 
@@ -51,7 +51,7 @@ void handleBridgeSignal(int)
 
 void writeStderr(const QString &message)
 {
-    const QByteArray bytes = QByteArray("zerminal --proxy-bridge: ")
+    const QByteArray bytes = QByteArray("zetty --proxy-bridge: ")
         + message.toUtf8() + '\n';
 #ifdef Q_OS_WIN
     DWORD written = 0;
@@ -90,7 +90,7 @@ bool readAndUnlinkAuthFile(const QByteArray &pathBytes, SecretBuffer *password,
             *error = QStringLiteral("无法安全读取代理凭据文件");
         return false;
     };
-    if (!QFileInfo(path).fileName().startsWith(QStringLiteral("zerminal-proxy-auth-")))
+    if (!QFileInfo(path).fileName().startsWith(QStringLiteral("zetty-proxy-auth-")))
         return fail();
     HANDLE file = CreateFileW(QDir::toNativeSeparators(path).toStdWString().c_str(),
                               GENERIC_READ | DELETE, 0, nullptr, OPEN_EXISTING,
@@ -230,7 +230,7 @@ std::shared_ptr<QFile> materializeProxyAuthFile(const SecretBuffer &password,
     if (error)
         error->clear();
 
-    const QString tmpl = QDir::temp().filePath(QStringLiteral("zerminal-proxy-auth-XXXXXX"));
+    const QString tmpl = QDir::temp().filePath(QStringLiteral("zetty-proxy-auth-XXXXXX"));
     auto file = std::make_shared<QTemporaryFile>(tmpl);
     file->setAutoRemove(true);
     if (!file->open()) {
@@ -526,4 +526,4 @@ int runProxyBridge(int argc, char **argv)
     return 0;
 }
 
-} // namespace zerminal
+} // namespace zetty

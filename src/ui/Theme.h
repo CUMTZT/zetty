@@ -8,9 +8,9 @@
 
 #include <array>
 
-namespace zerminal {
+namespace zetty {
 
-/// All colors used by zerminal's custom-painted chrome and terminal renderer.
+/// All colors used by zetty's custom-painted chrome and terminal renderer.
 /// The standard Qt widgets are styled from the same values by styleSheetFor().
 struct Theme {
     QString id;
@@ -79,5 +79,5 @@ inline const Theme &theme()
     return ThemeManager::instance().current();
 }
 
-} // namespace zerminal
+} // namespace zetty
 

@@ -9,7 +9,7 @@ class QContextMenuEvent;
 class QTimer;
 class QVariantAnimation;
 
-namespace zerminal {
+namespace zetty {
 
 struct TabInfo {
     enum class Kind {
@@ -110,4 +110,4 @@ private:
     QPointF tabDragLocalPos_;
 };
 
-} // namespace zerminal
+} // namespace zetty

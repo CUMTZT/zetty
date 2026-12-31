@@ -16,7 +16,7 @@
 #include <cstring>
 #include <limits>
 
-namespace zerminal {
+namespace zetty {
 
 using namespace builtin_ssh;
 
@@ -758,4 +758,4 @@ void BuiltinSshWorker::chmodSftpPath(const QString &path, quint32 mode,
 }
 
 
-} // namespace zerminal
+} // namespace zetty

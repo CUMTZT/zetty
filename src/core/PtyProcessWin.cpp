@@ -14,7 +14,7 @@
 #include <thread>
 #include <vector>
 
-namespace zerminal {
+namespace zetty {
 namespace {
 
 constexpr int kChunk = 16384;
@@ -377,4 +377,4 @@ QString PtyProcess::workingDirectory() const
     return {};
 }
 
-} // namespace zerminal
+} // namespace zetty

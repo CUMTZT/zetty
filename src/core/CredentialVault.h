@@ -11,7 +11,7 @@
 
 class QJsonObject;
 
-namespace zerminal {
+namespace zetty {
 
 /// Encrypted credential store for SSH passwords, key passphrases, SOCKS5
 /// passwords and proxy passwords.
@@ -206,4 +206,4 @@ private:
     QHash<QString, QString> keyToEntryId_;
 };
 
-} // namespace zerminal
+} // namespace zetty

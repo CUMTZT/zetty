@@ -25,7 +25,7 @@
 #include <QVariantAnimation>
 #include <QVBoxLayout>
 
-namespace zerminal {
+namespace zetty {
 
 /// Clipping wrapper used inside the pane splitter so the SFTP panel can slide
 /// open at its final width without squishing its toolbars or thrashing layouts.
@@ -932,4 +932,4 @@ void Pane::resizeEvent(QResizeEvent *event)
     layoutBanner();
 }
 
-} // namespace zerminal
+} // namespace zetty

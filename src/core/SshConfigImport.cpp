@@ -11,7 +11,7 @@
 
 #include <deque>
 
-namespace zerminal {
+namespace zetty {
 
 namespace {
 
@@ -272,4 +272,4 @@ SshConfigImportResult discoverSshConfigAliases(const QString &configPath)
     return result;
 }
 
-} // namespace zerminal
+} // namespace zetty

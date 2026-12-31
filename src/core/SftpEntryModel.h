@@ -10,7 +10,7 @@
 #include <QVector>
 #include <Qt>
 
-namespace zerminal {
+namespace zetty {
 
 namespace sftp_entry_model {
 
@@ -130,4 +130,4 @@ private:
     QString filterText_;
 };
 
-} // namespace zerminal
+} // namespace zetty

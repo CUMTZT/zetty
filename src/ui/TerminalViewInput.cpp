@@ -45,7 +45,7 @@
 #include <algorithm>
 #include <cmath>
 
-namespace zerminal {
+namespace zetty {
 
 using namespace terminal_view;
 
@@ -894,4 +894,4 @@ QVariant TerminalView::inputMethodQuery(Qt::InputMethodQuery query) const
     }
 }
 
-} // namespace zerminal
+} // namespace zetty

@@ -40,7 +40,7 @@ jobs:
 
       - name: Build and package .deb
         env:
-          ZERMINAL_TEST_SSHD: /usr/sbin/sshd
+          ZETTY_TEST_SSHD: /usr/sbin/sshd
         run: |
           umask 0022
           ./scripts/package-deb.sh \
@@ -53,15 +53,15 @@ jobs:
       - name: Generate checksum
         run: |
           cd dist
-          sha256sum zerminal_*_${{ matrix.arch }}.deb > "SHA256SUMS-linux-${{ matrix.arch }}.txt"
+          sha256sum zetty_*_${{ matrix.arch }}.deb > "SHA256SUMS-linux-${{ matrix.arch }}.txt"
           cat "SHA256SUMS-linux-${{ matrix.arch }}.txt"
 
       - name: Upload DEB artifact
         uses: actions/upload-artifact@v4
         with:
-          name: zerminal-linux-${{ matrix.arch }}-deb
+          name: zetty-linux-${{ matrix.arch }}-deb
           path: |
-            dist/zerminal_*_${{ matrix.arch }}.deb
+            dist/zetty_*_${{ matrix.arch }}.deb
             dist/SHA256SUMS-linux-${{ matrix.arch }}.txt
           if-no-files-found: error
 
@@ -86,9 +86,9 @@ jobs:
 
       - name: Build macOS app bundle
         env:
-          ZERMINAL_BUILD_DIR: build-macos-${{ matrix.arch }}
-          ZERMINAL_QT_MAJOR: "6"
-          ZERMINAL_MACOS_ARCH: ${{ matrix.arch }}
+          ZETTY_BUILD_DIR: build-macos-${{ matrix.arch }}
+          ZETTY_QT_MAJOR: "6"
+          ZETTY_MACOS_ARCH: ${{ matrix.arch }}
           CMAKE_BUILD_TYPE: Release
         run: ./scripts/build.sh
 
@@ -104,15 +104,15 @@ jobs:
       - name: Generate checksum
         run: |
           cd dist
-          shasum -a 256 Zerminal-*-macos-${{ matrix.arch }}.dmg > "SHA256SUMS-macos-${{ matrix.arch }}.txt"
+          shasum -a 256 Zetty-*-macos-${{ matrix.arch }}.dmg > "SHA256SUMS-macos-${{ matrix.arch }}.txt"
           cat "SHA256SUMS-macos-${{ matrix.arch }}.txt"
 
       - name: Upload DMG artifact
         uses: actions/upload-artifact@v4
         with:
-          name: zerminal-macos-${{ matrix.arch }}-dmg
+          name: zetty-macos-${{ matrix.arch }}-dmg
           path: |
-            dist/Zerminal-*-macos-${{ matrix.arch }}.dmg
+            dist/Zetty-*-macos-${{ matrix.arch }}.dmg
             dist/SHA256SUMS-macos-${{ matrix.arch }}.txt
           if-no-files-found: error
 
@@ -153,7 +153,7 @@ jobs:
       - name: Generate checksum
         shell: pwsh
         run: |
-          $msi = Get-ChildItem -LiteralPath dist -Filter "Zerminal-*-x64.msi" | Select-Object -First 1
+          $msi = Get-ChildItem -LiteralPath dist -Filter "Zetty-*-x64.msi" | Select-Object -First 1
           if (!$msi) { throw "MSI not found in dist/" }
           $hash = (Get-FileHash -Algorithm SHA256 -LiteralPath $msi.FullName).Hash.ToLowerInvariant()
           "$hash  $($msi.Name)" | Out-File -Encoding ascii dist\SHA256SUMS-windows-x64.txt
@@ -162,8 +162,8 @@ jobs:
       - name: Upload MSI artifact
         uses: actions/upload-artifact@v4
         with:
-          name: zerminal-windows-x64-msi
+          name: zetty-windows-x64-msi
           path: |
-            dist/Zerminal-*-x64.msi
+            dist/Zetty-*-x64.msi
             dist/SHA256SUMS-windows-x64.txt
           if-no-files-found: error

@@ -5,7 +5,7 @@
 
 #include <cstdint>
 
-namespace zerminal {
+namespace zetty {
 
 struct TermColor {
     enum Kind {
@@ -68,4 +68,4 @@ struct Cell {
     int width = 1;
 };
 
-} // namespace zerminal
+} // namespace zetty

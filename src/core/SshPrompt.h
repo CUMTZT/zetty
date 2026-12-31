@@ -12,7 +12,7 @@
 #include <type_traits>
 #include <utility>
 
-namespace zerminal {
+namespace zetty {
 
 /// A request from the built-in SSH worker. The UI can use the encrypted vault
 /// or show a dialog. Cancellation wakes the worker without waiting for the UI.
@@ -180,7 +180,7 @@ private:
         async_;
 };
 
-} // namespace zerminal
+} // namespace zetty
 
-Q_DECLARE_METATYPE(zerminal::SshPromptRequest)
-Q_DECLARE_METATYPE(zerminal::SshPromptResponse)
+Q_DECLARE_METATYPE(zetty::SshPromptRequest)
+Q_DECLARE_METATYPE(zetty::SshPromptResponse)

@@ -9,7 +9,7 @@
 #include <atomic>
 #include <QtTest>
 
-using namespace zerminal;
+using namespace zetty;
 
 namespace {
 

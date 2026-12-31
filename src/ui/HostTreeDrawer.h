@@ -5,7 +5,7 @@
 
 class QResizeEvent;
 
-namespace zerminal {
+namespace zetty {
 
 class HostTreeSidebar;
 
@@ -34,4 +34,4 @@ private:
     int targetWidth_ = 0;
 };
 
-} // namespace zerminal
+} // namespace zetty

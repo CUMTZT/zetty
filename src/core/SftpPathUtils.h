@@ -8,7 +8,7 @@
 
 #include <limits>
 
-namespace zerminal {
+namespace zetty {
 
 inline qint64 clampRemoteSizeToQint64(quint64 value)
 {
@@ -111,7 +111,7 @@ inline QString resolveEnteredRemotePath(const QString &input, const QString &bas
         path = joinRemotePath(basePath, path);
     path = normalizedRemotePath(path);
 
-    const QStringList parts = path.split(QLatin1Char('/'), ZERMINAL_SKIP_EMPTY_PARTS);
+    const QStringList parts = path.split(QLatin1Char('/'), ZETTY_SKIP_EMPTY_PARTS);
     QStringList resolved;
     for (const QString &part : parts) {
         if (part == QLatin1String("."))
@@ -126,4 +126,4 @@ inline QString resolveEnteredRemotePath(const QString &input, const QString &bas
     return resolved.isEmpty() ? QStringLiteral("/") : QLatin1Char('/') + resolved.join(QLatin1Char('/'));
 }
 
-} // namespace zerminal
+} // namespace zetty

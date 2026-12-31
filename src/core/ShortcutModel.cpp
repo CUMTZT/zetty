@@ -3,7 +3,7 @@
 #include <QKeySequence>
 #include <QtGlobal>
 
-namespace zerminal {
+namespace zetty {
 
 namespace {
 
@@ -203,4 +203,4 @@ bool shortcutKeysConflict(const QStringList &left, const QStringList &right)
     return false;
 }
 
-} // namespace zerminal
+} // namespace zetty

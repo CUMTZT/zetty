@@ -4,7 +4,7 @@
 
 #include <QString>
 
-namespace zerminal {
+namespace zetty {
 
 /// True when the token contains whitespace, ASCII control characters or DEL.
 bool sshTextHasControlOrSpace(const QString &value);
@@ -37,4 +37,4 @@ bool isValidProxyUsername(const QString &username, ProxyType type);
 /// the temporary per-pane proxy dialog.
 QString proxyConfigValidationError(const ProxyConfig &proxy);
 
-} // namespace zerminal
+} // namespace zetty

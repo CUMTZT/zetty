@@ -17,7 +17,7 @@
 #include <cmath>
 #include <limits>
 
-namespace zerminal {
+namespace zetty {
 
 namespace {
 
@@ -953,4 +953,4 @@ SessionNodeState TabPage::layoutState() const
     return node;
 }
 
-} // namespace zerminal
+} // namespace zetty

@@ -5,7 +5,7 @@
 
 #include <QColor>
 
-namespace zerminal {
+namespace zetty {
 
 /// Resolves terminal cell colors against a Theme without depending on the
 /// widget that paints them.
@@ -21,4 +21,4 @@ QColor effectiveBackground(const CompactCell &cell, const Theme &theme);
 
 } // namespace terminal_palette
 
-} // namespace zerminal
+} // namespace zetty

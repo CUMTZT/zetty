@@ -5,7 +5,7 @@
 #include <QMouseEvent>
 #include <QWidget>
 
-namespace zerminal {
+namespace zetty {
 
 void WindowDragHelper::begin(QWidget *window, const QMouseEvent *event,
                              int threshold)
@@ -57,4 +57,4 @@ bool WindowDragHelper::move(QWidget *window, const QMouseEvent *event)
     return true;
 }
 
-} // namespace zerminal
+} // namespace zetty

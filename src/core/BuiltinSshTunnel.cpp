@@ -6,7 +6,7 @@
 
 #include <cerrno>
 
-namespace zerminal {
+namespace zetty {
 
 using namespace builtin_ssh;
 
@@ -936,4 +936,4 @@ void BuiltinSshWorker::cleanupTunnel()
 }
 
 
-} // namespace zerminal
+} // namespace zetty

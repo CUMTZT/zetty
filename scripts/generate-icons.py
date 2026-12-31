@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Generate bundled raster icons for zerminal.
+"""Generate bundled raster icons for zetty.
 
 The icons used by Qt style sheets (check marks, combo arrows) and the
 application icon are rendered here with PyQt5 so the repository has no build
@@ -204,10 +204,10 @@ def make_chevron(size: int, direction: str, color: str) -> QImage:
 
 
 def main() -> None:
-    save(make_app_icon(256), ASSETS / "zerminal.png")
-    write_icns(make_app_icon(1024), ASSETS / "zerminal.icns")
-    write_ico(ASSETS / "zerminal.icns", ASSETS / "zerminal.ico")
-    write_app_svg(ASSETS / "zerminal.svg")
+    save(make_app_icon(256), ASSETS / "zetty.png")
+    write_icns(make_app_icon(1024), ASSETS / "zetty.icns")
+    write_ico(ASSETS / "zetty.icns", ASSETS / "zetty.ico")
+    write_app_svg(ASSETS / "zetty.svg")
     save(make_check(48), ICONS / "check.png")
     for theme, color in (("dark", "#a0abc3"), ("light", "#566176")):
         save(make_chevron(48, "down", color), ICONS / f"chevron-down-{theme}.png")

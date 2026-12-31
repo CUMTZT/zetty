@@ -8,7 +8,7 @@
 
 #include <vector>
 
-namespace zerminal {
+namespace zetty {
 
 SocketHandle connectTcpSocket(const QString &host, int port, int timeoutMs,
                      const std::atomic<bool> &cancel, QString *error,
@@ -115,4 +115,4 @@ SocketHandle connectTcpSocket(const QString &host, int port, int timeoutMs,
     return invalidSocket;
 }
 
-} // namespace zerminal
+} // namespace zetty

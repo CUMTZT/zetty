@@ -4,7 +4,7 @@
 
 class QVBoxLayout;
 
-namespace zerminal {
+namespace zetty {
 
 /// Root container for the frameless main window. It paints a subtle frame and
 /// implements the invisible-to-content edge resize behavior.
@@ -39,5 +39,5 @@ private:
     QPoint startGlobal_;
 };
 
-} // namespace zerminal
+} // namespace zetty
 

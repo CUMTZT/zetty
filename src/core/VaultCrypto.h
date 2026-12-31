@@ -6,7 +6,7 @@
 #include <QString>
 #include <QtGlobal>
 
-namespace zerminal {
+namespace zetty {
 
 namespace vault_crypto {
 
@@ -69,4 +69,4 @@ int estimatePasswordStrength(const QString &password);
 
 } // namespace vault_crypto
 
-} // namespace zerminal
+} // namespace zetty

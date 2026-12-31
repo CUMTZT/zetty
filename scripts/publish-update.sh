@@ -2,14 +2,14 @@
 set -euo pipefail
 
 VERSION=""
-BASE_URL="${ZERMINAL_UPDATE_BASE_URL:-http://47.94.215.223:18080/zerminal}"
+BASE_URL="${ZETTY_UPDATE_BASE_URL:-http://47.94.215.223:18080/zetty}"
 NOTES=""
 NOTES_SET=0
-KEY_PATH="${ZERMINAL_UPDATE_SIGNING_KEY:-$HOME/.config/zerminal-release/update_signing_ed25519.pem}"
-PUB_PATH="${ZERMINAL_UPDATE_SIGNING_PUB:-$HOME/.config/zerminal-release/update_signing_ed25519.pub.pem}"
-REMOTE="${ZERMINAL_UPDATE_REMOTE:-root@47.94.215.223}"
-REMOTE_PORT="${ZERMINAL_UPDATE_PORT:-12022}"
-REMOTE_DIR="${ZERMINAL_UPDATE_DIR:-/var/www/zerminal-updates}"
+KEY_PATH="${ZETTY_UPDATE_SIGNING_KEY:-$HOME/.config/zetty-release/update_signing_ed25519.pem}"
+PUB_PATH="${ZETTY_UPDATE_SIGNING_PUB:-$HOME/.config/zetty-release/update_signing_ed25519.pub.pem}"
+REMOTE="${ZETTY_UPDATE_REMOTE:-root@47.94.215.223}"
+REMOTE_PORT="${ZETTY_UPDATE_PORT:-12022}"
+REMOTE_DIR="${ZETTY_UPDATE_DIR:-/var/www/zetty-updates}"
 FROM_DIR=""
 OUT_DIR=""
 MERGE_MANIFEST=""
@@ -25,19 +25,19 @@ Usage: scripts/publish-update.sh [options]
 Options:
   --init-key               Generate Ed25519 signing keypair if missing (never uploaded)
   --version <ver>          Release version (e.g. 0.1.0; default: CMakeLists.txt version)
-  --base-url <url>         Public base URL (default: http://47.94.215.223:18080/zerminal)
+  --base-url <url>         Public base URL (default: http://47.94.215.223:18080/zetty)
   --notes <text>           Release notes written to latest.json
   --from-dir <dir>         Auto-discover .deb/.dmg/.msi artifacts in <dir>
   --artifact <k=path>      Explicit platform artifact (repeatable), e.g.:
-                           linux-amd64-deb=/path/to/zerminal_0.1.0_amd64.deb
-                           windows-x64-msi=/path/to/Zerminal-0.1.0-x64.msi
+                           linux-amd64-deb=/path/to/zetty_0.1.0_amd64.deb
+                           windows-x64-msi=/path/to/Zetty-0.1.0-x64.msi
   --merge-manifest <file>  Preserve same-version platforms/notes from a local latest.json
   --merge-remote           Fetch remote latest.json and preserve same-version platforms/notes
   --key <path>             Ed25519 private key path
   --pub <path>             Ed25519 public key output path
   --remote <user@host>     SSH destination (default: root@47.94.215.223)
   --port <port>            SSH port (default: 12022)
-  --remote-dir <dir>       Remote web root (default: /var/www/zerminal-updates)
+  --remote-dir <dir>       Remote web root (default: /var/www/zetty-updates)
   --out-dir <dir>          Local output directory for latest.json & .sig
   --no-upload              Only generate and sign manifest locally
   -h, --help               Show this help message
@@ -82,7 +82,7 @@ ensure_keypair() {
         chmod 0644 "$PUB_PATH"
         echo "==> Generated Ed25519 signing keypair:"
         echo "    private (KEEP SECRET, back up offline): $KEY_PATH"
-        echo "    public  (embed in Zerminal client)    : $PUB_PATH"
+        echo "    public  (embed in Zetty client)    : $PUB_PATH"
     elif [ ! -f "$PUB_PATH" ]; then
         mkdir -p "$(dirname "$PUB_PATH")"
         openssl pkey -in "$KEY_PATH" -pubout -out "$PUB_PATH"
@@ -97,7 +97,7 @@ if [ -z "$FROM_DIR" ] && [ "${#ARTIFACTS[@]}" -eq 0 ] && [ "$INIT_KEY" -eq 1 ]; 
 fi
 
 if [ -z "$VERSION" ]; then
-    VERSION="$(sed -nE 's/^project\([[:space:]]*zerminal[[:space:]]+VERSION[[:space:]]+([0-9]+(\.[0-9]+)+).*/\1/p' "$ROOT/CMakeLists.txt" | head -1)"
+    VERSION="$(sed -nE 's/^project\([[:space:]]*zetty[[:space:]]+VERSION[[:space:]]+([0-9]+(\.[0-9]+)+).*/\1/p' "$ROOT/CMakeLists.txt" | head -1)"
 fi
 if [ -z "$VERSION" ] || ! [[ "$VERSION" =~ ^[0-9]+(\.[0-9]+){1,3}(-[A-Za-z0-9.+~]+)?$ ]]; then
     echo "Invalid version '$VERSION'." >&2
@@ -106,7 +106,7 @@ fi
 
 BASE_URL="${BASE_URL%/}"
 if [ -z "$OUT_DIR" ]; then
-    OUT_DIR="$(mktemp -d "${TMPDIR:-/tmp}/zerminal-publish.XXXXXX")"
+    OUT_DIR="$(mktemp -d "${TMPDIR:-/tmp}/zetty-publish.XXXXXX")"
     trap 'rm -rf "$OUT_DIR"' EXIT
 else
     mkdir -p "$OUT_DIR"
@@ -140,11 +140,11 @@ fi
 declare -A MAP=()
 if [ -n "$FROM_DIR" ]; then
     [ -d "$FROM_DIR" ] || { echo "Artifact dir not found: $FROM_DIR" >&2; exit 1; }
-    for f in "$FROM_DIR"/zerminal_*_amd64.deb; do [ -f "$f" ] && MAP["linux-amd64-deb"]="$f"; done
-    for f in "$FROM_DIR"/zerminal_*_arm64.deb; do [ -f "$f" ] && MAP["linux-arm64-deb"]="$f"; done
-    for f in "$FROM_DIR"/Zerminal-*-macos-arm64.dmg; do [ -f "$f" ] && MAP["macos-arm64-dmg"]="$f"; done
-    for f in "$FROM_DIR"/Zerminal-*-macos-x86_64.dmg; do [ -f "$f" ] && MAP["macos-x86_64-dmg"]="$f"; done
-    for f in "$FROM_DIR"/Zerminal-*-x64.msi; do [ -f "$f" ] && MAP["windows-x64-msi"]="$f"; done
+    for f in "$FROM_DIR"/zetty_*_amd64.deb; do [ -f "$f" ] && MAP["linux-amd64-deb"]="$f"; done
+    for f in "$FROM_DIR"/zetty_*_arm64.deb; do [ -f "$f" ] && MAP["linux-arm64-deb"]="$f"; done
+    for f in "$FROM_DIR"/Zetty-*-macos-arm64.dmg; do [ -f "$f" ] && MAP["macos-arm64-dmg"]="$f"; done
+    for f in "$FROM_DIR"/Zetty-*-macos-x86_64.dmg; do [ -f "$f" ] && MAP["macos-x86_64-dmg"]="$f"; done
+    for f in "$FROM_DIR"/Zetty-*-x64.msi; do [ -f "$f" ] && MAP["windows-x64-msi"]="$f"; done
 fi
 for entry in "${ARTIFACTS[@]}"; do
     key="${entry%%=*}"
@@ -251,7 +251,7 @@ ed25519_sign_verify() {
     # OpenSSL <= 1.1.1f CLI lacks -rawin for Ed25519, though libcrypto supports
     # EVP_DigestSign/EVP_DigestVerify natively. Compile a tiny helper in a temp dir.
     local helper_dir
-    helper_dir="$(mktemp -d "${TMPDIR:-/tmp}/zerminal-ed25519.XXXXXX")"
+    helper_dir="$(mktemp -d "${TMPDIR:-/tmp}/zetty-ed25519.XXXXXX")"
     cat > "$helper_dir/ed25519.c" <<'CEOF'
 #include <openssl/evp.h>
 #include <openssl/pem.h>
@@ -366,4 +366,4 @@ ssh "${ssh_opts[@]}" "$REMOTE" \
      mv '$REMOTE_DIR/.latest.json.sig.new' '$REMOTE_DIR/latest.json.sig'; \
      mv '$REMOTE_DIR/.SHA256SUMS.txt.new' '$REMOTE_DIR/SHA256SUMS.txt'"
 
-echo "==> Published Zerminal $VERSION to $BASE_URL/latest.json"
+echo "==> Published Zetty $VERSION to $BASE_URL/latest.json"

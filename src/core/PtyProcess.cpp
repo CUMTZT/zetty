@@ -32,7 +32,7 @@
 #include <mutex>
 #include <vector>
 
-namespace zerminal {
+namespace zetty {
 
 namespace {
 
@@ -94,7 +94,7 @@ QString resolveProgram(const QString &program, const QProcessEnvironment &enviro
         return program;
 
     QStringList directories = environment.value(QStringLiteral("PATH"))
-                                  .split(QLatin1Char(':'), ZERMINAL_SKIP_EMPTY_PARTS);
+                                  .split(QLatin1Char(':'), ZETTY_SKIP_EMPTY_PARTS);
     // A GUI application launched from Finder may not inherit an interactive
     // PATH.  The shell itself is normally resolved with an absolute path, but
     // keep the usual Unix locations as a fallback for program names.
@@ -306,12 +306,12 @@ bool PtyProcess::start(const LaunchSpec &spec, int cols, int rows, QString *erro
 #endif
         std::signal(SIGPIPE, SIG_DFL);
         if (!workingDir.isEmpty() && ::chdir(workingDir.constData()) != 0) {
-            const char *msg = "[Zerminal] 无法进入工作目录\n";
+            const char *msg = "[Zetty] 无法进入工作目录\n";
             (void)!::write(STDERR_FILENO, msg, std::strlen(msg));
             _exit(127);
         }
         ::execve(program.constData(), argv.data(), envp.data());
-        const char *msg = "[Zerminal] 无法启动程序\n";
+        const char *msg = "[Zetty] 无法启动程序\n";
         (void)!::write(STDERR_FILENO, msg, std::strlen(msg));
         _exit(127);
     }
@@ -576,4 +576,4 @@ QString PtyProcess::workingDirectory() const
 #endif
 }
 
-} // namespace zerminal
+} // namespace zetty

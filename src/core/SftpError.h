@@ -4,7 +4,7 @@
 
 #include <QString>
 
-namespace zerminal {
+namespace zetty {
 
 /// Structured error categories decouple retry/reconnect logic and future i18n
 /// from localized error message text.
@@ -105,4 +105,4 @@ inline SftpError classifySftpError(const QString &message, int explicitSftpStatu
     return err;
 }
 
-} // namespace zerminal
+} // namespace zetty

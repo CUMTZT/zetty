@@ -17,7 +17,7 @@
 #include <QVBoxLayout>
 #include <QVariant>
 
-namespace zerminal {
+namespace zetty {
 
 using namespace settings_ui;
 
@@ -509,4 +509,4 @@ void SettingsDialog::deleteJumpHost(int index)
     rebuildVault();
 }
 
-} // namespace zerminal
+} // namespace zetty

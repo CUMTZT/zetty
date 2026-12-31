@@ -3,7 +3,7 @@
 #include <QString>
 #include <QStringList>
 
-namespace zerminal {
+namespace zetty {
 
 /// Effective OpenSSH configuration for a host/alias as reported by
 /// `ssh -G`.  This is a read-only preview: profiles keep the original alias so
@@ -28,4 +28,4 @@ SshResolvedConfig resolveSshConfigHost(const QString &host,
                                        const QString &sshProgram = QString(),
                                        const QString &user = QString(), int port = 22);
 
-} // namespace zerminal
+} // namespace zetty

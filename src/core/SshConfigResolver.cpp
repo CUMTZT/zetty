@@ -6,7 +6,7 @@
 
 #include <QProcess>
 
-namespace zerminal {
+namespace zetty {
 
 namespace {
 
@@ -141,4 +141,4 @@ SshResolvedConfig resolveSshConfigHost(const QString &host, const QString &sshPr
     return result;
 }
 
-} // namespace zerminal
+} // namespace zetty

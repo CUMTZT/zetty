@@ -19,7 +19,7 @@
 #include <memory>
 #include <utility>
 
-namespace zerminal {
+namespace zetty {
 
 struct SftpEditManager::EditSession : public QObject {
     explicit EditSession(QObject *parent = nullptr)
@@ -769,4 +769,4 @@ QString SftpEditManager::remoteFileName(const QString &remotePath) const
     return remotePath.section(QLatin1Char('/'), -1);
 }
 
-} // namespace zerminal
+} // namespace zetty

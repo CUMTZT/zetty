@@ -6,7 +6,7 @@
 
 class QPainter;
 
-namespace zerminal {
+namespace zetty {
 
 enum class IconType {
     Terminal,
@@ -62,4 +62,4 @@ void paintIcon(QPainter &painter, const QRectF &rect, IconType type, const QColo
 
 QIcon makeIcon(IconType type, const QColor &color, int pixelSize = 18);
 
-} // namespace zerminal
+} // namespace zetty

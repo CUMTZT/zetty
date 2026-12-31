@@ -44,7 +44,7 @@
 
 #include "core/SftpClientInternal.h"
 
-namespace zerminal {
+namespace zetty {
 
 namespace {
 
@@ -122,7 +122,7 @@ public:
         if (build.usesConfigFile) {
             QString configError;
             configFile_ = TempConfigFile::materialize(
-                QStringLiteral("zerminal-sftp-XXXXXX"), QStringLiteral("SFTP"),
+                QStringLiteral("zetty-sftp-XXXXXX"), QStringLiteral("SFTP"),
                 build.configText, &configError);
             if (!configFile_) {
                 if (error)
@@ -482,7 +482,7 @@ public:
         job.tempRemotePath = transferTempPath(remotePath);
         job.type = JobType::UploadStage;
         job.stagedLocalPath = transferTempPath(
-            QDir(QDir::tempPath()).filePath(QStringLiteral("zerminal-upload")));
+            QDir(QDir::tempPath()).filePath(QStringLiteral("zetty-upload")));
         enqueue(job);
         return job.requestId;
     }
@@ -1348,4 +1348,4 @@ SftpClient *createSystemSftpClient(const SftpLaunchSpec &spec, QObject *parent)
 
 } // namespace sftpInternal
 
-} // namespace zerminal
+} // namespace zetty

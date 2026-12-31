@@ -13,7 +13,7 @@
 #include <system_error>
 #include <thread>
 
-namespace zerminal {
+namespace zetty {
 
 namespace {
 
@@ -215,4 +215,4 @@ bool resolveHostAddresses(const QString &host, int port, int timeoutMs,
     return true;
 }
 
-} // namespace zerminal
+} // namespace zetty

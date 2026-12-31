@@ -1,6 +1,6 @@
 #include "core/SshValidation.h"
 
-namespace zerminal {
+namespace zetty {
 
 bool sshTextHasControlOrSpace(const QString &value)
 {
@@ -104,4 +104,4 @@ QString proxyConfigValidationError(const ProxyConfig &proxy)
     return QString();
 }
 
-} // namespace zerminal
+} // namespace zetty

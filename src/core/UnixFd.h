@@ -12,7 +12,7 @@
 #include <unistd.h>
 #endif
 
-namespace zerminal {
+namespace zetty {
 
 #ifdef Q_OS_MACOS
 // Darwin has no SOCK_CLOEXEC or accept4. Keep forkpty from inheriting a
@@ -67,4 +67,4 @@ private:
 };
 #endif
 
-} // namespace zerminal
+} // namespace zetty

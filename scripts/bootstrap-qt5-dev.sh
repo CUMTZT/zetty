@@ -157,7 +157,7 @@ for name in crypto ssl ssh2; do
 done
 
 # Make sure the development kit can actually satisfy the modules used by
-# zerminal. This catches a missing system Qt runtime before CMake fails later.
+# zetty. This catches a missing system Qt runtime before CMake fails later.
 for module in Core Gui Widgets Test; do
     lib="$QT_LIB_DIR/libQt5${module}.so"
     if [ ! -e "$lib" ]; then

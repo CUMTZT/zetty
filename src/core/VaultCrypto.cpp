@@ -8,7 +8,7 @@
 
 #include <cstring>
 
-namespace zerminal {
+namespace zetty {
 namespace vault_crypto {
 
 namespace {
@@ -277,7 +277,7 @@ bool aeadDecryptAes256Gcm(const SecretBuffer &key, const QByteArray &iv,
 QByteArray legacyVaultAad(int version, int iterations,
                           const QByteArray &salt, const QByteArray &iv)
 {
-    return QByteArrayLiteral("zerminal-vault-v")
+    return QByteArrayLiteral("zetty-vault-v")
         + QByteArray::number(version)
         + QByteArrayLiteral("\nkdf=pbkdf2-sha256\ncipher=aes-256-gcm\niterations=")
         + QByteArray::number(iterations)
@@ -290,7 +290,7 @@ QByteArray slotV3Aad(const QString &vaultId, const QString &slotId,
                      const QByteArray &canonicalParams, const QString &cipher,
                      const QByteArray &salt, const QByteArray &iv)
 {
-    return QByteArrayLiteral("zerminal-vault-slot-v3\nvaultId=")
+    return QByteArrayLiteral("zetty-vault-slot-v3\nvaultId=")
         + vaultId.toUtf8()
         + QByteArrayLiteral("\nslotId=") + slotId.toUtf8()
         + QByteArrayLiteral("\nslotType=") + slotType.toUtf8()
@@ -305,7 +305,7 @@ QByteArray entryV3Aad(const QString &vaultId, const QString &entryId,
                       const QString &cipher, quint64 rev, bool deleted,
                       const QByteArray &iv)
 {
-    return QByteArrayLiteral("zerminal-vault-entry-v3\nvaultId=")
+    return QByteArrayLiteral("zetty-vault-entry-v3\nvaultId=")
         + vaultId.toUtf8()
         + QByteArrayLiteral("\nentryId=") + entryId.toUtf8()
         + QByteArrayLiteral("\ncipher=") + cipher.toUtf8()
@@ -355,4 +355,4 @@ int estimatePasswordStrength(const QString &password)
 }
 
 } // namespace vault_crypto
-} // namespace zerminal
+} // namespace zetty

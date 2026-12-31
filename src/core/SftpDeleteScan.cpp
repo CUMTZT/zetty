@@ -2,7 +2,7 @@
 
 #include "core/SftpPathUtils.h"
 
-namespace zerminal {
+namespace zetty {
 
 void SftpDeleteScan::start(const QVector<Seed> &seeds)
 {
@@ -74,4 +74,4 @@ bool SftpDeleteScan::processListing(const QString &path, const QVector<SftpEntry
     return true;
 }
 
-} // namespace zerminal
+} // namespace zetty

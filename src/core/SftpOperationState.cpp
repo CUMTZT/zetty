@@ -1,6 +1,6 @@
 #include "core/SftpOperationState.h"
 
-namespace zerminal {
+namespace zetty {
 
 void SftpOperationCoordinator::setConnectionState(SftpConnectionState state)
 {
@@ -53,4 +53,4 @@ void SftpOperationCoordinator::reset()
     work_ = SftpIdleWork{};
 }
 
-} // namespace zerminal
+} // namespace zetty

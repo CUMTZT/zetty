@@ -6,7 +6,7 @@
 #include <QDir>
 #include <QUrl>
 
-namespace zerminal {
+namespace zetty {
 
 namespace {
 
@@ -238,4 +238,4 @@ SshQuickConnectResult parseSshQuickConnect(const QString &input)
     return result;
 }
 
-} // namespace zerminal
+} // namespace zetty

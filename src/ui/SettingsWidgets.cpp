@@ -15,7 +15,7 @@
 
 #include <cmath>
 
-namespace zerminal {
+namespace zetty {
 
 namespace settings_ui {
 
@@ -204,7 +204,7 @@ void FontPreviewWidget::paintEvent(QPaintEvent *)
     bold.setBold(true);
 
     drawSegments(baseline, {
-        {QStringLiteral("dev@Zerminal"), t.terminalPalette[2]},
+        {QStringLiteral("dev@Zetty"), t.terminalPalette[2]},
         {QStringLiteral(" ~/workspace "), t.terminalPalette[4]},
         {QStringLiteral("main"), t.terminalPalette[5]},
     }, bold, static_cast<int>(rightLimit));
@@ -234,4 +234,4 @@ void FontPreviewWidget::paintEvent(QPaintEvent *)
     painter.drawPath(path);
 }
 
-} // namespace zerminal
+} // namespace zetty

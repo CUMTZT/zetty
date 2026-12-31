@@ -1,6 +1,6 @@
-# Zerminal Peony（银河麒麟 / UKUI 文件管理器）右键菜单插件
+# Zetty Peony（银河麒麟 / UKUI 文件管理器）右键菜单插件
 
-为 Peony 文件夹右键菜单、文件夹空白处右键菜单及桌面右键菜单添加一级选项 **“通过 Zerminal 打开”**，调用 `zerminal --dir <目录>` 启动本地终端标签页。
+为 Peony 文件夹右键菜单、文件夹空白处右键菜单及桌面右键菜单添加一级选项 **“通过 Zetty 打开”**，调用 `zetty --dir <目录>` 启动本地终端标签页。
 
 ## 编译
 
@@ -15,10 +15,10 @@ cmake --build build-peony
 ## 安装与生效
 
 ```bash
-sudo cp build-peony/libpeony-menu-plugin-zerminal.so /usr/lib/x86_64-linux-gnu/peony-extensions/
+sudo cp build-peony/libpeony-menu-plugin-zetty.so /usr/lib/x86_64-linux-gnu/peony-extensions/
 peony -q
 ```
 
-（重新打开文件管理器即可看到 **“通过 Zerminal 打开”**；如需卸载，删除该 `.so` 并重启 `peony`。）
+（重新打开文件管理器即可看到 **“通过 Zetty 打开”**；如需卸载，删除该 `.so` 并重启 `peony`。）
 
-> 请确保已安装支持 `--dir` 参数的 Zerminal 版本。
+> 请确保已安装支持 `--dir` 参数的 Zetty 版本。

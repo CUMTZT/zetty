@@ -3,7 +3,7 @@
 #include <QPair>
 #include <QPoint>
 
-namespace zerminal {
+namespace zetty {
 
 /// Widget-independent terminal cell selection state.  Coordinates use
 /// x = column and y = global row (history rows followed by screen rows).
@@ -38,4 +38,4 @@ private:
     bool dragging_ = false;
 };
 
-} // namespace zerminal
+} // namespace zetty

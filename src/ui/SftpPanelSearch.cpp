@@ -49,7 +49,7 @@
 #include <memory>
 #include <utility>
 
-namespace zerminal {
+namespace zetty {
 
 using namespace sftp_panel;
 
@@ -452,7 +452,7 @@ void SftpPanel::updateBreadcrumb()
         crumbLayout_->addWidget(button);
     };
     addCrumb(QStringLiteral("/"), QStringLiteral("/"));
-    const auto parts = currentPath_.split(QLatin1Char('/'), ZERMINAL_SKIP_EMPTY_PARTS);
+    const auto parts = currentPath_.split(QLatin1Char('/'), ZETTY_SKIP_EMPTY_PARTS);
     // Keep every ancestor reachable without forcing the terminal narrower.
     const int hidden = qMax(0, int(parts.size()) - 3);
     QMenu *ancestors = nullptr;
@@ -551,4 +551,4 @@ void SftpPanel::toggleCurrentDirectoryBookmark()
     emit settingsChanged(currentSettings());
 }
 
-} // namespace zerminal
+} // namespace zetty

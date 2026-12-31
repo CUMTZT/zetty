@@ -4,7 +4,7 @@
 
 #include <QFontMetricsF>
 
-namespace zerminal {
+namespace zetty {
 
 namespace {
 
@@ -43,4 +43,4 @@ int cjkFallbackPixelSize(const QFont &baseFont, int basePixelSize)
     return size;
 }
 
-} // namespace zerminal
+} // namespace zetty

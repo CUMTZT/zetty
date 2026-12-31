@@ -1,41 +1,41 @@
 #include "core/Logging.h"
 
-namespace zerminal {
+namespace zetty {
 
-Q_LOGGING_CATEGORY(lcConfig, "zerminal.config", QtInfoMsg)
-Q_LOGGING_CATEGORY(lcSession, "zerminal.session", QtInfoMsg)
-Q_LOGGING_CATEGORY(lcSsh, "zerminal.ssh", QtInfoMsg)
-Q_LOGGING_CATEGORY(lcSftp, "zerminal.sftp", QtInfoMsg)
-Q_LOGGING_CATEGORY(lcTunnel, "zerminal.tunnel", QtInfoMsg)
-Q_LOGGING_CATEGORY(lcUi, "zerminal.ui", QtInfoMsg)
+Q_LOGGING_CATEGORY(lcConfig, "zetty.config", QtInfoMsg)
+Q_LOGGING_CATEGORY(lcSession, "zetty.session", QtInfoMsg)
+Q_LOGGING_CATEGORY(lcSsh, "zetty.ssh", QtInfoMsg)
+Q_LOGGING_CATEGORY(lcSftp, "zetty.sftp", QtInfoMsg)
+Q_LOGGING_CATEGORY(lcTunnel, "zetty.tunnel", QtInfoMsg)
+Q_LOGGING_CATEGORY(lcUi, "zetty.ui", QtInfoMsg)
 
 bool configureLogLevel(const QString &level)
 {
     const QString normalized = level.trimmed().toLower();
     if (normalized == QLatin1String("debug")) {
         QLoggingCategory::setFilterRules(
-            QStringLiteral("zerminal.*.debug=true"));
+            QStringLiteral("zetty.*.debug=true"));
         return true;
     }
     if (normalized == QLatin1String("info")) {
         QLoggingCategory::setFilterRules(
-            QStringLiteral("zerminal.*.debug=false"));
+            QStringLiteral("zetty.*.debug=false"));
         return true;
     }
     if (normalized == QLatin1String("warning")
         || normalized == QLatin1String("warn")) {
         QLoggingCategory::setFilterRules(
-            QStringLiteral("zerminal.*.debug=false\nzerminal.*.info=false"));
+            QStringLiteral("zetty.*.debug=false\nzetty.*.info=false"));
         return true;
     }
     if (normalized == QLatin1String("error")) {
         QLoggingCategory::setFilterRules(
-            QStringLiteral("zerminal.*.debug=false\n"
-                           "zerminal.*.info=false\n"
-                           "zerminal.*.warning=false"));
+            QStringLiteral("zetty.*.debug=false\n"
+                           "zetty.*.info=false\n"
+                           "zetty.*.warning=false"));
         return true;
     }
     return false;
 }
 
-} // namespace zerminal
+} // namespace zetty

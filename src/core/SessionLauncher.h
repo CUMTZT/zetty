@@ -8,7 +8,7 @@
 
 #include <memory>
 
-namespace zerminal {
+namespace zetty {
 
 struct LaunchResult {
     bool ok = false;
@@ -50,5 +50,5 @@ public:
     static QString findSshProgram();
 };
 
-} // namespace zerminal
+} // namespace zetty
 

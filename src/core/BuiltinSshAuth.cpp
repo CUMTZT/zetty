@@ -15,7 +15,7 @@
 #include <cstring>
 #include <utility>
 
-namespace zerminal {
+namespace zetty {
 
 using namespace builtin_ssh;
 
@@ -543,4 +543,4 @@ bool BuiltinSshWorker::authenticateNode(int index, LIBSSH2_SESSION *session, QSt
 }
 
 
-} // namespace zerminal
+} // namespace zetty

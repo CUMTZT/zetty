@@ -6,7 +6,7 @@
 
 #include <deque>
 
-namespace zerminal {
+namespace zetty {
 
 /// Ordered, duplicate-free tracker of staging paths that still need cleanup.
 /// The hard entry cap prevents repeated failed transfers from growing memory
@@ -31,4 +31,4 @@ private:
     QSet<QString> pathsSet_;
 };
 
-} // namespace zerminal
+} // namespace zetty

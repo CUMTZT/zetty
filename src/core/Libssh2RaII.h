@@ -9,7 +9,7 @@
 
 #include <memory>
 
-namespace zerminal {
+namespace zetty {
 
 struct Libssh2SessionDeleter {
     void operator()(LIBSSH2_SESSION *session) const noexcept
@@ -93,4 +93,4 @@ using Libssh2KnownHostsPtr = std::unique_ptr<LIBSSH2_KNOWNHOSTS, Libssh2KnownHos
 using Libssh2ListenerPtr = std::unique_ptr<LIBSSH2_LISTENER, Libssh2ListenerDeleter>;
 using EvpCipherCtxPtr = std::unique_ptr<EVP_CIPHER_CTX, EvpCipherCtxDeleter>;
 
-} // namespace zerminal
+} // namespace zetty

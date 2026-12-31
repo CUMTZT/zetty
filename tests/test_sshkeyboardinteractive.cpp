@@ -2,7 +2,7 @@
 
 #include <QtTest>
 
-using namespace zerminal;
+using namespace zetty;
 
 class TestSshKeyboardInteractive : public QObject {
     Q_OBJECT

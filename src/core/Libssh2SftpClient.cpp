@@ -41,7 +41,7 @@
 
 #include "core/SftpClientInternal.h"
 
-namespace zerminal {
+namespace zetty {
 
 namespace {
 
@@ -698,4 +698,4 @@ SftpClient *createLibssh2SftpClient(const SftpLaunchSpec &spec,
 
 } // namespace sftpInternal
 
-} // namespace zerminal
+} // namespace zetty

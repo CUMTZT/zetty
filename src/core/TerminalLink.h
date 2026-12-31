@@ -3,7 +3,7 @@
 #include <QUrl>
 #include <QVector>
 
-namespace zerminal {
+namespace zetty {
 
 class TerminalEmulator;
 
@@ -67,4 +67,4 @@ inline QUrl terminalUrlAt(const TerminalEmulator &emulator, int row, int column)
     return terminalLinkAt(emulator, row, column).url;
 }
 
-} // namespace zerminal
+} // namespace zetty

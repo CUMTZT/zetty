@@ -7,7 +7,7 @@
 #include <cstring>
 #include <utility>
 
-namespace zerminal {
+namespace zetty {
 
 int TerminalEmulator::codepointWidth(uint cp)
 {
@@ -738,4 +738,4 @@ void TerminalEmulator::appendCombining(const QString &glyph)
     }
 }
 
-} // namespace zerminal
+} // namespace zetty

@@ -55,7 +55,7 @@
 
 #include <algorithm>
 
-namespace zerminal {
+namespace zetty {
 
 Pane *MainWindow::createBlankPane(const SessionRequest &request)
 {
@@ -173,7 +173,7 @@ LaunchResult MainWindow::createLaunch(const SessionRequest &request,
         }
     }
     return SessionLauncher::create(request, configRepository_,
-                                   QStringLiteral(ZERMINAL_VERSION_STRING),
+                                   QStringLiteral(ZETTY_VERSION_STRING),
                                    proxyAuthPath, proxyAuthKeepAlive,
                                    localWorkingDirectory);
 }
@@ -802,8 +802,8 @@ void MainWindow::saveNow(bool showErrors)
         if (showErrors)
             showError(QStringLiteral("无法保存配置"), error);
         else
-            qWarning("zerminal: %s", qPrintable(error));
+            qWarning("zetty: %s", qPrintable(error));
     }
 }
 
-} // namespace zerminal
+} // namespace zetty

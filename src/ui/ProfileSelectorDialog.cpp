@@ -29,7 +29,7 @@
 #include <map>
 #include <memory>
 
-namespace zerminal {
+namespace zetty {
 
 namespace {
 
@@ -818,4 +818,4 @@ void ProfileSelectorDialog::activateRow(int row)
     }
 }
 
-} // namespace zerminal
+} // namespace zetty

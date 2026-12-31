@@ -7,7 +7,7 @@
 #include <deque>
 #include <optional>
 
-namespace zerminal {
+namespace zetty {
 
 struct SftpTransferTask {
     enum class State {
@@ -71,4 +71,4 @@ private:
     quint64 nextId_ = 1;
 };
 
-} // namespace zerminal
+} // namespace zetty

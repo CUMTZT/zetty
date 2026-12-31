@@ -3,7 +3,7 @@
 #include <QByteArray>
 #include <QtGlobal>
 
-namespace zerminal {
+namespace zetty {
 
 /// FIFO byte queue backed by a power-of-two ring buffer.  Consumption advances
 /// the head in O(1) and appends copy into the ring; no front compaction or
@@ -50,4 +50,4 @@ private:
     int size_ = 0;
 };
 
-} // namespace zerminal
+} // namespace zetty

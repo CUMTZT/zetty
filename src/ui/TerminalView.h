@@ -31,7 +31,7 @@ class QDragEnterEvent;
 class QDragMoveEvent;
 class QDropEvent;
 
-namespace zerminal {
+namespace zetty {
 
 class BuiltinSshBackend;
 class ITerminalTransport;
@@ -364,4 +364,4 @@ private:
     QString imePreedit_;
 };
 
-} // namespace zerminal
+} // namespace zetty

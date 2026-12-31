@@ -3,7 +3,7 @@
 #include <QByteArray>
 #include <QString>
 
-namespace zerminal {
+namespace zetty {
 
 /// Atomic, flock-serialized known_hosts persistence helper.
 namespace KnownHostsStore {
@@ -14,4 +14,4 @@ bool appendEntry(const QString &knownHostsPath, const QString &host, int port,
 
 } // namespace KnownHostsStore
 
-} // namespace zerminal
+} // namespace zetty

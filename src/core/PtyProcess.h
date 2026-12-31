@@ -11,7 +11,7 @@
 
 class QSocketNotifier;
 
-namespace zerminal {
+namespace zetty {
 
 /// Runs a local program (shell or ssh) inside a pseudo terminal.
 ///
@@ -90,4 +90,4 @@ private:
 #endif
 };
 
-} // namespace zerminal
+} // namespace zetty

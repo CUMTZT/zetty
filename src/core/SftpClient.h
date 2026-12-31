@@ -10,7 +10,7 @@
 #include <functional>
 #include <optional>
 
-namespace zerminal {
+namespace zetty {
 
 /// Everything needed to open an SFTP browser. OpenSSH profiles use the system
 /// sftp client (and share the terminal's authenticated OpenSSH session when it
@@ -45,7 +45,7 @@ public:
         : QObject(parent)
     {
         qRegisterMetaType<SftpRequestId>("SftpRequestId");
-        qRegisterMetaType<SftpRequestId>("zerminal::SftpRequestId");
+        qRegisterMetaType<SftpRequestId>("zetty::SftpRequestId");
     }
     ~SftpClient() override = default;
 
@@ -147,4 +147,4 @@ void waitForPendingRemoteCleanup();
 /// Convenience overload: starts a shutdown budget when none is active.
 void waitForPendingRemoteCleanup(int timeoutMs);
 
-} // namespace zerminal
+} // namespace zetty

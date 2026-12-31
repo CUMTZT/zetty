@@ -7,7 +7,7 @@
 #include <deque>
 #include <functional>
 
-namespace zerminal {
+namespace zetty {
 
 /// Serializes synchronous and asynchronous SSH credential/host-key prompts so
 /// concurrent connections never drop or stack modal dialogs.  UI layers supply
@@ -51,4 +51,4 @@ private:
     bool processing_ = false;
 };
 
-} // namespace zerminal
+} // namespace zetty

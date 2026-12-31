@@ -9,7 +9,7 @@
 
 class QLabel;
 
-namespace zerminal {
+namespace zetty {
 
 namespace settings_ui {
 
@@ -57,4 +57,4 @@ private:
     AppearanceSettings appearance_;
 };
 
-} // namespace zerminal
+} // namespace zetty

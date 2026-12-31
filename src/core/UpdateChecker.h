@@ -12,7 +12,7 @@ class QNetworkAccessManager;
 class QNetworkReply;
 class QTimer;
 
-namespace zerminal {
+namespace zetty {
 
 struct UpdatePlatformAsset {
     QString file;
@@ -95,6 +95,6 @@ private:
     bool checking_ = false;
 };
 
-} // namespace zerminal
+} // namespace zetty
 
-Q_DECLARE_METATYPE(zerminal::UpdateCheckResult)
+Q_DECLARE_METATYPE(zetty::UpdateCheckResult)

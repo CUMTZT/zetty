@@ -41,7 +41,7 @@
 
 #include <algorithm>
 
-namespace zerminal {
+namespace zetty {
 
 namespace {
 
@@ -85,10 +85,10 @@ void MainWindow::updateWindowTitle()
 {
     TabPage *page = currentTab();
     if (!page) {
-        setWindowTitle(QStringLiteral("Zerminal"));
+        setWindowTitle(QStringLiteral("Zetty"));
         return;
     }
-    setWindowTitle(QStringLiteral("%1 — Zerminal").arg(page->tabTitle()));
+    setWindowTitle(QStringLiteral("%1 — Zetty").arg(page->tabTitle()));
 }
 
 void MainWindow::connectTab(TabPage *page)
@@ -557,4 +557,4 @@ void MainWindow::nextTab(int delta)
     setCurrentTab((currentTab_ + delta + count) % count);
 }
 
-} // namespace zerminal
+} // namespace zetty

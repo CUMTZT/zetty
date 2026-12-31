@@ -10,7 +10,7 @@
 
 #include <memory>
 
-namespace zerminal {
+namespace zetty {
 
 constexpr int kRecentProfileLimit = 3;
 
@@ -519,4 +519,4 @@ struct LaunchSpec {
     std::vector<std::shared_ptr<QFile>> keepAliveFiles;
 };
 
-} // namespace zerminal
+} // namespace zetty

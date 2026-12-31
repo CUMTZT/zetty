@@ -7,7 +7,7 @@
 
 #include <atomic>
 
-namespace zerminal {
+namespace zetty {
 
 #if defined(Q_OS_MACOS) || defined(Q_OS_WIN)
 constexpr int kSocketSendFlags = 0;
@@ -21,4 +21,4 @@ SocketHandle connectTcpSocket(const QString &host, int port, int timeoutMs,
                      const std::atomic<bool> &cancel, QString *error,
                      bool *resolveFailed = nullptr);
 
-} // namespace zerminal
+} // namespace zetty

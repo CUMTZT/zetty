@@ -16,7 +16,7 @@
 #include <openssl/evp.h>
 #include <openssl/pem.h>
 
-namespace zerminal {
+namespace zetty {
 
 namespace {
 
@@ -63,7 +63,7 @@ UpdateChecker::UpdateChecker(QObject *parent)
     , timeoutTimer_(new QTimer(this))
     , manifestUrl_(defaultManifestUrl())
     , publicKeyPem_(defaultPublicKeyPem())
-    , currentVersion_(QStringLiteral(ZERMINAL_VERSION_STRING))
+    , currentVersion_(QStringLiteral(ZETTY_VERSION_STRING))
 {
     timeoutTimer_->setSingleShot(true);
     timeoutTimer_->setInterval(10000);
@@ -80,7 +80,7 @@ UpdateChecker::~UpdateChecker()
 
 QUrl UpdateChecker::defaultManifestUrl()
 {
-    return QUrl(QStringLiteral("http://47.94.215.223:18080/zerminal/latest.json"));
+    return QUrl(QStringLiteral("http://47.94.215.223:18080/zetty/latest.json"));
 }
 
 QByteArray UpdateChecker::defaultPublicKeyPem()
@@ -283,7 +283,7 @@ void UpdateChecker::fetchUrl(const QUrl &url, int maxBytes, bool isSignature)
                          QNetworkRequest::NoLessSafeRedirectPolicy);
     request.setRawHeader("Cache-Control", "no-cache");
     request.setRawHeader("User-Agent",
-                         QByteArray("Zerminal/") + currentVersion_.toUtf8());
+                         QByteArray("Zetty/") + currentVersion_.toUtf8());
 
     pendingBuffer_.clear();
     QNetworkReply *reply = network_->get(request);
@@ -370,4 +370,4 @@ void UpdateChecker::finishWithManifest(const QByteArray &manifestBytes,
     emit checkFinished(result);
 }
 
-} // namespace zerminal
+} // namespace zetty

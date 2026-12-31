@@ -16,7 +16,7 @@ class QScrollArea;
 class QSpinBox;
 class QVBoxLayout;
 
-namespace zerminal {
+namespace zetty {
 
 class ConfigRepository;
 class SshTunnelManager;
@@ -81,4 +81,4 @@ private:
     QVBoxLayout *tunnelsLayout_ = nullptr;
 };
 
-} // namespace zerminal
+} // namespace zetty

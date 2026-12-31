@@ -2,7 +2,7 @@
 
 #include <QChar>
 
-namespace zerminal {
+namespace zetty {
 
 namespace UnicodeWidth {
 
@@ -108,4 +108,4 @@ bool isCjkGlyphCodepoint(uint cp)
 
 } // namespace UnicodeWidth
 
-} // namespace zerminal
+} // namespace zetty

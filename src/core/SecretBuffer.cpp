@@ -7,7 +7,7 @@
 #include <cstring>
 #include <utility>
 
-namespace zerminal {
+namespace zetty {
 
 SecretBuffer::SecretBuffer(const QByteArray &bytes)
 {
@@ -83,4 +83,4 @@ void SecretBuffer::clear()
     cleanseByteArray(&data_);
 }
 
-} // namespace zerminal
+} // namespace zetty

@@ -7,7 +7,7 @@
 #include <QMap>
 #include <QWidget>
 
-namespace zerminal {
+namespace zetty {
 
 class IconButton;
 class ZTabBar;
@@ -55,4 +55,4 @@ private:
     WindowDragHelper windowDrag_;
 };
 
-} // namespace zerminal
+} // namespace zetty

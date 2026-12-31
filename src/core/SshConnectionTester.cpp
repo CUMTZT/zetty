@@ -19,7 +19,7 @@
 #include <QTimer>
 #include <QUuid>
 
-namespace zerminal {
+namespace zetty {
 
 namespace {
 
@@ -752,7 +752,7 @@ void SshConnectionTester::startOpenSshProbe()
     if (build.usesConfigFile) {
         QString configError;
         configFile_ = TempConfigFile::materialize(
-            QStringLiteral("zerminal-ssh-test-XXXXXX"), QStringLiteral("SSH"),
+            QStringLiteral("zetty-ssh-test-XXXXXX"), QStringLiteral("SSH"),
             build.configText, &configError);
         if (!configFile_) {
             failOpenSshProbe(SshConnectionStage::LocalConfig, false, configError);
@@ -945,4 +945,4 @@ void SshConnectionTester::failOpenSshProbe(SshConnectionStage stage, bool needsI
     finish(false, needsInteraction, message);
 }
 
-} // namespace zerminal
+} // namespace zetty

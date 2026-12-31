@@ -3,7 +3,7 @@
 #include <QDir>
 #include <QPointer>
 
-namespace zerminal {
+namespace zetty {
 
 ApplicationContext::ApplicationContext(const QString &configDir,
                                        const AppConfigData &initialConfig,
@@ -33,4 +33,4 @@ ApplicationContext::~ApplicationContext()
     tunnelManager_.stopAll(false);
 }
 
-} // namespace zerminal
+} // namespace zetty

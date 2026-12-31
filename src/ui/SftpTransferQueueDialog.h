@@ -9,7 +9,7 @@ class QLabel;
 class QListView;
 class QPushButton;
 
-namespace zerminal {
+namespace zetty {
 
 class SftpTransferQueueModel;
 
@@ -46,4 +46,4 @@ private:
     bool refreshing_ = false;
 };
 
-} // namespace zerminal
+} // namespace zetty

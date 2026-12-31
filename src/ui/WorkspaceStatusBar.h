@@ -9,7 +9,7 @@
 class QLabel;
 class QPushButton;
 
-namespace zerminal {
+namespace zetty {
 
 /// Compact, theme-aware workspace footer showing the active pane's state,
 /// identity, SSH backend/proxy badges, tunnel count and terminal grid.
@@ -86,4 +86,4 @@ private:
     bool updatingVisibility_ = false;
 };
 
-} // namespace zerminal
+} // namespace zetty

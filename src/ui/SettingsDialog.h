@@ -19,7 +19,7 @@ class QPushButton;
 class QScrollArea;
 class QStackedWidget;
 
-namespace zerminal {
+namespace zetty {
 
 class CredentialVault;
 class FontPreviewWidget;
@@ -116,4 +116,4 @@ private:
     QVBoxLayout *shortcutsLayout_ = nullptr;
 };
 
-} // namespace zerminal
+} // namespace zetty

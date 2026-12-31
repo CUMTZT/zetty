@@ -26,7 +26,7 @@
 #include <mutex>
 #include <utility>
 
-namespace zerminal {
+namespace zetty {
 
 bool BuiltinSshSession::cancel()
 {
@@ -512,13 +512,13 @@ SshPromptResponse BuiltinSshWorker::ask(const SshPromptRequest &request)
 BuiltinSshBackend::BuiltinSshBackend(QObject *parent)
     : QObject(parent)
 {
-    qRegisterMetaType<SshPromptRequest>("zerminal::SshPromptRequest");
-    qRegisterMetaType<SshPromptResponse>("zerminal::SshPromptResponse");
+    qRegisterMetaType<SshPromptRequest>("zetty::SshPromptRequest");
+    qRegisterMetaType<SshPromptResponse>("zetty::SshPromptResponse");
     qRegisterMetaType<SftpEntryList>("SftpEntryList");
-    qRegisterMetaType<SftpEntryList>("zerminal::SftpEntryList");
+    qRegisterMetaType<SftpEntryList>("zetty::SftpEntryList");
     qRegisterMetaType<SftpRequestId>("SftpRequestId");
-    qRegisterMetaType<SftpRequestId>("zerminal::SftpRequestId");
-    qRegisterMetaType<SshConnectionDiagnostic>("zerminal::SshConnectionDiagnostic");
+    qRegisterMetaType<SftpRequestId>("zetty::SftpRequestId");
+    qRegisterMetaType<SshConnectionDiagnostic>("zetty::SshConnectionDiagnostic");
     ensureLibssh2();
 }
 
@@ -573,8 +573,8 @@ bool BuiltinSshBackend::startWorker(const BuiltinSshPlan &plan, int cols, int ro
     connect(thread, &QThread::finished, thread,
             [thread]() { unregisterActiveSshThread(thread); }, Qt::DirectConnection);
     worker->moveToThread(thread);
-    const char *threadName = mode == WorkerMode::Sftp ? "zerminal-sftp"
-        : mode == WorkerMode::Tunnel ? "zerminal-tunnel" : "zerminal-ssh";
+    const char *threadName = mode == WorkerMode::Sftp ? "zetty-sftp"
+        : mode == WorkerMode::Tunnel ? "zetty-tunnel" : "zetty-ssh";
     thread->setObjectName(QString::fromLatin1(threadName));
     // These lifetimes are independent of the window/panel. The worker always
     // cleans up libssh2 and its relays in its own thread before quitting.
@@ -950,7 +950,7 @@ bool BuiltinSshWorker::connectNode(int index, SocketHandle relayFd, QString *err
     }
     libssh2_session_set_blocking(session, 1);
     libssh2_session_set_timeout(session, plan_.connectTimeout * 1000);
-    libssh2_session_banner_set(session, "SSH-2.0-zerminal_" ZERMINAL_VERSION_STRING);
+    libssh2_session_banner_set(session, "SSH-2.0-zetty_" ZETTY_VERSION_STRING);
     emitConnectionProgress(index, SshConnectionStage::Handshake, SshConnectionState::Running);
     if (libssh2_session_handshake(session, fd) != 0) {
         const QString message = sessionError(session, QStringLiteral("SSH 握手失败"));
@@ -1364,7 +1364,7 @@ void BuiltinSshWorker::cleanupChain()
                 node.session = nullptr;
         }
         libssh2_session_set_blocking(session, 1);
-        libssh2_session_disconnect_ex(session, SSH_DISCONNECT_BY_APPLICATION, "zerminal closing", "");
+        libssh2_session_disconnect_ex(session, SSH_DISCONNECT_BY_APPLICATION, "zetty closing", "");
         libssh2_session_free(session);
     }
     for (auto it = relays_.rbegin(); it != relays_.rend(); ++it) {
@@ -1381,7 +1381,7 @@ void BuiltinSshWorker::cleanupChain()
             libssh2_session_set_blocking(it->session, 1);
             if (it->authenticated) {
                 libssh2_session_disconnect_ex(it->session, SSH_DISCONNECT_BY_APPLICATION,
-                                              "zerminal closing", "");
+                                              "zetty closing", "");
             }
             libssh2_session_free(it->session);
             it->session = nullptr;
@@ -1398,4 +1398,4 @@ void BuiltinSshWorker::cleanupChain()
         session_->queuedInputBytes.store(0);
 }
 
-} // namespace zerminal
+} // namespace zetty

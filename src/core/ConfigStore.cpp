@@ -16,7 +16,7 @@
 
 #include <algorithm>
 
-namespace zerminal {
+namespace zetty {
 namespace ConfigStore {
 
 namespace {
@@ -25,22 +25,22 @@ constexpr qint64 kMaxConfigFileBytes = 8 * 1024 * 1024;
 
 QString defaultConfigDir()
 {
-    const QString explicitDir = qEnvironmentVariable("ZERMINAL_CONFIG_DIR");
+    const QString explicitDir = qEnvironmentVariable("ZETTY_CONFIG_DIR");
     if (!explicitDir.isEmpty())
         return QDir::cleanPath(explicitDir);
 
     const QString base = qEnvironmentVariable("XDG_CONFIG_HOME");
     if (!base.isEmpty() && QDir::isAbsolutePath(base))
-        return QDir::cleanPath(QDir(base).filePath(QStringLiteral("zerminal")));
+        return QDir::cleanPath(QDir(base).filePath(QStringLiteral("zetty")));
 #ifdef Q_OS_WIN
     return QDir(QStandardPaths::writableLocation(QStandardPaths::GenericConfigLocation))
-        .filePath(QStringLiteral("zerminal"));
+        .filePath(QStringLiteral("zetty"));
 #elif defined(Q_OS_MACOS)
     return QDir::cleanPath(QDir(QDir::homePath()).filePath(
-        QStringLiteral("Library/Application Support/zerminal")));
+        QStringLiteral("Library/Application Support/zetty")));
 #else
     return QDir::cleanPath(QDir(QDir::homePath()).filePath(
-        QStringLiteral(".config/zerminal")));
+        QStringLiteral(".config/zetty")));
 #endif
 }
 
@@ -58,7 +58,7 @@ QString normalizedProfileGroup(const QString &value)
 {
     QString normalized = value.trimmed();
     normalized.replace(QLatin1Char('\\'), QLatin1Char('/'));
-    const QStringList rawParts = normalized.split(QLatin1Char('/'), ZERMINAL_SKIP_EMPTY_PARTS);
+    const QStringList rawParts = normalized.split(QLatin1Char('/'), ZETTY_SKIP_EMPTY_PARTS);
     QStringList parts;
     for (const QString &rawPart : rawParts) {
         QString part = rawPart.trimmed();
@@ -87,7 +87,7 @@ QStringList profileGroupSegments(const QString &value)
     const QString normalized = normalizedProfileGroup(value);
     if (normalized.isEmpty())
         return QStringList();
-    return normalized.split(QLatin1Char('/'), ZERMINAL_SKIP_EMPTY_PARTS);
+    return normalized.split(QLatin1Char('/'), ZETTY_SKIP_EMPTY_PARTS);
 }
 
 QStringList profileGroupNames(const QVector<SshProfile> &profiles)
@@ -285,4 +285,4 @@ bool save(const QString &configDir, const AppConfigData &data, QString *error)
 }
 
 } // namespace ConfigStore
-} // namespace zerminal
+} // namespace zetty

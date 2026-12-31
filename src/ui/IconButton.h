@@ -9,7 +9,7 @@ class QEnterEvent;
 #endif
 #include <QSize>
 
-namespace zerminal {
+namespace zetty {
 
 /// Compact square icon button used throughout the custom-painted chrome.
 class IconButton : public QAbstractButton {
@@ -52,5 +52,5 @@ private:
     QColor colorOverride_;
 };
 
-} // namespace zerminal
+} // namespace zetty
 

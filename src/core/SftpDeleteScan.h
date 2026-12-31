@@ -8,7 +8,7 @@
 #include <QStringList>
 #include <QVector>
 
-namespace zerminal {
+namespace zetty {
 
 /// Pure, QtWidgets-free BFS planner for recursive SFTP deletion.
 class SftpDeleteScan {
@@ -47,4 +47,4 @@ private:
     int nonEmptySelectedDirs_ = 0;
 };
 
-} // namespace zerminal
+} // namespace zetty

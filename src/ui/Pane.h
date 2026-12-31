@@ -11,7 +11,7 @@
 class QSplitter;
 class QVariantAnimation;
 
-namespace zerminal {
+namespace zetty {
 
 class PaneStatusBar;
 class PaneBanner;
@@ -153,4 +153,4 @@ private:
     bool framed_ = false;
 };
 
-} // namespace zerminal
+} // namespace zetty

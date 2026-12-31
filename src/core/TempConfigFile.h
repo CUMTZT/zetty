@@ -5,7 +5,7 @@
 
 #include <memory>
 
-namespace zerminal {
+namespace zetty {
 
 /// Creates an owner-only temporary OpenSSH config file that removes itself
 /// when the returned shared file is released, and resolves the test known_hosts
@@ -20,4 +20,4 @@ QString knownHostsPath(const QString &fallback);
 
 } // namespace TempConfigFile
 
-} // namespace zerminal
+} // namespace zetty

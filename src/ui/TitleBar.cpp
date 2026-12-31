@@ -14,7 +14,7 @@
 #include <QMouseEvent>
 #include <QPainter>
 
-namespace zerminal {
+namespace zetty {
 
 TitleBar::TitleBar(QWidget *parent)
     : QWidget(parent)
@@ -231,4 +231,4 @@ void TitleBar::mouseDoubleClickEvent(QMouseEvent *event)
     QWidget::mouseDoubleClickEvent(event);
 }
 
-} // namespace zerminal
+} // namespace zetty

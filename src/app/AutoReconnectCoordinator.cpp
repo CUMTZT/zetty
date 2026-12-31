@@ -4,7 +4,7 @@
 
 #include <QTimer>
 
-namespace zerminal {
+namespace zetty {
 
 AutoReconnectCoordinator::AutoReconnectCoordinator(QObject *parent)
     : QObject(parent)
@@ -186,4 +186,4 @@ bool AutoReconnectCoordinator::isTracking(QObject *key) const
     return key && states_.contains(key);
 }
 
-} // namespace zerminal
+} // namespace zetty

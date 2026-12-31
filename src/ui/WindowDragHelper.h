@@ -6,7 +6,7 @@
 class QMouseEvent;
 class QWidget;
 
-namespace zerminal {
+namespace zetty {
 
 /// Shared frameless-window drag state for title bars and dialog headers.
 /// Handles drag threshold, restoring a maximized window under the pointer and
@@ -27,4 +27,4 @@ private:
     qreal pressFraction_ = 0.5;
 };
 
-} // namespace zerminal
+} // namespace zetty

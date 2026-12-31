@@ -6,14 +6,14 @@
 #include <QString>
 #include <QStringList>
 
-namespace zerminal {
+namespace zetty {
 
-/// Loads and persists zerminal's JSON configuration.
+/// Loads and persists zetty's JSON configuration.
 ///
 /// The file lives at <config-dir>/config.json. The config directory resolves in
 /// this order:
-///   1. $ZERMINAL_CONFIG_DIR
-///   2. $XDG_CONFIG_HOME/zerminal
+///   1. $ZETTY_CONFIG_DIR
+///   2. $XDG_CONFIG_HOME/zetty
 ///   3. Platform default (Windows LocalAppData, macOS Application Support, Linux ~/.config)
 namespace ConfigStore {
 
@@ -52,4 +52,4 @@ QString normalizedSshBackend(const QString &value);
 QString normalizedAuthMethod(const QString &value);
 
 } // namespace ConfigStore
-} // namespace zerminal
+} // namespace zetty

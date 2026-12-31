@@ -4,7 +4,7 @@
 #include <QStringList>
 #include <QVector>
 
-namespace zerminal {
+namespace zetty {
 
 /// One concrete Host alias discovered in the user's OpenSSH configuration.
 struct SshConfigAliasInfo {
@@ -26,4 +26,4 @@ struct SshConfigImportResult {
 /// and are skipped.
 SshConfigImportResult discoverSshConfigAliases(const QString &configPath = QString());
 
-} // namespace zerminal
+} // namespace zetty

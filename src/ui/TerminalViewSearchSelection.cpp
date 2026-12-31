@@ -43,7 +43,7 @@
 #include <cmath>
 #include <utility>
 
-namespace zerminal {
+namespace zetty {
 
 using namespace terminal_view;
 
@@ -616,4 +616,4 @@ void TerminalView::scheduleSearchRefresh()
     searchRefreshTimer_->start();
 }
 
-} // namespace zerminal
+} // namespace zetty

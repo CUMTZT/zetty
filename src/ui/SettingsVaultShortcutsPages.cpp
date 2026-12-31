@@ -38,7 +38,7 @@
 
 #include <functional>
 
-namespace zerminal {
+namespace zetty {
 
 using namespace settings_ui;
 
@@ -970,13 +970,13 @@ void SettingsDialog::rebuildVault()
             QPointer<SettingsDialog> self(this);
             if (!self || !self->vault_ || !self->vault_->isUnlocked())
                 return;
-            const QString defaultName = QStringLiteral("zerminal-vault-%1.zvault")
+            const QString defaultName = QStringLiteral("zetty-vault-%1.zvault")
                 .arg(QDate::currentDate().toString(QStringLiteral("yyyyMMdd")));
             const QString path = QFileDialog::getSaveFileName(
                 self.data(),
                 QStringLiteral("导出加密保险库备份"),
                 defaultName,
-                QStringLiteral("Zerminal 加密备份 (*.zvault);;所有文件 (*)"));
+                QStringLiteral("Zetty 加密备份 (*.zvault);;所有文件 (*)"));
             if (path.isEmpty() || !self)
                 return;
             int exportedCount = 0;
@@ -1003,7 +1003,7 @@ void SettingsDialog::rebuildVault()
                 self.data(),
                 QStringLiteral("导入加密保险库备份"),
                 QString(),
-                QStringLiteral("Zerminal 加密备份 (*.zvault *.json);;所有文件 (*)"));
+                QStringLiteral("Zetty 加密备份 (*.zvault *.json);;所有文件 (*)"));
             if (path.isEmpty() || !self)
                 return;
             CredentialVault::ImportResult result;
@@ -1427,4 +1427,4 @@ void SettingsDialog::rebuildVaultEntries()
     }
 }
 
-} // namespace zerminal
+} // namespace zetty

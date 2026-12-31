@@ -3,7 +3,7 @@
 #include <QString>
 #include <QtGlobal>
 
-namespace zerminal {
+namespace zetty {
 
 /// Formats an SFTP byte count using binary units and compact precision.
 QString sftpFormatSize(quint64 size);
@@ -12,4 +12,4 @@ QString sftpFormatDate(quint32 mtime);
 /// Formats Unix permission bits, including setuid/setgid/sticky flags.
 QString sftpModeString(quint32 mode);
 
-} // namespace zerminal
+} // namespace zetty

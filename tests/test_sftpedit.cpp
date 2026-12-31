@@ -14,7 +14,7 @@
 
 #include <algorithm>
 
-using namespace zerminal;
+using namespace zetty;
 
 static QByteArray fileBytes(const QString &path)
 {

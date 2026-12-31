@@ -7,7 +7,7 @@
 
 #include <functional>
 
-namespace zerminal {
+namespace zetty {
 
 struct SshKeyboardInteractivePrompt {
     QString text;
@@ -35,4 +35,4 @@ SshKeyboardInteractiveResult collectKeyboardInteractiveResponses(
     int maxPrompts = 8,
     int maxResponseBytes = 4096);
 
-} // namespace zerminal
+} // namespace zetty

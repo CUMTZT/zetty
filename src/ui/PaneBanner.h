@@ -5,7 +5,7 @@
 
 class QPushButton;
 
-namespace zerminal {
+namespace zetty {
 
 /// Floating reconnect banner shown over the terminal when a session exits.
 class PaneBanner : public QWidget {
@@ -25,4 +25,4 @@ private:
     QString message_;
 };
 
-} // namespace zerminal
+} // namespace zetty

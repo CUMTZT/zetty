@@ -6,7 +6,7 @@
 
 #include <QDir>
 
-namespace zerminal {
+namespace zetty {
 
 ConfigRepository::ConfigRepository(const QString &configDir, const AppConfigData &initial,
                                    QObject *parent)
@@ -215,7 +215,7 @@ bool ConfigRepository::renameProfileGroup(const QString &group,
     rawTarget.replace(QLatin1Char('\\'), QLatin1Char('/'));
     QStringList toSegments;
     const QStringList rawParts =
-        rawTarget.split(QLatin1Char('/'), ZERMINAL_SKIP_EMPTY_PARTS);
+        rawTarget.split(QLatin1Char('/'), ZETTY_SKIP_EMPTY_PARTS);
     for (const QString &rawPart : rawParts) {
         QString part = rawPart.trimmed();
         if (part.isEmpty() || part == QLatin1String(".") || part == QLatin1String(".."))
@@ -364,4 +364,4 @@ bool ConfigRepository::removeTunnel(const QString &tunnelId)
     return true;
 }
 
-} // namespace zerminal
+} // namespace zetty

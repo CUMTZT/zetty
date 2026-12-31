@@ -26,7 +26,7 @@
 
 #include <utility>
 
-namespace zerminal {
+namespace zetty {
 
 using namespace sftp_panel;
 
@@ -617,4 +617,4 @@ void SftpPanel::applyTheme()
         entryProxy_->refreshTheme(t);
 }
 
-} // namespace zerminal
+} // namespace zetty

@@ -12,7 +12,7 @@
 #include <openssl/evp.h>
 #include <openssl/pem.h>
 
-using namespace zerminal;
+using namespace zetty;
 
 namespace {
 
@@ -116,8 +116,8 @@ void TestUpdateChecker::verifiesManifestSignatureAndRejectsTampering()
          QJsonObject{
              {QStringLiteral("linux-amd64-deb"),
               QJsonObject{
-                  {QStringLiteral("file"), QStringLiteral("zerminal_0.2.0_amd64.deb")},
-                  {QStringLiteral("url"), QStringLiteral("http://47.94.215.223:18080/zerminal/releases/0.2.0/zerminal_0.2.0_amd64.deb")},
+                  {QStringLiteral("file"), QStringLiteral("zetty_0.2.0_amd64.deb")},
+                  {QStringLiteral("url"), QStringLiteral("http://47.94.215.223:18080/zetty/releases/0.2.0/zetty_0.2.0_amd64.deb")},
                   {QStringLiteral("sha256"), QStringLiteral("abc123")},
                   {QStringLiteral("size"), 12345},
               }},

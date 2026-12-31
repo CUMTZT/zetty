@@ -15,7 +15,7 @@
 
 class QTemporaryDir;
 
-namespace zerminal {
+namespace zetty {
 
 /// Copies files and directories between remote SFTP locations through local
 /// temporary storage.  The job is driven by SftpClient callbacks so both SFTP
@@ -125,4 +125,4 @@ private:
     QString firstError_;
 };
 
-} // namespace zerminal
+} // namespace zetty

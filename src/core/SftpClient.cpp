@@ -44,7 +44,7 @@
 
 #include "core/SftpClientInternal.h"
 
-namespace zerminal {
+namespace zetty {
 
 namespace sftpInternal {
 
@@ -123,7 +123,7 @@ QString parsePwd(const QByteArray &output)
 {
     QString result;
     const QStringList lines = QString::fromUtf8(output).trimmed().split(
-        QLatin1Char('\n'), ZERMINAL_SKIP_EMPTY_PARTS);
+        QLatin1Char('\n'), ZETTY_SKIP_EMPTY_PARTS);
     for (QString line : lines) {
         line = line.trimmed();
         if (line.startsWith(QStringLiteral("sftp>")))
@@ -295,7 +295,7 @@ SftpClient *SftpClient::create(const SftpLaunchSpec &spec, SftpPromptHandler pro
                                QObject *parent)
 {
     qRegisterMetaType<SftpEntryList>("SftpEntryList");
-    qRegisterMetaType<SftpEntryList>("zerminal::SftpEntryList");
+    qRegisterMetaType<SftpEntryList>("zetty::SftpEntryList");
     if (spec.useSystemSftp)
         return createSystemSftpClient(spec, parent);
     return createLibssh2SftpClient(spec, std::move(promptHandler), parent);
@@ -427,4 +427,4 @@ SftpLaunchSpec sftpLaunchSpecForSession(const LaunchSpec &launch,
     return spec;
 }
 
-} // namespace zerminal
+} // namespace zetty

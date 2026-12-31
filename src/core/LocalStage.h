@@ -22,7 +22,7 @@
 #include <unistd.h>
 #endif
 
-namespace zerminal {
+namespace zetty {
 
 enum class LocalStagePhase : int {
     Running = 0,
@@ -208,4 +208,4 @@ inline void stageLocalRegularFile(const QString &sourcePath, const QString &targ
     failLocalStage(*state);
 }
 
-} // namespace zerminal
+} // namespace zetty

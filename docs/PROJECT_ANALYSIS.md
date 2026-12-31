@@ -1,4 +1,4 @@
-# zerminal 工程分析报告
+# zetty 工程分析报告
 
 2026-12-15 · `master` / `14c26d6` · 应用版本 `0.1.0`
 
@@ -6,7 +6,7 @@
 
 ## 结论
 
-zerminal 是用 C++17 和 Qt Widgets 开发的桌面终端。一个窗格可以运行本地 Shell、系统 OpenSSH 或内置 libssh2 会话。三条路径共用自研 VT 引擎、输入编码和绘制逻辑。工程已经具备嵌套分屏、会话布局恢复、跳板链、两种 SFTP 客户端和本地凭据保险库。
+zetty 是用 C++17 和 Qt Widgets 开发的桌面终端。一个窗格可以运行本地 Shell、系统 OpenSSH 或内置 libssh2 会话。三条路径共用自研 VT 引擎、输入编码和绘制逻辑。工程已经具备嵌套分屏、会话布局恢复、跳板链、两种 SFTP 客户端和本地凭据保险库。
 
 **当前提交在本次 macOS arm64 环境上无法直接构建。** 阻塞点位于内置 SSH 的套接字创建与接收。该文件始终编入核心库，因此只用本地终端或系统 OpenSSH 也会遇到这个问题。解决编译问题后，系统 SFTP 还有两处经实测确认的兼容性问题。临时副本经过三组小范围调整后，全部 7 个 CTest 目标通过，包含实际运行的本地 SSH 集成测试。仓库源码未应用这些调整。
 
@@ -31,7 +31,7 @@ zerminal 是用 C++17 和 Qt Widgets 开发的桌面终端。一个窗格可以�
 
 1. [BuiltinSshBackend.cpp](../src/core/BuiltinSshBackend.cpp#L111) 的 111、241、305 行分别处理出站连接、跳板监听和连接接收。当前 SDK 未提供代码直接使用的 `SOCK_CLOEXEC` 和 `accept4`。正式修复应集中封装平台差异，在支持的系统上保留原子设置方式，回退路径检查错误，并考虑与其他线程启动子进程时的描述符继承竞争。
 2. [SshCommandBuilder.cpp](../src/core/SshCommandBuilder.cpp#L241) 将原始值拼入 `-o ControlPath=…`。本机 Qt 运行目录含 `Library/Application Support`。即使进程参数已分开传递，OpenSSH 仍会解析选项内部的空格，报 `keyword controlpath extra arguments at end of line?`。副本 B 复用文件内已有的 `quoteConfigValue()`。终端和系统 SFTP 共用此构造逻辑，建议同时验证两者。
-3. [SftpClient.cpp](../src/core/SftpClient.cpp#L137) 的正则能匹配目录行，但把第 8 个捕获组直接作为文件名。实测得到 `/tmp/zerminal-system-sftp-test.txt`，而[测试](../tests/test_builtinssh_integration.cpp#L535)和面板期待 `zerminal-system-sftp-test.txt`。正式实现应区分远端完整路径和显示名，覆盖相对名、绝对路径、空格、符号链接及目录项。副本 C 只验证了当前测试样本。
+3. [SftpClient.cpp](../src/core/SftpClient.cpp#L137) 的正则能匹配目录行，但把第 8 个捕获组直接作为文件名。实测得到 `/tmp/zetty-system-sftp-test.txt`，而[测试](../tests/test_builtinssh_integration.cpp#L535)和面板期待 `zetty-system-sftp-test.txt`。正式实现应区分远端完整路径和显示名，覆盖相对名、绝对路径、空格、符号链接及目录项。副本 C 只验证了当前测试样本。
 
 ### macOS 打包结果
 
@@ -46,7 +46,7 @@ zerminal 是用 C++17 和 Qt Widgets 开发的桌面终端。一个窗格可以�
 
 | 关注点 | 建议从这里读起 | 职责与边界 |
 | --- | --- | --- |
-| 构建与资源 | [CMakeLists.txt](../CMakeLists.txt)、[resources.qrc](../resources/resources.qrc) | `zerminal_core` 为静态库，链接 Qt Core/Gui、OpenSSL Crypto、libssh2 和线程库。应用层增加 Widgets、表单及嵌入资源。非 Apple 平台额外链接 util |
+| 构建与资源 | [CMakeLists.txt](../CMakeLists.txt)、[resources.qrc](../resources/resources.qrc) | `zetty_core` 为静态库，链接 Qt Core/Gui、OpenSSL Crypto、libssh2 和线程库。应用层增加 Widgets、表单及嵌入资源。非 Apple 平台额外链接 util |
 | 数据与配置 | [Models.h](../src/core/Models.h)、[ConfigStore.cpp](../src/core/ConfigStore.cpp#L356) | `AppConfigData` 汇总设置、主机、跳板与布局。按 ID 引用主机，加载和主窗口保存前均规范化 |
 | 启动与布局 | [main.cpp](../src/main.cpp#L107)、[MainWindow.cpp](../src/ui/MainWindow.cpp#L897)、[TabPage.cpp](../src/ui/TabPage.cpp#L242)、[Pane.cpp](../src/ui/Pane.cpp#L461) | 解析启动参数、选择启动路径、管理标签、递归构建分屏树。每个 Pane 管理一个 TerminalView 和可选的 SFTP 侧栏 |
 | 计划与执行 | [SessionLauncher.cpp](../src/core/SessionLauncher.cpp#L256)、[PtyProcess.cpp](../src/core/PtyProcess.cpp#L108)、[BuiltinSshBackend.cpp](../src/core/BuiltinSshBackend.cpp#L655) | 将会话请求解析为启动参数。PTY 负责本地子进程，内置后端在线程中建立连接和驱动 I/O |
@@ -92,7 +92,7 @@ MainWindow → TabPage → Pane → TerminalView::startSession
 
 ### 保存与恢复
 
-配置路径按 `--config-dir`、`ZERMINAL_CONFIG_DIR`、绝对路径的 `XDG_CONFIG_HOME/zerminal`、平台默认目录依次选择。macOS 默认使用 `~/Library/Application Support/zerminal`，Linux 使用 `~/.config/zerminal`。
+配置路径按 `--config-dir`、`ZETTY_CONFIG_DIR`、绝对路径的 `XDG_CONFIG_HOME/zetty`、平台默认目录依次选择。macOS 默认使用 `~/Library/Application Support/zetty`，Linux 使用 `~/.config/zetty`。
 
 - `config.json` 保存偏好、主机、跳板和布局。加载失败时入口尝试改名备份，随后使用默认值。布局变更经 700 ms 单次定时器合并写入，关闭窗口时立即保存。[保存实现](../src/core/ConfigStore.cpp#L715)使用 `QSaveFile`，提交后尝试设置文件权限为 0600。目录通过 `mkpath` 创建，代码未显式强制 0700。
 - [布局规范化](../src/core/ConfigStore.cpp#L470)保留最多 32 个标签、跨标签合计 64 个窗格、根深度为 0 时最多到深度 16。无效主机引用会被裁剪，仅余一个子节点时折叠分屏。这些是保存与恢复的限制，创建窗格时未见相同上限。
@@ -115,16 +115,16 @@ MainWindow → TabPage → Pane → TerminalView::startSession
 
 ## 5. 后续开发与回归入口
 
-直接执行 CMake 时优先找 Qt 6，再回退 Qt 5。[构建脚本](../scripts/build.sh)在 macOS 默认 Qt 6，在 Linux 默认 Qt 5。Linux 默认套件依赖脚本下载并解包 deb，使用其他环境可指定 `ZERMINAL_QT_MAJOR` 和 `ZERMINAL_QT_PREFIX`。切换工具链时建议更换构建目录。
+直接执行 CMake 时优先找 Qt 6，再回退 Qt 5。[构建脚本](../scripts/build.sh)在 macOS 默认 Qt 6，在 Linux 默认 Qt 5。Linux 默认套件依赖脚本下载并解包 deb，使用其他环境可指定 `ZETTY_QT_MAJOR` 和 `ZETTY_QT_PREFIX`。切换工具链时建议更换构建目录。
 
 ```bash
 # 在仓库根目录执行。原始提交在本机的第一步会遇到第 1 节所列编译错误。
-export ZERMINAL_BUILD_DIR="$PWD/build-review"
+export ZETTY_BUILD_DIR="$PWD/build-review"
 ./scripts/build.sh
 
 # 以下步骤要求编译已成功。先运行常规测试，再单独查看集成用例结果。
 ./scripts/test.sh
-ZERMINAL_TEST_SSHD=/usr/sbin/sshd ctest --test-dir "$ZERMINAL_BUILD_DIR" -V -R test_builtinssh_integration
+ZETTY_TEST_SSHD=/usr/sbin/sshd ctest --test-dir "$ZETTY_BUILD_DIR" -V -R test_builtinssh_integration
 
 # 使用单独的配置目录，避免覆盖已有工作区
 ./scripts/run.sh --config-dir "$(mktemp -d)" --no-restore
@@ -133,6 +133,6 @@ ZERMINAL_TEST_SSHD=/usr/sbin/sshd ctest --test-dir "$ZERMINAL_BUILD_DIR" -V -R t
 [测试定义](../tests/CMakeLists.txt)的 7 个目标都链接核心库和 Qt Test，没有链接窗口实现。当前仓库未见持续集成配置。建议把以下检查作为后续合并前的回归基线。
 
 1. **每次提交**运行配置、SSH 参数、启动计划、VT、PTY 和保险库测试。为含空格的路径、绝对路径目录输出增加无需 sshd 的固定输入样本。
-2. **每个平台**至少设置一个实际运行 SSH 集成的任务。检查 `SKIP` 和业务用例名，单看 CTest 返回码会遗漏跳过。测试中的固定 `/tmp/zerminal-*` 传输路径应改为每次运行独立目录，避免并行冲突和残留。
+2. **每个平台**至少设置一个实际运行 SSH 集成的任务。检查 `SKIP` 和业务用例名，单看 CTest 返回码会遗漏跳过。测试中的固定 `/tmp/zetty-*` 传输路径应改为每次运行独立目录，避免并行冲突和残留。
 3. **界面回归**从本地分屏、保存、重启、重连和关闭开始，补测终端与 SFTP 目标同步。macOS 再用原生环境验证 Command 与 Control 分流、菜单焦点和退出行为。
 4. **发布前**检查包内依赖、签名、插件加载及干净机器运行。将实机结论回填到 [架构说明](ARCHITECTURE.md)、[macOS 说明](MACOS.md) 和 [README](../README.md)，注明验证版本与范围。

@@ -33,7 +33,7 @@
 
 class QSocketNotifier;
 
-namespace zerminal {
+namespace zetty {
 
 // Shared by the GUI and worker, so cancelling never depends on either QObject
 // still being alive, nor on the worker servicing a queued event.
@@ -124,57 +124,57 @@ public:
     ~BuiltinSshWorker() override;
 
 public slots:
-    void startConnection(zerminal::BuiltinSshPlan plan, int cols, int rows);
-    void startSftp(zerminal::BuiltinSshPlan plan);
-    void startTunnel(zerminal::BuiltinSshPlan plan, zerminal::SshTunnel tunnel);
+    void startConnection(zetty::BuiltinSshPlan plan, int cols, int rows);
+    void startSftp(zetty::BuiltinSshPlan plan);
+    void startTunnel(zetty::BuiltinSshPlan plan, zetty::SshTunnel tunnel);
     void writeData(const QByteArray &data);
     void resizePty(int cols, int rows);
     void requestStop();
     void listSftpDirectory(const QString &path, bool resolveSymlinks,
-                           zerminal::SftpRequestId requestId);
-    void resolveSftpPath(const QString &path, zerminal::SftpRequestId requestId);
+                           zetty::SftpRequestId requestId);
+    void resolveSftpPath(const QString &path, zetty::SftpRequestId requestId);
     void uploadSftpFile(const QString &localPath, const QString &remotePath,
                         bool allowOverwrite, quint64 transferId,
                         const QString &tempRemotePath, bool resume,
-                        bool keepTempOnFailure, zerminal::SftpRequestId requestId);
+                        bool keepTempOnFailure, zetty::SftpRequestId requestId);
     void downloadSftpFile(const QString &remotePath, const QString &localPath,
                           bool allowOverwrite, quint64 transferId,
                           const QString &tempLocalPath, bool resume,
-                          bool keepTempOnFailure, zerminal::SftpRequestId requestId);
-    void createSftpDirectory(const QString &path, zerminal::SftpRequestId requestId);
-    void removeSftpFile(const QString &path, zerminal::SftpRequestId requestId);
-    void removeSftpDirectory(const QString &path, zerminal::SftpRequestId requestId);
+                          bool keepTempOnFailure, zetty::SftpRequestId requestId);
+    void createSftpDirectory(const QString &path, zetty::SftpRequestId requestId);
+    void removeSftpFile(const QString &path, zetty::SftpRequestId requestId);
+    void removeSftpDirectory(const QString &path, zetty::SftpRequestId requestId);
     void renameSftpPath(const QString &sourcePath, const QString &destinationPath,
-                        zerminal::SftpRequestId requestId);
+                        zetty::SftpRequestId requestId);
     void chmodSftpPath(const QString &path, quint32 mode,
-                       zerminal::SftpRequestId requestId);
+                       zetty::SftpRequestId requestId);
     void onOutputDrained();
 
 signals:
-    void promptRequested(const zerminal::SshPromptRequest &request);
+    void promptRequested(const zetty::SshPromptRequest &request);
     void connected();
-    void connectionProgress(const zerminal::SshConnectionDiagnostic &progress);
+    void connectionProgress(const zetty::SshConnectionDiagnostic &progress);
     void dataReceived(const QByteArray &data);
     void finished(int exitCode, bool normalExit, const QString &message);
     void writeRejected();
     void inputBufferChanged(qint64 pendingBytes, qint64 acceptedBytes);
     void sftpReady(const QString &homePath);
-    void sftpDirectoryListed(const QString &path, const zerminal::SftpEntryList &entries,
-                             const QString &error, zerminal::SftpRequestId requestId);
+    void sftpDirectoryListed(const QString &path, const zetty::SftpEntryList &entries,
+                             const QString &error, zetty::SftpRequestId requestId);
     void sftpPathResolved(const QString &path, bool isDirectory, const QString &error,
-                          zerminal::SftpRequestId requestId);
+                          zetty::SftpRequestId requestId);
     void sftpTransferProgress(const QString &localPath, const QString &remotePath,
                               qint64 done, qint64 total,
-                              zerminal::SftpRequestId requestId);
+                              zetty::SftpRequestId requestId);
     void sftpTransferFinished(bool success, const QString &localPath,
                               const QString &remotePath, const QString &error,
-                              zerminal::SftpRequestId requestId);
+                              zetty::SftpRequestId requestId);
     void sftpTransferRetrying(const QString &localPath, const QString &remotePath,
                               int attempt, int maxAttempts, const QString &error,
-                              zerminal::SftpRequestId requestId);
+                              zetty::SftpRequestId requestId);
     void sftpOperationFinished(const QString &action, bool success, const QString &path,
                                const QString &error,
-                               zerminal::SftpRequestId requestId);
+                               zetty::SftpRequestId requestId);
 
 private slots:
     void pump();
@@ -317,4 +317,4 @@ private:
     QString tunnelFatalError_;
 };
 
-} // namespace zerminal
+} // namespace zetty

@@ -8,7 +8,7 @@
 #include <QStringList>
 #include <Qt>
 
-namespace zerminal {
+namespace zetty {
 
 namespace sftp_panel {
 
@@ -41,4 +41,4 @@ bool directoryIsCaseInsensitive(const QString &directory);
 
 } // namespace sftp_panel
 
-} // namespace zerminal
+} // namespace zetty

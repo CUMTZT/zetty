@@ -7,7 +7,7 @@
         <file alias="LineAwesome.ttf">../assets/fonts/LineAwesome.ttf</file>
     </qresource>
     <qresource prefix="/icons">
-        <file alias="zerminal.png">../assets/zerminal.png</file>
+        <file alias="zetty.png">../assets/zetty.png</file>
         <file alias="check.png">../assets/icons/check.png</file>
         <file alias="chevron-down.png">../assets/icons/chevron-down-dark.png</file>
         <file alias="chevron-up.png">../assets/icons/chevron-up-dark.png</file>

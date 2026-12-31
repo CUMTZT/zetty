@@ -4,7 +4,7 @@
 
 #include <utility>
 
-namespace zerminal {
+namespace zetty {
 namespace terminal_palette {
 
 namespace {
@@ -117,4 +117,4 @@ QColor effectiveBackground(const CompactCell &cell, const Theme &theme)
 }
 
 } // namespace terminal_palette
-} // namespace zerminal
+} // namespace zetty

@@ -4,7 +4,7 @@
 
 #include <QtGlobal>
 
-namespace zerminal {
+namespace zetty {
 
 namespace {
 constexpr int kZoomDeltaMin = -4;
@@ -73,4 +73,4 @@ void MainWindow::resetFontSize()
     refreshWorkspaceStatusBar();
 }
 
-} // namespace zerminal
+} // namespace zetty

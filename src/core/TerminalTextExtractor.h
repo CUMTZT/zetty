@@ -4,7 +4,7 @@
 #include <QVector>
 #include <QtGlobal>
 
-namespace zerminal {
+namespace zetty {
 
 struct Cell;
 struct Row;
@@ -74,4 +74,4 @@ TerminalLogicalRange terminalLogicalLineRange(int row, int totalRows, RowAt rowA
     return TerminalLogicalRange{startRow, endRow};
 }
 
-} // namespace zerminal
+} // namespace zetty

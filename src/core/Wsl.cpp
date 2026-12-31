@@ -6,7 +6,7 @@
 #include <QSettings>
 #include <windows.h>
 
-namespace zerminal::Wsl {
+namespace zetty::Wsl {
 
 static QString program()
 {
@@ -61,7 +61,7 @@ bool prepareLaunch(LaunchSpec &spec, const QString &linuxDirectory, QString *err
 
     // Pass only the terminal and proxy variables added by SessionLauncher.
     // Keep the user's existing mappings and restrict new ones to Windows -> Linux.
-    QStringList mapping = qEnvironmentVariable("WSLENV").split(QLatin1Char(':'), ZERMINAL_SKIP_EMPTY_PARTS);
+    QStringList mapping = qEnvironmentVariable("WSLENV").split(QLatin1Char(':'), ZETTY_SKIP_EMPTY_PARTS);
     for (auto it = spec.environment.cbegin(); it != spec.environment.cend(); ++it) {
         bool mapped = false;
         for (const auto &entry : mapping) {
@@ -107,7 +107,7 @@ QString explorerPath(const QString &distribution, const QString &linuxDirectory)
         || linuxDirectory.contains(QLatin1Char(':')) || linuxDirectory.contains(QChar(0)))
         return root;
     QStringList components;
-    for (const auto &part : linuxDirectory.split(QLatin1Char('/'), ZERMINAL_SKIP_EMPTY_PARTS)) {
+    for (const auto &part : linuxDirectory.split(QLatin1Char('/'), ZETTY_SKIP_EMPTY_PARTS)) {
         if (part == QLatin1String("..")) {
             if (!components.isEmpty())
                 components.removeLast();
@@ -118,4 +118,4 @@ QString explorerPath(const QString &distribution, const QString &linuxDirectory)
     return root + QLatin1Char('/') + components.join(QLatin1Char('/'));
 }
 
-} // namespace zerminal::Wsl
+} // namespace zetty::Wsl

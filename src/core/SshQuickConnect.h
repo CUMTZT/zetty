@@ -4,7 +4,7 @@
 
 #include <QString>
 
-namespace zerminal {
+namespace zetty {
 
 struct SshQuickConnectResult {
     bool ok = false;
@@ -20,4 +20,4 @@ struct SshQuickConnectResult {
 /// OpenSSH as the remote command string.
 SshQuickConnectResult parseSshQuickConnect(const QString &input);
 
-} // namespace zerminal
+} // namespace zetty

@@ -4,7 +4,7 @@
 
 #include <QRegularExpression>
 
-namespace zerminal {
+namespace zetty {
 
 namespace {
 
@@ -141,4 +141,4 @@ QString parse(const TerminalEmulator &emulator)
 
 } // namespace PromptDirectoryParser
 
-} // namespace zerminal
+} // namespace zetty

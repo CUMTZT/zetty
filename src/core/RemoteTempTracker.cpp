@@ -1,6 +1,6 @@
 #include "core/RemoteTempTracker.h"
 
-namespace zerminal {
+namespace zetty {
 
 bool RemoteTempTracker::add(const QString &path)
 {
@@ -70,4 +70,4 @@ void RemoteTempTracker::clear()
     pathsSet_.clear();
 }
 
-} // namespace zerminal
+} // namespace zetty

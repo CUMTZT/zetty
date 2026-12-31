@@ -7,7 +7,7 @@
 #include <QHash>
 #include <QtMath>
 
-namespace zerminal {
+namespace zetty {
 namespace ConfigStoreInternal {
 
 CleanNodeResult sanitizeSessionNode(const SessionNodeState &input, int depth,
@@ -397,4 +397,4 @@ void normalize(AppConfigData *data)
 }
 
 } // namespace ConfigStore
-} // namespace zerminal
+} // namespace zetty

@@ -11,7 +11,7 @@
 #include <functional>
 #include <thread>
 
-using namespace zerminal;
+using namespace zetty;
 
 namespace {
 

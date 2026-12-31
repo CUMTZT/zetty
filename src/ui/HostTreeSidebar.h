@@ -15,7 +15,7 @@ class QStackedWidget;
 class QTreeWidget;
 class QTreeWidgetItem;
 
-namespace zerminal {
+namespace zetty {
 
 class ConfigRepository;
 class IconButton;
@@ -88,4 +88,4 @@ private:
     bool rebuilding_ = false;
 };
 
-} // namespace zerminal
+} // namespace zetty

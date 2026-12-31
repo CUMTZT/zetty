@@ -9,7 +9,7 @@
 
 #include <utility>
 
-namespace zerminal {
+namespace zetty {
 
 SshPromptBroker::SshPromptBroker(QObject *parent)
     : QObject(parent)
@@ -158,4 +158,4 @@ void SshPromptBroker::processNext()
     }
 }
 
-} // namespace zerminal
+} // namespace zetty

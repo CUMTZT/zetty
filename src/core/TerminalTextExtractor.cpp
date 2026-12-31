@@ -4,7 +4,7 @@
 
 #include <QtGlobal>
 
-namespace zerminal {
+namespace zetty {
 
 TerminalTextRowResult appendTerminalRowText(
     const Row &row, QString *text, QVector<TerminalTextCellSpan> *spans,
@@ -57,4 +57,4 @@ TerminalTextRowResult appendTerminalRowText(
     return result;
 }
 
-} // namespace zerminal
+} // namespace zetty

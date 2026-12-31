@@ -9,7 +9,7 @@
 #include <atomic>
 #include <vector>
 
-namespace zerminal {
+namespace zetty {
 
 struct ResolvedAddress {
     int family = AF_UNSPEC;
@@ -30,4 +30,4 @@ bool resolveHostAddresses(const QString &host, int port, int timeoutMs,
                           std::vector<ResolvedAddress> *addresses,
                           QString *error = nullptr);
 
-} // namespace zerminal
+} // namespace zetty

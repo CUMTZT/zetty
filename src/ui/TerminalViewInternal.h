@@ -6,7 +6,7 @@
 #include <QString>
 #include <Qt>
 
-namespace zerminal {
+namespace zetty {
 
 namespace terminal_view {
 
@@ -81,4 +81,4 @@ inline bool utf8EncodedSizeExceeds(const QString &text, qint64 limit)
 
 } // namespace terminal_view
 
-} // namespace zerminal
+} // namespace zetty

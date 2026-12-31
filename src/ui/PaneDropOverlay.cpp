@@ -9,7 +9,7 @@
 #include <QPainterPath>
 #include <QVariantAnimation>
 
-namespace zerminal {
+namespace zetty {
 
 PaneDropOverlay::PaneDropOverlay(QWidget *parent)
     : QWidget(parent)
@@ -353,4 +353,4 @@ void PaneDropOverlay::clearGhost()
     ghostAppear_ = 1.0;
 }
 
-} // namespace zerminal
+} // namespace zetty

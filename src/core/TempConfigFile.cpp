@@ -5,7 +5,7 @@
 #include <QFileDevice>
 #include <QTemporaryFile>
 
-namespace zerminal {
+namespace zetty {
 
 namespace TempConfigFile {
 
@@ -45,7 +45,7 @@ std::shared_ptr<QFile> materialize(const QString &pattern, const QString &kind,
 
 QString knownHostsOverride()
 {
-    return qEnvironmentVariable("ZERMINAL_KNOWN_HOSTS");
+    return qEnvironmentVariable("ZETTY_KNOWN_HOSTS");
 }
 
 QString knownHostsPath(const QString &fallback)
@@ -56,4 +56,4 @@ QString knownHostsPath(const QString &fallback)
 
 } // namespace TempConfigFile
 
-} // namespace zerminal
+} // namespace zetty

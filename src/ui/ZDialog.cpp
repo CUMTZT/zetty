@@ -15,7 +15,7 @@
 #include <QShowEvent>
 #include <QVBoxLayout>
 
-namespace zerminal {
+namespace zetty {
 
 class DialogHeader : public QWidget {
 public:
@@ -225,4 +225,4 @@ void ZDialog::about(QWidget *parent, const QString &title, const QString &messag
     dialog.exec();
 }
 
-} // namespace zerminal
+} // namespace zetty

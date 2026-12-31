@@ -17,7 +17,7 @@ class QKeyEvent;
 class QEvent;
 class QVariantAnimation;
 
-namespace zerminal {
+namespace zetty {
 
 /// Tabby-style profile selector: a dimmed modal with a search field, grouped
 /// profile rows and management actions. It replaces the old anchored menu.
@@ -102,4 +102,4 @@ private:
     bool sized_ = false;
 };
 
-} // namespace zerminal
+} // namespace zetty

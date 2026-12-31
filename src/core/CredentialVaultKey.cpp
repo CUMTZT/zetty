@@ -1,6 +1,6 @@
 #include "core/CredentialVaultKey.h"
 
-namespace zerminal {
+namespace zetty {
 
 namespace {
 
@@ -133,4 +133,4 @@ QString CredentialVaultKey::identity(const QString &id, Kind kind)
     return make(Owner::Identity, id, kind);
 }
 
-} // namespace zerminal
+} // namespace zetty

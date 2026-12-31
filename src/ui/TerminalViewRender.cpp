@@ -39,7 +39,7 @@
 #include <algorithm>
 #include <cmath>
 
-namespace zerminal {
+namespace zetty {
 
 using namespace terminal_view;
 
@@ -344,4 +344,4 @@ void TerminalView::setLayoutFrozen(bool frozen)
     }
 }
 
-} // namespace zerminal
+} // namespace zetty

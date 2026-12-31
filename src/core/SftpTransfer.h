@@ -20,7 +20,7 @@
 #include <system_error>
 #endif
 
-namespace zerminal {
+namespace zetty {
 
 /// Number of automatic retries after a failed upload/download.  Retries keep
 /// the staging files so a partially transferred file can resume from its
@@ -53,7 +53,7 @@ inline QString transferTempPath(const QString &targetPath)
     const QString directory = slash >= 0 ? targetPath.left(slash + 1) : QString();
     const QString token =
         QUuid::createUuid().toString(QUuid::WithoutBraces).remove(QLatin1Char('-')).left(16);
-    return directory + QStringLiteral(".zerminal-part-") + token;
+    return directory + QStringLiteral(".zetty-part-") + token;
 }
 
 /// Replaces targetPath with tempPath only after a complete download.  On Unix
@@ -165,4 +165,4 @@ inline bool commitLocalTransferFile(const QString &tempPath, const QString &targ
 #endif
 }
 
-} // namespace zerminal
+} // namespace zetty

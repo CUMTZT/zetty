@@ -10,7 +10,7 @@
 #include <QScopedValueRollback>
 #include <QVBoxLayout>
 
-namespace zerminal {
+namespace zetty {
 
 SftpTransferQueueDialog::SftpTransferQueueDialog(QWidget *parent)
     : QDialog(parent)
@@ -176,4 +176,4 @@ void SftpTransferQueueDialog::refresh(const SftpTransferQueue &queue, bool canMo
     retryButton_->setEnabled(canRetryFailed);
 }
 
-} // namespace zerminal
+} // namespace zetty

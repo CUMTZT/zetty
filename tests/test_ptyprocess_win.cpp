@@ -7,7 +7,7 @@
 #include <QtTest>
 #include <windows.h>
 
-using namespace zerminal;
+using namespace zetty;
 
 class TestConPty : public QObject {
     Q_OBJECT
@@ -38,7 +38,7 @@ static int probe(const QStringList &args)
         return 42;
     }
     if (args.mid(2) != QStringList{QStringLiteral("中文 \"参数\""), QString(), QStringLiteral("x y\\")}
-        || qEnvironmentVariable("ZERMINAL_PROBE") != QDir::currentPath())
+        || qEnvironmentVariable("ZETTY_PROBE") != QDir::currentPath())
         return 2;
     for (;;) {
         CONSOLE_SCREEN_BUFFER_INFO info{};
@@ -58,7 +58,7 @@ void TestConPty::consoleSizeAndUnicodeArguments()
     LaunchSpec spec;
     spec.program = QCoreApplication::applicationFilePath();
     spec.workingDirectory = dir.path();
-    spec.environment.insert(QStringLiteral("ZERMINAL_PROBE"), dir.path());
+    spec.environment.insert(QStringLiteral("ZETTY_PROBE"), dir.path());
     spec.args = QStringList{QStringLiteral("--size"), QStringLiteral("中文 \"参数\""),
                             QString(), QStringLiteral("x y\\")};
     PtyProcess pty;
@@ -79,7 +79,7 @@ void TestConPty::interactiveShellAndForegroundJob()
     LaunchSpec spec;
     spec.program = testShell();
     spec.args = QStringList{QStringLiteral("/d"), QStringLiteral("/q")};
-    spec.environment.insert(QStringLiteral("ZERMINAL_PROBE"), QStringLiteral("round-trip"));
+    spec.environment.insert(QStringLiteral("ZETTY_PROBE"), QStringLiteral("round-trip"));
     PtyProcess pty;
     QByteArray output;
     connect(&pty, &PtyProcess::dataReceived, this, [&](const QByteArray &data) { output += data; });
@@ -88,7 +88,7 @@ void TestConPty::interactiveShellAndForegroundJob()
     QSignalSpy capacityChanged(&pty, &PtyProcess::writeBufferChanged);
     const qint64 initialCapacity = pty.writeCapacity();
     QVERIFY(initialCapacity > 0);
-    QVERIFY(pty.write("echo %ZERMINAL_PROBE%\r"));
+    QVERIFY(pty.write("echo %ZETTY_PROBE%\r"));
     QTRY_VERIFY(!capacityChanged.isEmpty());
     QTRY_COMPARE(pty.writeCapacity(), initialCapacity);
     QTRY_VERIFY(output.contains("round-trip"));
@@ -148,7 +148,7 @@ void TestConPty::restartWithPendingInput()
     QCOMPARE(finished.count(), 0);
     QCOMPARE(pty.pendingWriteBytes(), 0);
     pty.stop();
-    spec.program = QStringLiteral("zerminal-not-a-real-program.exe");
+    spec.program = QStringLiteral("zetty-not-a-real-program.exe");
     QString error;
     QVERIFY(!pty.start(spec, 80, 24, &error));
     QVERIFY(!error.isEmpty());
@@ -215,9 +215,9 @@ void TestConPty::wslPromptPathResolution()
 
 void TestConPty::interactiveWsl()
 {
-    const auto name = qEnvironmentVariable("ZERMINAL_TEST_WSL");
+    const auto name = qEnvironmentVariable("ZETTY_TEST_WSL");
     if (name.isEmpty())
-        QSKIP("Set ZERMINAL_TEST_WSL to an installed distribution for the interactive test");
+        QSKIP("Set ZETTY_TEST_WSL to an installed distribution for the interactive test");
     AppConfigData config;
     config.terminal.wslWorkingDirectory = QStringLiteral("/tmp");
     const auto launch = SessionLauncher::create(SessionRequest::local(name), config, QStringLiteral("test"));
@@ -231,7 +231,7 @@ void TestConPty::interactiveWsl()
     QTRY_VERIFY_WITH_TIMEOUT(!output.isEmpty(), 12000);
     QTest::qWait(300);
     QVERIFY(!pty.hasForegroundJob());
-    QVERIFY(pty.write(" printf 'WSL-OK:%s:%s:%s\\n' \"$WSL_DISTRO_NAME\" \"$PWD\" \"$ZERMINAL\"; exit 0\r"));
+    QVERIFY(pty.write(" printf 'WSL-OK:%s:%s:%s\\n' \"$WSL_DISTRO_NAME\" \"$PWD\" \"$ZETTY\"; exit 0\r"));
     QTRY_VERIFY_WITH_TIMEOUT(!finished.isEmpty(), 12000);
     QCOMPARE(finished.first().first().toInt(), 0);
     QVERIFY2(output.contains("WSL-OK:" + name.toUtf8() + ":/tmp:1"), output.constData());

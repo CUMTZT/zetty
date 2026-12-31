@@ -4,12 +4,12 @@
 #include <QJsonArray>
 #include <QJsonValue>
 
-namespace zerminal {
+namespace zetty {
 namespace ConfigStore {
 
 namespace {
 
-using namespace ::zerminal::ConfigStoreInternal;
+using namespace ::zetty::ConfigStoreInternal;
 
 QString readString(const QJsonObject &o, const char *key, const QString &fallback = QString())
 {
@@ -631,4 +631,4 @@ AppConfigData fromJson(const QJsonObject &object, QStringList *warnings,
 }
 
 } // namespace ConfigStore
-} // namespace zerminal
+} // namespace zetty

@@ -13,7 +13,7 @@
 #include <algorithm>
 #include <cmath>
 
-namespace zerminal {
+namespace zetty {
 
 namespace {
 
@@ -536,4 +536,4 @@ void TerminalRenderer::paint(QPainter &painter, const QRect &dirty, int widthVal
     }
 }
 
-} // namespace zerminal
+} // namespace zetty

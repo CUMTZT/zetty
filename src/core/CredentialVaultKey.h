@@ -2,7 +2,7 @@
 
 #include <QString>
 
-namespace zerminal {
+namespace zetty {
 
 /// Single source of truth for vault entry keys such as
 /// "profile:<id>:password", "jump:<id>:passphrase" and
@@ -38,4 +38,4 @@ public:
     static QString identity(const QString &id, Kind kind);
 };
 
-} // namespace zerminal
+} // namespace zetty

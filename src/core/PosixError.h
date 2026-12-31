@@ -5,7 +5,7 @@
 #include <cerrno>
 #include <cstring>
 
-namespace zerminal {
+namespace zetty {
 
 /// Thread-safe POSIX error formatting.  std::strerror() returns a pointer to
 /// a process-wide static buffer and must not be used from worker threads.
@@ -26,4 +26,4 @@ inline QString posixErrorString(int error)
 #endif
 }
 
-} // namespace zerminal
+} // namespace zetty

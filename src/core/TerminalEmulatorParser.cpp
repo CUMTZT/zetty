@@ -5,7 +5,7 @@
 #include <QSet>
 #include <QUrl>
 
-namespace zerminal {
+namespace zetty {
 
 namespace {
 
@@ -963,4 +963,4 @@ void TerminalEmulator::replyCursorPosition(bool decPrivate)
     reply(out);
 }
 
-} // namespace zerminal
+} // namespace zetty

@@ -34,7 +34,7 @@
 #include <thread>
 #include <vector>
 
-using namespace zerminal;
+using namespace zetty;
 
 namespace {
 
@@ -80,7 +80,7 @@ bool hasTransferTempFiles(const QString &path)
     const QStringList entries = QDir(path).entryList(
         QDir::Files | QDir::Hidden | QDir::NoDotAndDotDot);
     for (const QString &entry : entries) {
-        if (entry.startsWith(QStringLiteral(".zerminal-part-")))
+        if (entry.startsWith(QStringLiteral(".zetty-part-")))
             return true;
     }
     return false;
@@ -156,7 +156,7 @@ bool writeKnownHostsForPorts(const QString &path, const QString &keyDirectory,
             if (!pub.open(QIODevice::ReadOnly))
                 continue;
             const QStringList raw = QString::fromLatin1(pub.readAll()).split(
-                QRegularExpression(QStringLiteral("\\s+")), ZERMINAL_SKIP_EMPTY_PARTS);
+                QRegularExpression(QStringLiteral("\\s+")), ZETTY_SKIP_EMPTY_PARTS);
             if (raw.size() < 2)
                 continue;
             file.write(QStringLiteral("[127.0.0.1]:%1 %2 %3\n")
@@ -866,7 +866,7 @@ private:
         if (!authenticated) {
             const QByteArray reply =
                 "HTTP/1.1 407 Proxy Authentication Required\r\n"
-                "Proxy-Authenticate: Basic realm=\"zerminal-test\"\r\n"
+                "Proxy-Authenticate: Basic realm=\"zetty-test\"\r\n"
                 "Content-Length: 0\r\nConnection: close\r\n\r\n";
             writeBytes(fd, reply.constData(), static_cast<size_t>(reply.size()));
             return;
@@ -1021,7 +1021,7 @@ bool exerciseBuiltinProxyTerminalAndSftp(const BuiltinSshPlan &plan,
         }
     }
     const QString remoteFile = transferDir.filePath(
-        QStringLiteral("zerminal-proxy-%1.txt").arg(plan.target.id));
+        QStringLiteral("zetty-proxy-%1.txt").arg(plan.target.id));
     sftp.uploadSftpFile(localSource, remoteFile);
     if (!waitForSignal(transferSpy, 1, 30000))
         return fail(QStringLiteral("SFTP 经代理上传超时"));
@@ -1052,7 +1052,7 @@ bool exerciseBuiltinProxyTerminalAndSftp(const BuiltinSshPlan &plan,
 } // namespace
 
 /// Optional integration test for the built-in libssh2 backend and jump relay.
-/// Enable by pointing ZERMINAL_TEST_SSHD at an sshd binary; otherwise skipped.
+/// Enable by pointing ZETTY_TEST_SSHD at an sshd binary; otherwise skipped.
 class TestBuiltinSshIntegration : public QObject {
     Q_OBJECT
 
@@ -1217,9 +1217,9 @@ QProcess *TestBuiltinSshIntegration::restartTargetSshd(const QString &configName
 
 void TestBuiltinSshIntegration::initTestCase()
 {
-    sshdPath_ = QString::fromLocal8Bit(qgetenv("ZERMINAL_TEST_SSHD"));
+    sshdPath_ = QString::fromLocal8Bit(qgetenv("ZETTY_TEST_SSHD"));
     if (sshdPath_.isEmpty())
-        QSKIP("设置 ZERMINAL_TEST_SSHD 后运行内置 SSH 集成测试");
+        QSKIP("设置 ZETTY_TEST_SSHD 后运行内置 SSH 集成测试");
     if (QStandardPaths::findExecutable(QStringLiteral("ssh-keygen")).isEmpty())
         QSKIP("未找到 ssh-keygen");
     if (!dir_.isValid())
@@ -1554,7 +1554,7 @@ void TestBuiltinSshIntegration::forwardOnlyJumpConnectionTest()
                 QFile pub(dir_.filePath(name));
                 QVERIFY(pub.open(QIODevice::ReadOnly));
                 const QStringList parts = QString::fromLatin1(pub.readAll()).split(
-                    QRegularExpression(QStringLiteral("\\s+")), ZERMINAL_SKIP_EMPTY_PARTS);
+                    QRegularExpression(QStringLiteral("\\s+")), ZETTY_SKIP_EMPTY_PARTS);
                 if (parts.size() < 2)
                     continue;
                 file.write(QStringLiteral("[127.0.0.1]:%1 %2 %3\n")
@@ -1564,7 +1564,7 @@ void TestBuiltinSshIntegration::forwardOnlyJumpConnectionTest()
             }
         }
     }
-    ScopedEnvironmentValue knownHostsEnv("ZERMINAL_KNOWN_HOSTS",
+    ScopedEnvironmentValue knownHostsEnv("ZETTY_KNOWN_HOSTS",
                                          QFile::encodeName(knownHosts));
 
     JumpHost jump;
@@ -1625,7 +1625,7 @@ void TestBuiltinSshIntegration::tunnelManagerForwardsToTarget()
 
     const QString knownHosts = dir_.filePath(QStringLiteral("known_hosts_tunnel"));
     QVERIFY(writeKnownHostsForPorts(knownHosts, dir_.path(), {targetPort_}));
-    ScopedEnvironmentValue knownHostsEnv("ZERMINAL_KNOWN_HOSTS",
+    ScopedEnvironmentValue knownHostsEnv("ZETTY_KNOWN_HOSTS",
                                          QFile::encodeName(knownHosts));
 
     SshProfile profile;
@@ -1744,7 +1744,7 @@ void TestBuiltinSshIntegration::builtinTunnelManagerForwardsToTarget()
 
     const QString knownHosts = dir_.filePath(QStringLiteral("known_hosts_builtin_tunnel"));
     QVERIFY(writeKnownHostsForPorts(knownHosts, dir_.path(), {targetPort_}));
-    ScopedEnvironmentValue knownHostsEnv("ZERMINAL_KNOWN_HOSTS",
+    ScopedEnvironmentValue knownHostsEnv("ZETTY_KNOWN_HOSTS",
                                          QFile::encodeName(knownHosts));
 
     SshProfile profile;
@@ -1922,7 +1922,7 @@ void TestBuiltinSshIntegration::builtinTunnelManagerForwardsToTarget()
         file.close();
     }
     {
-        ScopedEnvironmentValue emptyKnownHostsEnv("ZERMINAL_KNOWN_HOSTS",
+        ScopedEnvironmentValue emptyKnownHostsEnv("ZETTY_KNOWN_HOSTS",
                                                   QFile::encodeName(emptyKnownHosts));
         const int promptPort = reservePort();
         QVERIFY(promptPort > 0);
@@ -1990,22 +1990,22 @@ void TestBuiltinSshIntegration::sftpOperations()
     QTemporaryDir transferDir;
     QVERIFY(transferDir.isValid());
     const QString localFile = transferDir.filePath(QStringLiteral("upload.txt"));
-    const QByteArray content = QByteArrayLiteral("zerminal sftp test content\n");
+    const QByteArray content = QByteArrayLiteral("zetty sftp test content\n");
     {
         QFile file(localFile);
         QVERIFY(file.open(QIODevice::WriteOnly | QIODevice::Truncate));
         QCOMPARE(file.write(content), content.size());
     }
-    const QString remoteFile = transferDir.filePath(QStringLiteral("zerminal-sftp-test.txt"));
+    const QString remoteFile = transferDir.filePath(QStringLiteral("zetty-sftp-test.txt"));
     backend.uploadSftpFile(localFile, remoteFile);
     QTRY_VERIFY_WITH_TIMEOUT(transferSpy.count() == 1, 15000);
     QVERIFY2(transferSpy.at(0).at(0).toBool(),
              qPrintable(transferSpy.at(0).at(3).toString()));
 
     const QString hiddenRemoteFile =
-        transferDir.filePath(QStringLiteral(".zerminal-hidden-listing-file"));
+        transferDir.filePath(QStringLiteral(".zetty-hidden-listing-file"));
     const QString hiddenRemoteDir =
-        transferDir.filePath(QStringLiteral(".zerminal-hidden-listing-dir"));
+        transferDir.filePath(QStringLiteral(".zetty-hidden-listing-dir"));
     {
         QFile file(hiddenRemoteFile);
         QVERIFY(file.open(QIODevice::WriteOnly | QIODevice::Truncate));
@@ -2030,7 +2030,7 @@ void TestBuiltinSshIntegration::sftpOperations()
     bool hiddenDirFound = false;
     bool symlinkDirFound = false;
     for (const SftpEntry &entry : listedEntries) {
-        if (entry.name == QStringLiteral("zerminal-sftp-test.txt")) {
+        if (entry.name == QStringLiteral("zetty-sftp-test.txt")) {
             found = true;
             QCOMPARE(entry.size, static_cast<quint64>(content.size()));
             QVERIFY(!entry.isDirectory);
@@ -2086,7 +2086,7 @@ void TestBuiltinSshIntegration::sftpOperations()
         QCOMPARE(file.readAll(), content);
     }
 
-    const QByteArray updatedContent = QByteArrayLiteral("zerminal sftp updated content\n");
+    const QByteArray updatedContent = QByteArrayLiteral("zetty sftp updated content\n");
     {
         QFile file(localFile);
         QVERIFY(file.open(QIODevice::WriteOnly | QIODevice::Truncate));
@@ -2130,7 +2130,7 @@ void TestBuiltinSshIntegration::sftpOperations()
     QTRY_VERIFY_WITH_TIMEOUT(!hasTransferTempFiles(transferDir.path()), 10000);
 
     const QString linkTarget = transferDir.filePath(QStringLiteral("link-target.txt"));
-    const QString remoteLink = transferDir.filePath(QStringLiteral("zerminal-sftp-link"));
+    const QString remoteLink = transferDir.filePath(QStringLiteral("zetty-sftp-link"));
     {
         QFile file(linkTarget);
         QVERIFY(file.open(QIODevice::WriteOnly | QIODevice::Truncate));
@@ -2154,13 +2154,13 @@ void TestBuiltinSshIntegration::sftpOperations()
     QVERIFY(!QFileInfo::exists(fifoRemote));
     QVERIFY(QFile::remove(fifo));
 
-    const QString remoteDirectory = transferDir.filePath(QStringLiteral("zerminal-sftp-test-dir"));
+    const QString remoteDirectory = transferDir.filePath(QStringLiteral("zetty-sftp-test-dir"));
     backend.createSftpDirectory(remoteDirectory);
     QTRY_VERIFY_WITH_TIMEOUT(operationSpy.count() == 1, 10000);
     QVERIFY2(operationSpy.at(0).at(1).toBool(),
              qPrintable(operationSpy.at(0).at(3).toString()));
     const QString renamedDirectory =
-        transferDir.filePath(QStringLiteral("zerminal-sftp-test-dir-renamed"));
+        transferDir.filePath(QStringLiteral("zetty-sftp-test-dir-renamed"));
     backend.renameSftpPath(remoteDirectory, renamedDirectory);
     QTRY_VERIFY_WITH_TIMEOUT(operationSpy.count() == 2, 10000);
     QCOMPARE(operationSpy.at(1).at(0).toString(), QStringLiteral("rename"));
@@ -2177,7 +2177,7 @@ void TestBuiltinSshIntegration::sftpOperations()
     QVERIFY2(operationSpy.at(3).at(1).toBool(),
              qPrintable(operationSpy.at(3).at(3).toString()));
 
-    const QString chmodFile = transferDir.filePath(QStringLiteral("zerminal-chmod-test.txt"));
+    const QString chmodFile = transferDir.filePath(QStringLiteral("zetty-chmod-test.txt"));
     {
         QFile file(chmodFile);
         QVERIFY(file.open(QIODevice::WriteOnly | QIODevice::Truncate));
@@ -2194,7 +2194,7 @@ void TestBuiltinSshIntegration::sftpOperations()
                  | QFileDevice::ReadGroup | QFileDevice::ExeGroup);
     QVERIFY(QFile::remove(chmodFile));
 
-    const QString largeRemote = transferDir.filePath(QStringLiteral("zerminal-cancel-large.bin"));
+    const QString largeRemote = transferDir.filePath(QStringLiteral("zetty-cancel-large.bin"));
     {
         QFile file(largeRemote);
         QVERIFY(file.open(QIODevice::WriteOnly | QIODevice::Truncate));
@@ -2220,14 +2220,14 @@ void TestBuiltinSshIntegration::sftpOperations()
     QVERIFY(QFile::remove(largeRemote));
     QVERIFY(!QFileInfo::exists(cancelDownload));
 
-    const QString uploadSource = transferDir.filePath(QStringLiteral("zerminal-cancel-upload.bin"));
+    const QString uploadSource = transferDir.filePath(QStringLiteral("zetty-cancel-upload.bin"));
     {
         QFile file(uploadSource);
         QVERIFY(file.open(QIODevice::WriteOnly | QIODevice::Truncate));
         QVERIFY(file.resize(32 * 1024 * 1024));
     }
     const QString cancelUploadTarget =
-        transferDir.filePath(QStringLiteral("zerminal-cancel-upload-target.bin"));
+        transferDir.filePath(QStringLiteral("zetty-cancel-upload-target.bin"));
     bool uploadCancelRequested = false;
     const int uploadTransferCountBeforeCancel = transferSpy.count();
     const QMetaObject::Connection uploadCancelConnection = connect(
@@ -2598,7 +2598,7 @@ void TestBuiltinSshIntegration::sftpCleansRemoteTempAfterManualReconnect()
     QVERIFY(dropped);
     QCOMPARE(finished.count(), 0);
     const QStringList remoteTempsBefore =
-        QDir(transferDir.path()).entryList({QStringLiteral(".zerminal-part-*")},
+        QDir(transferDir.path()).entryList({QStringLiteral(".zetty-part-*")},
                                             QDir::Files | QDir::Hidden);
     QVERIFY(!remoteTempsBefore.isEmpty());
     QVERIFY(startTargetSshd(QStringLiteral("target-sftp-cleanup")));
@@ -2608,7 +2608,7 @@ void TestBuiltinSshIntegration::sftpCleansRemoteTempAfterManualReconnect()
     QVERIFY(scheduled.count() >= 1);
     QTRY_VERIFY_WITH_TIMEOUT(
         QDir(transferDir.path())
-            .entryList({QStringLiteral(".zerminal-part-*")}, QDir::Files | QDir::Hidden)
+            .entryList({QStringLiteral(".zetty-part-*")}, QDir::Files | QDir::Hidden)
             .isEmpty(),
         10000);
     client->stop();
@@ -2629,7 +2629,7 @@ void TestBuiltinSshIntegration::systemSftpOperations()
             QFile pub(dir_.filePath(name));
             QVERIFY(pub.open(QIODevice::ReadOnly));
             const QStringList parts = QString::fromLatin1(pub.readAll()).split(
-                QRegularExpression(QStringLiteral("\\s+")), ZERMINAL_SKIP_EMPTY_PARTS);
+                QRegularExpression(QStringLiteral("\\s+")), ZETTY_SKIP_EMPTY_PARTS);
             if (parts.size() < 2)
                 continue;
             file.write(QStringLiteral("[127.0.0.1]:%1 %2 %3\n")
@@ -2679,7 +2679,7 @@ void TestBuiltinSshIntegration::systemSftpOperations()
     QTemporaryDir transferDir;
     QVERIFY(transferDir.isValid());
     const QString localFile = transferDir.filePath(QStringLiteral("system-upload.txt"));
-    const QByteArray content = QByteArrayLiteral("zerminal system sftp test\n");
+    const QByteArray content = QByteArrayLiteral("zetty system sftp test\n");
     {
         QFile file(localFile);
         QVERIFY(file.open(QIODevice::WriteOnly | QIODevice::Truncate));
@@ -2687,7 +2687,7 @@ void TestBuiltinSshIntegration::systemSftpOperations()
     }
     QVERIFY(QFile::setPermissions(localFile, QFileDevice::ReadOwner | QFileDevice::WriteOwner
                                                | QFileDevice::ReadGroup | QFileDevice::ReadOther));
-    const QString remoteFile = transferDir.filePath(QStringLiteral("zerminal-system-sftp-test.txt"));
+    const QString remoteFile = transferDir.filePath(QStringLiteral("zetty-system-sftp-test.txt"));
     client->uploadFile(localFile, remoteFile);
     QTRY_VERIFY_WITH_TIMEOUT(transferSpy.count() == 1, 20000);
     QVERIFY2(transferSpy.at(0).at(0).toBool(),
@@ -2698,9 +2698,9 @@ void TestBuiltinSshIntegration::systemSftpOperations()
                  | QFileDevice::ReadGroup | QFileDevice::ReadOther);
 
     const QString hiddenRemoteFile =
-        transferDir.filePath(QStringLiteral(".zerminal-hidden-listing-file"));
+        transferDir.filePath(QStringLiteral(".zetty-hidden-listing-file"));
     const QString hiddenRemoteDir =
-        transferDir.filePath(QStringLiteral(".zerminal-hidden-listing-dir"));
+        transferDir.filePath(QStringLiteral(".zetty-hidden-listing-dir"));
     {
         QFile file(hiddenRemoteFile);
         QVERIFY(file.open(QIODevice::WriteOnly | QIODevice::Truncate));
@@ -2722,7 +2722,7 @@ void TestBuiltinSshIntegration::systemSftpOperations()
     bool hiddenDirFound = false;
     bool symlinkDirFound = false;
     for (const SftpEntry &entry : listedEntries) {
-        if (entry.name == QStringLiteral("zerminal-system-sftp-test.txt")) {
+        if (entry.name == QStringLiteral("zetty-system-sftp-test.txt")) {
             found = true;
             QCOMPARE(entry.size, static_cast<quint64>(content.size()));
             QVERIFY(!entry.isDirectory);
@@ -2773,7 +2773,7 @@ void TestBuiltinSshIntegration::systemSftpOperations()
         QCOMPARE(file.readAll(), content);
     }
 
-    const QByteArray updatedContent = QByteArrayLiteral("zerminal system sftp updated content\n");
+    const QByteArray updatedContent = QByteArrayLiteral("zetty system sftp updated content\n");
     {
         QFile file(localFile);
         QVERIFY(file.open(QIODevice::WriteOnly | QIODevice::Truncate));
@@ -2816,7 +2816,7 @@ void TestBuiltinSshIntegration::systemSftpOperations()
     QCOMPARE(fileContents(downloadPath), remoteContent);
     QTRY_VERIFY_WITH_TIMEOUT(!hasTransferTempFiles(transferDir.path()), 10000);
 
-    const QString hiddenRemote = transferDir.filePath(QStringLiteral(".zerminal-hidden-target"));
+    const QString hiddenRemote = transferDir.filePath(QStringLiteral(".zetty-hidden-target"));
     {
         QFile file(hiddenRemote);
         QVERIFY(file.open(QIODevice::WriteOnly | QIODevice::Truncate));
@@ -2856,7 +2856,7 @@ void TestBuiltinSshIntegration::systemSftpOperations()
     QCOMPARE(fileMode(setuidTarget), 0755);
 
     const QString linkTarget = transferDir.filePath(QStringLiteral("link-target.txt"));
-    const QString remoteLink = transferDir.filePath(QStringLiteral("zerminal-system-sftp-link"));
+    const QString remoteLink = transferDir.filePath(QStringLiteral("zetty-system-sftp-link"));
     {
         QFile file(linkTarget);
         QVERIFY(file.open(QIODevice::WriteOnly | QIODevice::Truncate));
@@ -2871,13 +2871,13 @@ void TestBuiltinSshIntegration::systemSftpOperations()
     QVERIFY(QFile::remove(remoteLink));
     QVERIFY(QFile::remove(linkTarget));
 
-    const QString remoteDirectory = transferDir.filePath(QStringLiteral("zerminal-system-sftp-dir"));
+    const QString remoteDirectory = transferDir.filePath(QStringLiteral("zetty-system-sftp-dir"));
     client->createDirectory(remoteDirectory);
     QTRY_VERIFY_WITH_TIMEOUT(operationSpy.count() == 1, 20000);
     QVERIFY2(operationSpy.at(0).at(1).toBool(),
              qPrintable(operationSpy.at(0).at(3).toString()));
     const QString renamedDirectory =
-        transferDir.filePath(QStringLiteral("zerminal-system-sftp-dir-renamed"));
+        transferDir.filePath(QStringLiteral("zetty-system-sftp-dir-renamed"));
     client->renamePath(remoteDirectory, renamedDirectory);
     QTRY_VERIFY_WITH_TIMEOUT(operationSpy.count() == 2, 20000);
     QCOMPARE(operationSpy.at(1).at(0).toString(), QStringLiteral("rename"));
@@ -2913,7 +2913,7 @@ void TestBuiltinSshIntegration::systemSftpReusesOpenSshConnection()
             QFile pub(dir_.filePath(name));
             QVERIFY(pub.open(QIODevice::ReadOnly));
             const QStringList parts = QString::fromLatin1(pub.readAll()).split(
-                QRegularExpression(QStringLiteral("\\s+")), ZERMINAL_SKIP_EMPTY_PARTS);
+                QRegularExpression(QStringLiteral("\\s+")), ZETTY_SKIP_EMPTY_PARTS);
             if (parts.size() < 2)
                 continue;
             file.write(QStringLiteral("[127.0.0.1]:%1 %2 %3\n")
@@ -3008,7 +3008,7 @@ void TestBuiltinSshIntegration::systemSftpCleanupSurvivesMasterReplacement()
             QFile pub(dir_.filePath(name));
             QVERIFY(pub.open(QIODevice::ReadOnly));
             const QStringList parts = QString::fromLatin1(pub.readAll()).split(
-                QRegularExpression(QStringLiteral("\\s+")), ZERMINAL_SKIP_EMPTY_PARTS);
+                QRegularExpression(QStringLiteral("\\s+")), ZETTY_SKIP_EMPTY_PARTS);
             if (parts.size() < 2)
                 continue;
             file.write(QStringLiteral("[127.0.0.1]:%1 %2 %3\n")
@@ -3038,7 +3038,7 @@ void TestBuiltinSshIntegration::systemSftpCleanupSurvivesMasterReplacement()
     }
 
     // macOS TMPDIR can exceed sun_path once OpenSSH adds its random suffix.
-    QTemporaryDir socketDir(QStringLiteral("/tmp/zerminal-XXXXXX"));
+    QTemporaryDir socketDir(QStringLiteral("/tmp/zetty-XXXXXX"));
     QVERIFY(socketDir.isValid());
     const QString controlPath = socketDir.filePath(QStringLiteral("control.sock"));
     QProcess master;
@@ -3091,7 +3091,7 @@ void TestBuiltinSshIntegration::systemSftpCleanupSurvivesMasterReplacement()
         const QFileInfoList entries = QDir(transferDir.path()).entryInfoList(
             QDir::Files | QDir::Hidden | QDir::NoDotAndDotDot);
         for (const QFileInfo &entry : entries) {
-            if (entry.fileName().startsWith(QStringLiteral(".zerminal-part-")))
+            if (entry.fileName().startsWith(QStringLiteral(".zetty-part-")))
                 return entry.absoluteFilePath();
         }
         return QString();
@@ -3147,7 +3147,7 @@ void TestBuiltinSshIntegration::systemSftpReportsProgress()
             QFile pub(dir_.filePath(name));
             QVERIFY(pub.open(QIODevice::ReadOnly));
             const QStringList parts = QString::fromLatin1(pub.readAll()).split(
-                QRegularExpression(QStringLiteral("\\s+")), ZERMINAL_SKIP_EMPTY_PARTS);
+                QRegularExpression(QStringLiteral("\\s+")), ZETTY_SKIP_EMPTY_PARTS);
             if (parts.size() < 2)
                 continue;
             file.write(QStringLiteral("[127.0.0.1]:%1 %2 %3\n")
@@ -3210,7 +3210,7 @@ void TestBuiltinSshIntegration::systemSftpReportsProgress()
         QVERIFY(file.open(QIODevice::WriteOnly | QIODevice::Truncate));
         QCOMPARE(file.write(content), content.size());
     }
-    const QString remoteUpload = transferDir.filePath(QStringLiteral("zerminal-system-sftp-upload.bin"));
+    const QString remoteUpload = transferDir.filePath(QStringLiteral("zetty-system-sftp-upload.bin"));
     client->uploadFile(localUpload, remoteUpload);
     QTRY_VERIFY_WITH_TIMEOUT(transferSpy.count() == 1, 20000);
     QVERIFY2(transferSpy.at(0).at(0).toBool(),

@@ -11,7 +11,7 @@
 
 class QWidget;
 
-namespace zerminal {
+namespace zetty {
 
 /// Owns the remote-to-local editing loop for SFTP files.  It deliberately uses
 /// a second SFTP connection so editor saves can be synchronised independently
@@ -81,4 +81,4 @@ private:
     std::deque<EditSession *> openQueue_;
 };
 
-} // namespace zerminal
+} // namespace zetty

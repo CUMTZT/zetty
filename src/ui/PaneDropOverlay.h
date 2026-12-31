@@ -10,7 +10,7 @@
 
 class QVariantAnimation;
 
-namespace zerminal {
+namespace zetty {
 
 class PaneDropOverlay : public QWidget {
 public:
@@ -54,4 +54,4 @@ private:
     QRect pulseRect_;
 };
 
-} // namespace zerminal
+} // namespace zetty

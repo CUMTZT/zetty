@@ -16,7 +16,7 @@
 #include <QPushButton>
 #include <QStyle>
 
-namespace zerminal {
+namespace zetty {
 
 namespace {
 
@@ -406,6 +406,6 @@ void PaneStatusBar::paintEvent(QPaintEvent *)
     }
 }
 
-} // namespace zerminal
+} // namespace zetty
 
 #include "PaneStatusBar.moc"

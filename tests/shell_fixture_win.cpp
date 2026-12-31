@@ -28,8 +28,8 @@ int main(int argc, char **argv)
                 return 1;
         }
         return 0;
-    } else if (qEnvironmentVariableIsSet("ZERMINAL_TEST_SSH_ARGS_FILE")) {
-        QFile log(qEnvironmentVariable("ZERMINAL_TEST_SSH_ARGS_FILE"));
+    } else if (qEnvironmentVariableIsSet("ZETTY_TEST_SSH_ARGS_FILE")) {
+        QFile log(qEnvironmentVariable("ZETTY_TEST_SSH_ARGS_FILE"));
         if (!log.open(QIODevice::WriteOnly))
             return 1;
         log.write(args.mid(1).join(QLatin1Char('\n')).toUtf8());

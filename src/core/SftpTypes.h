@@ -6,7 +6,7 @@
 #include <QVector>
 #include <QtGlobal>
 
-namespace zerminal {
+namespace zetty {
 
 /// Unique identifier for one asynchronous SFTP request.  Zero is reserved for
 /// unsolicited or internal requests and never returned by SftpClient methods.
@@ -236,7 +236,7 @@ inline bool isTransientSftpConnectionError(const QString &message)
     return hasTransientSftpStatusCode(text);
 }
 
-} // namespace zerminal
+} // namespace zetty
 
-Q_DECLARE_METATYPE(zerminal::SftpEntry)
-Q_DECLARE_METATYPE(zerminal::SftpEntryList)
+Q_DECLARE_METATYPE(zetty::SftpEntry)
+Q_DECLARE_METATYPE(zetty::SftpEntryList)

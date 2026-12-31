@@ -26,7 +26,7 @@
 #include <QTemporaryDir>
 #include <QtTest>
 
-using namespace zerminal;
+using namespace zetty;
 
 static SshProfile selectorProfile(const QString &id, const QString &name,
                                   const QString &group)

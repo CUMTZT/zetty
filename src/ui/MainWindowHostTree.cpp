@@ -19,7 +19,7 @@
 #include <QTimer>
 #include <QVariantAnimation>
 
-namespace zerminal {
+namespace zetty {
 
 namespace {
 
@@ -850,4 +850,4 @@ void MainWindow::openProfileTabWithProxy(const QString &profileId)
     self->scheduleSave();
 }
 
-} // namespace zerminal
+} // namespace zetty

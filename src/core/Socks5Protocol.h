@@ -5,7 +5,7 @@
 
 #include <QtGlobal>
 
-namespace zerminal {
+namespace zetty {
 
 enum class Socks5Stage {
     None,
@@ -49,4 +49,4 @@ bool constantTimeEquals(const QByteArray &left, const QByteArray &right);
 Socks5Result advanceSocks5(Socks5Stage *stage, QByteArray *handshake,
                            QByteArray *toClient, const Socks5Config &config);
 
-} // namespace zerminal
+} // namespace zetty

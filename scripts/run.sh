@@ -2,15 +2,15 @@
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
-BUILD_DIR="${ZERMINAL_BUILD_DIR:-$ROOT/build}"
-APP_BINARY="$BUILD_DIR/zerminal.app/Contents/MacOS/zerminal"
-PLAIN_BINARY="$BUILD_DIR/zerminal"
+BUILD_DIR="${ZETTY_BUILD_DIR:-$ROOT/build}"
+APP_BINARY="$BUILD_DIR/zetty.app/Contents/MacOS/zetty"
+PLAIN_BINARY="$BUILD_DIR/zetty"
 
 if [ -x "$APP_BINARY" ]; then
     exec "$APP_BINARY" "$@"
 fi
 if [ ! -x "$PLAIN_BINARY" ]; then
-    echo "zerminal is not built yet; run $ROOT/scripts/build.sh first." >&2
+    echo "zetty is not built yet; run $ROOT/scripts/build.sh first." >&2
     exit 1
 fi
 

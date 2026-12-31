@@ -21,7 +21,7 @@
 #include <QSpinBox>
 #include <QVBoxLayout>
 
-namespace zerminal {
+namespace zetty {
 
 namespace {
 
@@ -725,4 +725,4 @@ void TunnelManagerDialog::deleteTunnel(const QString &tunnelId)
         self->saveCallback_();
 }
 
-} // namespace zerminal
+} // namespace zetty

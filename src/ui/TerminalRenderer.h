@@ -15,7 +15,7 @@
 
 class QPainter;
 
-namespace zerminal {
+namespace zetty {
 
 /// Per-terminal line bitmap cache.  Rows whose cells, geometry and device
 /// pixel ratio have not changed are blitted instead of re-shaping text every
@@ -86,4 +86,4 @@ public:
                       const TerminalRenderState &state);
 };
 
-} // namespace zerminal
+} // namespace zetty

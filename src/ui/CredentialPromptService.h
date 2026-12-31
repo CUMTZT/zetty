@@ -9,7 +9,7 @@
 class QDialog;
 class QWidget;
 
-namespace zerminal {
+namespace zetty {
 
 class CredentialVault;
 
@@ -47,4 +47,4 @@ private:
     bool blocked_ = false;
 };
 
-} // namespace zerminal
+} // namespace zetty

@@ -4,7 +4,7 @@
 
 #include <QByteArray>
 
-namespace zerminal {
+namespace zetty {
 
 SshKeyboardInteractiveResult collectKeyboardInteractiveResponses(
     const SshKeyboardInteractiveRound &round,
@@ -64,4 +64,4 @@ SshKeyboardInteractiveResult collectKeyboardInteractiveResponses(
     return result;
 }
 
-} // namespace zerminal
+} // namespace zetty

@@ -4,7 +4,7 @@
 
 #include <QCryptographicHash>
 
-namespace zerminal {
+namespace zetty {
 
 SshEndpointKey::SshEndpointKey(const SshProfile &profile, const QVector<JumpHost> &jumps)
     : profile_(profile)
@@ -84,4 +84,4 @@ QByteArray SshEndpointKey::stableDigest() const
     return hash.result().toHex();
 }
 
-} // namespace zerminal
+} // namespace zetty

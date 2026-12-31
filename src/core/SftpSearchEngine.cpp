@@ -4,7 +4,7 @@
 
 #include <QRegularExpression>
 
-namespace zerminal {
+namespace zetty {
 
 void SftpSearchEngine::setLimits(const SftpSearchLimits &limits)
 {
@@ -148,4 +148,4 @@ void SftpSearchEngine::reset()
     limitReason_.clear();
 }
 
-} // namespace zerminal
+} // namespace zetty

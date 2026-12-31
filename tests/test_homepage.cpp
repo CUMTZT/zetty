@@ -35,7 +35,7 @@
 
 #include <functional>
 
-using namespace zerminal;
+using namespace zetty;
 
 static QTreeWidgetItem *findHostTreeItem(QTreeWidget *tree, const QString &text)
 {
@@ -950,9 +950,9 @@ void TestHomePage::hostTreeStatePersistsAcrossReload()
 #ifdef Q_OS_WIN
 void TestHomePage::wslHomeEntryOpensTab()
 {
-    const QString name = qEnvironmentVariable("ZERMINAL_TEST_WSL");
+    const QString name = qEnvironmentVariable("ZETTY_TEST_WSL");
     if (name.isEmpty())
-        QSKIP("Set ZERMINAL_TEST_WSL to exercise the home page WSL entry");
+        QSKIP("Set ZETTY_TEST_WSL to exercise the home page WSL entry");
     QTemporaryDir dir;
     QVERIFY(dir.isValid());
     AppConfigData config;
@@ -1018,9 +1018,9 @@ void TestHomePage::wslPromptDirectoryExpandsHome()
 
 void TestHomePage::wslTabAndSplit()
 {
-    const QString name = qEnvironmentVariable("ZERMINAL_TEST_WSL");
+    const QString name = qEnvironmentVariable("ZETTY_TEST_WSL");
     if (name.isEmpty())
-        QSKIP("Set ZERMINAL_TEST_WSL to exercise the WSL menu and split");
+        QSKIP("Set ZETTY_TEST_WSL to exercise the WSL menu and split");
     QTemporaryDir dir;
     QVERIFY(dir.isValid());
     AppConfigData config;

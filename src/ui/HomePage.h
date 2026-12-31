@@ -6,7 +6,7 @@
 class QMenu;
 class QPushButton;
 
-namespace zerminal {
+namespace zetty {
 
 /// Tabby-style start page shown whenever no terminal tabs are open.
 class HomePage : public QWidget {
@@ -37,4 +37,4 @@ private:
     QPushButton *aboutButton_ = nullptr;
 };
 
-} // namespace zerminal
+} // namespace zetty

@@ -11,7 +11,7 @@ class QMouseEvent;
 class QPaintEvent;
 class QPushButton;
 
-namespace zerminal {
+namespace zetty {
 
 class IconButton;
 class PaneDragHandle;
@@ -76,4 +76,4 @@ private:
     bool maximized_ = false;
 };
 
-} // namespace zerminal
+} // namespace zetty

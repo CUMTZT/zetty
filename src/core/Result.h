@@ -3,7 +3,7 @@
 #include <utility>
 #include <variant>
 
-namespace zerminal {
+namespace zetty {
 
 /// Lightweight C++17 Result<T, E> compatible with both Qt 5 and Qt 6.
 template <typename T, typename E>
@@ -59,4 +59,4 @@ private:
     E error_{};
 };
 
-} // namespace zerminal
+} // namespace zetty

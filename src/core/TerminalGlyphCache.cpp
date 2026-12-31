@@ -4,7 +4,7 @@
 
 #include <array>
 
-namespace zerminal {
+namespace zetty {
 namespace terminal_glyphs {
 
 namespace {
@@ -86,4 +86,4 @@ QString internGlyph(const QString &glyph)
 }
 
 } // namespace terminal_glyphs
-} // namespace zerminal
+} // namespace zetty

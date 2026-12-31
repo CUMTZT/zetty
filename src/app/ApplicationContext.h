@@ -8,7 +8,7 @@
 #include <QObject>
 #include <QString>
 
-namespace zerminal {
+namespace zetty {
 
 /// Shared non-UI services owned independently of any single MainWindow so
 /// orchestration logic can evolve toward multi-window and headless testing.
@@ -36,4 +36,4 @@ private:
     SshTunnelManager tunnelManager_;
 };
 
-} // namespace zerminal
+} // namespace zetty

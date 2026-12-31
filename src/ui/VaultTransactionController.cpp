@@ -10,7 +10,7 @@
 #include <QLockFile>
 #include <QSaveFile>
 
-namespace zerminal {
+namespace zetty {
 
 namespace {
 
@@ -224,4 +224,4 @@ void VaultTransactionController::clearState()
     cleanseByteArray(&fileBackup_);
 }
 
-} // namespace zerminal
+} // namespace zetty

@@ -7,7 +7,7 @@
 #include <QString>
 #include <QtGlobal>
 
-namespace zerminal {
+namespace zetty {
 
 /// Owns the terminal's regular/bold/italic/CJK font variants, their cached
 /// metrics and the cell geometry derived from the base font.
@@ -53,4 +53,4 @@ private:
     int generation_ = 0;
 };
 
-} // namespace zerminal
+} // namespace zetty

@@ -7,7 +7,7 @@
 #include <QTemporaryDir>
 #include <QtTest>
 
-using namespace zerminal;
+using namespace zetty;
 
 class TestConfigStore : public QObject {
     Q_OBJECT
@@ -430,13 +430,13 @@ void TestConfigStore::saveIsPrivate()
 
 void TestConfigStore::configDirEnvironment()
 {
-    const QByteArray previous = qgetenv("ZERMINAL_CONFIG_DIR");
-    qputenv("ZERMINAL_CONFIG_DIR", "/tmp/zerminal-test-config-dir");
-    QCOMPARE(ConfigStore::defaultConfigDir(), QStringLiteral("/tmp/zerminal-test-config-dir"));
+    const QByteArray previous = qgetenv("ZETTY_CONFIG_DIR");
+    qputenv("ZETTY_CONFIG_DIR", "/tmp/zetty-test-config-dir");
+    QCOMPARE(ConfigStore::defaultConfigDir(), QStringLiteral("/tmp/zetty-test-config-dir"));
     if (previous.isEmpty())
-        qunsetenv("ZERMINAL_CONFIG_DIR");
+        qunsetenv("ZETTY_CONFIG_DIR");
     else
-        qputenv("ZERMINAL_CONFIG_DIR", previous);
+        qputenv("ZETTY_CONFIG_DIR", previous);
 }
 
 void TestConfigStore::cursorStyleStrings()

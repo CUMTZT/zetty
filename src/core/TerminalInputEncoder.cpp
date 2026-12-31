@@ -4,7 +4,7 @@
 #include <QKeyEvent>
 #include <QVector>
 
-namespace zerminal {
+namespace zetty {
 
 namespace {
 
@@ -691,4 +691,4 @@ QByteArray TerminalInputEncoder::encodeMouse(int button, int col, int row,
     return out;
 }
 
-} // namespace zerminal
+} // namespace zetty

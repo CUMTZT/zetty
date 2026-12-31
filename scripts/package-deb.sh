@@ -2,11 +2,11 @@
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
-ARCH="${ZERMINAL_DEB_ARCH:-}"
-BUILD_DIR="${ZERMINAL_BUILD_DIR:-}"
-OUTPUT_DIR="${ZERMINAL_OUTPUT_DIR:-}"
-VERSION="${ZERMINAL_VERSION:-}"
-QT_MAJOR="${ZERMINAL_QT_MAJOR:-}"
+ARCH="${ZETTY_DEB_ARCH:-}"
+BUILD_DIR="${ZETTY_BUILD_DIR:-}"
+OUTPUT_DIR="${ZETTY_OUTPUT_DIR:-}"
+VERSION="${ZETTY_VERSION:-}"
+QT_MAJOR="${ZETTY_QT_MAJOR:-}"
 BUILD_TYPE="${CMAKE_BUILD_TYPE:-Release}"
 JOBS="${JOBS:-$(command -v nproc >/dev/null 2>&1 && nproc || echo 4)}"
 SKIP_BUILD=0
@@ -26,14 +26,14 @@ Options:
   --build-type <type>      CMake build type (default: Release)
   --skip-build             Package an existing build directory without rebuilding
   --skip-tests             Skip running ctest during packaging
-  --no-strip               Do not strip usr/bin/zerminal before packaging
+  --no-strip               Do not strip usr/bin/zetty before packaging
   -h, --help               Show this help message
 
 Environment variables:
   CMAKE_TOOLCHAIN_FILE     Optional CMake toolchain file for cross-compiling (e.g. amd64 -> arm64)
   CMAKE_PREFIX_PATH        Optional extra CMake prefix path(s)
-  ZERMINAL_QT_PREFIX       Optional Qt install prefix
-  ZERMINAL_DEB_MAINTAINER  Override Debian Maintainer field
+  ZETTY_QT_PREFIX       Optional Qt install prefix
+  ZETTY_DEB_MAINTAINER  Override Debian Maintainer field
 EOF
 }
 
@@ -115,7 +115,7 @@ arm64|aarch64) ARCH="arm64" ;;
 esac
 
 if [ -z "$VERSION" ]; then
-    VERSION="$(sed -nE 's/^project\([[:space:]]*zerminal[[:space:]]+VERSION[[:space:]]+([0-9]+(\.[0-9]+)+).*/\1/p' "$ROOT/CMakeLists.txt" | head -1)"
+    VERSION="$(sed -nE 's/^project\([[:space:]]*zetty[[:space:]]+VERSION[[:space:]]+([0-9]+(\.[0-9]+)+).*/\1/p' "$ROOT/CMakeLists.txt" | head -1)"
 fi
 if [ -z "$VERSION" ] || ! [[ "$VERSION" =~ ^[0-9]+(\.[0-9]+){1,3}(-[A-Za-z0-9.+~]+)?$ ]]; then
     echo "Invalid or missing version '$VERSION'; pass --version explicitly." >&2
@@ -136,29 +136,29 @@ if [ "$SKIP_BUILD" -eq 0 ]; then
         -S "$ROOT"
         -B "$BUILD_DIR"
         "-DCMAKE_BUILD_TYPE=$BUILD_TYPE"
-        "-DZERMINAL_ENABLE_SANITIZERS=OFF"
-        "-DZERMINAL_ENABLE_TSAN=OFF"
+        "-DZETTY_ENABLE_SANITIZERS=OFF"
+        "-DZETTY_ENABLE_TSAN=OFF"
     )
     if command -v ninja >/dev/null 2>&1; then
         cmake_args+=(-G Ninja)
     fi
     if [ -n "$QT_MAJOR" ]; then
-        cmake_args+=("-DZERMINAL_QT_MAJOR=$QT_MAJOR")
+        cmake_args+=("-DZETTY_QT_MAJOR=$QT_MAJOR")
     fi
     if [ "$SKIP_TESTS" -eq 1 ]; then
-        cmake_args+=("-DZERMINAL_BUILD_TESTS=OFF")
+        cmake_args+=("-DZETTY_BUILD_TESTS=OFF")
     else
-        cmake_args+=("-DZERMINAL_BUILD_TESTS=ON")
+        cmake_args+=("-DZETTY_BUILD_TESTS=ON")
     fi
     if [ -n "${CMAKE_TOOLCHAIN_FILE:-}" ]; then
         cmake_args+=("-DCMAKE_TOOLCHAIN_FILE=$CMAKE_TOOLCHAIN_FILE")
     fi
     prefix_path="${CMAKE_PREFIX_PATH:-}"
-    if [ -n "${ZERMINAL_QT_PREFIX:-}" ]; then
+    if [ -n "${ZETTY_QT_PREFIX:-}" ]; then
         if [ -n "$prefix_path" ]; then
-            prefix_path="${ZERMINAL_QT_PREFIX};${prefix_path}"
+            prefix_path="${ZETTY_QT_PREFIX};${prefix_path}"
         else
-            prefix_path="${ZERMINAL_QT_PREFIX}"
+            prefix_path="${ZETTY_QT_PREFIX}"
         fi
     fi
     if [ -n "$prefix_path" ]; then
@@ -181,15 +181,15 @@ if [ ! -f "$BUILD_DIR/CMakeCache.txt" ]; then
 fi
 
 if [ -f "$BUILD_DIR/generated/Version.h" ]; then
-    compiled_ver="$(sed -nE 's/.*ZERMINAL_VERSION_STRING "([^"]+)".*/\1/p' "$BUILD_DIR/generated/Version.h" | head -1)"
+    compiled_ver="$(sed -nE 's/.*ZETTY_VERSION_STRING "([^"]+)".*/\1/p' "$BUILD_DIR/generated/Version.h" | head -1)"
     if [ -n "$compiled_ver" ] && [ "$compiled_ver" != "$VERSION" ]; then
-        echo "Warning: package version ($VERSION) differs from compiled ZERMINAL_VERSION_STRING ($compiled_ver)." >&2
-        echo "         Update project(zerminal VERSION ...) in CMakeLists.txt and rebuild so the app reports $VERSION." >&2
+        echo "Warning: package version ($VERSION) differs from compiled ZETTY_VERSION_STRING ($compiled_ver)." >&2
+        echo "         Update project(zetty VERSION ...) in CMakeLists.txt and rebuild so the app reports $VERSION." >&2
     fi
 fi
 
 if [ -z "$QT_MAJOR" ]; then
-    QT_MAJOR="$(sed -n 's/^ZERMINAL_QT_MAJOR:STRING=//p' "$BUILD_DIR/CMakeCache.txt" | head -1)"
+    QT_MAJOR="$(sed -n 's/^ZETTY_QT_MAJOR:STRING=//p' "$BUILD_DIR/CMakeCache.txt" | head -1)"
     if [ -z "$QT_MAJOR" ]; then
         if grep -q '^Qt6_DIR:' "$BUILD_DIR/CMakeCache.txt"; then
             QT_MAJOR=6
@@ -208,7 +208,7 @@ mkdir -p "$pkg_root/DEBIAN"
 echo "==> installing into staging tree"
 cmake --install "$BUILD_DIR" --prefix "$pkg_root/usr"
 
-bin_path="$pkg_root/usr/bin/zerminal"
+bin_path="$pkg_root/usr/bin/zetty"
 if [ ! -x "$bin_path" ]; then
     echo "Missing installed binary: $bin_path" >&2
     exit 1
@@ -261,8 +261,8 @@ chmod 0755 "$bin_path"
 chmod 0755 "$pkg_root/DEBIAN"
 
 if command -v desktop-file-validate >/dev/null 2>&1 \
-   && [ -f "$pkg_root/usr/share/applications/zerminal.desktop" ]; then
-    desktop-file-validate "$pkg_root/usr/share/applications/zerminal.desktop"
+   && [ -f "$pkg_root/usr/share/applications/zetty.desktop" ]; then
+    desktop-file-validate "$pkg_root/usr/share/applications/zetty.desktop"
 fi
 
 # Compute runtime dependencies via dpkg-shlibdeps on native builds; fall back
@@ -272,12 +272,12 @@ if [ "$ARCH" = "$HOST_ARCH" ] && command -v dpkg-shlibdeps >/dev/null 2>&1; then
     shlib_work="$stage/shlibdeps"
     mkdir -p "$shlib_work/debian"
     cat > "$shlib_work/debian/control" <<EOF
-Source: zerminal
+Source: zetty
 Section: utils
 Priority: optional
-Maintainer: ${ZERMINAL_DEB_MAINTAINER:-Zerminal Developers <noreply@zerminal.invalid>}
+Maintainer: ${ZETTY_DEB_MAINTAINER:-Zetty Developers <noreply@zetty.invalid>}
 
-Package: zerminal
+Package: zetty
 Architecture: ${ARCH}
 Description: Modern terminal emulator
 EOF
@@ -294,10 +294,10 @@ if [ -z "$depends" ]; then
 fi
 
 installed_size="$(du -sk "$pkg_root/usr" | awk '{print $1}')"
-maintainer="${ZERMINAL_DEB_MAINTAINER:-Zerminal Developers <noreply@zerminal.invalid>}"
+maintainer="${ZETTY_DEB_MAINTAINER:-Zetty Developers <noreply@zetty.invalid>}"
 
 cat > "$pkg_root/DEBIAN/control" <<EOF
-Package: zerminal
+Package: zetty
 Version: ${VERSION}
 Section: utils
 Priority: optional
@@ -307,7 +307,7 @@ Maintainer: ${maintainer}
 Depends: ${depends}
 Recommends: openssh-client
 Description: Modern terminal emulator with split panes, SSH and encrypted vault
- Zerminal is a Qt-based desktop terminal emulator featuring a custom VT engine,
+ Zetty is a Qt-based desktop terminal emulator featuring a custom VT engine,
  nested split panes, OpenSSH and built-in libssh2 SSH backends, integrated SFTP,
  SSH tunnels, native proxy support, and an encrypted credential vault.
 EOF
@@ -335,7 +335,7 @@ fi
 EOF
 chmod 0755 "$pkg_root/DEBIAN/postinst" "$pkg_root/DEBIAN/postrm"
 
-deb_path="$OUTPUT_DIR/zerminal_${VERSION}_${ARCH}.deb"
+deb_path="$OUTPUT_DIR/zetty_${VERSION}_${ARCH}.deb"
 rm -f "$deb_path"
 echo "==> building Debian package: $deb_path"
 if dpkg-deb --help 2>&1 | grep -q -- '--root-owner-group'; then

@@ -1,4 +1,4 @@
-# Zerminal 打包说明
+# Zetty 打包说明
 
 本文说明如何生成 macOS（Apple Silicon `arm64` / Intel `x86_64`）与 Linux `.deb`（`amd64` / `arm64`）安装包；Windows `.msi` 打包见 [WINDOWS.md](WINDOWS.md)。
 
@@ -18,7 +18,7 @@
 ./scripts/package-deb.sh --arch arm64 --qt-major 6
 ```
 
-产物默认输出到 `build-deb-<arch>/packages/zerminal_<version>_<arch>.deb`。
+产物默认输出到 `build-deb-<arch>/packages/zetty_<version>_<arch>.deb`。
 
 ### 复用已有构建目录（仅打包）
 
@@ -36,12 +36,12 @@ CMAKE_PREFIX_PATH=/path/to/arm64-prefix \
 ./scripts/package-deb.sh --arch arm64 --skip-tests
 ```
 
-脚本会通过 `readelf`/`file` 校验 `usr/bin/zerminal` 的 ELF 架构，防止误把 `x86_64` 二进制打成 `arm64` 包。
+脚本会通过 `readelf`/`file` 校验 `usr/bin/zetty` 的 ELF 架构，防止误把 `x86_64` 二进制打成 `arm64` 包。
 
 ### 本地安装测试
 
 ```bash
-sudo apt install ./build-deb-amd64/packages/zerminal_*.deb
+sudo apt install ./build-deb-amd64/packages/zetty_*.deb
 ```
 
 ## 2. macOS `.app` 与 `.dmg`（Apple Silicon `arm64` / Intel `x86_64`）
@@ -53,22 +53,22 @@ sudo apt install ./build-deb-amd64/packages/zerminal_*.deb
 ### Apple Silicon（`arm64`）
 
 ```bash
-ZERMINAL_BUILD_DIR=build-macos-arm64 ZERMINAL_MACOS_ARCH=arm64 ./scripts/build.sh
+ZETTY_BUILD_DIR=build-macos-arm64 ZETTY_MACOS_ARCH=arm64 ./scripts/build.sh
 ./scripts/package-macos.sh --arch arm64 --build-dir build-macos-arm64 --dmg
 ```
 
 ### Intel（`x86_64`）
 
 ```bash
-ZERMINAL_BUILD_DIR=build-macos-x86_64 ZERMINAL_MACOS_ARCH=x86_64 ./scripts/build.sh
+ZETTY_BUILD_DIR=build-macos-x86_64 ZETTY_MACOS_ARCH=x86_64 ./scripts/build.sh
 ./scripts/package-macos.sh --arch x86_64 --build-dir build-macos-x86_64 --dmg
 ```
 
-产物默认输出到 `<build-dir>/packages/Zerminal-<version>-macos-<arch>.dmg`（同时保留已部署并签名的 `<build-dir>/dist/zerminal.app`）。
+产物默认输出到 `<build-dir>/packages/Zetty-<version>-macos-<arch>.dmg`（同时保留已部署并签名的 `<build-dir>/dist/zetty.app`）。
 
-- 使用 `--no-dmg` 可仅生成 `zerminal.app`。
+- 使用 `--no-dmg` 可仅生成 `zetty.app`。
 - 使用 `--zip` 可额外生成 `.zip` 归档。
-- 正式分发签名可通过 `ZERMINAL_CODESIGN_IDENTITY="Developer ID Application: ..."` 指定签名身份（默认 `-` 本地临时签名）。
+- 正式分发签名可通过 `ZETTY_CODESIGN_IDENTITY="Developer ID Application: ..."` 指定签名身份（默认 `-` 本地临时签名）。
 - 脚本会使用 `lipo -archs` 校验二进制架构，确保不会将 `arm64` 产物误标为 `x86_64` 或反之。
 
 ## 3. GitHub Actions 自动打包
@@ -77,7 +77,7 @@ ZERMINAL_BUILD_DIR=build-macos-x86_64 ZERMINAL_MACOS_ARCH=x86_64 ./scripts/build
 
 推送 `v*` 标签或手动触发 `workflow_dispatch` 后，会并行构建并上传 4 份安装包及 SHA-256 校验文件：
 
-- `zerminal_<version>_amd64.deb`（`ubuntu-24.04`）
-- `zerminal_<version>_arm64.deb`（`ubuntu-24.04-arm`）
-- `Zerminal-<version>-macos-arm64.dmg`（`macos-15`）
-- `Zerminal-<version>-macos-x86_64.dmg`（`macos-15-intel`）
+- `zetty_<version>_amd64.deb`（`ubuntu-24.04`）
+- `zetty_<version>_arm64.deb`（`ubuntu-24.04-arm`）
+- `Zetty-<version>-macos-arm64.dmg`（`macos-15`）
+- `Zetty-<version>-macos-x86_64.dmg`（`macos-15-intel`）

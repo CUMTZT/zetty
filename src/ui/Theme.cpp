@@ -4,7 +4,7 @@
 #include <QPalette>
 #include <QStyle>
 
-namespace zerminal {
+namespace zetty {
 
 namespace {
 
@@ -602,4 +602,4 @@ void ThemeManager::setTheme(const QString &id)
     emit themeChanged(); // notify custom-painted widgets that theme values changed
 }
 
-} // namespace zerminal
+} // namespace zetty

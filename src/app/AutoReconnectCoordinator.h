@@ -11,7 +11,7 @@
 
 class QTimer;
 
-namespace zerminal {
+namespace zetty {
 
 /// Exponential-backoff auto-reconnect scheduler for terminal panes.
 /// Pure QtCore/app-layer logic keyed by QObject lifetime with QPointer guards.
@@ -57,4 +57,4 @@ private:
     QHash<QObject *, Entry> states_;
 };
 
-} // namespace zerminal
+} // namespace zetty

@@ -42,7 +42,7 @@
 #include <QStyle>
 #include <QVariant>
 
-namespace zerminal {
+namespace zetty {
 
 using namespace settings_ui;
 
@@ -140,7 +140,7 @@ SettingsDialog::SettingsDialog(const AppConfigData &config, CredentialVault *vau
     bodyLayout()->addWidget(bodyRow);
 
     footerLayout()->setContentsMargins(24, 14, 24, 14);
-    auto *version = hintLabel(QStringLiteral("Zerminal  %1").arg(QStringLiteral(ZERMINAL_VERSION_STRING)), this);
+    auto *version = hintLabel(QStringLiteral("Zetty  %1").arg(QStringLiteral(ZETTY_VERSION_STRING)), this);
     version->setContentsMargins(12, 0, 12, 0);
     footerLayout()->addWidget(version);
     footerLayout()->addStretch(1);
@@ -633,13 +633,13 @@ QWidget *SettingsDialog::buildAboutPage()
 {
     QVBoxLayout *layout = nullptr;
     QWidget *page = makePage(QStringLiteral("关于"),
-                             QStringLiteral("Zerminal 版本、配置文件与许可证信息。"),
+                             QStringLiteral("Zetty 版本、配置文件与许可证信息。"),
                              &layout);
     QFrame *aboutCard = makeCard(page);
     auto *aboutLayout = new QVBoxLayout(aboutCard);
     aboutLayout->setContentsMargins(16, 14, 16, 14);
     aboutLayout->setSpacing(8);
-    auto *name = new QLabel(QStringLiteral("Zerminal %1").arg(QStringLiteral(ZERMINAL_VERSION_STRING)),
+    auto *name = new QLabel(QStringLiteral("Zetty %1").arg(QStringLiteral(ZETTY_VERSION_STRING)),
                             aboutCard);
     name->setFont(uiFont(16, QFont::DemiBold));
     aboutLayout->addWidget(name);
@@ -843,4 +843,4 @@ void SettingsDialog::save()
     ConfigStore::normalize(&data_);
     accept();
 }
-} // namespace zerminal
+} // namespace zetty

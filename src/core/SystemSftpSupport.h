@@ -11,7 +11,7 @@
 class QProcess;
 class QTimer;
 
-namespace zerminal {
+namespace zetty {
 
 enum class SystemSftpJobType {
     Pwd,
@@ -109,4 +109,4 @@ private:
     bool active_ = false;
 };
 
-} // namespace zerminal
+} // namespace zetty

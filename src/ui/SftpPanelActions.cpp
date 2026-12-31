@@ -50,7 +50,7 @@
 #include <memory>
 #include <utility>
 
-namespace zerminal {
+namespace zetty {
 
 using namespace sftp_panel;
 
@@ -1110,4 +1110,4 @@ void SftpPanel::commitPathEdit()
     navigate(destination);
 }
 
-} // namespace zerminal
+} // namespace zetty

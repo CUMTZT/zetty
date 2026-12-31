@@ -6,7 +6,7 @@
 
 class QKeyEvent;
 
-namespace zerminal {
+namespace zetty {
 
 inline bool terminalControlDown(Qt::KeyboardModifiers modifiers)
 {
@@ -62,4 +62,4 @@ public:
                                   bool sgrMouseMode, int cols, int rows);
 };
 
-} // namespace zerminal
+} // namespace zetty

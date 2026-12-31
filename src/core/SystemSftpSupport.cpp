@@ -18,7 +18,7 @@
 #include <dirent.h>
 #endif
 
-namespace zerminal {
+namespace zetty {
 
 using namespace sftpInternal;
 
@@ -370,4 +370,4 @@ void SystemSftpTransferMonitor::startUploadSizePoll()
     proc->start(program_, args_);
 }
 
-} // namespace zerminal
+} // namespace zetty

@@ -8,7 +8,7 @@
 #include <atomic>
 #include <memory>
 
-namespace zerminal {
+namespace zetty {
 
 namespace ProcessRunner {
 
@@ -133,4 +133,4 @@ void finishKilledProcess(QProcess *proc, int waitMs,
 
 } // namespace ProcessRunner
 
-} // namespace zerminal
+} // namespace zetty

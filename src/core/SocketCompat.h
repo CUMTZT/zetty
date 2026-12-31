@@ -19,7 +19,7 @@
 #include <unistd.h>
 #endif
 
-namespace zerminal {
+namespace zetty {
 
 #ifdef Q_OS_WIN
 // SOCKET is pointer-sized, even though the Win32 API uses int for byte counts.
@@ -173,4 +173,4 @@ inline QString addressErrorText(int code)
 #endif
 }
 
-} // namespace zerminal
+} // namespace zetty

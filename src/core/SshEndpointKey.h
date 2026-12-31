@@ -6,7 +6,7 @@
 #include <QString>
 #include <QVector>
 
-namespace zerminal {
+namespace zetty {
 
 /// Canonical identity for an SSH endpoint + jump chain.  Used both to test
 /// connection equivalence (ControlMaster reuse / SFTP reuse) and to derive a
@@ -31,4 +31,4 @@ private:
     QVector<JumpHost> jumps_;
 };
 
-} // namespace zerminal
+} // namespace zetty

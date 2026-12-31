@@ -9,7 +9,7 @@
 
 #include <cstdint>
 
-namespace zerminal {
+namespace zetty {
 
 /// Interns multi-codepoint grapheme clusters referenced by CompactCell.
 /// The pool has a hard size limit so a malformed combining-character stream
@@ -111,4 +111,4 @@ private:
 
 static_assert(sizeof(CompactCell) == 16, "CompactCell must remain 16 bytes");
 
-} // namespace zerminal
+} // namespace zetty

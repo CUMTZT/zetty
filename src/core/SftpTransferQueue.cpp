@@ -2,7 +2,7 @@
 
 #include <utility>
 
-namespace zerminal {
+namespace zetty {
 
 int SftpTransferQueue::pendingIndex(quint64 id) const
 {
@@ -135,4 +135,4 @@ void SftpTransferQueue::clearAll()
     failed_.clear();
 }
 
-} // namespace zerminal
+} // namespace zetty

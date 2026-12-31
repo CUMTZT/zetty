@@ -1,23 +1,23 @@
-# Zerminal 升级服务器部署与发布说明
+# Zetty 升级服务器部署与发布说明
 
 当前升级服务器部署在 `47.94.215.223`（Debian 13 + Nginx 纯静态只读服务），SSH 端口 `12022`。
 
 ## 1. 公网接口
 
 - 健康检查：`http://47.94.215.223:18080/healthz`
-- 版本清单：`http://47.94.215.223:18080/zerminal/latest.json`（`Cache-Control: no-cache, max-age=60`）
-- 清单签名：`http://47.94.215.223:18080/zerminal/latest.json.sig`（Ed25519 原始签名）
-- 校验摘要：`http://47.94.215.223:18080/zerminal/SHA256SUMS.txt`
-- 安装包目录：`http://47.94.215.223:18080/zerminal/releases/<version>/<filename>`（不可变长期缓存）
+- 版本清单：`http://47.94.215.223:18080/zetty/latest.json`（`Cache-Control: no-cache, max-age=60`）
+- 清单签名：`http://47.94.215.223:18080/zetty/latest.json.sig`（Ed25519 原始签名）
+- 校验摘要：`http://47.94.215.223:18080/zetty/SHA256SUMS.txt`
+- 安装包目录：`http://47.94.215.223:18080/zetty/releases/<version>/<filename>`（不可变长期缓存）
 
-Nginx 配置模板：[deploy/nginx-zerminal-updates.conf](../deploy/nginx-zerminal-updates.conf)（已部署至 `/etc/nginx/sites-available/zerminal-updates`）。
+Nginx 配置模板：[deploy/nginx-zetty-updates.conf](../deploy/nginx-zetty-updates.conf)（部署至 `/etc/nginx/sites-available/zetty-updates`）。
 
 ## 2. Ed25519 签名密钥
 
 - 私钥（**仅本地保存，务必离线备份，绝不提交到仓库或上传到服务器**）：
-  `~/.config/zerminal-release/update_signing_ed25519.pem`（权限 `0600`）
-- 公钥（可公开，后续内置到 Zerminal 客户端用于验签）：
-  `~/.config/zerminal-release/update_signing_ed25519.pub.pem`
+  `~/.config/zetty-release/update_signing_ed25519.pem`（权限 `0600`）
+- 公钥（可公开，后续内置到 Zetty 客户端用于验签）：
+  `~/.config/zetty-release/update_signing_ed25519.pub.pem`
 
 首次初始化密钥：
 
@@ -40,7 +40,7 @@ Nginx 配置模板：[deploy/nginx-zerminal-updates.conf](../deploy/nginx-zermin
 ```bash
 ./scripts/publish-update.sh \
   --version 0.1.0 \
-  --artifact linux-amd64-deb=./build-deb-amd64/packages/zerminal_0.1.0_amd64.deb \
+  --artifact linux-amd64-deb=./build-deb-amd64/packages/zetty_0.1.0_amd64.deb \
   --notes "首个可分发测试包"
 ```
 
@@ -53,12 +53,12 @@ Nginx 配置模板：[deploy/nginx-zerminal-updates.conf](../deploy/nginx-zermin
 .\scripts\package-windows.ps1 -OutputDir dist
 ```
 
-将生成的 `dist\Zerminal-0.1.1-x64.msi` 拷贝到持有 Ed25519 私钥的发布机（不要把私钥复制到 Windows 构建机），执行：
+将生成的 `dist\Zetty-0.1.1-x64.msi` 拷贝到持有 Ed25519 私钥的发布机（不要把私钥复制到 Windows 构建机），执行：
 
 ```bash
 ./scripts/publish-update.sh \
   --version 0.1.1 \
-  --artifact windows-x64-msi=./dist/Zerminal-0.1.1-x64.msi \
+  --artifact windows-x64-msi=./dist/Zetty-0.1.1-x64.msi \
   --merge-remote
 ```
 
@@ -69,10 +69,10 @@ Nginx 配置模板：[deploy/nginx-zerminal-updates.conf](../deploy/nginx-zermin
 ## 4. 手动验证签名
 
 ```bash
-curl -fsS http://47.94.215.223:18080/zerminal/latest.json -o /tmp/latest.json
-curl -fsS http://47.94.215.223:18080/zerminal/latest.json.sig -o /tmp/latest.json.sig
+curl -fsS http://47.94.215.223:18080/zetty/latest.json -o /tmp/latest.json
+curl -fsS http://47.94.215.223:18080/zetty/latest.json.sig -o /tmp/latest.json.sig
 openssl pkeyutl -verify -pubin \
-  -inkey ~/.config/zerminal-release/update_signing_ed25519.pub.pem \
+  -inkey ~/.config/zetty-release/update_signing_ed25519.pub.pem \
   -rawin -in /tmp/latest.json -sigfile /tmp/latest.json.sig
 ```
 
@@ -80,4 +80,4 @@ openssl pkeyutl -verify -pubin \
 
 - 绑定域名后接入 Let's Encrypt HTTPS（`certbot --nginx`），并同步更新客户端的更新源 URL。
 - 即使当前暂时只有公网 IP（HTTP），也必须依赖 Ed25519 签名 + SHA-256 双重校验防篡改。
-- 如需让 Debian/Ubuntu 用户直接 `apt upgrade zerminal`，可在同一 Nginx 站点下新增静态 APT 仓库路径。
+- 如需让 Debian/Ubuntu 用户直接 `apt upgrade zetty`，可在同一 Nginx 站点下新增静态 APT 仓库路径。

@@ -2,13 +2,13 @@
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
-BUILD_DIR="${ZERMINAL_BUILD_DIR:-$ROOT/build}"
-OUTPUT_DIR="${ZERMINAL_OUTPUT_DIR:-}"
-QT_MAJOR="${ZERMINAL_QT_MAJOR:-}"
-ARCH="${ZERMINAL_MACOS_ARCH:-}"
-VERSION="${ZERMINAL_VERSION:-}"
-CREATE_DMG="${ZERMINAL_MACOS_CREATE_DMG:-1}"
-CREATE_ZIP="${ZERMINAL_MACOS_CREATE_ZIP:-0}"
+BUILD_DIR="${ZETTY_BUILD_DIR:-$ROOT/build}"
+OUTPUT_DIR="${ZETTY_OUTPUT_DIR:-}"
+QT_MAJOR="${ZETTY_QT_MAJOR:-}"
+ARCH="${ZETTY_MACOS_ARCH:-}"
+VERSION="${ZETTY_VERSION:-}"
+CREATE_DMG="${ZETTY_MACOS_CREATE_DMG:-1}"
+CREATE_ZIP="${ZETTY_MACOS_CREATE_ZIP:-0}"
 
 usage() {
     cat <<'EOF'
@@ -21,8 +21,8 @@ Options:
   --version <ver>                  Package version (default: CMakeLists.txt project version)
   --qt-major <5|6>                 Qt major version (default: auto-detect)
   --dmg                            Build a UDZO .dmg installer (default)
-  --no-dmg                         Skip .dmg creation (deploy zerminal.app only)
-  --zip                            Also create a .zip archive of zerminal.app
+  --no-dmg                         Skip .dmg creation (deploy zetty.app only)
+  --zip                            Also create a .zip archive of zetty.app
   -h, --help                       Show this help message
 EOF
 }
@@ -92,7 +92,7 @@ universal|"arm64;x86_64"|"x86_64;arm64") ARCH="universal" ;;
 esac
 
 if [ -z "$VERSION" ]; then
-    VERSION="$(sed -nE 's/^project\([[:space:]]*zerminal[[:space:]]+VERSION[[:space:]]+([0-9]+(\.[0-9]+)+).*/\1/p' "$ROOT/CMakeLists.txt" | head -1)"
+    VERSION="$(sed -nE 's/^project\([[:space:]]*zetty[[:space:]]+VERSION[[:space:]]+([0-9]+(\.[0-9]+)+).*/\1/p' "$ROOT/CMakeLists.txt" | head -1)"
 fi
 if [ -z "$VERSION" ] || ! [[ "$VERSION" =~ ^[0-9]+(\.[0-9]+){1,3}$ ]]; then
     echo "Invalid or missing version '$VERSION'; pass --version explicitly." >&2
@@ -100,7 +100,7 @@ if [ -z "$VERSION" ] || ! [[ "$VERSION" =~ ^[0-9]+(\.[0-9]+){1,3}$ ]]; then
 fi
 
 if [ -z "$QT_MAJOR" ] && [ -f "$BUILD_DIR/CMakeCache.txt" ]; then
-    QT_MAJOR="$(sed -n 's/^ZERMINAL_QT_MAJOR:STRING=//p' "$BUILD_DIR/CMakeCache.txt" | head -1)"
+    QT_MAJOR="$(sed -n 's/^ZETTY_QT_MAJOR:STRING=//p' "$BUILD_DIR/CMakeCache.txt" | head -1)"
     if [ -z "$QT_MAJOR" ]; then
         if grep -q '^Qt6_DIR:' "$BUILD_DIR/CMakeCache.txt"; then
             QT_MAJOR=6
@@ -116,10 +116,10 @@ if [ "$(uname -s)" != "Darwin" ]; then
     exit 1
 fi
 
-SOURCE_APP="$BUILD_DIR/zerminal.app"
-EXECUTABLE="$SOURCE_APP/Contents/MacOS/zerminal"
+SOURCE_APP="$BUILD_DIR/zetty.app"
+EXECUTABLE="$SOURCE_APP/Contents/MacOS/zetty"
 if [ ! -x "$EXECUTABLE" ]; then
-    echo "zerminal.app was not found at $SOURCE_APP; run scripts/build.sh first." >&2
+    echo "zetty.app was not found at $SOURCE_APP; run scripts/build.sh first." >&2
     exit 1
 fi
 
@@ -147,10 +147,10 @@ universal)
     ;;
 esac
 
-QT_PREFIX="${ZERMINAL_QT_PREFIX:-}"
+QT_PREFIX="${ZETTY_QT_PREFIX:-}"
 if [ -z "$QT_PREFIX" ]; then
     if ! command -v brew >/dev/null 2>&1; then
-        echo "Homebrew is required or set ZERMINAL_QT_PREFIX explicitly." >&2
+        echo "Homebrew is required or set ZETTY_QT_PREFIX explicitly." >&2
         exit 1
     fi
     if [ "$QT_MAJOR" = "6" ]; then
@@ -170,7 +170,7 @@ mkdir -p "$BUILD_DIR/dist"
 DIST="$(cd "$BUILD_DIR/dist" && pwd)"
 stage="$(mktemp -d "$DIST/.deploy.XXXXXX")"
 trap 'rm -rf "$stage"' EXIT
-APP="$stage/zerminal.app"
+APP="$stage/zetty.app"
 ditto "$SOURCE_APP" "$APP"
 
 # The app uses Widgets, built-in PNG support and embedded fonts. Deploy only
@@ -225,21 +225,21 @@ if [ "$minimum" != "$requested" ]; then
     /usr/libexec/PlistBuddy -c "Set :LSMinimumSystemVersion $minimum" "$plist"
 fi
 
-identity="${ZERMINAL_CODESIGN_IDENTITY:--}"
+identity="${ZETTY_CODESIGN_IDENTITY:--}"
 echo "==> codesigning (identity: $identity)"
 codesign --force --deep --sign "$identity" "$APP"
 codesign --verify --deep --strict "$APP"
 
-if [ -d "$DIST/zerminal.app" ]; then
-    mv "$DIST/zerminal.app" "$stage/previous.app"
+if [ -d "$DIST/zetty.app" ]; then
+    mv "$DIST/zetty.app" "$stage/previous.app"
 fi
-if ! mv "$APP" "$DIST/zerminal.app"; then
+if ! mv "$APP" "$DIST/zetty.app"; then
     if [ -d "$stage/previous.app" ]; then
-        mv "$stage/previous.app" "$DIST/zerminal.app"
+        mv "$stage/previous.app" "$DIST/zetty.app"
     fi
     exit 1
 fi
-PACKAGED_APP="$DIST/zerminal.app"
+PACKAGED_APP="$DIST/zetty.app"
 echo "Packaged app: $PACKAGED_APP ($ARCH)"
 
 if [ "$CREATE_DMG" = "1" ] || [ "$CREATE_ZIP" = "1" ]; then
@@ -253,12 +253,12 @@ fi
 if [ "$CREATE_DMG" = "1" ]; then
     dmg_stage="$stage/dmg-root"
     mkdir -p "$dmg_stage"
-    ditto "$PACKAGED_APP" "$dmg_stage/zerminal.app"
+    ditto "$PACKAGED_APP" "$dmg_stage/zetty.app"
     ln -s /Applications "$dmg_stage/Applications"
-    dmg_path="$OUTPUT_DIR/Zerminal-${VERSION}-macos-${ARCH}.dmg"
+    dmg_path="$OUTPUT_DIR/Zetty-${VERSION}-macos-${ARCH}.dmg"
     echo "==> creating DMG: $dmg_path"
     rm -f "$dmg_path"
-    hdiutil create -volname "Zerminal ${VERSION}" \
+    hdiutil create -volname "Zetty ${VERSION}" \
         -srcfolder "$dmg_stage" \
         -ov -format UDZO \
         "$dmg_path"
@@ -267,7 +267,7 @@ if [ "$CREATE_DMG" = "1" ]; then
 fi
 
 if [ "$CREATE_ZIP" = "1" ]; then
-    zip_path="$OUTPUT_DIR/Zerminal-${VERSION}-macos-${ARCH}.zip"
+    zip_path="$OUTPUT_DIR/Zetty-${VERSION}-macos-${ARCH}.zip"
     echo "==> creating ZIP: $zip_path"
     rm -f "$zip_path"
     ditto -c -k --sequesterRsrc --keepParent "$PACKAGED_APP" "$zip_path"

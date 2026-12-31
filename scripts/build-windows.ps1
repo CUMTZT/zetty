@@ -1,7 +1,7 @@
 [CmdletBinding()]
 param(
-    [string]$QtPrefix = $env:ZERMINAL_QT_PREFIX,
-    [string]$DepsPrefix = $env:ZERMINAL_DEPS_PREFIX,
+    [string]$QtPrefix = $env:ZETTY_QT_PREFIX,
+    [string]$DepsPrefix = $env:ZETTY_DEPS_PREFIX,
     [string]$BuildDir = "build-win",
     [switch]$SkipTests
 )
@@ -30,7 +30,7 @@ try {
     Invoke-BuildStep cmake @(
         "-S", $root, "-B", $BuildDir, "-G", "Visual Studio 17 2022", "-A", "x64",
         "-DCMAKE_PREFIX_PATH=$qt;$deps", "-DOPENSSL_ROOT_DIR=$deps",
-        "-DZERMINAL_QT_MAJOR=6", "-DZERMINAL_BUILD_TESTS=$tests"
+        "-DZETTY_QT_MAJOR=6", "-DZETTY_BUILD_TESTS=$tests"
     )
     Invoke-BuildStep cmake @("--build", $BuildDir, "--config", "Release", "--parallel", "4")
     if (!$SkipTests) {
@@ -39,7 +39,7 @@ try {
 
     $prefix = Join-Path $BuildDir "dist"
     $bin = Join-Path $prefix "bin"
-    $exe = Join-Path $bin "zerminal.exe"
+    $exe = Join-Path $bin "zetty.exe"
     Invoke-BuildStep cmake @("--install", $BuildDir, "--config", "Release", "--prefix", $prefix)
     # CMake installs the MSVC runtime. Deploy Qt plugins and non-Qt DLLs separately.
     $deployArgs = @("--release", "--no-compiler-runtime", "--no-opengl-sw",
@@ -58,7 +58,7 @@ try {
     foreach ($dll in $dlls) {
         Copy-Item -LiteralPath $dll.FullName -Destination $bin -Force
     }
-    Write-Host "Zerminal: $exe"
+    Write-Host "Zetty: $exe"
 } finally {
     $env:Path = $oldPath
 }

@@ -12,7 +12,7 @@
 #include <sys/stat.h>
 #endif
 
-namespace zerminal {
+namespace zetty {
 
 bool LocalUploadPlanner::collectDirectory(const QString &localDirectory,
                                           const QString &remoteDirectory,
@@ -192,4 +192,4 @@ QString LocalUploadPlanner::takeNextDirectory()
     return pendingDirs_.takeNext();
 }
 
-} // namespace zerminal
+} // namespace zetty

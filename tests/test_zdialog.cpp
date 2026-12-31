@@ -5,7 +5,7 @@
 #include <QTimer>
 #include <QtTest>
 
-using namespace zerminal;
+using namespace zetty;
 
 class TestZDialog : public QObject {
     Q_OBJECT

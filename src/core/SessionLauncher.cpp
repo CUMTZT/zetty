@@ -19,7 +19,7 @@
 #include <unistd.h>
 #endif
 
-namespace zerminal {
+namespace zetty {
 
 namespace {
 
@@ -90,9 +90,9 @@ QMap<QString, QString> baseEnvironment(const QString &version)
     QMap<QString, QString> env;
     env.insert(QStringLiteral("TERM"), QStringLiteral("xterm-256color"));
     env.insert(QStringLiteral("COLORTERM"), QStringLiteral("truecolor"));
-    env.insert(QStringLiteral("TERM_PROGRAM"), QStringLiteral("zerminal"));
+    env.insert(QStringLiteral("TERM_PROGRAM"), QStringLiteral("zetty"));
     env.insert(QStringLiteral("TERM_PROGRAM_VERSION"), version);
-    env.insert(QStringLiteral("ZERMINAL"), QStringLiteral("1"));
+    env.insert(QStringLiteral("ZETTY"), QStringLiteral("1"));
     return env;
 }
 
@@ -489,7 +489,7 @@ LaunchResult SessionLauncher::create(const SessionRequest &request,
     if (build.usesConfigFile) {
         QString error;
         std::shared_ptr<QFile> configFile = TempConfigFile::materialize(
-            QStringLiteral("zerminal-ssh-XXXXXX"), QStringLiteral("SSH"),
+            QStringLiteral("zetty-ssh-XXXXXX"), QStringLiteral("SSH"),
             build.configText, &error);
         if (!configFile) {
             result.error = error;
@@ -506,4 +506,4 @@ LaunchResult SessionLauncher::create(const SessionRequest &request,
     return result;
 }
 
-} // namespace zerminal
+} // namespace zetty

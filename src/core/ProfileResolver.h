@@ -4,7 +4,7 @@
 
 #include <QString>
 
-namespace zerminal {
+namespace zetty {
 
 /// Read-only access to the configuration needed to resolve a session.
 /// Consumers such as SessionLauncher use this interface instead of copying
@@ -39,4 +39,4 @@ private:
     const AppConfigData &config_;
 };
 
-} // namespace zerminal
+} // namespace zetty

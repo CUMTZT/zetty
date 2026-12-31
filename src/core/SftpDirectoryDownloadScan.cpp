@@ -5,7 +5,7 @@
 
 #include <QDir>
 
-namespace zerminal {
+namespace zetty {
 
 void SftpDirectoryDownloadScan::start(const QString &remotePath, const QString &localPath)
 {
@@ -93,4 +93,4 @@ SftpDirectoryDownloadScan::processListing(const QString &path,
     return ListingStatus::Ok;
 }
 
-} // namespace zerminal
+} // namespace zetty

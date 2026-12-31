@@ -4,7 +4,7 @@
 #include <QString>
 #include <QVector>
 
-namespace zerminal {
+namespace zetty {
 
 enum class SshConnectionStage {
     None,
@@ -123,6 +123,6 @@ inline QString sshConnectionDiagnosticLine(const SshConnectionDiagnostic &diagno
     return line;
 }
 
-} // namespace zerminal
+} // namespace zetty
 
-Q_DECLARE_METATYPE(zerminal::SshConnectionDiagnostic)
+Q_DECLARE_METATYPE(zetty::SshConnectionDiagnostic)

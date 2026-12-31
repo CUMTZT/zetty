@@ -10,7 +10,7 @@
 #include <QLabel>
 #include <QLineEdit>
 
-namespace zerminal {
+namespace zetty {
 
 TerminalSearchBar::TerminalSearchBar(QWidget *parent)
     : QWidget(parent)
@@ -195,4 +195,4 @@ void TerminalSearchBar::keyPressEvent(QKeyEvent *event)
     QWidget::keyPressEvent(event);
 }
 
-} // namespace zerminal
+} // namespace zetty

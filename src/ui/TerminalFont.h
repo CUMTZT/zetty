@@ -3,7 +3,7 @@
 #include <QFont>
 #include <QString>
 
-namespace zerminal {
+namespace zetty {
 
 inline QFont::StyleStrategy terminalFontStyleStrategy()
 {
@@ -24,4 +24,4 @@ bool isCjkGlyph(const QString &glyph);
 /// already compact enough (or when no CJK fallback is available).
 int cjkFallbackPixelSize(const QFont &baseFont, int basePixelSize);
 
-} // namespace zerminal
+} // namespace zetty

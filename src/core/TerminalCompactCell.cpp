@@ -1,6 +1,6 @@
 #include "core/TerminalCompactCell.h"
 
-namespace zerminal {
+namespace zetty {
 
 namespace {
 
@@ -268,4 +268,4 @@ void CompactCell::setWidth(int width)
     attrs_ = (attrs_ & ~(0x3u << kWidthShift)) | (bounded << kWidthShift);
 }
 
-} // namespace zerminal
+} // namespace zetty

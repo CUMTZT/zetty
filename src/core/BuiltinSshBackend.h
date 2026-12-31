@@ -12,7 +12,7 @@
 #include <functional>
 #include <memory>
 
-namespace zerminal {
+namespace zetty {
 
 struct BuiltinSshSession;
 
@@ -87,7 +87,7 @@ public:
 
 signals:
     void connected();
-    void connectionProgress(const zerminal::SshConnectionDiagnostic &progress);
+    void connectionProgress(const zetty::SshConnectionDiagnostic &progress);
     void dataReceived(const QByteArray &data);
     void finished(int exitCode, bool normalExit, const QString &message);
     /// Emitted whenever the worker thread releases the active session,
@@ -101,22 +101,22 @@ signals:
     void inputBufferChanged(qint64 pendingBytes, qint64 acceptedBytes);
 
     void sftpReady(const QString &homePath);
-    void sftpDirectoryListed(const QString &path, const zerminal::SftpEntryList &entries,
-                             const QString &error, zerminal::SftpRequestId requestId);
+    void sftpDirectoryListed(const QString &path, const zetty::SftpEntryList &entries,
+                             const QString &error, zetty::SftpRequestId requestId);
     void sftpPathResolved(const QString &path, bool isDirectory, const QString &error,
-                          zerminal::SftpRequestId requestId);
+                          zetty::SftpRequestId requestId);
     void sftpTransferProgress(const QString &localPath, const QString &remotePath,
                               qint64 done, qint64 total,
-                              zerminal::SftpRequestId requestId);
+                              zetty::SftpRequestId requestId);
     void sftpTransferFinished(bool success, const QString &localPath,
                               const QString &remotePath, const QString &error,
-                              zerminal::SftpRequestId requestId);
+                              zetty::SftpRequestId requestId);
     void sftpTransferRetrying(const QString &localPath, const QString &remotePath,
                               int attempt, int maxAttempts, const QString &error,
-                              zerminal::SftpRequestId requestId);
+                              zetty::SftpRequestId requestId);
     void sftpOperationFinished(const QString &action, bool success, const QString &path,
                                const QString &error,
-                               zerminal::SftpRequestId requestId);
+                               zetty::SftpRequestId requestId);
 
 private:
     enum class WorkerMode {
@@ -156,4 +156,4 @@ private:
     quint64 nextSftpTransferId_ = 0;
 };
 
-} // namespace zerminal
+} // namespace zetty

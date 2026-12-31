@@ -20,7 +20,7 @@
 #include <QProcess>
 #include <QTimer>
 
-namespace zerminal {
+namespace zetty {
 
 namespace {
 
@@ -514,7 +514,7 @@ bool SshTunnelManager::launchOpenSshTunnel(
     if (build.usesConfigFile) {
         QString configError;
         runtime.configFile = TempConfigFile::materialize(
-            QStringLiteral("zerminal-tunnel-XXXXXX"), QStringLiteral("隧道"),
+            QStringLiteral("zetty-tunnel-XXXXXX"), QStringLiteral("隧道"),
             build.configText, &configError);
         if (!runtime.configFile)
             return fail(configError);
@@ -778,4 +778,4 @@ QString SshTunnelManager::friendlyError(const Runtime &runtime, int exitCode,
     return QStringLiteral("隧道进程已退出（退出码 %1）").arg(exitCode);
 }
 
-} // namespace zerminal
+} // namespace zetty

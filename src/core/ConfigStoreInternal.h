@@ -4,7 +4,7 @@
 
 #include <QSet>
 
-namespace zerminal {
+namespace zetty {
 
 namespace ConfigStoreInternal {
 
@@ -23,4 +23,4 @@ CleanNodeResult sanitizeSessionNode(const SessionNodeState &input, int depth,
 
 } // namespace ConfigStoreInternal
 
-} // namespace zerminal
+} // namespace zetty

@@ -32,7 +32,7 @@
 #include <QTreeView>
 #include <QVBoxLayout>
 
-namespace zerminal {
+namespace zetty {
 
 namespace {
 
@@ -1190,7 +1190,7 @@ VaultPasswordDialog::VaultPasswordDialog(Mode mode, CredentialVault *vault, QWid
 
     auto *hint = hintLabel(
         mode_ == Mode::Create
-            ? QStringLiteral("主密码用于加密本机 SSH 凭据。Zerminal 使用 scrypt + AES-256-GCM "
+            ? QStringLiteral("主密码用于加密本机 SSH 凭据。Zetty 使用 scrypt + AES-256-GCM "
                              "逐条加密保存，不保存主密码，忘记后将无法恢复凭据。")
             : (mode_ == Mode::Unlock
                    ? QStringLiteral("输入主密码以解密本机的 SSH 凭据。")
@@ -1541,4 +1541,4 @@ void SshConfigImportDialog::updateImportState()
     importButton_->setEnabled(checked > 0);
 }
 
-} // namespace zerminal
+} // namespace zetty

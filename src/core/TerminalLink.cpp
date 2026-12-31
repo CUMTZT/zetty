@@ -6,7 +6,7 @@
 #include <QRegularExpression>
 #include <QVector>
 
-namespace zerminal {
+namespace zetty {
 
 namespace {
 
@@ -240,4 +240,4 @@ TerminalLinkMatch terminalLinkAt(const TerminalEmulator &emulator, int row,
     return TerminalLinkMatch();
 }
 
-} // namespace zerminal
+} // namespace zetty

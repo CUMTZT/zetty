@@ -66,7 +66,7 @@
 #include <memory>
 #include <utility>
 
-namespace zerminal {
+namespace zetty {
 
 using namespace sftp_panel;
 
@@ -768,4 +768,4 @@ bool SftpPanel::hasActiveWork() const
 }
 
 
-} // namespace zerminal
+} // namespace zetty

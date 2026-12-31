@@ -34,7 +34,7 @@
 #include <QWheelEvent>
 #include <QtTest>
 
-using namespace zerminal;
+using namespace zetty;
 
 class TestTerminalTab : public QObject {
     Q_OBJECT
@@ -109,7 +109,7 @@ void TestTerminalTab::tabReachesShell()
 {
     QTemporaryDir dir;
     QVERIFY(dir.isValid());
-    const QString fileName = QStringLiteral("zerminal-tab-probe.txt");
+    const QString fileName = QStringLiteral("zetty-tab-probe.txt");
     QFile file(QDir(dir.path()).filePath(fileName));
     QVERIFY(file.open(QIODevice::WriteOnly));
     file.write("probe");
@@ -129,7 +129,7 @@ void TestTerminalTab::tabReachesShell()
     QTRY_VERIFY(!screenText(view).trimmed().isEmpty());
 
     view.setFocus();
-    QTest::keyClicks(&view, QStringLiteral("cat zerminal-tab-pro"));
+    QTest::keyClicks(&view, QStringLiteral("cat zetty-tab-pro"));
     QTest::keyClick(&view, Qt::Key_Tab);
     QTRY_VERIFY2(screenText(view).contains(fileName), qPrintable(screenText(view)));
     stopTestSession(view);

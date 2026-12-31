@@ -19,7 +19,7 @@
 #include <unistd.h>
 #endif
 
-namespace zerminal {
+namespace zetty {
 
 namespace KnownHostsStore {
 
@@ -226,4 +226,4 @@ bool appendEntry(const QString &knownHostsPath, const QString &host, int port,
 
 } // namespace KnownHostsStore
 
-} // namespace zerminal
+} // namespace zetty

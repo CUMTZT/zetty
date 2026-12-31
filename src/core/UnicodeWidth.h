@@ -2,7 +2,7 @@
 
 #include <QtGlobal>
 
-namespace zerminal {
+namespace zetty {
 
 /// Shared terminal Unicode display-width and CJK glyph classification tables.
 namespace UnicodeWidth {
@@ -12,4 +12,4 @@ bool isCjkGlyphCodepoint(uint cp);
 
 } // namespace UnicodeWidth
 
-} // namespace zerminal
+} // namespace zetty

@@ -11,7 +11,7 @@
 
 #include <cmath>
 
-namespace zerminal {
+namespace zetty {
 
 namespace {
 
@@ -562,4 +562,4 @@ QIcon makeIcon(IconType type, const QColor &color, int pixelSize)
     return icon;
 }
 
-} // namespace zerminal
+} // namespace zetty

@@ -2,7 +2,7 @@
 
 #include <QByteArray>
 
-namespace zerminal {
+namespace zetty {
 
 /// Move-only owning byte buffer for secrets.  Copying is disabled and the
 /// destructor/clear() wipes the exclusive storage with OPENSSL_cleanse.
@@ -34,4 +34,4 @@ private:
     QByteArray data_;
 };
 
-} // namespace zerminal
+} // namespace zetty

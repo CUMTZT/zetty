@@ -7,7 +7,7 @@
 #include <cerrno>
 #include <csignal>
 
-using namespace zerminal;
+using namespace zetty;
 
 class TestPtyProcess : public QObject {
     Q_OBJECT

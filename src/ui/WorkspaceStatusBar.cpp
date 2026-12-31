@@ -13,7 +13,7 @@
 #include <QResizeEvent>
 #include <QShowEvent>
 
-namespace zerminal {
+namespace zetty {
 
 namespace {
 
@@ -437,4 +437,4 @@ void WorkspaceStatusBar::showEvent(QShowEvent *event)
     updateResponsiveVisibility();
 }
 
-} // namespace zerminal
+} // namespace zetty

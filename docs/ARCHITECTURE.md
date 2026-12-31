@@ -1,15 +1,15 @@
-# zerminal 架构说明
+# zetty 架构说明
 
 ## 分层
 
-zerminal 分为核心层与界面层：
+zetty 分为核心层与界面层：
 
 - `src/core/` 不依赖任何自绘 UI，可由测试直接链接：
   - `Models.h`：配置、SSH 主机/跳板机（SSH 主机包含可选显示分组）、SSH 隧道、LaunchSpec、会话布局树等数据结构。
     SSH 会话的 `LaunchSpec` 同时保存启动时解析出的主机、跳板链和 SSH 设置快照，供同一窗格的 SFTP 侧栏复用。
   - `SshDiagnostics.h`：连接诊断共用的跳板/阶段/状态数据模型和显示文本，供连接测试与内置 SSH 进度信号使用。
   - `ConfigStore`：JSON 序列化、规范化/校验、配置目录解析、原子写入与权限控制。Linux 默认配置目录为
-    `~/.config/zerminal`，macOS 为 `~/Library/Application Support/zerminal`（可通过环境变量或命令行覆盖）。
+    `~/.config/zetty`，macOS 为 `~/Library/Application Support/zetty`（可通过环境变量或命令行覆盖）。
   - `SessionLauncher`：将 `SessionRequest` 解析为本地 PTY 或 SSH 启动计划；`buildBuiltinPlan()` 可从任意
     SSH 主机/跳板机配置生成内置 libssh2 连接计划，供内置终端与内置 SFTP 共用。
   - `SshCommandBuilder`：为 OpenSSH 生成命令、参数校验和临时 ssh config（跳板链）。ControlMaster socket 优先使用
@@ -282,7 +282,7 @@ SFTP 侧栏内部维护复制剪贴板：右键选中的文件/目录或按复�
   `SftpPanel` 浏览时传 `resolveSymlinks=false`，不再为每个符号链接执行目标探测；用户双击链接时通过
   `SftpClient::resolveSymlink()` 只解析该路径（系统后端单次 `ls -la`，内置后端使用跟随目标的 `stat`），
   再根据结果进入目录或按文件下载。`listDirectory(..., true)` 仍保留给需要批量解析的调用方。
-  文件传输采用一个命令一个进程、队列串行执行；上传先写入同目录 `.zerminal-part-*` 临时名。每次上传都会先验证
+  文件传输采用一个命令一个进程、队列串行执行；上传先写入同目录 `.zetty-part-*` 临时名。每次上传都会先验证
   源文件是普通文件：上传在后台线程直接打开源文件（`O_NONBLOCK`、`O_NOFOLLOW`）并对实际文件描述符执行 `fstat`，
   只读取通过校验的普通文件描述符，再生成 0600 的暂存副本并用 `put -p` 上传，避免源文件在排队期间变化或阻塞，
   也避免共享目录中的远端临时文件在传输期间暴露内容。
@@ -544,7 +544,7 @@ OpenSSH 的跳板链诊断按跳依次执行独立的 `BatchMode=yes` 探测：�
   `PrivateFile.cpp` 在写入前设置配置、保险库和暂存文件的访问权限。
   构建与部署见 [Windows 说明](WINDOWS.md)。
 
-- CMake 优先查找 Qt 6，找不到时回退到 Qt 5；`ZERMINAL_QT_MAJOR` 可强制选择主版本。
+- CMake 优先查找 Qt 6，找不到时回退到 Qt 5；`ZETTY_QT_MAJOR` 可强制选择主版本。
   Qt 5 的 `find_package` 不指定小版本，已验证 5.12.12 与 5.15.13；Qt 6 已验证 6.12.1。
 - Qt 6 把 `QTextCodec` 移出 QtCore、把 `QString::SkipEmptyParts` 改为 `Qt::SkipEmptyParts`、
   `QFontDatabase` 的 `families()`/`isFixedPitch()` 改为静态，并改变了 `enterEvent` 签名；

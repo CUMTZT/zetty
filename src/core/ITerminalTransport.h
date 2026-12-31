@@ -3,7 +3,7 @@
 #include <QByteArray>
 #include <QtGlobal>
 
-namespace zerminal {
+namespace zetty {
 
 /// Non-QObject polymorphic interface unifying local/OpenSSH PTY sessions and
 /// built-in libssh2 SSH sessions for TerminalView and headless tests.
@@ -23,4 +23,4 @@ public:
     virtual bool hasForegroundJob() const { return false; }
 };
 
-} // namespace zerminal
+} // namespace zetty

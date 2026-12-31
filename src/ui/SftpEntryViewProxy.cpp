@@ -4,7 +4,7 @@
 #include "ui/SftpPanelInternal.h"
 #include "ui/Theme.h"
 
-namespace zerminal {
+namespace zetty {
 
 SftpEntryViewProxy::SftpEntryViewProxy(QObject *parent)
     : QIdentityProxyModel(parent)
@@ -94,4 +94,4 @@ bool SftpEntryViewProxy::setData(const QModelIndex &index, const QVariant &value
     return QIdentityProxyModel::setData(index, value, role);
 }
 
-} // namespace zerminal
+} // namespace zetty

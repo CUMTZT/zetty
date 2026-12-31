@@ -8,12 +8,12 @@
 // Qt 6 moved the split-behavior enum from QString to Qt. Qt 5.12 does not
 // know about Qt::SkipEmptyParts, so keep both builds source compatible.
 #if QT_VERSION >= QT_VERSION_CHECK(6, 0, 0)
-#  define ZERMINAL_SKIP_EMPTY_PARTS Qt::SkipEmptyParts
+#  define ZETTY_SKIP_EMPTY_PARTS Qt::SkipEmptyParts
 #else
-#  define ZERMINAL_SKIP_EMPTY_PARTS QString::SkipEmptyParts
+#  define ZETTY_SKIP_EMPTY_PARTS QString::SkipEmptyParts
 #endif
 
-namespace zerminal {
+namespace zetty {
 
 // QFontDatabase's family enumeration became static in Qt 6.  Keep the public
 // API of Qt 5.12 (where it is an instance method) working without pinning the
@@ -56,4 +56,4 @@ inline QPointF mouseLocalPosition(const QMouseEvent *event)
 #endif
 }
 
-} // namespace zerminal
+} // namespace zetty

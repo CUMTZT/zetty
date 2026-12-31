@@ -1,6 +1,6 @@
 cmake_minimum_required(VERSION 3.16)
 
-project(zerminal VERSION 0.1.1 LANGUAGES CXX)
+project(zetty VERSION 0.2.0 LANGUAGES CXX)
 
 set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -14,46 +14,46 @@ if(NOT CMAKE_BUILD_TYPE AND NOT CMAKE_CONFIGURATION_TYPES)
     set(CMAKE_BUILD_TYPE Release CACHE STRING "Build type" FORCE)
 endif()
 
-option(ZERMINAL_BUILD_TESTS "Build the zerminal test suite" ON)
-option(ZERMINAL_ENABLE_SANITIZERS "Enable ASan + UBSan for Debug/CI builds" OFF)
-option(ZERMINAL_ENABLE_TSAN "Enable ThreadSanitizer for CI builds" OFF)
-option(ZERMINAL_ENABLE_HARDENING "Enable PIE, Full RELRO and _FORTIFY_SOURCE" ON)
+option(ZETTY_BUILD_TESTS "Build the zetty test suite" ON)
+option(ZETTY_ENABLE_SANITIZERS "Enable ASan + UBSan for Debug/CI builds" OFF)
+option(ZETTY_ENABLE_TSAN "Enable ThreadSanitizer for CI builds" OFF)
+option(ZETTY_ENABLE_HARDENING "Enable PIE, Full RELRO and _FORTIFY_SOURCE" ON)
 
-if(ZERMINAL_ENABLE_HARDENING AND NOT APPLE AND CMAKE_CXX_COMPILER_ID MATCHES "GNU|Clang")
+if(ZETTY_ENABLE_HARDENING AND NOT APPLE AND CMAKE_CXX_COMPILER_ID MATCHES "GNU|Clang")
     set(CMAKE_POSITION_INDEPENDENT_CODE ON)
     add_link_options(-pie -Wl,-z,relro,-z,now)
     add_compile_options($<$<NOT:$<CONFIG:Debug>>:-D_FORTIFY_SOURCE=2>)
 endif()
 
-if(ZERMINAL_ENABLE_SANITIZERS AND ZERMINAL_ENABLE_TSAN)
+if(ZETTY_ENABLE_SANITIZERS AND ZETTY_ENABLE_TSAN)
     message(FATAL_ERROR "ASan/UBSan and TSan cannot be enabled together.")
 endif()
-if(ZERMINAL_ENABLE_SANITIZERS AND CMAKE_CXX_COMPILER_ID MATCHES "GNU|Clang")
+if(ZETTY_ENABLE_SANITIZERS AND CMAKE_CXX_COMPILER_ID MATCHES "GNU|Clang")
     add_compile_options(-fsanitize=address,undefined -fno-omit-frame-pointer -fno-optimize-sibling-calls)
     add_link_options(-fsanitize=address,undefined)
 endif()
-if(ZERMINAL_ENABLE_TSAN AND CMAKE_CXX_COMPILER_ID MATCHES "GNU|Clang")
+if(ZETTY_ENABLE_TSAN AND CMAKE_CXX_COMPILER_ID MATCHES "GNU|Clang")
     add_compile_options(-fsanitize=thread -fno-omit-frame-pointer)
     add_link_options(-fsanitize=thread)
 endif()
 
-set(ZERMINAL_QT_MAJOR "" CACHE STRING "Qt major version to use (5 or 6); empty auto-detects, preferring Qt6")
-if(ZERMINAL_QT_MAJOR STREQUAL "6")
+set(ZETTY_QT_MAJOR "" CACHE STRING "Qt major version to use (5 or 6); empty auto-detects, preferring Qt6")
+if(ZETTY_QT_MAJOR STREQUAL "6")
     find_package(Qt6 REQUIRED COMPONENTS Core Gui Widgets Network Test Concurrent)
-    set(ZERMINAL_QT Qt6)
-elseif(ZERMINAL_QT_MAJOR STREQUAL "5")
+    set(ZETTY_QT Qt6)
+elseif(ZETTY_QT_MAJOR STREQUAL "5")
     # Deliberately do not pin a Qt 5 minor/patch version; use whatever Qt 5
     # development kit was found by CMake.
     find_package(Qt5 REQUIRED COMPONENTS Core Gui Widgets Network Test Concurrent)
-    set(ZERMINAL_QT Qt5)
+    set(ZETTY_QT Qt5)
 else()
     find_package(Qt6 QUIET COMPONENTS Core Gui Widgets Network Test Concurrent)
     if(Qt6_FOUND)
-        set(ZERMINAL_QT Qt6)
+        set(ZETTY_QT Qt6)
     else()
         # Same as the explicit Qt 5 branch above: no fixed Qt 5 version.
         find_package(Qt5 REQUIRED COMPONENTS Core Gui Widgets Network Test Concurrent)
-        set(ZERMINAL_QT Qt5)
+        set(ZETTY_QT Qt5)
     endif()
 endif()
 find_package(OpenSSL REQUIRED COMPONENTS Crypto)
@@ -70,7 +70,7 @@ configure_file(
     @ONLY
 )
 
-set(ZERMINAL_CORE_SOURCES
+set(ZETTY_CORE_SOURCES
     src/core/Models.h
     src/core/QtCompat.h
     src/core/UnixFd.h
@@ -216,41 +216,41 @@ set(ZERMINAL_CORE_SOURCES
     src/core/BuiltinSshSftpOps.cpp
 )
 
-add_library(zerminal_core STATIC ${ZERMINAL_CORE_SOURCES})
-target_include_directories(zerminal_core
+add_library(zetty_core STATIC ${ZETTY_CORE_SOURCES})
+target_include_directories(zetty_core
     PUBLIC
         "${CMAKE_CURRENT_SOURCE_DIR}/src"
         "${CMAKE_CURRENT_BINARY_DIR}/generated"
         "${LIBSSH2_INCLUDE_DIR}"
 )
-set(ZERMINAL_PLATFORM_LIBRARIES)
+set(ZETTY_PLATFORM_LIBRARIES)
 if(WIN32)
-    target_sources(zerminal_core PRIVATE src/core/PtyProcessWin.cpp src/core/Wsl.cpp src/core/Wsl.h)
-    target_compile_definitions(zerminal_core PUBLIC WIN32_LEAN_AND_MEAN NOMINMAX _WIN32_WINNT=0x0A00)
+    target_sources(zetty_core PRIVATE src/core/PtyProcessWin.cpp src/core/Wsl.cpp src/core/Wsl.h)
+    target_compile_definitions(zetty_core PUBLIC WIN32_LEAN_AND_MEAN NOMINMAX _WIN32_WINNT=0x0A00)
     if(MSVC)
-        target_compile_options(zerminal_core PUBLIC /utf-8 /bigobj)
+        target_compile_options(zetty_core PUBLIC /utf-8 /bigobj)
     endif()
-    list(APPEND ZERMINAL_PLATFORM_LIBRARIES ws2_32 advapi32)
+    list(APPEND ZETTY_PLATFORM_LIBRARIES ws2_32 advapi32)
 else()
-    target_sources(zerminal_core PRIVATE src/core/PtyProcess.cpp)
+    target_sources(zetty_core PRIVATE src/core/PtyProcess.cpp)
     if(NOT APPLE)
-        list(APPEND ZERMINAL_PLATFORM_LIBRARIES util)
+        list(APPEND ZETTY_PLATFORM_LIBRARIES util)
     endif()
 endif()
 
-target_link_libraries(zerminal_core
+target_link_libraries(zetty_core
     PUBLIC
-        ${ZERMINAL_QT}::Core
-        ${ZERMINAL_QT}::Gui
-        ${ZERMINAL_QT}::Network
-        ${ZERMINAL_QT}::Concurrent
+        ${ZETTY_QT}::Core
+        ${ZETTY_QT}::Gui
+        ${ZETTY_QT}::Network
+        ${ZETTY_QT}::Concurrent
         OpenSSL::Crypto
         ${LIBSSH2_LIBRARY}
         Threads::Threads
-        ${ZERMINAL_PLATFORM_LIBRARIES}
+        ${ZETTY_PLATFORM_LIBRARIES}
 )
 
-set(ZERMINAL_APP_SOURCES
+set(ZETTY_APP_SOURCES
     src/app/AutoReconnectCoordinator.h
     src/app/AutoReconnectCoordinator.cpp
     src/app/ConfigRepository.h
@@ -263,10 +263,10 @@ set(ZERMINAL_APP_SOURCES
     src/app/ApplicationContext.cpp
 )
 
-add_library(zerminal_app STATIC ${ZERMINAL_APP_SOURCES})
-target_link_libraries(zerminal_app PUBLIC zerminal_core)
+add_library(zetty_app STATIC ${ZETTY_APP_SOURCES})
+target_link_libraries(zetty_app PUBLIC zetty_core)
 
-set(ZERMINAL_UI_SOURCES
+set(ZETTY_UI_SOURCES
     src/ui/ShortcutUtils.h
     src/ui/Theme.h
     src/ui/Theme.cpp
@@ -369,26 +369,26 @@ set(ZERMINAL_UI_SOURCES
 )
 
 if(APPLE)
-    set(ZERMINAL_MACOS_BUNDLE_IDENTIFIER "com.zerminal.app" CACHE STRING
+    set(ZETTY_MACOS_BUNDLE_IDENTIFIER "com.zetty.app" CACHE STRING
         "Bundle identifier for the macOS app")
-    set(ZERMINAL_MACOS_MIN_VERSION "" CACHE STRING
+    set(ZETTY_MACOS_MIN_VERSION "" CACHE STRING
         "Minimum macOS version written to Info.plist (empty uses a Qt-dependent default)")
-    if(NOT ZERMINAL_MACOS_MIN_VERSION)
+    if(NOT ZETTY_MACOS_MIN_VERSION)
         if(CMAKE_OSX_DEPLOYMENT_TARGET)
-            set(ZERMINAL_MACOS_MIN_VERSION "${CMAKE_OSX_DEPLOYMENT_TARGET}")
-        elseif(ZERMINAL_QT STREQUAL "Qt6")
+            set(ZETTY_MACOS_MIN_VERSION "${CMAKE_OSX_DEPLOYMENT_TARGET}")
+        elseif(ZETTY_QT STREQUAL "Qt6")
             # Qt 6.12 officially targets macOS 14.4+; older Qt 6 releases
             # support older systems.  Packagers can override this value.
             if(Qt6_VERSION VERSION_GREATER_EQUAL 6.12)
-                set(ZERMINAL_MACOS_MIN_VERSION "14.4")
+                set(ZETTY_MACOS_MIN_VERSION "14.4")
             else()
-                set(ZERMINAL_MACOS_MIN_VERSION "11.0")
+                set(ZETTY_MACOS_MIN_VERSION "11.0")
             endif()
         else()
-            set(ZERMINAL_MACOS_MIN_VERSION "10.13")
+            set(ZETTY_MACOS_MIN_VERSION "10.13")
         endif()
     endif()
-    set(ZERMINAL_BUNDLE_EXECUTABLE "zerminal")
+    set(ZETTY_BUNDLE_EXECUTABLE "zetty")
     configure_file(
         "${CMAKE_CURRENT_SOURCE_DIR}/assets/Info.plist.in"
         "${CMAKE_CURRENT_BINARY_DIR}/Info.plist"
@@ -397,47 +397,47 @@ if(APPLE)
 endif()
 
 # Share the actual pane/layout implementation and Qt resources with UI tests.
-add_library(zerminal_ui OBJECT ${ZERMINAL_UI_SOURCES} resources/resources.qrc)
-target_link_libraries(zerminal_ui PUBLIC zerminal_app zerminal_core ${ZERMINAL_QT}::Widgets)
+add_library(zetty_ui OBJECT ${ZETTY_UI_SOURCES} resources/resources.qrc)
+target_link_libraries(zetty_ui PUBLIC zetty_app zetty_core ${ZETTY_QT}::Widgets)
 
-add_executable(zerminal src/main.cpp)
-target_link_libraries(zerminal PRIVATE zerminal_ui)
-target_compile_definitions(zerminal PRIVATE ZERMINAL_SOURCE_DIR="${CMAKE_CURRENT_SOURCE_DIR}")
+add_executable(zetty src/main.cpp)
+target_link_libraries(zetty PRIVATE zetty_ui)
+target_compile_definitions(zetty PRIVATE ZETTY_SOURCE_DIR="${CMAKE_CURRENT_SOURCE_DIR}")
 
 if(APPLE)
-    set_source_files_properties(assets/zerminal.icns PROPERTIES
+    set_source_files_properties(assets/zetty.icns PROPERTIES
         MACOSX_PACKAGE_LOCATION "Resources")
-    target_sources(zerminal PRIVATE assets/zerminal.icns)
-    set_target_properties(zerminal PROPERTIES
+    target_sources(zetty PRIVATE assets/zetty.icns)
+    set_target_properties(zetty PROPERTIES
         MACOSX_BUNDLE TRUE
         MACOSX_BUNDLE_INFO_PLIST "${CMAKE_CURRENT_BINARY_DIR}/Info.plist"
-        MACOSX_BUNDLE_BUNDLE_NAME "zerminal"
-        MACOSX_BUNDLE_GUI_IDENTIFIER "${ZERMINAL_MACOS_BUNDLE_IDENTIFIER}"
+        MACOSX_BUNDLE_BUNDLE_NAME "zetty"
+        MACOSX_BUNDLE_GUI_IDENTIFIER "${ZETTY_MACOS_BUNDLE_IDENTIFIER}"
         MACOSX_BUNDLE_SHORT_VERSION_STRING "${PROJECT_VERSION}"
         MACOSX_BUNDLE_BUNDLE_VERSION "${PROJECT_VERSION}"
-        MACOSX_BUNDLE_ICON_FILE "zerminal.icns"
+        MACOSX_BUNDLE_ICON_FILE "zetty.icns"
     )
-    install(TARGETS zerminal BUNDLE DESTINATION . RUNTIME DESTINATION bin)
+    install(TARGETS zetty BUNDLE DESTINATION . RUNTIME DESTINATION bin)
 elseif(WIN32)
-    configure_file(assets/zerminal.rc.in generated/zerminal.rc @ONLY)
-    target_sources(zerminal PRIVATE "${CMAKE_CURRENT_BINARY_DIR}/generated/zerminal.rc")
-    set_target_properties(zerminal PROPERTIES WIN32_EXECUTABLE TRUE)
+    configure_file(assets/zetty.rc.in generated/zetty.rc @ONLY)
+    target_sources(zetty PRIVATE "${CMAKE_CURRENT_BINARY_DIR}/generated/zetty.rc")
+    set_target_properties(zetty PROPERTIES WIN32_EXECUTABLE TRUE)
     if(MSVC)
         include(InstallRequiredSystemLibraries)
     endif()
-    install(TARGETS zerminal RUNTIME DESTINATION bin)
+    install(TARGETS zetty RUNTIME DESTINATION bin)
 else()
-    install(TARGETS zerminal RUNTIME DESTINATION bin)
-    install(FILES assets/zerminal.desktop DESTINATION share/applications)
-    install(FILES assets/zerminal.png DESTINATION share/icons/hicolor/256x256/apps RENAME zerminal.png)
-    install(FILES assets/zerminal.svg DESTINATION share/icons/hicolor/scalable/apps)
+    install(TARGETS zetty RUNTIME DESTINATION bin)
+    install(FILES assets/zetty.desktop DESTINATION share/applications)
+    install(FILES assets/zetty.png DESTINATION share/icons/hicolor/256x256/apps RENAME zetty.png)
+    install(FILES assets/zetty.svg DESTINATION share/icons/hicolor/scalable/apps)
 endif()
-install(FILES README.md docs/ARCHITECTURE.md docs/MACOS.md docs/WINDOWS.md DESTINATION share/doc/zerminal)
-install(FILES assets/fonts/OFL.txt DESTINATION share/doc/zerminal RENAME JetBrainsMono-OFL.txt)
-install(FILES assets/fonts/LineAwesome-LICENSE.md DESTINATION share/doc/zerminal)
-install(FILES assets/icons/tabby/LICENSE DESTINATION share/doc/zerminal RENAME Tabby-Icons-LICENSE.txt)
+install(FILES README.md docs/ARCHITECTURE.md docs/MACOS.md docs/WINDOWS.md DESTINATION share/doc/zetty)
+install(FILES assets/fonts/OFL.txt DESTINATION share/doc/zetty RENAME JetBrainsMono-OFL.txt)
+install(FILES assets/fonts/LineAwesome-LICENSE.md DESTINATION share/doc/zetty)
+install(FILES assets/icons/tabby/LICENSE DESTINATION share/doc/zetty RENAME Tabby-Icons-LICENSE.txt)
 
-if(ZERMINAL_BUILD_TESTS)
+if(ZETTY_BUILD_TESTS)
     enable_testing()
     add_subdirectory(tests)
 endif()

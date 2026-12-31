@@ -32,7 +32,7 @@ class QStackedWidget;
 class QTimer;
 class QVariantAnimation;
 
-namespace zerminal {
+namespace zetty {
 
 class FramedWindow;
 class HomePage;
@@ -44,7 +44,7 @@ class TitleBar;
 class WorkspaceStatusBar;
 class ZTabBar;
 
-/// Top-level zerminal window: frameless chrome, tabs, split panes,
+/// Top-level zetty window: frameless chrome, tabs, split panes,
 /// session restore, prompts, settings and persistence orchestration.
 class MainWindow : public QWidget {
     Q_OBJECT
@@ -257,4 +257,4 @@ private:
     bool startingBuiltin_ = false;
 };
 
-} // namespace zerminal
+} // namespace zetty

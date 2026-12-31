@@ -19,7 +19,7 @@
 #include <QVariant>
 #include <QVBoxLayout>
 
-namespace zerminal {
+namespace zetty {
 
 namespace {
 
@@ -66,11 +66,11 @@ HomePage::HomePage(QWidget *parent)
 
     auto *logo = new QLabel(center);
     logo->setAlignment(Qt::AlignCenter);
-    logo->setPixmap(QIcon(QStringLiteral(":/icons/zerminal.png")).pixmap(QSize(112, 112)));
+    logo->setPixmap(QIcon(QStringLiteral(":/icons/zetty.png")).pixmap(QSize(112, 112)));
     logo->setFixedHeight(112);
     centerLayout->addWidget(logo);
 
-    auto *title = new QLabel(QStringLiteral("Zerminal"), center);
+    auto *title = new QLabel(QStringLiteral("Zetty"), center);
     title->setObjectName(QStringLiteral("homeTitle"));
     title->setAlignment(Qt::AlignCenter);
     title->setFont(uiFont(32, QFont::Normal));
@@ -120,7 +120,7 @@ HomePage::HomePage(QWidget *parent)
     footerLayout->addWidget(aboutButton_);
     footerLayout->addStretch(1);
     auto *version = new QLabel(
-        QStringLiteral("版本 %1").arg(QStringLiteral(ZERMINAL_VERSION_STRING)), footer);
+        QStringLiteral("版本 %1").arg(QStringLiteral(ZETTY_VERSION_STRING)), footer);
     version->setProperty("role", QStringLiteral("hint"));
     footerLayout->addWidget(version);
     root->addWidget(footer);
@@ -186,4 +186,4 @@ void HomePage::focusDefaultAction()
         newTerminalButton_->setFocus(Qt::OtherFocusReason);
 }
 
-} // namespace zerminal
+} // namespace zetty

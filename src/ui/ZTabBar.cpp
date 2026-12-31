@@ -17,7 +17,7 @@
 
 #include <cmath>
 
-namespace zerminal {
+namespace zetty {
 
 namespace {
 
@@ -688,4 +688,4 @@ void ZTabBar::resizeEvent(QResizeEvent *event)
     ensureCurrentVisible();
 }
 
-} // namespace zerminal
+} // namespace zetty

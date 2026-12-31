@@ -10,7 +10,7 @@
 
 #include <utility>
 
-namespace zerminal {
+namespace zetty {
 
 CredentialPromptService::CredentialPromptService(CredentialVault &vault,
                                                  QWidget *dialogParent,
@@ -207,4 +207,4 @@ bool CredentialPromptService::saveVaultSecret(const QString &key, const QString 
     return ok;
 }
 
-} // namespace zerminal
+} // namespace zetty

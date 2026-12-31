@@ -3,7 +3,7 @@
 #include <deque>
 #include <utility>
 
-namespace zerminal {
+namespace zetty {
 
 /// Shared FIFO work queue for SFTP tree traversals.  Pop advances/dequeues in
 /// O(1) instead of shifting a growing QVector/QStringList on every directory.
@@ -39,4 +39,4 @@ private:
     std::deque<T> items_;
 };
 
-} // namespace zerminal
+} // namespace zetty

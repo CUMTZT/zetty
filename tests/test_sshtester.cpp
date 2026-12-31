@@ -10,7 +10,7 @@
 #include <QTemporaryDir>
 #include <QtTest>
 
-using namespace zerminal;
+using namespace zetty;
 
 class TestSshTester : public QObject {
     Q_OBJECT
@@ -83,34 +83,34 @@ static QString writeFakeSsh(const QString &directory)
     if (!program.open(QIODevice::WriteOnly))
         return QString();
     program.write(R"(#!/bin/sh
-if [ -n "$ZERMINAL_TEST_SSH_LOG" ]; then
-    : > "$ZERMINAL_TEST_SSH_LOG"
+if [ -n "$ZETTY_TEST_SSH_LOG" ]; then
+    : > "$ZETTY_TEST_SSH_LOG"
     for arg in "$@"; do
-        printf '%s\n' "$arg" >> "$ZERMINAL_TEST_SSH_LOG"
+        printf '%s\n' "$arg" >> "$ZETTY_TEST_SSH_LOG"
     done
 fi
-if [ -n "$ZERMINAL_TEST_SSH_CONFIG_COPY" ]; then
+if [ -n "$ZETTY_TEST_SSH_CONFIG_COPY" ]; then
     previous=
     for arg in "$@"; do
         if [ "$previous" = "-F" ]; then
-            cp "$arg" "$ZERMINAL_TEST_SSH_CONFIG_COPY"
+            cp "$arg" "$ZETTY_TEST_SSH_CONFIG_COPY"
         fi
         previous="$arg"
     done
 fi
-if [ -n "$ZERMINAL_TEST_SSH_COUNTER" ]; then
+if [ -n "$ZETTY_TEST_SSH_COUNTER" ]; then
     count=0
-    if [ -f "$ZERMINAL_TEST_SSH_COUNTER" ]; then
-        count=$(cat "$ZERMINAL_TEST_SSH_COUNTER")
+    if [ -f "$ZETTY_TEST_SSH_COUNTER" ]; then
+        count=$(cat "$ZETTY_TEST_SSH_COUNTER")
     fi
     count=$((count + 1))
-    printf '%s\n' "$count" > "$ZERMINAL_TEST_SSH_COUNTER"
-    if [ -n "$ZERMINAL_TEST_SSH_FAIL_AT" ] && [ "$count" = "$ZERMINAL_TEST_SSH_FAIL_AT" ]; then
+    printf '%s\n' "$count" > "$ZETTY_TEST_SSH_COUNTER"
+    if [ -n "$ZETTY_TEST_SSH_FAIL_AT" ] && [ "$count" = "$ZETTY_TEST_SSH_FAIL_AT" ]; then
         echo 'user@jump2.example: Permission denied (publickey).' >&2
         exit 255
     fi
 fi
-case "$ZERMINAL_TEST_SSH_MODE" in
+case "$ZETTY_TEST_SSH_MODE" in
     success) exit 0 ;;
     refused)
         echo 'ssh: connect to host host.example port 2222: Connection refused' >&2
@@ -138,7 +138,7 @@ case "$ZERMINAL_TEST_SSH_MODE" in
         exit 255
         ;;
     missingkey)
-        echo 'Warning: Identity file /tmp/zerminal-missing-key not accessible: No such file or directory.' >&2
+        echo 'Warning: Identity file /tmp/zetty-missing-key not accessible: No such file or directory.' >&2
         echo 'user@host.example: Permission denied (publickey).' >&2
         exit 255
         ;;
@@ -171,9 +171,9 @@ static SshProfile testProfile()
 static void prepareFakeSsh(EnvironmentGuard *env, const QTemporaryDir &dir)
 {
     QVERIFY(!writeFakeSsh(dir.path()).isEmpty());
-    env->set("ZERMINAL_TEST_SSH_MODE", "success");
-    env->set("ZERMINAL_TEST_SSH_LOG", QFile::encodeName(dir.filePath("args.log")));
-    env->set("ZERMINAL_TEST_SSH_CONFIG_COPY", QFile::encodeName(dir.filePath("ssh_config")));
+    env->set("ZETTY_TEST_SSH_MODE", "success");
+    env->set("ZETTY_TEST_SSH_LOG", QFile::encodeName(dir.filePath("args.log")));
+    env->set("ZETTY_TEST_SSH_CONFIG_COPY", QFile::encodeName(dir.filePath("ssh_config")));
     env->prependPath(dir.path());
 }
 
@@ -238,7 +238,7 @@ void TestSshTester::openSshFailure()
     QVERIFY(dir.isValid());
     EnvironmentGuard env;
     prepareFakeSsh(&env, dir);
-    env.set("ZERMINAL_TEST_SSH_MODE", "refused");
+    env.set("ZETTY_TEST_SSH_MODE", "refused");
     AppConfigData config;
     SshConnectionTester tester;
     QSignalSpy spy(&tester, &SshConnectionTester::finished);
@@ -258,7 +258,7 @@ void TestSshTester::openSshNeedsInteraction()
     QVERIFY(dir.isValid());
     EnvironmentGuard env;
     prepareFakeSsh(&env, dir);
-    env.set("ZERMINAL_TEST_SSH_MODE", "auth");
+    env.set("ZETTY_TEST_SSH_MODE", "auth");
     AppConfigData config;
     SshConnectionTester tester;
     QSignalSpy spy(&tester, &SshConnectionTester::finished);
@@ -297,12 +297,12 @@ void TestSshTester::openSshJumpChainUsesBatchMode()
     QFile log(dir.filePath(QStringLiteral("args.log")));
     QVERIFY(log.open(QIODevice::ReadOnly));
     const QByteArray args = log.readAll();
-    QVERIFY(args.contains("zerminal-jump-1"));
+    QVERIFY(args.contains("zetty-jump-1"));
 
     QFile sshConfig(dir.filePath(QStringLiteral("ssh_config")));
     QVERIFY(sshConfig.open(QIODevice::ReadOnly));
     const QString text = QString::fromUtf8(sshConfig.readAll());
-    QVERIFY(text.contains(QStringLiteral("Host zerminal-jump-1")));
+    QVERIFY(text.contains(QStringLiteral("Host zetty-jump-1")));
     QVERIFY(text.contains(QStringLiteral("BatchMode yes")));
     QCOMPARE(tester.diagnostics().size(), 2);
     QCOMPARE(tester.diagnostics().at(0).state, SshConnectionState::Succeeded);
@@ -318,9 +318,9 @@ void TestSshTester::openSshMissingIdentityClassified()
     QVERIFY(dir.isValid());
     EnvironmentGuard env;
     prepareFakeSsh(&env, dir);
-    env.set("ZERMINAL_TEST_SSH_MODE", "missingkey");
+    env.set("ZETTY_TEST_SSH_MODE", "missingkey");
     SshProfile profile = testProfile();
-    profile.identityFile = QStringLiteral("/tmp/zerminal-missing-key");
+    profile.identityFile = QStringLiteral("/tmp/zetty-missing-key");
     AppConfigData config;
     SshConnectionTester tester;
     QSignalSpy spy(&tester, &SshConnectionTester::finished);
@@ -339,7 +339,7 @@ void TestSshTester::openSshHostKeyClassified()
     QVERIFY(dir.isValid());
     EnvironmentGuard env;
     prepareFakeSsh(&env, dir);
-    env.set("ZERMINAL_TEST_SSH_MODE", "hostkey");
+    env.set("ZETTY_TEST_SSH_MODE", "hostkey");
     AppConfigData config;
     SshConnectionTester tester;
     QSignalSpy spy(&tester, &SshConnectionTester::finished);
@@ -369,7 +369,7 @@ void TestSshTester::openSshHardFailuresAreNotInteractive()
         {"algo", SshConnectionStage::Handshake, "SSH 握手"},
     };
     for (const auto &testCase : cases) {
-        env.set("ZERMINAL_TEST_SSH_MODE", testCase.mode);
+        env.set("ZETTY_TEST_SSH_MODE", testCase.mode);
         AppConfigData config;
         SshConnectionTester tester;
         QSignalSpy spy(&tester, &SshConnectionTester::finished);
@@ -392,8 +392,8 @@ void TestSshTester::openSshMultiHopDiagnostics()
     QVERIFY(dir.isValid());
     EnvironmentGuard env;
     prepareFakeSsh(&env, dir);
-    env.set("ZERMINAL_TEST_SSH_COUNTER", QFile::encodeName(dir.filePath("count.log")));
-    env.set("ZERMINAL_TEST_SSH_FAIL_AT", "2");
+    env.set("ZETTY_TEST_SSH_COUNTER", QFile::encodeName(dir.filePath("count.log")));
+    env.set("ZETTY_TEST_SSH_FAIL_AT", "2");
 
     JumpHost first;
     first.id = QStringLiteral("jump-1");

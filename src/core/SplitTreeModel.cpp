@@ -1,6 +1,6 @@
 #include "core/SplitTreeModel.h"
 
-namespace zerminal {
+namespace zetty {
 
 namespace SplitTreeModel {
 
@@ -36,4 +36,4 @@ SessionNodeState leafNode(const SessionRequest &request)
 
 } // namespace SplitTreeModel
 
-} // namespace zerminal
+} // namespace zetty

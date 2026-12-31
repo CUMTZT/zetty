@@ -1,6 +1,6 @@
 #include <windows.h>
 
-1 ICON "@CMAKE_CURRENT_SOURCE_DIR@/assets/zerminal.ico"
+1 ICON "@CMAKE_CURRENT_SOURCE_DIR@/assets/zetty.ico"
 
 VS_VERSION_INFO VERSIONINFO
  FILEVERSION @PROJECT_VERSION_MAJOR@,@PROJECT_VERSION_MINOR@,@PROJECT_VERSION_PATCH@,0
@@ -12,10 +12,10 @@ BEGIN
     BEGIN
         BLOCK "040904b0"
         BEGIN
-            VALUE "FileDescription", "Zerminal"
+            VALUE "FileDescription", "Zetty"
             VALUE "FileVersion", "@PROJECT_VERSION@"
-            VALUE "OriginalFilename", "zerminal.exe"
-            VALUE "ProductName", "Zerminal"
+            VALUE "OriginalFilename", "zetty.exe"
+            VALUE "ProductName", "Zetty"
             VALUE "ProductVersion", "@PROJECT_VERSION@"
         END
     END

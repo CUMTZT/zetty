@@ -37,7 +37,7 @@
 
 #include <cstring>
 
-using namespace zerminal;
+using namespace zetty;
 
 class TestSplitPane : public QObject {
     Q_OBJECT
@@ -145,7 +145,7 @@ static LaunchSpec fakeOpenSshLaunchSpec(const QString &program, const QString &s
               << QStringLiteral("-o")
               << (QStringLiteral("ControlPath=") + socketPath);
     spec.environment.insert(QStringLiteral("TERM"), QStringLiteral("xterm-256color"));
-    spec.environment.insert(QStringLiteral("ZERMINAL_TEST_SOCKET"), socketPath);
+    spec.environment.insert(QStringLiteral("ZETTY_TEST_SOCKET"), socketPath);
     return spec;
 }
 
@@ -903,7 +903,7 @@ void TestSplitPane::reconnectKeepsSftpPanelForSameEndpoint()
         QFile program(fakeSsh);
         QVERIFY(program.open(QIODevice::WriteOnly | QIODevice::Truncate));
         program.write(R"SCRIPT(#!/bin/sh
-: > "$ZERMINAL_TEST_SOCKET"
+: > "$ZETTY_TEST_SOCKET"
 printf 'fake ssh output\n'
 sleep 5
 )SCRIPT");
@@ -1300,11 +1300,11 @@ void TestSplitPane::opensshStaysStartingUntilControlSocket()
     QVERIFY(program.open(QIODevice::WriteOnly | QIODevice::Truncate));
     program.write(R"SCRIPT(#!/bin/sh
 echo preauth-output
-: > "$ZERMINAL_TEST_READY"
-while [ ! -f "$ZERMINAL_TEST_RELEASE" ]; do
+: > "$ZETTY_TEST_READY"
+while [ ! -f "$ZETTY_TEST_RELEASE" ]; do
     sleep 0.05
 done
-: > "$ZERMINAL_TEST_SOCKET"
+: > "$ZETTY_TEST_SOCKET"
 sleep 30
 )SCRIPT");
     program.close();
@@ -1323,9 +1323,9 @@ sleep 30
     spec.displayName = QStringLiteral("SSH 会话");
     spec.args << QStringLiteral("-o") << QStringLiteral("ControlMaster=auto")
               << QStringLiteral("-o") << (QStringLiteral("ControlPath=") + socketPath);
-    spec.environment.insert(QStringLiteral("ZERMINAL_TEST_READY"), readyPath);
-    spec.environment.insert(QStringLiteral("ZERMINAL_TEST_RELEASE"), releasePath);
-    spec.environment.insert(QStringLiteral("ZERMINAL_TEST_SOCKET"), socketPath);
+    spec.environment.insert(QStringLiteral("ZETTY_TEST_READY"), readyPath);
+    spec.environment.insert(QStringLiteral("ZETTY_TEST_RELEASE"), releasePath);
+    spec.environment.insert(QStringLiteral("ZETTY_TEST_SOCKET"), socketPath);
 
     TerminalView view;
     view.resize(640, 400);
@@ -1347,9 +1347,9 @@ sleep 30
 
 void TestSplitPane::opensshWithoutControlMasterReportsUnknown()
 {
-    const QString sshdPath = QString::fromLocal8Bit(qgetenv("ZERMINAL_TEST_SSHD"));
+    const QString sshdPath = QString::fromLocal8Bit(qgetenv("ZETTY_TEST_SSHD"));
     if (sshdPath.isEmpty())
-        QSKIP("设置 ZERMINAL_TEST_SSHD 后运行真实 OpenSSH 终端测试");
+        QSKIP("设置 ZETTY_TEST_SSHD 后运行真实 OpenSSH 终端测试");
     const QString ssh = QStandardPaths::findExecutable(QStringLiteral("ssh"));
     if (ssh.isEmpty())
         QSKIP("未找到 ssh 客户端");
@@ -1576,10 +1576,10 @@ void TestSplitPane::initialInputRunsAfterSessionEstablished()
     QFile program(programPath);
     QVERIFY(program.open(QIODevice::WriteOnly | QIODevice::Truncate));
     program.write(R"SCRIPT(#!/bin/sh
-: > "$ZERMINAL_TEST_SOCKET"
+: > "$ZETTY_TEST_SOCKET"
 printf 'fake ssh output\n'
 IFS= read -r line
-printf '%s\n' "$line" > "$ZERMINAL_TEST_CAPTURE"
+printf '%s\n' "$line" > "$ZETTY_TEST_CAPTURE"
 sleep 0.2
 )SCRIPT");
     program.close();
@@ -1592,7 +1592,7 @@ sleep 0.2
     view.show();
     QSignalSpy established(&view, &TerminalView::sessionEstablished);
     LaunchSpec spec = fakeOpenSshLaunchSpec(programPath, socketPath);
-    spec.environment.insert(QStringLiteral("ZERMINAL_TEST_CAPTURE"), capturePath);
+    spec.environment.insert(QStringLiteral("ZETTY_TEST_CAPTURE"), capturePath);
     spec.initialInput = QStringLiteral("cd '/srv/it'\\''s data'\n");
     QVERIFY(view.startSession(spec));
     QTRY_COMPARE_WITH_TIMEOUT(established.count(), 1, 5000);
@@ -1613,7 +1613,7 @@ void TestSplitPane::autoReconnectSignalsFollowSshExit()
             return QString();
         QString script = QString::fromUtf8(R"SCRIPT(#!/bin/sh
 if [ "@CREATE@" = "1" ]; then
-    : > "$ZERMINAL_TEST_SOCKET"
+    : > "$ZETTY_TEST_SOCKET"
 fi
 printf 'fake ssh output\n'
 sleep 0.4

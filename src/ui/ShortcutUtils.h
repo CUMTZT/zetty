@@ -7,7 +7,7 @@
 #include <QString>
 #include <QStringList>
 
-namespace zerminal {
+namespace zetty {
 
 inline QString shortcutText(const QString &portableSequence)
 {
@@ -29,4 +29,4 @@ inline QString shortcutTextFor(const QString &actionId,
     return shortcutTexts(actionId, shortcuts).join(QStringLiteral(" / "));
 }
 
-} // namespace zerminal
+} // namespace zetty

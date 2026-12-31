@@ -4,7 +4,7 @@
 
 #include <cmath>
 
-namespace zerminal {
+namespace zetty {
 
 void TerminalFontSet::configure(const QString &family, int fontSize, qreal lineHeight)
 {
@@ -83,4 +83,4 @@ const QFontMetricsF &TerminalFontSet::metrics(bool cjk,
         : (attrs.italic ? italicFontMetrics_ : baseFontMetrics_);
 }
 
-} // namespace zerminal
+} // namespace zetty

@@ -35,7 +35,7 @@
 #include <functional>
 #include <utility>
 
-namespace zerminal {
+namespace zetty {
 
 namespace {
 
@@ -1036,4 +1036,4 @@ void HostTreeSidebar::paintEvent(QPaintEvent *)
     painter.drawLine(width() - 1, 0, width() - 1, height());
 }
 
-} // namespace zerminal
+} // namespace zetty

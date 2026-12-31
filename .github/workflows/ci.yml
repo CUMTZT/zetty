@@ -41,8 +41,8 @@ jobs:
         run: |
           cmake -S . -B build -G Ninja \
             -DCMAKE_BUILD_TYPE=RelWithDebInfo \
-            -DZERMINAL_QT_MAJOR=${{ matrix.qt }} \
-            -DZERMINAL_BUILD_TESTS=ON
+            -DZETTY_QT_MAJOR=${{ matrix.qt }} \
+            -DZETTY_BUILD_TESTS=ON
 
       - name: Build
         run: cmake --build build -j"$(nproc)"
@@ -50,7 +50,7 @@ jobs:
       - name: Test
         env:
           QT_QPA_PLATFORM: offscreen
-          ZERMINAL_TEST_SSHD: /usr/sbin/sshd
+          ZETTY_TEST_SSHD: /usr/sbin/sshd
         run: |
           umask 0022
           cd build
@@ -75,9 +75,9 @@ jobs:
         run: |
           cmake -S . -B build-asan -G Ninja \
             -DCMAKE_BUILD_TYPE=RelWithDebInfo \
-            -DZERMINAL_QT_MAJOR=6 \
-            -DZERMINAL_ENABLE_SANITIZERS=ON \
-            -DZERMINAL_BUILD_TESTS=ON
+            -DZETTY_QT_MAJOR=6 \
+            -DZETTY_ENABLE_SANITIZERS=ON \
+            -DZETTY_BUILD_TESTS=ON
 
       - name: Build
         run: cmake --build build-asan -j"$(nproc)"
@@ -85,7 +85,7 @@ jobs:
       - name: Test
         env:
           QT_QPA_PLATFORM: offscreen
-          ZERMINAL_TEST_SSHD: /usr/sbin/sshd
+          ZETTY_TEST_SSHD: /usr/sbin/sshd
           ASAN_OPTIONS: detect_leaks=0:abort_on_error=1
           UBSAN_OPTIONS: halt_on_error=1:print_stacktrace=1
         run: |
@@ -111,9 +111,9 @@ jobs:
         run: |
           cmake -S . -B build-tsan -G Ninja \
             -DCMAKE_BUILD_TYPE=RelWithDebInfo \
-            -DZERMINAL_QT_MAJOR=6 \
-            -DZERMINAL_ENABLE_TSAN=ON \
-            -DZERMINAL_BUILD_TESTS=ON
+            -DZETTY_QT_MAJOR=6 \
+            -DZETTY_ENABLE_TSAN=ON \
+            -DZETTY_BUILD_TESTS=ON
 
       - name: Build
         run: cmake --build build-tsan -j"$(nproc)"

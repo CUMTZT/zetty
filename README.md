@@ -1,8 +1,8 @@
-# zerminal
+# zetty
 
-zerminal 是一个面向 **Windows、Linux 和 macOS** 的现代终端，使用 **C++17** 和 **Qt 5 / Qt 6** 构建。界面为简体中文，支持本地终端、SSH、嵌套分屏、SFTP 和加密密码保险库。
+zetty 是一个面向 **Windows、Linux 和 macOS** 的现代终端，使用 **C++17** 和 **Qt 5 / Qt 6** 构建。界面为简体中文，支持本地终端、SSH、嵌套分屏、SFTP 和加密密码保险库。
 
-![zerminal 终端界面](docs/screenshots/main.png)
+![zetty 终端界面](docs/screenshots/main.png)
 
 ## 特性
 
@@ -27,7 +27,7 @@ zerminal 是一个面向 **Windows、Linux 和 macOS** 的现代终端，使用 
 
 ```powershell
 .\scripts\build-windows.ps1 -QtPrefix C:\Qt\6.8.3\msvc2022_64 -DepsPrefix "$env:VCPKG_ROOT\installed\x64-windows"
-.\build-win\dist\bin\zerminal.exe
+.\build-win\dist\bin\zetty.exe
 ```
 
 脚本完成编译、测试和运行依赖部署。依赖准备、配置位置和测试范围见 [Windows 说明](docs/WINDOWS.md)。如需 MSI 安装包，可在构建后执行 `.\scripts\package-windows.ps1`（或加 `-SkipBuild` 只打包现有 `dist`）。
@@ -41,9 +41,9 @@ zerminal 是一个面向 **Windows、Linux 和 macOS** 的现代终端，使用 
 ./scripts/run.sh
 ```
 
-- 默认构建目录为 `build/`，产物为 `build/zerminal`。
-- Linux 脚本默认使用 Qt 5；可用 `ZERMINAL_QT_MAJOR=6` 切换 Qt 6，用 `ZERMINAL_QT_PREFIX` 指定 Qt 前缀。
-- 其他构建变量：`ZERMINAL_BUILD_DIR`、`CMAKE_BUILD_TYPE`、`JOBS`、`ZERMINAL_BUILD_TESTS`。
+- 默认构建目录为 `build/`，产物为 `build/zetty`。
+- Linux 脚本默认使用 Qt 5；可用 `ZETTY_QT_MAJOR=6` 切换 Qt 6，用 `ZETTY_QT_PREFIX` 指定 Qt 前缀。
+- 其他构建变量：`ZETTY_BUILD_DIR`、`CMAKE_BUILD_TYPE`、`JOBS`、`ZETTY_BUILD_TESTS`。
 
 ### macOS
 
@@ -55,14 +55,14 @@ brew install cmake ninja qt openssl@3 libssh2
 ./scripts/run.sh
 ```
 
-默认生成 `build/zerminal.app`，默认使用 Qt 6。更多说明见 [docs/MACOS.md](docs/MACOS.md)。
+默认生成 `build/zetty.app`，默认使用 Qt 6。更多说明见 [docs/MACOS.md](docs/MACOS.md)。
 
 ### 手动 CMake
 
 ```bash
 cmake -S . -B build -G Ninja \
   -DCMAKE_BUILD_TYPE=Release \
-  -DZERMINAL_QT_MAJOR=6 \
+  -DZETTY_QT_MAJOR=6 \
   -DCMAKE_PREFIX_PATH=/path/to/Qt/6.12.1/gcc_64
 cmake --build build -j
 ```
@@ -72,7 +72,7 @@ cmake --build build -j
 ## 运行与配置
 
 ```text
-zerminal [--config-dir <目录>] [--profile <名称或 ID>] [--no-restore]
+zetty [--config-dir <目录>] [--profile <名称或 ID>] [--no-restore]
 ```
 
 - `--config-dir`：指定配置目录。
@@ -83,11 +83,11 @@ zerminal [--config-dir <目录>] [--profile <名称或 ID>] [--no-restore]
 配置目录按以下优先级确定：
 
 1. `--config-dir`
-2. `$ZERMINAL_CONFIG_DIR`
-3. `$XDG_CONFIG_HOME/zerminal`
-4. Windows：`%LOCALAPPDATA%\zerminal`；macOS：`~/Library/Application Support/zerminal`；Linux：`~/.config/zerminal`
+2. `$ZETTY_CONFIG_DIR`
+3. `$XDG_CONFIG_HOME/zetty`
+4. Windows：`%LOCALAPPDATA%\zetty`；macOS：`~/Library/Application Support/zetty`；Linux：`~/.config/zetty`
 
-主要文件为 `config.json`（设置、主机、隧道和会话布局）与 `vault.json`（加密凭据保险库）。内置 SSH 的 known_hosts 路径可用 `ZERMINAL_KNOWN_HOSTS` 覆盖。
+主要文件为 `config.json`（设置、主机、隧道和会话布局）与 `vault.json`（加密凭据保险库）。内置 SSH 的 known_hosts 路径可用 `ZETTY_KNOWN_HOSTS` 覆盖。
 
 ## 常用快捷键
 

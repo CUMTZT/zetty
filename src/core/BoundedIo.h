@@ -16,7 +16,7 @@
 #include <unistd.h>
 #endif
 
-namespace zerminal {
+namespace zetty {
 
 /// Reads a regular file while rejecting special files (FIFOs, devices,
 /// sockets) and files larger than maxBytes.  Symlinks are followed when their
@@ -166,4 +166,4 @@ inline void appendBoundedTail(QByteArray *buffer, const QByteArray &chunk, int m
     buffer->append(chunk);
 }
 
-} // namespace zerminal
+} // namespace zetty

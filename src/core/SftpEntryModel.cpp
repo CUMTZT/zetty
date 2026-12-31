@@ -4,7 +4,7 @@
 
 #include <utility>
 
-namespace zerminal {
+namespace zetty {
 
 namespace {
 
@@ -496,4 +496,4 @@ bool SftpSortFilterProxyModel::lessThan(const QModelIndex &left,
     return order < 0;
 }
 
-} // namespace zerminal
+} // namespace zetty

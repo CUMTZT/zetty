@@ -26,7 +26,7 @@
 
 #include <memory>
 
-using namespace zerminal;
+using namespace zetty;
 
 class TestSftpSearch : public QObject {
     Q_OBJECT
@@ -133,7 +133,7 @@ esac
 )SCRIPT");
     script.replace(QStringLiteral("@CHMODFAIL@"),
                    failChmodPath.isEmpty()
-                       ? QStringLiteral("__zerminal_no_chmod_failure__")
+                       ? QStringLiteral("__zetty_no_chmod_failure__")
                        : failChmodPath);
     program.write(script.toUtf8());
     program.close();

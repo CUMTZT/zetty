@@ -18,7 +18,7 @@
 #include <deque>
 #include <memory>
 
-namespace zerminal {
+namespace zetty {
 
 struct Row {
     QVector<CompactCell> cells;
@@ -336,4 +336,4 @@ private:
     QString cwd_;
 };
 
-} // namespace zerminal
+} // namespace zetty

@@ -6,7 +6,7 @@
 #include <QStringList>
 #include <QUrl>
 
-namespace zerminal {
+namespace zetty {
 
 /// Returns the absolute path for a local upload source.  Directory URLs from
 /// file managers commonly end with a slash; strip it after QFileInfo has
@@ -68,4 +68,4 @@ inline bool acceptLocalFileCopy(QDropEvent *event)
     return false;
 }
 
-} // namespace zerminal
+} // namespace zetty

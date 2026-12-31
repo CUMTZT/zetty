@@ -54,7 +54,7 @@
 
 #include <algorithm>
 
-namespace zerminal {
+namespace zetty {
 
 MainWindow::MainWindow(const QString &configDir, const AppConfigData &config,
                        const QString &startupProfile, bool restoreAllowed,
@@ -78,8 +78,8 @@ MainWindow::MainWindow(const QString &configDir, const AppConfigData &config,
 #else
     setWindowFlags(Qt::Window | Qt::FramelessWindowHint);
 #endif
-    setWindowTitle(QStringLiteral("Zerminal"));
-    setWindowIcon(QIcon(QStringLiteral(":/icons/zerminal.png")));
+    setWindowTitle(QStringLiteral("Zetty"));
+    setWindowIcon(QIcon(QStringLiteral(":/icons/zetty.png")));
     setMinimumSize(820, 560);
     setAttribute(Qt::WA_DeleteOnClose, false);
 
@@ -525,12 +525,12 @@ void MainWindow::buildMacMenuBar()
     settingsAction->setMenuRole(QAction::PreferencesRole);
 
     QAction *aboutAction = addMainAction(
-        fileMenu, QStringLiteral("关于 Zerminal"), QKeySequence(),
+        fileMenu, QStringLiteral("关于 Zetty"), QKeySequence(),
         [this]() { showAbout(); });
     aboutAction->setMenuRole(QAction::AboutRole);
 
     QAction *quitAction = addAction(
-        fileMenu, QStringLiteral("退出 Zerminal"), QKeySequence(QKeySequence::Quit),
+        fileMenu, QStringLiteral("退出 Zetty"), QKeySequence(QKeySequence::Quit),
         []() { QApplication::closeAllWindows(); });
     quitAction->setMenuRole(QAction::QuitRole);
 
@@ -721,7 +721,7 @@ void MainWindow::closeEvent(QCloseEvent *event)
             allTabs.append(i);
         const QVector<Pane *> busy = busyPanesInTabs(allTabs);
         if (!busy.isEmpty()
-            && !confirmCloseSessions(busy, QStringLiteral("关闭 Zerminal"))) {
+            && !confirmCloseSessions(busy, QStringLiteral("关闭 Zetty"))) {
             event->ignore();
             return;
         }
@@ -820,4 +820,4 @@ void MainWindow::toggleFullScreen()
         showFullScreen();
 }
 
-} // namespace zerminal
+} // namespace zetty

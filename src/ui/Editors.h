@@ -19,7 +19,7 @@ class ProfileEditorForm;
 class JumpHostEditorForm;
 }
 
-namespace zerminal {
+namespace zetty {
 
 class CredentialVault;
 
@@ -184,4 +184,4 @@ private:
     QLabel *error_ = nullptr;
 };
 
-} // namespace zerminal
+} // namespace zetty

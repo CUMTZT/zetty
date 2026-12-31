@@ -1,4 +1,4 @@
-# Zerminal 工程走读报告
+# Zetty 工程走读报告
 
 | 项目 | 本次基线 |
 | --- | --- |
@@ -12,7 +12,7 @@
 
 ## 1. 结论
 
-Zerminal 是面向 Linux 和 macOS 的 C++17 / Qt Widgets 桌面终端。产品的关键设计是**用统一的终端视图和自研 VT 引擎，驱动本地 Shell、系统 OpenSSH 与内置 libssh2 三种会话**。会话可分屏、重连和恢复布局，SSH 窗格另有文件传输侧栏；SFTP 和终端复用部分启动、认证逻辑，但并非总是同一条 SSH 连接。
+Zetty 是面向 Linux 和 macOS 的 C++17 / Qt Widgets 桌面终端。产品的关键设计是**用统一的终端视图和自研 VT 引擎，驱动本地 Shell、系统 OpenSSH 与内置 libssh2 三种会话**。会话可分屏、重连和恢复布局，SSH 窗格另有文件传输侧栏；SFTP 和终端复用部分启动、认证逻辑，但并非总是同一条 SSH 连接。
 
 **本次实测：Linux / Qt 5 构建成功，19 个 CTest 目标全部通过。** 其中内置 SSH 集成测试实际运行了本机回环 `sshd`，覆盖直连、两级跳板、两种 SFTP 实现、连接共享和进度。通过不等于验证了生产主机、远端交互式 PTY 或 macOS 原生 UI。
 
@@ -20,7 +20,7 @@ Zerminal 是面向 Linux 和 macOS 的 C++17 / Qt Widgets 桌面终端。产品�
 
 ## 2. 工程分层与代码地图
 
-[CMakeLists.txt](../CMakeLists.txt#L52) 将项目拆为三个目标：`zerminal_core` 静态库、`zerminal_ui` 对象库和 `zerminal` 可执行文件。核心链接 Qt Core/Gui、OpenSSL Crypto、libssh2 和线程库；UI 附加 Qt Widgets、Designer 表单和 [Qt 资源](../resources/resources.qrc)。界面测试链接真实的 UI 对象库，不另外复制一份窗格实现。当前有 27 个生产 `.cpp` 文件（18,570 行，含注释与空行），19 个测试 `.cpp` 文件（4,351 行）。
+[CMakeLists.txt](../CMakeLists.txt#L52) 将项目拆为三个目标：`zetty_core` 静态库、`zetty_ui` 对象库和 `zetty` 可执行文件。核心链接 Qt Core/Gui、OpenSSL Crypto、libssh2 和线程库；UI 附加 Qt Widgets、Designer 表单和 [Qt 资源](../resources/resources.qrc)。界面测试链接真实的 UI 对象库，不另外复制一份窗格实现。当前有 27 个生产 `.cpp` 文件（18,570 行，含注释与空行），19 个测试 `.cpp` 文件（4,351 行）。
 
 | 区域 | 入口 | 责任边界 |
 | --- | --- | --- |
@@ -90,13 +90,13 @@ flowchart LR
 
 ### 配置、凭据和平台
 
-- 配置目录依次由 `--config-dir`、`ZERMINAL_CONFIG_DIR`、绝对路径的 `XDG_CONFIG_HOME/zerminal` 或[平台默认路径](../src/core/ConfigStore.cpp#L261)决定。`config.json` 当前写出格式版本 2，保存外观、终端、SSH、窗口、主机/跳板、快捷键和会话布局。加载时校验和清理引用；[布局限额](../src/core/ConfigStore.cpp#L184)为最多 32 个标签、64 个窗格，根深度按 0 计允许到 16。配置文件使用 `QSaveFile` 写入，提交后尝试限制权限为仅所有者读写。
+- 配置目录依次由 `--config-dir`、`ZETTY_CONFIG_DIR`、绝对路径的 `XDG_CONFIG_HOME/zetty` 或[平台默认路径](../src/core/ConfigStore.cpp#L261)决定。`config.json` 当前写出格式版本 2，保存外观、终端、SSH、窗口、主机/跳板、快捷键和会话布局。加载时校验和清理引用；[布局限额](../src/core/ConfigStore.cpp#L184)为最多 32 个标签、64 个窗格，根深度按 0 计允许到 16。配置文件使用 `QSaveFile` 写入，提交后尝试限制权限为仅所有者读写。
 - [凭据保险库](../src/core/CredentialVault.h#L11)独立于普通配置：PBKDF2-HMAC-SHA256（新建默认 210,000 次）与 AES-256-GCM；口令不写入普通配置，仅内置后端使用此存储。OpenSSH 凭据由系统客户端掌控，`known_hosts` 也独立于保险库。
 - [构建](../CMakeLists.txt#L19)默认先找 Qt 6，再回退 Qt 5；Qt 版本差异由 [QtCompat.h](../src/core/QtCompat.h)与平台条件编译收敛。Linux 使用本地 PTY、`libutil` 和自绘窗口框架；macOS 保留系统标题栏和原生菜单，应用包由 [package-macos.sh](../scripts/package-macos.sh)部署 Cocoa、依赖和第三方许可证。Linux 脚本可使用仓库本地依赖套件；CMake 还是以机器/套件里实际解析到的库为准。当前 CMake 自始就查找 Qt Test，即使关闭测试目标也还有该组件依赖。
 
 ## 6. 本次验证与未覆盖范围
 
-本机：Linux x86-64，Qt 5.12.12，GCC 9.3.0，CMake 3.16.3，Ninja 1.10.0，Release。系统 OpenSSH 8.2p1，运行链接的系统 libssh2 1.8.0 使用 libgcrypt 1.8.5；项目同时链接 OpenSSL 1.1.1 系列的 Crypto。CMake Tools 构建成功，程序离屏执行版本查询返回 `zerminal 0.1.0`。
+本机：Linux x86-64，Qt 5.12.12，GCC 9.3.0，CMake 3.16.3，Ninja 1.10.0，Release。系统 OpenSSH 8.2p1，运行链接的系统 libssh2 1.8.0 使用 libgcrypt 1.8.5；项目同时链接 OpenSSL 1.1.1 系列的 Crypto。CMake Tools 构建成功，程序离屏执行版本查询返回 `zetty 0.1.0`。
 
 | 验证项 | 结果 | 说明 |
 | --- | --- | --- |

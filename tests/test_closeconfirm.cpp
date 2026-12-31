@@ -15,7 +15,7 @@
 
 #include <functional>
 
-using namespace zerminal;
+using namespace zetty;
 
 class TestCloseConfirm : public QObject {
     Q_OBJECT

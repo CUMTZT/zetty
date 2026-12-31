@@ -1,6 +1,6 @@
 #include "core/ProfileResolver.h"
 
-namespace zerminal {
+namespace zetty {
 
 const SshProfile *ConfigDataProfileResolver::findProfile(const QString &id) const
 {
@@ -20,4 +20,4 @@ const JumpHost *ConfigDataProfileResolver::findJumpHost(const QString &id) const
     return nullptr;
 }
 
-} // namespace zerminal
+} // namespace zetty
